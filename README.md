@@ -31,3 +31,4 @@ A visual, metadata-driven ETL platform. Pipelines are designed on a block canvas
 - **Raaga is the orchestrator**: the engine runs as a Raaga job; run parameters arrive as Raaga additional metadata (`${name}` substitution). ODBC only where JDBC isn't supported. Multi-target supported from v1 (`targets` is an array).
 
 Start with [`docs/SPEC.md`](docs/SPEC.md).
+Implement from [`docs/IMPLEMENTATION_BLUEPRINT.md`](docs/IMPLEMENTATION_BLUEPRINT.md), which freezes the v1 contracts, algorithms, and file-by-file order.

@@ -143,7 +143,7 @@ The design metadata **is** the JSON; the engine uses it as its feed. One JSON fi
 Rules baked into the schema:
 
 1. `version` is mandatory — the engine dispatches on it as the schema evolves.
-2. Block and join output names are unique within a pipeline (the UI enforces; the schema validates).
+2. Block and join output names are unique within a pipeline. The UI and engine semantic validators enforce this cross-array rule after JSON Schema shape validation.
 3. **No secrets in the JSON.** `connection` is a name; the engine resolves credentials from its own connection store/vault at run time.
 4. `source.kind` ∈ {`jdbc`, `odbc`, `file`}; **ODBC is used only where JDBC isn't supported** — JDBC is the default database path. File layouts come from a copybook, a user-supplied file layout, or are extracted from self-describing formats (Avro/Parquet/ORC).
 5. Transforms reference **registered Spark SQL functions** by name with arguments — the engine never evals arbitrary code.
