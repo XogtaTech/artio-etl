@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xogtatech.com/schemas/pipeline.schema.json",
+  "title": "Pipeline definition",
+  "description": "The contract between the UI (producer) and the PySpark engine (consumer). v1.0 — see docs/SPEC.md §4.",
+  "type": "object",
+  "required": ["version", "pipeline"],
+  "properties": {
+    "version": { "type": "string", "pattern": "^1\\.0$" },
+    "pipeline": {
+      "type": "object",
+      "required": ["name", "blocks", "targets"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "description": { "type": "string" },
+        "parameters": {
+          "type": "array",
+          "description": "Run parameters this pipeline expects; values supplied at launch by Raaga (additional metadata), referenced as ${name}",
+          "items": { "$ref": "#/$defs/parameter" }
+        },
+        "blocks": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/block" }
+        },
+        "joins": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/join" }
+        },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/target" }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "dfName": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "parameter": {
+      "type": "object",
+      "required": ["name", "type"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "type": { "enum": ["string", "int", "bigint", "date", "timestamp", "boolean", "decimal"] },
+        "description": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "block": {
+      "type": "object",
+      "required": ["name", "source"],
+      "properties": {
+        "name": { "$ref": "#/$defs/dfName" },
+        "source": { "$ref": "#/$defs/source" },
+        "columns": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/column" }
+        },
+        "cache": { "type": "boolean", "description": "Optional override; engine auto-caches any df used more than once" }
+      },
+      "additionalProperties": false
+    },
+    "source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "connection", "mode"],
+          "properties": {
+            "kind": { "enum": ["jdbc", "odbc"] },
+            "connection": { "type": "string", "description": "Named connection; credentials resolved by the engine, never stored here" },
+            "mode": { "enum": ["table", "sql"] },
+            "table": { "type": "string" },
+            "sql": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "connection", "format", "path"],
+          "properties": {
+            "kind": { "const": "file" },
+            "connection": { "type": "string" },
+            "format": { "enum": ["ebcdic", "csv", "fixed", "avro", "parquet", "orc"] },
+            "path": { "type": "string" },
+            "layout": {
+              "type": "object",
+              "required": ["kind"],
+              "properties": {
+                "kind": { "enum": ["copybook", "file-layout", "extracted"] },
+                "ref": { "type": "string", "description": "Repo path to the copybook or layout file; omitted for extracted (self-describing) formats" }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "column": {
+      "type": "object",
+      "required": ["name", "type", "keep"],
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "type": "string" },
+        "keep": { "type": "boolean" },
+        "transform": {
+          "type": "object",
+          "required": ["fn"],
+          "properties": {
+            "fn": { "type": "string", "description": "Registered Spark SQL function name — see transform-registry.json" },
+            "args": { "type": "array" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "join": {
+      "type": "object",
+      "required": ["name", "left", "right", "type", "using"],
+      "properties": {
+        "name": { "$ref": "#/$defs/dfName" },
+        "left": { "$ref": "#/$defs/dfName" },
+        "right": { "$ref": "#/$defs/dfName" },
+        "type": { "enum": ["inner", "left", "right", "full", "cross", "semi", "anti"] },
+        "using": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "filters": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "target": {
+      "type": "object",
+      "required": ["block", "format", "catalog", "table", "load"],
+      "properties": {
+        "block": { "$ref": "#/$defs/dfName" },
+        "format": { "enum": ["iceberg", "delta"] },
+        "catalog": { "type": "string", "description": "Named catalog (Polaris / Unity Catalog / etc.)" },
+        "table": { "type": "string" },
+        "load": {
+          "type": "object",
+          "required": ["mode"],
+          "properties": {
+            "mode": { "enum": ["append", "overwrite", "scd2", "cdc"] },
+            "keys": { "type": "array", "items": { "type": "string" } },
+            "trackedColumns": { "type": "array", "items": { "type": "string" } },
+            "effectiveFrom": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

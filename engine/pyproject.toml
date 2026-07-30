@@ -1,0 +1,16 @@
+[project]
+name = "etl-engine"
+version = "0.1.0"
+description = "Generic PySpark interpreter for JSON pipeline definitions (xogtatech)"
+requires-python = ">=3.11"
+dependencies = [
+  "pyspark==4.2.*",
+  "jsonschema>=4",
+  "requests>=2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-spark"]
+
+[project.scripts]
+etl-engine = "etl_engine.main:main"
