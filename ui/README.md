@@ -11,5 +11,41 @@ Layout:
 - `src/panels/` — block expansion panels: column grid (keep/drop/transform), source config, join config, target settings
 - `src/api/` — client for the control-plane API (connections, discovery, pipelines, runs)
 - `src/state/` — canvas/pipeline state and JSON (de)serialization against `schemas/pipeline.schema.json`
+- `src/screens/` — one module per screen, assembled by the shell
 
 Screens (v1): Overview, Pipelines (list + canvas editor), Connections, Runs, Settings.
+
+## Running it
+
+```sh
+cd ui
+npm install
+npm run dev        # http://localhost:5173
+npm run build      # typecheck, then production bundle
+```
+
+`/v1` is proxied to `http://127.0.0.1:8000` (the control-plane API), so the
+browser stays same-origin and no CORS configuration is needed in development.
+When the API is not running the editor loads the two pipelines in `examples/`
+and shows an explicit **offline** state — a missing backend must not look like a
+working system with no data.
+
+## How it hangs together
+
+- **The document is the state.** The canvas, the inspector and the JSON tab are
+  three renderings of one `PipelineDocument`. There is no second copy of a name,
+  a column list or a join key to fall out of step, which is what makes
+  round-trip fidelity structural rather than a test.
+- **Contract files are imported, not copied.** Validation uses
+  `schemas/pipeline.schema.json` (Ajv, draft 2020-12 — the same dialect the
+  engine validates with) and the transform picker reads
+  `schemas/transform-registry.json`. A copy could drift; an import cannot.
+- **Semantic checks mirror the engine's** — unique dataframe names, resolved
+  references, no cycles, cross joins without keys — so an author sees them while
+  editing rather than in CI.
+- **Canvas positions live in `pipeline.design`**, which the engine preserves and
+  ignores. Nodes without a saved position are laid out by dependency depth, so a
+  hand-edited JSON opens as a readable graph instead of a pile at the origin.
+- **The transform picker only offers what it can configure.** Functions with
+  required arguments render as a read-only call until the argument editor lands
+  (blueprint row 29) — offering them would produce documents the engine rejects.

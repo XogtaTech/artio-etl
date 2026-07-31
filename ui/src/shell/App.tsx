@@ -1,0 +1,143 @@
+/**
+ * App chrome: sidebar, header, theme, screen selection.
+ *
+ * The shell owns nothing semantic. It picks a screen and supplies the theme;
+ * the pipeline document lives in the editor, and the API client owns whether
+ * the backend answered.
+ */
+
+import { useEffect, useMemo, useState } from 'react'
+import './theme.css'
+import {
+  ConnectionIcon,
+  MoonIcon,
+  OverviewIcon,
+  PipelineIcon,
+  RefreshIcon,
+  RunsIcon,
+  SettingsIcon,
+  SunIcon,
+} from './icons'
+import { listPipelines, type ApiStatus, type PipelineSummary } from '../api/client'
+import { PipelinesScreen } from '../screens/PipelinesScreen'
+import {
+  ConnectionsScreen,
+  OverviewScreen,
+  RunsScreen,
+  SettingsScreen,
+} from '../screens/OtherScreens'
+
+type ScreenName = 'overview' | 'pipelines' | 'connections' | 'runs' | 'settings'
+
+const SCREENS: Array<{ id: ScreenName; label: string; icon: JSX.Element; eyebrow: string }> = [
+  { id: 'overview', label: 'Overview', icon: <OverviewIcon />, eyebrow: 'xogtatech · data platform' },
+  { id: 'pipelines', label: 'Pipelines', icon: <PipelineIcon />, eyebrow: 'pipeline designer' },
+  { id: 'connections', label: 'Connections', icon: <ConnectionIcon />, eyebrow: 'registry' },
+  { id: 'runs', label: 'Runs', icon: <RunsIcon />, eyebrow: 'execution history' },
+  { id: 'settings', label: 'Settings', icon: <SettingsIcon />, eyebrow: 'workspace' },
+]
+
+const THEME_KEY = 'etl-engine-theme'
+
+export const App = () => {
+  const [screen, setScreen] = useState<ScreenName>('pipelines')
+  const [theme, setTheme] = useState<'light' | 'dark'>(
+    () => (localStorage.getItem(THEME_KEY) as 'light' | 'dark') ?? 'light',
+  )
+  const [pipelines, setPipelines] = useState<PipelineSummary[]>([])
+  const [status, setStatus] = useState<ApiStatus>('offline')
+  const [reloads, setReloads] = useState(0)
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem(THEME_KEY, theme)
+  }, [theme])
+
+  useEffect(() => {
+    let cancelled = false
+    listPipelines().then((listing) => {
+      if (cancelled) return
+      setPipelines(listing.pipelines)
+      setStatus(listing.status)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [reloads])
+
+  const current = useMemo(() => SCREENS.find((entry) => entry.id === screen)!, [screen])
+  const offline = status === 'offline'
+
+  return (
+    <div className="shell">
+      <nav className="sidebar">
+        <div className="brand">
+          <div className="brand-tile">E</div>
+          <div>
+            <div className="brand-name">ETL Engine</div>
+            <div className="brand-by">BY XOGTATECH</div>
+          </div>
+        </div>
+
+        <div className="nav">
+          {SCREENS.map((entry) => (
+            <button
+              key={entry.id}
+              className={`nav-item${screen === entry.id ? ' active' : ''}`}
+              onClick={() => setScreen(entry.id)}
+            >
+              {entry.icon}
+              {entry.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="sidebar-foot">
+          <div className="label">Control plane</div>
+          <span className={`chip ${offline ? 'amber' : 'green'}`}>{status}</span>
+        </div>
+      </nav>
+
+      <main className="main">
+        <header className="header">
+          <div>
+            <div className="label">{current.eyebrow}</div>
+            <h1>{current.label}</h1>
+          </div>
+          <div className="header-actions">
+            <button
+              className="icon-button"
+              onClick={() => setReloads((count) => count + 1)}
+              title="Reload from the API"
+              aria-label="Refresh"
+            >
+              <RefreshIcon />
+            </button>
+            <button
+              className="icon-button"
+              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              title="Toggle theme"
+              aria-label="Toggle theme"
+            >
+              {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+            </button>
+          </div>
+        </header>
+
+        <div className={`content${screen === 'pipelines' ? ' flush' : ''}`}>
+          {screen === 'overview' && <OverviewScreen pipelines={pipelines} offline={offline} />}
+          {screen === 'pipelines' && <PipelinesScreen pipelines={pipelines} offline={offline} />}
+          {screen === 'connections' && <ConnectionsScreen offline={offline} />}
+          {screen === 'runs' && <RunsScreen offline={offline} />}
+          {screen === 'settings' && (
+            <SettingsScreen
+              theme={theme}
+              onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              apiStatus={status}
+            />
+          )}
+        </div>
+      </main>
+    </div>
+  )
+}

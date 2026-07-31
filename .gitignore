@@ -18,3 +18,7 @@ derby.log
 .idea/
 .vscode/
 .DS_Store
+
+# UI build output and dependencies
+ui/node_modules/
+ui/dist/
