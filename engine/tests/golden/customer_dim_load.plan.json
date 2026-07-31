@@ -1,0 +1,46 @@
+{
+  "commitSha": "abc123",
+  "nodes": [
+    {
+      "cache": false,
+      "cacheReason": null,
+      "consumerCount": 1,
+      "dependencies": [],
+      "kind": "block",
+      "name": "df_customers"
+    },
+    {
+      "cache": false,
+      "cacheReason": null,
+      "consumerCount": 1,
+      "dependencies": [],
+      "kind": "block",
+      "name": "df_accounts"
+    },
+    {
+      "cache": false,
+      "cacheReason": null,
+      "consumerCount": 1,
+      "dependencies": [
+        "df_customers",
+        "df_accounts"
+      ],
+      "kind": "join",
+      "name": "df_cust_acct"
+    }
+  ],
+  "pipeline": "customer_dim_load",
+  "pipelineVersion": "1.0",
+  "planFormatVersion": "1.0",
+  "schemaVersion": "1.0",
+  "targets": [
+    {
+      "block": "df_cust_acct",
+      "catalog": "polaris_prod",
+      "format": "iceberg",
+      "mode": "scd2",
+      "table": "gold.customer_dim"
+    }
+  ],
+  "warnings": []
+}

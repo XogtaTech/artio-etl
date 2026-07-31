@@ -1,0 +1,479 @@
+"""Immutable domain model for a pipeline definition.
+
+Parsing happens once, after structural validation, and converts an untrusted
+dictionary into frozen dataclasses. Everything downstream — planner, executor,
+dry-run — reads these types rather than raw dictionaries, so a typo becomes an
+attribute error at import time instead of a silent `None` at run time.
+
+Two properties matter beyond convenience:
+
+* **Immutability.** A plan is derived from a definition and cached; a mutable
+  definition would let one stage's edit leak into another's view of the same
+  pipeline.
+* **Round-trip fidelity.** `to_dict(parse(document)) == document` for every
+  valid document, including `design`, which the engine preserves but ignores.
+  The UI reads back what it wrote.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+from types import MappingProxyType
+from typing import Any, Mapping, Optional, Sequence, Tuple
+
+JsonValue = Any
+
+
+class SourceKind(StrEnum):
+    JDBC = "jdbc"
+    ODBC = "odbc"
+    FILE = "file"
+
+
+class DatabaseMode(StrEnum):
+    TABLE = "table"
+    SQL = "sql"
+
+
+class FileFormat(StrEnum):
+    EBCDIC = "ebcdic"
+    CSV = "csv"
+    FIXED = "fixed"
+    AVRO = "avro"
+    PARQUET = "parquet"
+    ORC = "orc"
+
+
+class LayoutKind(StrEnum):
+    COPYBOOK = "copybook"
+    FILE_LAYOUT = "file-layout"
+    EXTRACTED = "extracted"
+
+
+class ArgumentKind(StrEnum):
+    LITERAL = "literal"
+    COLUMN = "column"
+
+
+class JoinType(StrEnum):
+    INNER = "inner"
+    LEFT = "left"
+    RIGHT = "right"
+    FULL = "full"
+    CROSS = "cross"
+    SEMI = "semi"
+    ANTI = "anti"
+
+
+class TargetFormat(StrEnum):
+    ICEBERG = "iceberg"
+    DELTA = "delta"
+
+
+class LoadMode(StrEnum):
+    APPEND = "append"
+    OVERWRITE = "overwrite"
+    SCD2 = "scd2"
+    CDC = "cdc"
+
+
+class DeleteMode(StrEnum):
+    HARD = "hard"
+    SOFT = "soft"
+
+
+def _freeze(value: JsonValue) -> JsonValue:
+    """Deep-freeze parsed JSON so a definition cannot be mutated in place."""
+    if isinstance(value, dict):
+        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return tuple(_freeze(item) for item in value)
+    return value
+
+
+def _thaw(value: JsonValue) -> JsonValue:
+    """Inverse of `_freeze`, for serialisation back to plain JSON types."""
+    if isinstance(value, (MappingProxyType, dict)):
+        return {key: _thaw(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [_thaw(item) for item in value]
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class ParameterSpec:
+    name: str
+    type: str
+    description: Optional[str] = None
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "ParameterSpec":
+        return ParameterSpec(
+            name=document["name"],
+            type=document["type"],
+            description=document.get("description"),
+        )
+
+    def to_dict(self) -> dict:
+        result = {"name": self.name, "type": self.type}
+        if self.description is not None:
+            result["description"] = self.description
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class TransformArgument:
+    kind: ArgumentKind
+    value: JsonValue
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "TransformArgument":
+        return TransformArgument(kind=ArgumentKind(document["kind"]), value=document["value"])
+
+    def to_dict(self) -> dict:
+        return {"kind": str(self.kind), "value": self.value}
+
+
+@dataclass(frozen=True, slots=True)
+class TransformSpec:
+    function: str
+    arguments: Tuple[TransformArgument, ...] = ()
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "TransformSpec":
+        return TransformSpec(
+            function=document["fn"],
+            arguments=tuple(TransformArgument.parse(item) for item in document.get("args", ())),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {"fn": self.function}
+        if self.arguments:
+            result["args"] = [argument.to_dict() for argument in self.arguments]
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class ColumnSpec:
+    name: str
+    data_type: str
+    keep: bool
+    alias: Optional[str] = None
+    transform: Optional[TransformSpec] = None
+
+    @property
+    def output_name(self) -> str:
+        """The projected name. Blueprint §3.3: the output name is alias ?? name."""
+        return self.alias or self.name
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "ColumnSpec":
+        transform = document.get("transform")
+        return ColumnSpec(
+            name=document["name"],
+            data_type=document["type"],
+            keep=document["keep"],
+            alias=document.get("alias"),
+            transform=TransformSpec.parse(transform) if transform is not None else None,
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {"name": self.name, "type": self.data_type, "keep": self.keep}
+        if self.alias is not None:
+            result["alias"] = self.alias
+        if self.transform is not None:
+            result["transform"] = self.transform.to_dict()
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class LayoutSpec:
+    kind: LayoutKind
+    ref: Optional[str] = None
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "LayoutSpec":
+        return LayoutSpec(kind=LayoutKind(document["kind"]), ref=document.get("ref"))
+
+    def to_dict(self) -> dict:
+        result: dict = {"kind": str(self.kind)}
+        if self.ref is not None:
+            result["ref"] = self.ref
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class DatabaseSource:
+    kind: SourceKind
+    connection: str
+    mode: DatabaseMode
+    table: Optional[str] = None
+    sql: Optional[str] = None
+    options: Mapping[str, JsonValue] = field(default_factory=dict)
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "DatabaseSource":
+        return DatabaseSource(
+            kind=SourceKind(document["kind"]),
+            connection=document["connection"],
+            mode=DatabaseMode(document["mode"]),
+            table=document.get("table"),
+            sql=document.get("sql"),
+            options=_freeze(document.get("options", {})),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {
+            "kind": str(self.kind),
+            "connection": self.connection,
+            "mode": str(self.mode),
+        }
+        if self.table is not None:
+            result["table"] = self.table
+        if self.sql is not None:
+            result["sql"] = self.sql
+        if self.options:
+            result["options"] = _thaw(self.options)
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class FileSource:
+    kind: SourceKind
+    connection: str
+    format: FileFormat
+    path: str
+    layout: Optional[LayoutSpec] = None
+    options: Mapping[str, JsonValue] = field(default_factory=dict)
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "FileSource":
+        layout = document.get("layout")
+        return FileSource(
+            kind=SourceKind(document["kind"]),
+            connection=document["connection"],
+            format=FileFormat(document["format"]),
+            path=document["path"],
+            layout=LayoutSpec.parse(layout) if layout is not None else None,
+            options=_freeze(document.get("options", {})),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {
+            "kind": str(self.kind),
+            "connection": self.connection,
+            "format": str(self.format),
+            "path": self.path,
+        }
+        if self.layout is not None:
+            result["layout"] = self.layout.to_dict()
+        if self.options:
+            result["options"] = _thaw(self.options)
+        return result
+
+
+def parse_source(document: Mapping[str, JsonValue]):
+    """Dispatch on the discriminator, matching the schema's if/then encoding."""
+    kind = SourceKind(document["kind"])
+    if kind is SourceKind.FILE:
+        return FileSource.parse(document)
+    return DatabaseSource.parse(document)
+
+
+@dataclass(frozen=True, slots=True)
+class BlockSpec:
+    name: str
+    source: Any
+    columns: Tuple[ColumnSpec, ...] = ()
+    cache: Optional[bool] = None
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "BlockSpec":
+        return BlockSpec(
+            name=document["name"],
+            source=parse_source(document["source"]),
+            columns=tuple(ColumnSpec.parse(item) for item in document.get("columns", ())),
+            cache=document.get("cache"),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {"name": self.name, "source": self.source.to_dict()}
+        if self.columns:
+            result["columns"] = [column.to_dict() for column in self.columns]
+        if self.cache is not None:
+            result["cache"] = self.cache
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class JoinSpec:
+    name: str
+    left: str
+    right: str
+    type: JoinType
+    using: Tuple[str, ...] = ()
+    filters: Tuple[str, ...] = ()
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "JoinSpec":
+        return JoinSpec(
+            name=document["name"],
+            left=document["left"],
+            right=document["right"],
+            type=JoinType(document["type"]),
+            using=tuple(document.get("using", ())),
+            filters=tuple(document.get("filters", ())),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {
+            "name": self.name,
+            "left": self.left,
+            "right": self.right,
+            "type": str(self.type),
+        }
+        if self.using:
+            result["using"] = list(self.using)
+        if self.filters:
+            result["filters"] = list(self.filters)
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class LoadSpec:
+    """One variant per load mode; only the fields the mode defines are set."""
+
+    mode: LoadMode
+    strategy: Optional[str] = None
+    keys: Tuple[str, ...] = ()
+    tracked_columns: Tuple[str, ...] = ()
+    effective_from: Optional[str] = None
+    effective_to: Optional[str] = None
+    current_flag: Optional[str] = None
+    operation_column: Optional[str] = None
+    sequence_column: Optional[str] = None
+    operations: Mapping[str, Tuple[str, ...]] = field(default_factory=dict)
+    delete_mode: Optional[DeleteMode] = None
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "LoadSpec":
+        mode = LoadMode(document["mode"])
+        operations = document.get("operations")
+        return LoadSpec(
+            mode=mode,
+            strategy=document.get("strategy"),
+            keys=tuple(document.get("keys", ())),
+            tracked_columns=tuple(document.get("trackedColumns", ())),
+            effective_from=document.get("effectiveFrom"),
+            effective_to=document.get("effectiveTo"),
+            current_flag=document.get("currentFlag"),
+            operation_column=document.get("operationColumn"),
+            sequence_column=document.get("sequenceColumn"),
+            operations=MappingProxyType(
+                {key: tuple(value) for key, value in operations.items()}
+            ) if operations is not None else MappingProxyType({}),
+            delete_mode=DeleteMode(document["deleteMode"]) if "deleteMode" in document else None,
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {"mode": str(self.mode)}
+        if self.strategy is not None:
+            result["strategy"] = self.strategy
+        if self.keys:
+            result["keys"] = list(self.keys)
+        if self.tracked_columns:
+            result["trackedColumns"] = list(self.tracked_columns)
+        if self.effective_from is not None:
+            result["effectiveFrom"] = self.effective_from
+        if self.effective_to is not None:
+            result["effectiveTo"] = self.effective_to
+        if self.current_flag is not None:
+            result["currentFlag"] = self.current_flag
+        if self.operation_column is not None:
+            result["operationColumn"] = self.operation_column
+        if self.sequence_column is not None:
+            result["sequenceColumn"] = self.sequence_column
+        if self.operations:
+            result["operations"] = {key: list(value) for key, value in self.operations.items()}
+        if self.delete_mode is not None:
+            result["deleteMode"] = str(self.delete_mode)
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class TargetSpec:
+    block: str
+    format: TargetFormat
+    catalog: str
+    table: str
+    load: LoadSpec
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "TargetSpec":
+        return TargetSpec(
+            block=document["block"],
+            format=TargetFormat(document["format"]),
+            catalog=document["catalog"],
+            table=document["table"],
+            load=LoadSpec.parse(document["load"]),
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "block": self.block,
+            "format": str(self.format),
+            "catalog": self.catalog,
+            "table": self.table,
+            "load": self.load.to_dict(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class PipelineDefinition:
+    version: str
+    name: str
+    description: Optional[str] = None
+    parameters: Tuple[ParameterSpec, ...] = ()
+    blocks: Tuple[BlockSpec, ...] = ()
+    joins: Tuple[JoinSpec, ...] = ()
+    targets: Tuple[TargetSpec, ...] = ()
+    design: Optional[Mapping[str, JsonValue]] = None
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "PipelineDefinition":
+        pipeline = document["pipeline"]
+        design = pipeline.get("design")
+        return PipelineDefinition(
+            version=document["version"],
+            name=pipeline["name"],
+            description=pipeline.get("description"),
+            parameters=tuple(ParameterSpec.parse(item) for item in pipeline.get("parameters", ())),
+            blocks=tuple(BlockSpec.parse(item) for item in pipeline.get("blocks", ())),
+            joins=tuple(JoinSpec.parse(item) for item in pipeline.get("joins", ())),
+            targets=tuple(TargetSpec.parse(item) for item in pipeline.get("targets", ())),
+            # Preserved verbatim; planning ignores it (blueprint §3.1).
+            design=_freeze(design) if design is not None else None,
+        )
+
+    def to_dict(self) -> dict:
+        pipeline: dict = {"name": self.name}
+        if self.description is not None:
+            pipeline["description"] = self.description
+        if self.design is not None:
+            pipeline["design"] = _thaw(self.design)
+        if self.parameters:
+            pipeline["parameters"] = [item.to_dict() for item in self.parameters]
+        pipeline["blocks"] = [item.to_dict() for item in self.blocks]
+        if self.joins:
+            pipeline["joins"] = [item.to_dict() for item in self.joins]
+        pipeline["targets"] = [item.to_dict() for item in self.targets]
+        return {"version": self.version, "pipeline": pipeline}
+
+    def dataframe_names(self) -> Tuple[str, ...]:
+        """Every produced dataframe, blocks first then joins, in declared order."""
+        return tuple(block.name for block in self.blocks) + tuple(join.name for join in self.joins)
+
+
+def parse_pipeline(document: Mapping[str, JsonValue]) -> PipelineDefinition:
+    return PipelineDefinition.parse(document)

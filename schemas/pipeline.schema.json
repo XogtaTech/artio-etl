@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xogtatech.com/schemas/pipeline.schema.json",
   "title": "Pipeline definition",
-  "description": "The contract between the UI (producer) and the PySpark engine (consumer). v1.0 — see docs/SPEC.md §4.",
+  "description": "The contract between the UI (producer) and the PySpark engine (consumer). v1.0 — see docs/SPEC.md §4 and docs/IMPLEMENTATION_BLUEPRINT.md §3.",
   "type": "object",
   "required": ["version", "pipeline"],
   "properties": {
@@ -13,6 +13,7 @@
       "properties": {
         "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
         "description": { "type": "string" },
+        "design": { "$ref": "#/$defs/design" },
         "parameters": {
           "type": "array",
           "description": "Run parameters this pipeline expects; values supplied at launch by Raaga (additional metadata), referenced as ${name}",
@@ -38,6 +39,39 @@
   },
   "$defs": {
     "dfName": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+
+    "design": {
+      "type": "object",
+      "description": "Canvas presentation only. Preserved by the engine model and ignored by planning.",
+      "properties": {
+        "viewport": {
+          "type": "object",
+          "required": ["x", "y", "zoom"],
+          "properties": {
+            "x": { "type": "number" },
+            "y": { "type": "number" },
+            "zoom": { "type": "number", "minimum": 0.1, "maximum": 4 }
+          },
+          "additionalProperties": false
+        },
+        "nodes": {
+          "type": "object",
+          "description": "Keyed by dataframe name; nodes may be omitted and the UI supplies deterministic fallbacks.",
+          "propertyNames": { "$ref": "#/$defs/dfName" },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["x", "y"],
+            "properties": {
+              "x": { "type": "number" },
+              "y": { "type": "number" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+
     "parameter": {
       "type": "object",
       "required": ["name", "type"],
@@ -48,6 +82,30 @@
       },
       "additionalProperties": false
     },
+
+    "connectionRef": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Named connection resolved by the engine. Never a URL and never a credential.",
+      "not": { "pattern": "://" }
+    },
+
+    "optionKey": {
+      "description": "Rejects secret-like keys case-insensitively. The semantic validator repeats this recursively over the whole document.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!.*[pP][aA][sS][sS][wW][oO][rR][dD])(?!.*[tT][oO][kK][eE][nN])(?!.*[sS][eE][cC][rR][eE][tT])(?!.*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL])(?!.*[pP][rR][iI][vV][aA][tT][eE][-_]?[kK][eE][yY]).*$"
+    },
+
+    "options": {
+      "type": "object",
+      "description": "Format-specific reader options. Values are scalars; the semantic validator allows only an audited set per format.",
+      "propertyNames": { "$ref": "#/$defs/optionKey" },
+      "additionalProperties": {
+        "type": ["string", "number", "boolean"]
+      }
+    },
+
     "block": {
       "type": "object",
       "required": ["name", "source"],
@@ -60,97 +118,333 @@
         },
         "cache": { "type": "boolean", "description": "Optional override; engine auto-caches any df used more than once" }
       },
+      "allOf": [
+        {
+          "description": "CSV has no reliable self-describing schema, so a deterministic run needs explicit columns.",
+          "if": {
+            "properties": {
+              "source": {
+                "properties": { "format": { "const": "csv" } },
+                "required": ["format"]
+              }
+            },
+            "required": ["source"]
+          },
+          "then": {
+            "required": ["columns"],
+            "properties": { "columns": { "minItems": 1 } }
+          }
+        }
+      ],
       "additionalProperties": false
     },
+
     "source": {
+      "description": "Discriminated on kind. if/then rather than oneOf so a failure is reported against the branch the author selected, instead of the branch that happens to fail first.",
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["jdbc", "odbc", "file"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "enum": ["jdbc", "odbc"] } }, "required": ["kind"] },
+          "then": { "$ref": "#/$defs/databaseSource" }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "file" } }, "required": ["kind"] },
+          "then": { "$ref": "#/$defs/fileSource" }
+        }
+      ]
+    },
+
+    "databaseSource": {
+      "type": "object",
+      "required": ["kind", "connection", "mode"],
+      "properties": {
+        "kind": { "enum": ["jdbc", "odbc"] },
+        "connection": { "$ref": "#/$defs/connectionRef" },
+        "mode": { "enum": ["table", "sql"] },
+        "table": { "type": "string", "minLength": 1 },
+        "sql": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exactly one read-only statement; enforced by the semantic validator after parsing."
+        },
+        "options": { "$ref": "#/$defs/options" }
+      },
+      "allOf": [
+        {
+          "description": "Table mode names a table and never carries SQL.",
+          "if": { "properties": { "mode": { "const": "table" } }, "required": ["mode"] },
+          "then": { "required": ["table"], "not": { "required": ["sql"] } }
+        },
+        {
+          "description": "SQL mode carries one statement and never names a table.",
+          "if": { "properties": { "mode": { "const": "sql" } }, "required": ["mode"] },
+          "then": { "required": ["sql"], "not": { "required": ["table"] } }
+        }
+      ],
+      "additionalProperties": false
+    },
+
+    "fileSource": {
+      "type": "object",
+      "required": ["kind", "connection", "format", "path"],
+      "properties": {
+        "kind": { "const": "file" },
+        "connection": { "$ref": "#/$defs/connectionRef" },
+        "format": { "enum": ["ebcdic", "csv", "fixed", "avro", "parquet", "orc"] },
+        "path": { "type": "string", "minLength": 1 },
+        "layout": {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {
+            "kind": { "enum": ["copybook", "file-layout", "extracted"] },
+            "ref": { "type": "string", "minLength": 1, "description": "Repo path to the copybook or layout file; omitted for extracted (self-describing) formats" }
+          },
+          "additionalProperties": false
+        },
+        "options": { "$ref": "#/$defs/options" }
+      },
+      "allOf": [
+        {
+          "description": "EBCDIC is read through a copybook.",
+          "if": { "properties": { "format": { "const": "ebcdic" } }, "required": ["format"] },
+          "then": {
+            "required": ["layout"],
+            "properties": {
+              "layout": {
+                "required": ["kind", "ref"],
+                "properties": { "kind": { "const": "copybook" } }
+              }
+            }
+          }
+        },
+        {
+          "description": "Fixed-width is read through a file layout.",
+          "if": { "properties": { "format": { "const": "fixed" } }, "required": ["format"] },
+          "then": {
+            "required": ["layout"],
+            "properties": {
+              "layout": {
+                "required": ["kind", "ref"],
+                "properties": { "kind": { "const": "file-layout" } }
+              }
+            }
+          }
+        },
+        {
+          "description": "Self-describing formats carry their own schema; a layout ref would be ignored, so it is rejected.",
+          "if": {
+            "properties": { "format": { "enum": ["avro", "parquet", "orc"] } },
+            "required": ["format"]
+          },
+          "then": {
+            "properties": {
+              "layout": {
+                "properties": { "kind": { "const": "extracted" } },
+                "not": { "required": ["ref"] }
+              }
+            }
+          }
+        },
+        {
+          "description": "CSV declares its columns in the block, not in a layout file.",
+          "if": { "properties": { "format": { "const": "csv" } }, "required": ["format"] },
+          "then": { "not": { "required": ["layout"] } }
+        }
+      ],
+      "additionalProperties": false
+    },
+
+    "column": {
+      "type": "object",
+      "required": ["name", "type", "keep"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "type": { "type": "string", "minLength": 1 },
+        "keep": { "type": "boolean" },
+        "alias": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Output name; the effective name is alias ?? name and must be unique within the block after keep/drop."
+        },
+        "transform": {
+          "type": "object",
+          "required": ["fn"],
+          "properties": {
+            "fn": { "type": "string", "minLength": 1, "description": "Registered Spark SQL function name — see transform-registry.json" },
+            "args": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/transformArg" }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "transformArg": {
+      "description": "Tagged argument. Raw SQL expressions are never accepted.",
       "oneOf": [
         {
           "type": "object",
-          "required": ["kind", "connection", "mode"],
+          "required": ["kind", "value"],
           "properties": {
-            "kind": { "enum": ["jdbc", "odbc"] },
-            "connection": { "type": "string", "description": "Named connection; credentials resolved by the engine, never stored here" },
-            "mode": { "enum": ["table", "sql"] },
-            "table": { "type": "string" },
-            "sql": { "type": "string" }
+            "kind": { "const": "literal" },
+            "value": { "type": ["string", "number", "boolean", "null"] }
           },
           "additionalProperties": false
         },
         {
           "type": "object",
-          "required": ["kind", "connection", "format", "path"],
+          "required": ["kind", "value"],
           "properties": {
-            "kind": { "const": "file" },
-            "connection": { "type": "string" },
-            "format": { "enum": ["ebcdic", "csv", "fixed", "avro", "parquet", "orc"] },
-            "path": { "type": "string" },
-            "layout": {
-              "type": "object",
-              "required": ["kind"],
-              "properties": {
-                "kind": { "enum": ["copybook", "file-layout", "extracted"] },
-                "ref": { "type": "string", "description": "Repo path to the copybook or layout file; omitted for extracted (self-describing) formats" }
-              },
-              "additionalProperties": false
-            }
+            "kind": { "const": "column" },
+            "value": { "type": "string", "minLength": 1, "description": "Column name present after projection" }
           },
           "additionalProperties": false
         }
       ]
     },
-    "column": {
-      "type": "object",
-      "required": ["name", "type", "keep"],
-      "properties": {
-        "name": { "type": "string" },
-        "type": { "type": "string" },
-        "keep": { "type": "boolean" },
-        "transform": {
-          "type": "object",
-          "required": ["fn"],
-          "properties": {
-            "fn": { "type": "string", "description": "Registered Spark SQL function name — see transform-registry.json" },
-            "args": { "type": "array" }
-          },
-          "additionalProperties": false
-        }
-      },
-      "additionalProperties": false
-    },
+
     "join": {
       "type": "object",
-      "required": ["name", "left", "right", "type", "using"],
+      "required": ["name", "left", "right", "type"],
       "properties": {
         "name": { "$ref": "#/$defs/dfName" },
         "left": { "$ref": "#/$defs/dfName" },
         "right": { "$ref": "#/$defs/dfName" },
         "type": { "enum": ["inner", "left", "right", "full", "cross", "semi", "anti"] },
-        "using": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
-        "filters": { "type": "array", "items": { "type": "string" } }
+        "using": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "filters": { "type": "array", "items": { "type": "string", "minLength": 1 } }
       },
+      "allOf": [
+        {
+          "description": "A cross join has no keys.",
+          "if": { "properties": { "type": { "const": "cross" } }, "required": ["type"] },
+          "then": { "properties": { "using": { "maxItems": 0 } } }
+        },
+        {
+          "description": "Every other join type joins on at least one key.",
+          "if": {
+            "properties": { "type": { "enum": ["inner", "left", "right", "full", "semi", "anti"] } },
+            "required": ["type"]
+          },
+          "then": {
+            "required": ["using"],
+            "properties": { "using": { "minItems": 1 } }
+          }
+        }
+      ],
       "additionalProperties": false
     },
+
     "target": {
       "type": "object",
       "required": ["block", "format", "catalog", "table", "load"],
       "properties": {
         "block": { "$ref": "#/$defs/dfName" },
         "format": { "enum": ["iceberg", "delta"] },
-        "catalog": { "type": "string", "description": "Named catalog (Polaris / Unity Catalog / etc.)" },
-        "table": { "type": "string" },
-        "load": {
-          "type": "object",
-          "required": ["mode"],
-          "properties": {
-            "mode": { "enum": ["append", "overwrite", "scd2", "cdc"] },
-            "keys": { "type": "array", "items": { "type": "string" } },
-            "trackedColumns": { "type": "array", "items": { "type": "string" } },
-            "effectiveFrom": { "type": "string" }
-          },
-          "additionalProperties": false
-        }
+        "catalog": { "type": "string", "minLength": 1, "description": "Named catalog (Polaris / Unity Catalog / etc.)" },
+        "table": { "type": "string", "minLength": 1 },
+        "load": { "$ref": "#/$defs/load" }
       },
       "additionalProperties": false
+    },
+
+    "load": {
+      "description": "Discriminated on mode; each variant carries only its own fields. if/then keeps a failure attached to the mode the author chose.",
+      "type": "object",
+      "required": ["mode"],
+      "properties": {
+        "mode": { "enum": ["append", "overwrite", "scd2", "cdc"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "mode": { "const": "append" } }, "required": ["mode"] },
+          "then": { "$ref": "#/$defs/loadAppend" }
+        },
+        {
+          "if": { "properties": { "mode": { "const": "overwrite" } }, "required": ["mode"] },
+          "then": { "$ref": "#/$defs/loadOverwrite" }
+        },
+        {
+          "if": { "properties": { "mode": { "const": "scd2" } }, "required": ["mode"] },
+          "then": { "$ref": "#/$defs/loadScd2" }
+        },
+        {
+          "if": { "properties": { "mode": { "const": "cdc" } }, "required": ["mode"] },
+          "then": { "$ref": "#/$defs/loadCdc" }
+        }
+      ]
+    },
+
+    "loadAppend": {
+      "type": "object",
+      "required": ["mode"],
+      "properties": { "mode": { "const": "append" } },
+      "additionalProperties": false
+    },
+
+    "loadOverwrite": {
+      "type": "object",
+      "required": ["mode", "strategy"],
+      "properties": {
+        "mode": { "const": "overwrite" },
+        "strategy": { "const": "table", "description": "Only whole-table overwrite in v1; dynamic partition overwrite is a future addition." }
+      },
+      "additionalProperties": false
+    },
+
+    "loadScd2": {
+          "type": "object",
+          "required": ["mode", "keys", "trackedColumns", "effectiveFrom"],
+          "properties": {
+            "mode": { "const": "scd2" },
+            "keys": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "trackedColumns": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "effectiveFrom": { "type": "string", "minLength": 1, "description": "Input column; non-null values required at run time." },
+            "effectiveTo": { "type": "string", "minLength": 1, "description": "Target metadata column" },
+            "currentFlag": { "type": "string", "minLength": 1, "description": "Target metadata column" }
+          },
+          "additionalProperties": false
+        },
+
+    "loadCdc": {
+          "type": "object",
+          "required": ["mode", "keys", "operationColumn", "sequenceColumn", "operations"],
+          "properties": {
+            "mode": { "const": "cdc" },
+            "keys": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "operationColumn": { "type": "string", "minLength": 1 },
+            "sequenceColumn": { "type": "string", "minLength": 1, "description": "Orderable and non-null" },
+            "operations": {
+              "type": "object",
+              "required": ["insert", "update", "delete"],
+              "properties": {
+                "insert": { "$ref": "#/$defs/operationCodes" },
+                "update": { "$ref": "#/$defs/operationCodes" },
+                "delete": { "$ref": "#/$defs/operationCodes" }
+              },
+              "additionalProperties": false
+            },
+            "deleteMode": { "enum": ["hard", "soft"] }
+          },
+          "additionalProperties": false
+    },
+
+    "operationCodes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
     }
   }
 }

@@ -94,6 +94,10 @@ Rules:
 
 ### 3.2 Source discriminators
 
+Discriminated unions are encoded with `if`/`then` on the discriminator rather
+than `oneOf`, so a failure is reported against the branch the author selected.
+See [ADR 0001](adr/0001-discriminated-unions-use-if-then.md).
+
 Replace the database source's loose `mode` shape with nested alternatives:
 
 - `mode: "table"` requires `table` and forbids `sql`.
@@ -163,7 +167,9 @@ outputs. Array order is presentation order, not execution order.
 
 ### 3.5 Target load variants
 
-Represent `load` as a discriminated union instead of one permissive object.
+Represent `load` as a discriminated union instead of one permissive object,
+encoded per [ADR 0001](adr/0001-discriminated-unions-use-if-then.md). Each
+variant is a named `$def`: `loadAppend`, `loadOverwrite`, `loadScd2`, `loadCdc`.
 
 Append:
 
@@ -290,6 +296,11 @@ Registry rules:
 
 Do not expose the whole Spark catalog automatically. The catalog discovers
 candidates; the overlay is the allowlist.
+
+Transforms are exposed in two tiers — curated overlay signatures, and safe
+catalog functions offered through the editor's custom option with autocomplete
+and hover. Unsafe classes reach neither tier. See
+[ADR 0002](adr/0002-curated-and-custom-transform-tiers.md).
 
 ## 5. Python domain model
 

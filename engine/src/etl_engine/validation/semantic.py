@@ -1,0 +1,513 @@
+"""Cross-field invariants that JSON Schema cannot express (blueprint §3.6).
+
+Structural validation has already run, so this stage works on the parsed model
+and assumes shapes are correct. Its job is meaning: do names collide, do
+references resolve, is the graph acyclic, do target keys exist in the dataframe
+they are applied to.
+
+Errors accumulate. Warnings do not fail a pipeline — they describe work that is
+defined but never used, which is worth telling an author about but is not wrong.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+
+from etl_engine.errors import ErrorAccumulator, ErrorCode, Stage, ValidationError, pointer
+from etl_engine.models import (
+    BlockSpec,
+    DatabaseSource,
+    FileFormat,
+    FileSource,
+    JoinSpec,
+    JoinType,
+    LoadMode,
+    PipelineDefinition,
+    TargetFormat,
+)
+
+PLACEHOLDER = re.compile(r"\$\{([^}]*)\}")
+SECRET_KEY = re.compile(r"password|token|secret|credential|private[-_]?key|passphrase|api[-_]?key", re.IGNORECASE)
+
+# Joins that contribute only their left input's columns downstream.
+LEFT_ONLY_JOINS = frozenset({JoinType.SEMI, JoinType.ANTI})
+
+
+@dataclass
+class SemanticReport:
+    errors: Tuple[ValidationError, ...] = ()
+    warnings: Tuple[ValidationError, ...] = ()
+    #: Resolved output columns per dataframe. None means "declared nowhere", so
+    #: the schema is only known once the source is read.
+    columns: Mapping[str, Optional[Tuple[str, ...]]] = field(default_factory=dict)
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+
+def validate_semantics(
+    pipeline: PipelineDefinition,
+    registry: Optional[Mapping[str, object]] = None,
+    runtime_parameters: Optional[Mapping[str, object]] = None,
+) -> SemanticReport:
+    errors = ErrorAccumulator(Stage.SEMANTIC)
+    warnings = ErrorAccumulator(Stage.SEMANTIC)
+
+    _check_parameter_names(pipeline, errors)
+    producers = _check_unique_dataframe_names(pipeline, errors)
+    _check_references(pipeline, producers, errors)
+    order = _check_acyclic(pipeline, producers, errors)
+    columns = _resolve_columns(pipeline, order, errors)
+    _check_join_keys(pipeline, columns, errors)
+    _check_targets(pipeline, columns, errors)
+    _check_placeholders(pipeline, errors)
+    _check_inline_credentials(pipeline, errors)
+    if registry is not None:
+        _check_transforms(pipeline, registry, errors)
+    if runtime_parameters is not None:
+        _check_runtime_parameters(pipeline, runtime_parameters, errors)
+    _collect_warnings(pipeline, producers, warnings)
+
+    return SemanticReport(
+        errors=errors.sorted_errors(),
+        warnings=warnings.sorted_errors(),
+        columns=columns,
+    )
+
+
+def _check_parameter_names(pipeline: PipelineDefinition, errors: ErrorAccumulator) -> None:
+    seen: Set[str] = set()
+    for index, parameter in enumerate(pipeline.parameters):
+        if parameter.name in seen:
+            errors.add(
+                ErrorCode.DUPLICATE_PARAMETER_NAME,
+                pointer("pipeline", "parameters", index, "name"),
+                "Parameter {!r} is declared more than once.".format(parameter.name),
+                name=parameter.name,
+            )
+        seen.add(parameter.name)
+
+
+def _check_unique_dataframe_names(
+    pipeline: PipelineDefinition, errors: ErrorAccumulator
+) -> Dict[str, str]:
+    """Return name -> producing kind, reporting every collision.
+
+    Block and join outputs share one namespace: a join cannot reuse a block's
+    name, because downstream references would be ambiguous.
+    """
+    producers: Dict[str, str] = {}
+    for index, block in enumerate(pipeline.blocks):
+        if block.name in producers:
+            errors.add(
+                ErrorCode.DUPLICATE_DATAFRAME_NAME,
+                pointer("pipeline", "blocks", index, "name"),
+                "Dataframe {!r} is already produced by another block or join.".format(block.name),
+                name=block.name,
+            )
+        else:
+            producers[block.name] = "block"
+    for index, join in enumerate(pipeline.joins):
+        if join.name in producers:
+            errors.add(
+                ErrorCode.DUPLICATE_DATAFRAME_NAME,
+                pointer("pipeline", "joins", index, "name"),
+                "Dataframe {!r} is already produced by another block or join.".format(join.name),
+                name=join.name,
+            )
+        else:
+            producers[join.name] = "join"
+    return producers
+
+
+def _check_references(
+    pipeline: PipelineDefinition, producers: Mapping[str, str], errors: ErrorAccumulator
+) -> None:
+    """Joins may reference dataframes declared later; array order is presentation."""
+    for index, join in enumerate(pipeline.joins):
+        for side in ("left", "right"):
+            reference = getattr(join, side)
+            if reference not in producers:
+                errors.add(
+                    ErrorCode.JOIN_REFERENCE_NOT_FOUND,
+                    pointer("pipeline", "joins", index, side),
+                    "Join {!r} references unknown dataframe {!r}.".format(join.name, reference),
+                    reference=reference,
+                )
+    for index, target in enumerate(pipeline.targets):
+        if target.block not in producers:
+            errors.add(
+                ErrorCode.TARGET_REFERENCE_NOT_FOUND,
+                pointer("pipeline", "targets", index, "block"),
+                "Target references unknown dataframe {!r}.".format(target.block),
+                reference=target.block,
+            )
+
+
+def _check_acyclic(
+    pipeline: PipelineDefinition, producers: Mapping[str, str], errors: ErrorAccumulator
+) -> List[str]:
+    """Return a topological order, reporting any cycle.
+
+    A join that consumes itself, directly or through other joins, would never
+    become computable; detecting it here keeps the planner total.
+    """
+    inputs: Dict[str, Tuple[str, ...]] = {block.name: () for block in pipeline.blocks}
+    for join in pipeline.joins:
+        inputs.setdefault(join.name, (join.left, join.right))
+
+    order: List[str] = []
+    state: Dict[str, int] = {}
+
+    def visit(name: str, trail: Tuple[str, ...]) -> None:
+        marker = state.get(name, 0)
+        if marker == 2:
+            return
+        if marker == 1:
+            cycle = list(trail[trail.index(name):]) + [name]
+            errors.add(
+                ErrorCode.DEPENDENCY_CYCLE,
+                pointer("pipeline", "joins"),
+                "Dataframes form a cycle: {}.".format(" -> ".join(cycle)),
+                cycle=cycle,
+            )
+            return
+        state[name] = 1
+        for dependency in inputs.get(name, ()):
+            if dependency in inputs:
+                visit(dependency, trail + (name,))
+        state[name] = 2
+        order.append(name)
+
+    for name in inputs:
+        visit(name, ())
+    return order
+
+
+def _block_columns(block: BlockSpec, index: int, errors: ErrorAccumulator) -> Optional[Tuple[str, ...]]:
+    """Output columns of a block, or None when its schema is discovered at read time."""
+    if not block.columns:
+        return None
+    kept: List[str] = []
+    seen: Set[str] = set()
+    for position, column in enumerate(block.columns):
+        if not column.keep:
+            continue
+        name = column.output_name
+        if name in seen:
+            errors.add(
+                ErrorCode.DUPLICATE_OUTPUT_COLUMN,
+                pointer("pipeline", "blocks", index, "columns", position),
+                "Block {!r} produces column {!r} more than once.".format(block.name, name),
+                column=name,
+            )
+        seen.add(name)
+        kept.append(name)
+    return tuple(kept)
+
+
+def _resolve_columns(
+    pipeline: PipelineDefinition,
+    order: Sequence[str],
+    errors: ErrorAccumulator,
+) -> Dict[str, Optional[Tuple[str, ...]]]:
+    columns: Dict[str, Optional[Tuple[str, ...]]] = {}
+    for index, block in enumerate(pipeline.blocks):
+        columns[block.name] = _block_columns(block, index, errors)
+
+    joins = {join.name: (index, join) for index, join in enumerate(pipeline.joins)}
+    for name in order:
+        if name not in joins:
+            continue
+        index, join = joins[name]
+        left = columns.get(join.left)
+        right = columns.get(join.right)
+        if left is None or right is None:
+            # An input with an undeclared schema makes the output unknowable
+            # until read; downstream key checks are skipped rather than guessed.
+            columns[name] = None
+            continue
+        if join.type in LEFT_ONLY_JOINS:
+            columns[name] = tuple(left)
+            continue
+        keys = set(join.using)
+        shared = (set(left) & set(right)) - keys
+        if shared:
+            errors.add(
+                ErrorCode.AMBIGUOUS_JOIN_OUTPUT,
+                pointer("pipeline", "joins", index),
+                "Join {!r} would produce ambiguous column(s) {}; alias them in the source blocks.".format(
+                    join.name, ", ".join(sorted(shared))
+                ),
+                columns=sorted(shared),
+            )
+        columns[name] = tuple(left) + tuple(column for column in right if column not in keys)
+    return columns
+
+
+def _check_join_keys(
+    pipeline: PipelineDefinition,
+    columns: Mapping[str, Optional[Tuple[str, ...]]],
+    errors: ErrorAccumulator,
+) -> None:
+    for index, join in enumerate(pipeline.joins):
+        for side in ("left", "right"):
+            available = columns.get(getattr(join, side))
+            if available is None:
+                continue
+            for position, key in enumerate(join.using):
+                if key not in available:
+                    errors.add(
+                        ErrorCode.JOIN_KEY_NOT_FOUND,
+                        pointer("pipeline", "joins", index, "using", position),
+                        "Join key {!r} is not produced by {!r}.".format(key, getattr(join, side)),
+                        key=key,
+                        dataframe=getattr(join, side),
+                    )
+
+
+def _check_targets(
+    pipeline: PipelineDefinition,
+    columns: Mapping[str, Optional[Tuple[str, ...]]],
+    errors: ErrorAccumulator,
+) -> None:
+    for index, target in enumerate(pipeline.targets):
+        load = target.load
+        available = columns.get(target.block)
+        base = pointer("pipeline", "targets", index, "load")
+
+        def require(names: Iterable[str], label: str) -> None:
+            if available is None:
+                return
+            for name in names:
+                if name not in available:
+                    errors.add(
+                        ErrorCode.TARGET_KEY_NOT_FOUND,
+                        base,
+                        "{} {!r} is not produced by {!r}.".format(label, name, target.block),
+                        column=name,
+                        dataframe=target.block,
+                    )
+
+        if load.mode is LoadMode.SCD2:
+            require(load.keys, "Key")
+            require(load.tracked_columns, "Tracked column")
+            require([load.effective_from] if load.effective_from else [], "Effective-from column")
+            overlap = set(load.keys) & set(load.tracked_columns)
+            if overlap:
+                errors.add(
+                    ErrorCode.UNSUPPORTED_TARGET_COMBINATION,
+                    base,
+                    "SCD2 keys and tracked columns must be disjoint; {} appear in both.".format(
+                        ", ".join(sorted(overlap))
+                    ),
+                    columns=sorted(overlap),
+                )
+        elif load.mode is LoadMode.CDC:
+            require(load.keys, "Key")
+            require([load.operation_column] if load.operation_column else [], "Operation column")
+            require([load.sequence_column] if load.sequence_column else [], "Sequence column")
+            _check_operation_groups(load.operations, base, errors)
+            if target.format is TargetFormat.DELTA:
+                # Blueprint §3.5: Delta accepts inserts only in v1.
+                mutating = [
+                    group for group in ("update", "delete") if load.operations.get(group)
+                ]
+                if mutating:
+                    errors.add(
+                        ErrorCode.UNSUPPORTED_TARGET_COMBINATION,
+                        base,
+                        "Delta CDC accepts inserts only in v1; remove the {} operation(s).".format(
+                            ", ".join(mutating)
+                        ),
+                        operations=mutating,
+                    )
+
+
+def _check_operation_groups(
+    operations: Mapping[str, Tuple[str, ...]], base: str, errors: ErrorAccumulator
+) -> None:
+    seen: Dict[str, str] = {}
+    for group in sorted(operations):
+        for code in operations[group]:
+            if code in seen:
+                errors.add(
+                    ErrorCode.UNSUPPORTED_TARGET_COMBINATION,
+                    base,
+                    "Operation code {!r} maps to both {!r} and {!r}.".format(code, seen[code], group),
+                    code=code,
+                    groups=sorted({seen[code], group}),
+                )
+            seen[code] = group
+
+
+def _walk_strings(value: object, path: str) -> Iterable[Tuple[str, str]]:
+    if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            yield from _walk_strings(item, path + "/" + str(key).replace("~", "~0").replace("/", "~1"))
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            yield from _walk_strings(item, "{}/{}".format(path, index))
+
+
+def _check_placeholders(pipeline: PipelineDefinition, errors: ErrorAccumulator) -> None:
+    declared = {parameter.name for parameter in pipeline.parameters}
+    document = pipeline.to_dict()
+    for path, text in _walk_strings(document, ""):
+        for match in PLACEHOLDER.finditer(text):
+            name = match.group(1)
+            if name not in declared:
+                errors.add(
+                    ErrorCode.PARAMETER_NOT_DECLARED,
+                    path,
+                    "Placeholder ${{{}}} is not a declared parameter.".format(name),
+                    name=name,
+                )
+
+
+def _check_inline_credentials(pipeline: PipelineDefinition, errors: ErrorAccumulator) -> None:
+    """Reject secret-like keys anywhere in the document, not just reader options.
+
+    The schema guards `options`; this catches the same names wherever an author
+    puts them, which is what the contract actually promises.
+    """
+
+    def walk(value: object, path: str) -> None:
+        if isinstance(value, Mapping):
+            for key, item in value.items():
+                child = path + "/" + str(key).replace("~", "~0").replace("/", "~1")
+                if SECRET_KEY.search(str(key)):
+                    errors.add(
+                        ErrorCode.INLINE_CREDENTIAL,
+                        child,
+                        "Field {!r} looks like a credential; use a named connection instead.".format(key),
+                        field=str(key),
+                    )
+                walk(item, child)
+        elif isinstance(value, (list, tuple)):
+            for index, item in enumerate(value):
+                walk(item, "{}/{}".format(path, index))
+
+    walk(pipeline.to_dict(), "")
+
+
+def _check_transforms(
+    pipeline: PipelineDefinition, registry: Mapping[str, object], errors: ErrorAccumulator
+) -> None:
+    known = {function["name"]: function for function in registry.get("functions", ())}
+    for block_index, block in enumerate(pipeline.blocks):
+        for column_index, column in enumerate(block.columns):
+            if column.transform is None:
+                continue
+            path = pointer(
+                "pipeline", "blocks", block_index, "columns", column_index, "transform", "fn"
+            )
+            function = known.get(column.transform.function)
+            if function is None:
+                errors.add(
+                    ErrorCode.UNKNOWN_TRANSFORM,
+                    path,
+                    "Transform {!r} is not in the registry.".format(column.transform.function),
+                    function=column.transform.function,
+                )
+                continue
+            if not function.get("enabled", True):
+                errors.add(
+                    ErrorCode.TRANSFORM_DISABLED,
+                    path,
+                    "Transform {!r} is disabled: {}.".format(
+                        column.transform.function, function.get("disabledReason", "not permitted")
+                    ),
+                    function=column.transform.function,
+                )
+                continue
+            if function.get("curated", True):
+                _check_transform_arguments(column.transform, function, path, errors)
+
+
+def _check_transform_arguments(transform, function, path: str, errors: ErrorAccumulator) -> None:
+    """Arity and kind checks, which only a curated signature makes possible."""
+    declared = list(function.get("arguments", ()))
+    variadic = bool(declared) and declared[-1].get("variadic", False)
+    required = [argument for argument in declared if argument["required"]]
+    supplied = list(transform.arguments)
+
+    if len(supplied) < len(required) or (not variadic and len(supplied) > len(declared)):
+        errors.add(
+            ErrorCode.TRANSFORM_ARGUMENT_COUNT,
+            path,
+            "Transform {!r} takes {} argument(s) but {} were supplied.".format(
+                function["name"], len(declared), len(supplied)
+            ),
+            expected=len(declared),
+            supplied=len(supplied),
+        )
+        return
+
+    for index, argument in enumerate(supplied):
+        specification = declared[min(index, len(declared) - 1)] if declared else None
+        if specification is None:
+            continue
+        allowed = specification["kind"]
+        if allowed == "literal-or-column":
+            continue
+        if str(argument.kind) != allowed:
+            errors.add(
+                ErrorCode.TRANSFORM_ARGUMENT_KIND,
+                "{}/args/{}".format(path.rsplit("/", 1)[0], index),
+                "Argument {!r} must be a {}.".format(specification["name"], allowed),
+                expected=allowed,
+                supplied=str(argument.kind),
+            )
+
+
+def _check_runtime_parameters(
+    pipeline: PipelineDefinition, supplied: Mapping[str, object], errors: ErrorAccumulator
+) -> None:
+    declared = {parameter.name for parameter in pipeline.parameters}
+    for name in sorted(declared - set(supplied)):
+        errors.add(
+            ErrorCode.PARAMETER_MISSING_VALUE,
+            pointer("pipeline", "parameters"),
+            "Parameter {!r} was declared but no value was supplied.".format(name),
+            name=name,
+        )
+    for name in sorted(set(supplied) - declared):
+        errors.add(
+            ErrorCode.PARAMETER_NOT_DECLARED,
+            pointer("pipeline", "parameters"),
+            "Value supplied for undeclared parameter {!r}.".format(name),
+            name=name,
+        )
+
+
+def _collect_warnings(
+    pipeline: PipelineDefinition, producers: Mapping[str, str], warnings: ErrorAccumulator
+) -> None:
+    consumed: Set[str] = set()
+    for join in pipeline.joins:
+        consumed.update({join.left, join.right})
+    consumed.update(target.block for target in pipeline.targets)
+
+    for index, block in enumerate(pipeline.blocks):
+        if block.name not in consumed:
+            warnings.add(
+                ErrorCode.TARGET_REFERENCE_NOT_FOUND,
+                pointer("pipeline", "blocks", index, "name"),
+                "Block {!r} is never joined or written; it will be read for nothing.".format(block.name),
+                name=block.name,
+            )
+    if pipeline.design is not None:
+        nodes = pipeline.design.get("nodes", {})
+        for name in sorted(set(nodes) - set(producers)):
+            warnings.add(
+                ErrorCode.JOIN_REFERENCE_NOT_FOUND,
+                pointer("pipeline", "design", "nodes", name),
+                "Design position {!r} does not match any dataframe.".format(name),
+                name=name,
+            )

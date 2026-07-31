@@ -1,0 +1,53 @@
+{
+  "commitSha": "abc123",
+  "nodes": [
+    {
+      "cache": false,
+      "cacheReason": null,
+      "consumerCount": 1,
+      "dependencies": [],
+      "kind": "block",
+      "name": "df_orders"
+    },
+    {
+      "cache": true,
+      "cacheReason": "consumed 2 times",
+      "consumerCount": 2,
+      "dependencies": [],
+      "kind": "block",
+      "name": "df_regions"
+    },
+    {
+      "cache": false,
+      "cacheReason": null,
+      "consumerCount": 1,
+      "dependencies": [
+        "df_orders",
+        "df_regions"
+      ],
+      "kind": "join",
+      "name": "df_orders_enriched"
+    }
+  ],
+  "pipeline": "orders_cdc_load",
+  "pipelineVersion": "1.0",
+  "planFormatVersion": "1.0",
+  "schemaVersion": "1.0",
+  "targets": [
+    {
+      "block": "df_orders_enriched",
+      "catalog": "polaris_prod",
+      "format": "iceberg",
+      "mode": "cdc",
+      "table": "gold.orders"
+    },
+    {
+      "block": "df_regions",
+      "catalog": "polaris_prod",
+      "format": "iceberg",
+      "mode": "overwrite",
+      "table": "gold.region_snapshot"
+    }
+  ],
+  "warnings": []
+}

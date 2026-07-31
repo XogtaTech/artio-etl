@@ -1,0 +1,322 @@
+{
+  "version": "1.0",
+  "functions": {
+    "lower": {
+      "group": "string",
+      "description": "Lowercases the column.",
+      "returnType": "string",
+      "arguments": [],
+      "inputTypes": ["string"]
+    },
+    "upper": {
+      "group": "string",
+      "description": "Uppercases the column.",
+      "returnType": "string",
+      "arguments": [],
+      "inputTypes": ["string"]
+    },
+    "initcap": {
+      "group": "string",
+      "description": "Capitalises the first letter of each word.",
+      "returnType": "string",
+      "arguments": [],
+      "inputTypes": ["string"]
+    },
+    "trim": {
+      "group": "string",
+      "description": "Removes leading and trailing whitespace.",
+      "returnType": "string",
+      "arguments": [],
+      "inputTypes": ["string"]
+    },
+    "ltrim": {
+      "group": "string",
+      "description": "Removes leading whitespace.",
+      "returnType": "string",
+      "arguments": [],
+      "inputTypes": ["string"]
+    },
+    "rtrim": {
+      "group": "string",
+      "description": "Removes trailing whitespace.",
+      "returnType": "string",
+      "arguments": [],
+      "inputTypes": ["string"]
+    },
+    "length": {
+      "group": "string",
+      "description": "Returns the character length of the column.",
+      "returnType": "integer",
+      "arguments": [],
+      "inputTypes": ["string"]
+    },
+    "substring": {
+      "group": "string",
+      "description": "Returns a substring of the input column.",
+      "returnType": "string",
+      "arguments": [
+        { "name": "position", "kind": "literal", "types": ["integer"], "required": true, "minimum": 1 },
+        { "name": "length", "kind": "literal", "types": ["integer"], "required": true, "minimum": 0 }
+      ],
+      "inputTypes": ["string"]
+    },
+    "replace": {
+      "group": "string",
+      "description": "Replaces all occurrences of a literal search string.",
+      "returnType": "string",
+      "arguments": [
+        { "name": "search", "kind": "literal", "types": ["string"], "required": true },
+        { "name": "replacement", "kind": "literal", "types": ["string"], "required": false, "default": "" }
+      ],
+      "inputTypes": ["string"]
+    },
+    "regexp_replace": {
+      "group": "string",
+      "description": "Replaces every match of a regular expression.",
+      "returnType": "string",
+      "arguments": [
+        { "name": "regexp", "kind": "literal", "types": ["string"], "required": true },
+        { "name": "replacement", "kind": "literal", "types": ["string"], "required": true }
+      ],
+      "inputTypes": ["string"]
+    },
+    "lpad": {
+      "group": "string",
+      "description": "Left-pads the column to a fixed length.",
+      "returnType": "string",
+      "arguments": [
+        { "name": "length", "kind": "literal", "types": ["integer"], "required": true, "minimum": 0 },
+        { "name": "pad", "kind": "literal", "types": ["string"], "required": false, "default": " " }
+      ],
+      "inputTypes": ["string"]
+    },
+    "rpad": {
+      "group": "string",
+      "description": "Right-pads the column to a fixed length.",
+      "returnType": "string",
+      "arguments": [
+        { "name": "length", "kind": "literal", "types": ["integer"], "required": true, "minimum": 0 },
+        { "name": "pad", "kind": "literal", "types": ["string"], "required": false, "default": " " }
+      ],
+      "inputTypes": ["string"]
+    },
+    "concat": {
+      "group": "string",
+      "description": "Concatenates the column with further columns or literals.",
+      "returnType": "string",
+      "arguments": [
+        { "name": "part", "kind": "literal-or-column", "types": ["string"], "required": true, "variadic": true }
+      ],
+      "inputTypes": ["string"]
+    },
+    "md5": {
+      "group": "hash",
+      "description": "Returns the MD5 hex digest of the column.",
+      "returnType": "string",
+      "arguments": [],
+      "inputTypes": ["string", "binary"]
+    },
+    "sha2": {
+      "group": "hash",
+      "description": "Returns the SHA-2 hex digest of the column.",
+      "returnType": "string",
+      "arguments": [
+        { "name": "bits", "kind": "literal", "types": ["integer"], "required": true, "enum": [224, 256, 384, 512] }
+      ],
+      "inputTypes": ["string", "binary"]
+    },
+    "to_date": {
+      "group": "datetime",
+      "description": "Parses the column into a date.",
+      "returnType": "date",
+      "arguments": [
+        { "name": "format", "kind": "literal", "types": ["string"], "required": false }
+      ],
+      "inputTypes": ["string", "timestamp"]
+    },
+    "to_timestamp": {
+      "group": "datetime",
+      "description": "Parses the column into a timestamp.",
+      "returnType": "timestamp",
+      "arguments": [
+        { "name": "format", "kind": "literal", "types": ["string"], "required": false }
+      ],
+      "inputTypes": ["string", "date"]
+    },
+    "date_format": {
+      "group": "datetime",
+      "description": "Formats a date or timestamp using a pattern.",
+      "returnType": "string",
+      "arguments": [
+        { "name": "format", "kind": "literal", "types": ["string"], "required": true }
+      ],
+      "inputTypes": ["date", "timestamp"]
+    },
+    "date_add": {
+      "group": "datetime",
+      "description": "Adds a whole number of days.",
+      "returnType": "date",
+      "arguments": [
+        { "name": "days", "kind": "literal-or-column", "types": ["integer"], "required": true }
+      ],
+      "inputTypes": ["date", "timestamp"]
+    },
+    "date_sub": {
+      "group": "datetime",
+      "description": "Subtracts a whole number of days.",
+      "returnType": "date",
+      "arguments": [
+        { "name": "days", "kind": "literal-or-column", "types": ["integer"], "required": true }
+      ],
+      "inputTypes": ["date", "timestamp"]
+    },
+    "datediff": {
+      "group": "datetime",
+      "description": "Returns the number of days between the column and another date column.",
+      "returnType": "integer",
+      "arguments": [
+        { "name": "start", "kind": "column", "types": ["string"], "required": true }
+      ],
+      "inputTypes": ["date", "timestamp"]
+    },
+    "trunc": {
+      "group": "datetime",
+      "description": "Truncates a date to the given unit.",
+      "returnType": "date",
+      "arguments": [
+        {
+          "name": "unit",
+          "kind": "literal",
+          "types": ["string"],
+          "required": true,
+          "enum": ["YEAR", "YYYY", "YY", "QUARTER", "MONTH", "MM", "MON", "WEEK"]
+        }
+      ],
+      "inputTypes": ["date", "timestamp"]
+    },
+    "last_day": {
+      "group": "datetime",
+      "description": "Returns the last day of the column's month.",
+      "returnType": "date",
+      "arguments": [],
+      "inputTypes": ["date", "timestamp"]
+    },
+    "year": {
+      "group": "datetime",
+      "description": "Extracts the year.",
+      "returnType": "integer",
+      "arguments": [],
+      "inputTypes": ["date", "timestamp"]
+    },
+    "month": {
+      "group": "datetime",
+      "description": "Extracts the month.",
+      "returnType": "integer",
+      "arguments": [],
+      "inputTypes": ["date", "timestamp"]
+    },
+    "dayofmonth": {
+      "group": "datetime",
+      "description": "Extracts the day of the month.",
+      "returnType": "integer",
+      "arguments": [],
+      "inputTypes": ["date", "timestamp"]
+    },
+    "abs": {
+      "group": "math",
+      "description": "Absolute value.",
+      "returnType": "numeric",
+      "arguments": [],
+      "inputTypes": ["numeric"]
+    },
+    "round": {
+      "group": "math",
+      "description": "Rounds to a given number of decimal places.",
+      "returnType": "numeric",
+      "arguments": [
+        { "name": "scale", "kind": "literal", "types": ["integer"], "required": false, "default": 0 }
+      ],
+      "inputTypes": ["numeric"]
+    },
+    "ceil": {
+      "group": "math",
+      "description": "Smallest integer not less than the column.",
+      "returnType": "integer",
+      "arguments": [],
+      "inputTypes": ["numeric"]
+    },
+    "floor": {
+      "group": "math",
+      "description": "Largest integer not greater than the column.",
+      "returnType": "integer",
+      "arguments": [],
+      "inputTypes": ["numeric"]
+    },
+    "sqrt": {
+      "group": "math",
+      "description": "Square root.",
+      "returnType": "number",
+      "arguments": [],
+      "inputTypes": ["numeric"]
+    },
+    "coalesce": {
+      "group": "conditional",
+      "description": "Returns the first non-null value.",
+      "returnType": "any",
+      "arguments": [
+        {
+          "name": "fallback",
+          "kind": "literal-or-column",
+          "types": ["string", "integer", "number", "boolean", "null"],
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "inputTypes": ["any"]
+    },
+    "nullif": {
+      "group": "conditional",
+      "description": "Returns null when the column equals the comparison value.",
+      "returnType": "any",
+      "arguments": [
+        {
+          "name": "compare_to",
+          "kind": "literal-or-column",
+          "types": ["string", "integer", "number", "boolean"],
+          "required": true
+        }
+      ],
+      "inputTypes": ["any"]
+    },
+    "greatest": {
+      "group": "conditional",
+      "description": "Returns the largest of the column and the given values.",
+      "returnType": "any",
+      "arguments": [
+        {
+          "name": "other",
+          "kind": "literal-or-column",
+          "types": ["string", "integer", "number"],
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "inputTypes": ["any"]
+    },
+    "least": {
+      "group": "conditional",
+      "description": "Returns the smallest of the column and the given values.",
+      "returnType": "any",
+      "arguments": [
+        {
+          "name": "other",
+          "kind": "literal-or-column",
+          "types": ["string", "integer", "number"],
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "inputTypes": ["any"]
+    }
+  }
+}

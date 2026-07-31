@@ -1,0 +1,219 @@
+"""Row 14 check: exit codes are part of the contract.
+
+CI gates on these, so 0/1/2 are asserted directly. 1 means "your pipeline is
+wrong"; 2 means "the check could not run" — conflating them would make a broken
+gate look like a broken pipeline.
+"""
+
+import io
+import json
+from pathlib import Path
+
+import pytest
+
+from etl_engine.cli import EXIT_INVALID, EXIT_OK, EXIT_USAGE, main
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+EXAMPLE = REPOSITORY_ROOT / "examples/customer_dim_load.pipeline.json"
+CDC_EXAMPLE = REPOSITORY_ROOT / "examples/orders_cdc_load.pipeline.json"
+
+
+def run(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    code = main(list(argv), out=out, err=err)
+    return code, out.getvalue(), err.getvalue()
+
+
+def write(tmp_path: Path, document, name: str = "pipeline.json") -> Path:
+    path = tmp_path / name
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
+
+
+def example(name: str = "customer_dim_load"):
+    return json.loads((REPOSITORY_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
+
+
+# --- validate ---------------------------------------------------------------
+
+def test_valid_pipeline_exits_zero() -> None:
+    code, out, _ = run("validate", "--file", str(EXAMPLE))
+
+    assert code == EXIT_OK
+    assert "customer_dim_load is valid" in out
+
+
+def test_valid_pipeline_json_output() -> None:
+    code, out, _ = run("validate", "--file", str(EXAMPLE), "--json")
+
+    assert code == EXIT_OK
+    assert json.loads(out) == {"valid": True, "pipeline": "customer_dim_load"}
+
+
+def test_structural_failure_exits_one(tmp_path: Path) -> None:
+    document = example()
+    document["pipeline"]["blocks"][0]["name"] = "Bad-Name"
+
+    code, _, err = run("validate", "--file", str(write(tmp_path, document)))
+
+    assert code == EXIT_INVALID
+    assert "structural errors" in err
+
+
+def test_semantic_failure_exits_one(tmp_path: Path) -> None:
+    document = example()
+    document["pipeline"]["joins"][0]["right"] = "df_missing"
+
+    code, _, err = run("validate", "--file", str(write(tmp_path, document)))
+
+    assert code == EXIT_INVALID
+    assert "JOIN_REFERENCE_NOT_FOUND" in err
+
+
+def test_every_error_is_reported_not_just_the_first(tmp_path: Path) -> None:
+    document = example()
+    document["pipeline"]["joins"][0]["right"] = "df_missing"
+    document["pipeline"]["targets"][0]["block"] = "df_also_missing"
+
+    code, _, err = run("validate", "--file", str(write(tmp_path, document)), "--json")
+    reported = json.loads(err)
+
+    assert code == EXIT_INVALID
+    assert len(reported) == 2
+
+
+def test_missing_file_exits_two() -> None:
+    code, _, err = run("validate", "--file", "/nonexistent/pipeline.json")
+
+    assert code == EXIT_USAGE
+    assert "cannot read" in err
+
+
+def test_unparsable_file_exits_one(tmp_path: Path) -> None:
+    path = tmp_path / "broken.json"
+    path.write_text("{not json", encoding="utf-8")
+
+    code, _, err = run("validate", "--file", str(path))
+
+    assert code == EXIT_INVALID
+    assert "parse errors" in err
+
+
+def test_duplicate_json_keys_exit_one(tmp_path: Path) -> None:
+    path = tmp_path / "dupe.json"
+    path.write_text('{"version": "1.0", "version": "1.0"}', encoding="utf-8")
+
+    code, _, err = run("validate", "--file", str(path))
+
+    assert code == EXIT_INVALID
+    assert "DUPLICATE_JSON_KEY" in err
+
+
+def test_warnings_do_not_fail_the_gate(tmp_path: Path) -> None:
+    document = example()
+    document["pipeline"]["blocks"].append({
+        "name": "df_unused",
+        "source": {"kind": "file", "connection": "c", "format": "parquet", "path": "a/*.parquet"},
+    })
+
+    code, out, err = run("validate", "--file", str(write(tmp_path, document)))
+
+    assert code == EXIT_OK
+    assert "is valid" in out
+    assert "never joined or written" in err
+
+
+# --- parameters -------------------------------------------------------------
+
+def test_matching_parameters_pass(tmp_path: Path) -> None:
+    parameters = write(tmp_path, {"watermark": "2026-07-31T13:00:00Z"}, "params.json")
+
+    code, _, _ = run("validate", "--file", str(EXAMPLE), "--parameters-file", str(parameters))
+
+    assert code == EXIT_OK
+
+
+def test_missing_parameter_value_exits_one(tmp_path: Path) -> None:
+    parameters = write(tmp_path, {}, "params.json")
+
+    code, _, err = run("validate", "--file", str(EXAMPLE), "--parameters-file", str(parameters))
+
+    assert code == EXIT_INVALID
+    assert "PARAMETER_MISSING_VALUE" in err
+
+
+def test_wrongly_typed_parameter_exits_one(tmp_path: Path) -> None:
+    parameters = write(tmp_path, {"watermark": "2026-07-31T13:00:00"}, "params.json")
+
+    code, _, err = run("validate", "--file", str(EXAMPLE), "--parameters-file", str(parameters))
+
+    assert code == EXIT_INVALID
+    assert "PARAMETER_TYPE_MISMATCH" in err
+
+
+def test_missing_parameters_file_exits_two(tmp_path: Path) -> None:
+    code, _, err = run("validate", "--file", str(EXAMPLE), "--parameters-file", "/nope.json")
+
+    assert code == EXIT_USAGE
+    assert "cannot read" in err
+
+
+# --- plan -------------------------------------------------------------------
+
+def test_plan_prints_execution_order() -> None:
+    code, out, _ = run("plan", "--file", str(EXAMPLE))
+
+    assert code == EXIT_OK
+    assert "execution order:" in out
+    assert out.index("df_customers") < out.index("df_cust_acct")
+
+
+def test_plan_json_is_machine_readable() -> None:
+    code, out, _ = run("plan", "--file", str(CDC_EXAMPLE), "--json", "--commit", "abc123")
+    document = json.loads(out)
+
+    assert code == EXIT_OK
+    assert document["commitSha"] == "abc123"
+    assert [node["name"] for node in document["nodes"]][0] == "df_orders"
+
+
+def test_plan_refuses_an_invalid_pipeline(tmp_path: Path) -> None:
+    document = example()
+    document["pipeline"]["targets"][0]["block"] = "df_missing"
+
+    code, out, err = run("plan", "--file", str(write(tmp_path, document)))
+
+    assert code == EXIT_INVALID
+    # Nothing is printed to stdout, so a piped consumer never sees a partial plan.
+    assert out == ""
+    assert "TARGET_REFERENCE_NOT_FOUND" in err
+
+
+def test_plan_output_is_stable_between_runs() -> None:
+    first = run("plan", "--file", str(EXAMPLE), "--json", "--commit", "abc")[1]
+    second = run("plan", "--file", str(EXAMPLE), "--json", "--commit", "abc")[1]
+
+    assert first == second
+
+
+def test_registry_can_be_overridden(tmp_path: Path) -> None:
+    empty = write(tmp_path, {"version": "1.0", "sparkVersion": "4.2", "functions": []}, "registry.json")
+
+    code, _, err = run("validate", "--file", str(EXAMPLE), "--registry", str(empty))
+
+    assert code == EXIT_INVALID
+    assert "UNKNOWN_TRANSFORM" in err
+
+
+def test_unknown_command_is_a_usage_error() -> None:
+    with pytest.raises(SystemExit) as failure:
+        main(["explode"])
+
+    assert failure.value.code == EXIT_USAGE
+
+
+def test_missing_required_argument_is_a_usage_error() -> None:
+    with pytest.raises(SystemExit) as failure:
+        main(["validate"])
+
+    assert failure.value.code == EXIT_USAGE

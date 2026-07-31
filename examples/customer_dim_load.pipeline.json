@@ -17,7 +17,7 @@
         },
         "columns": [
           { "name": "cust_id", "type": "bigint", "keep": true },
-          { "name": "email", "type": "string", "keep": true, "transform": { "fn": "lower", "args": [] } },
+          { "name": "email", "type": "string", "keep": true, "transform": { "fn": "lower" } },
           { "name": "updated_dt", "type": "timestamp", "keep": true },
           { "name": "legacy_cd", "type": "string", "keep": false }
         ]
