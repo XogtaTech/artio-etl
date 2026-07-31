@@ -254,6 +254,42 @@ def test_inline_credential_anywhere_is_rejected() -> None:
     assert ErrorCode.INLINE_CREDENTIAL in codes(document)
 
 
+# --- sources ---------------------------------------------------------------
+
+def test_source_sql_must_be_read_only() -> None:
+    # The reader enforces this too, but a pull request must fail before any
+    # driver is started (blueprint §3.2).
+    document = load()
+    document["pipeline"]["blocks"][0]["source"]["sql"] = "SELECT 1; DROP TABLE customers"
+
+    assert ErrorCode.SQL_NOT_READ_ONLY in codes(document)
+
+
+def test_unaudited_reader_option_is_rejected() -> None:
+    document = load()
+    document["pipeline"]["blocks"][0]["source"]["options"] = {"sessionInitStatement": "GRANT ALL"}
+
+    assert ErrorCode.UNSUPPORTED_READER_OPTION in codes(document)
+
+
+def test_audited_reader_options_are_accepted() -> None:
+    document = load()
+    document["pipeline"]["blocks"][0]["source"]["options"] = {"fetchsize": 1000}
+
+    assert ErrorCode.UNSUPPORTED_READER_OPTION not in codes(document)
+
+
+def test_reader_option_error_points_at_the_key() -> None:
+    document = load()
+    document["pipeline"]["blocks"][0]["source"]["options"] = {"inferSchema": True}
+    errors = [
+        error for error in report(document).errors
+        if error.code is ErrorCode.UNSUPPORTED_READER_OPTION
+    ]
+
+    assert errors[0].path == "/pipeline/blocks/0/source/options/inferSchema"
+
+
 # --- registry --------------------------------------------------------------
 
 def test_unknown_transform_is_rejected() -> None:

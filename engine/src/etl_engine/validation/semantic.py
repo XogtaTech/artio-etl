@@ -18,6 +18,7 @@ from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 from etl_engine.errors import ErrorAccumulator, ErrorCode, Stage, ValidationError, pointer
 from etl_engine.models import (
     BlockSpec,
+    DatabaseMode,
     DatabaseSource,
     FileFormat,
     FileSource,
@@ -27,6 +28,8 @@ from etl_engine.models import (
     PipelineDefinition,
     TargetFormat,
 )
+from etl_engine.sources.options import block_option_errors
+from etl_engine.sources.sql import read_only_errors
 
 PLACEHOLDER = re.compile(r"\$\{([^}]*)\}")
 SECRET_KEY = re.compile(r"password|token|secret|credential|private[-_]?key|passphrase|api[-_]?key", re.IGNORECASE)
@@ -63,6 +66,7 @@ def validate_semantics(
     columns = _resolve_columns(pipeline, order, errors)
     _check_join_keys(pipeline, columns, errors)
     _check_targets(pipeline, columns, errors)
+    _check_sources(pipeline, errors)
     _check_placeholders(pipeline, errors)
     _check_inline_credentials(pipeline, errors)
     if registry is not None:
@@ -246,6 +250,23 @@ def _resolve_columns(
             )
         columns[name] = tuple(left) + tuple(column for column in right if column not in keys)
     return columns
+
+
+def _check_sources(pipeline: PipelineDefinition, errors: ErrorAccumulator) -> None:
+    """Reader options and source SQL, checked before any driver is started.
+
+    Both rules are owned by tables in `etl_engine.sources`, so the validator and
+    the readers cannot drift apart: a statement the validator accepts is exactly
+    the one the reader will run.
+    """
+    for index, block in enumerate(pipeline.blocks):
+        errors.extend(block_option_errors(block, index))
+        source = block.source
+        if isinstance(source, DatabaseSource) and source.mode is DatabaseMode.SQL:
+            errors.extend(read_only_errors(
+                source.sql or "",
+                pointer("pipeline", "blocks", index, "source", "sql"),
+            ))
 
 
 def _check_join_keys(
