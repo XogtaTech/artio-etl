@@ -218,7 +218,8 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     from etl_engine.manifest import FileManifestSink, RunContext, RunRecorder
     from etl_engine.sources import build_source_registry, parse_connections
     from etl_engine.sources.connections import MappingConnectionResolver
-    from etl_engine.targets.append import AppendTargetWriter
+    from etl_engine.targets import build_target_writer
+    from etl_engine.targets.cdc import FileWatermarkStore
 
     document, commit_sha = _load_document(arguments, err)
     artifacts = getattr(arguments, "artifacts", {})
@@ -271,7 +272,16 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
             build_plan(pipeline),
             pipeline,
             build_source_registry(spark, connections, parameters),
-            AppendTargetWriter(spark, create_missing=arguments.create_missing_tables),
+            build_target_writer(
+                spark,
+                create_missing=arguments.create_missing_tables,
+                # CDC watermarks live beside the manifests: both are run state
+                # the engine owns and the control plane reads.
+                watermarks=(
+                    FileWatermarkStore(Path(arguments.manifest_dir) / "watermarks.json")
+                    if arguments.manifest_dir else None
+                ),
+            ),
             registry,
             artifacts=artifacts,
             parameters=parameters,

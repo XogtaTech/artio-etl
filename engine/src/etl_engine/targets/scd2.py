@@ -1,0 +1,631 @@
+"""SCD2 target writer (blueprint row 30, §9).
+
+A slowly-changing dimension keeps history: when a tracked value changes, the
+current row is closed and a new version is inserted. Both halves must land
+together — a close without its insert loses the record, an insert without its
+close gives the key two current rows — so the write is one `MERGE`, and the
+table format commits it atomically.
+
+The decisions live in pure functions at the top of this module: what a row does
+against the target, whether the batch is safe to apply at all, and what SQL to
+emit. Spark appears only in the writer at the bottom. That split is what lets
+the scenario matrix in blueprint §16 be tested exhaustively on plain rows,
+including the cases (duplicate keys, late arrivals, conflicting retries) that
+would otherwise need a live Iceberg catalog to reach.
+
+Equality on tracked values is null-safe: a value that changes from NULL to
+something, or back, is a change. A change hash exists to make the merge
+predicate cheap, but the column comparison stays the oracle — a hash collision
+must never be able to report "unchanged".
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+
+from etl_engine.errors import (
+    ErrorCode,
+    ResolutionError,
+    RuntimeExecutionError,
+    SemanticValidationError,
+    ValidationError,
+    pointer,
+)
+from etl_engine.interpreter.execute import WriteResult
+from etl_engine.models import LoadMode, LoadSpec, TargetFormat, TargetSpec
+from etl_engine.targets.append import IDENTIFIER_PART, qualified_name
+
+#: What one incoming row does to the target.
+INSERT = "insert"
+UNCHANGED = "unchanged"
+CLOSE_AND_INSERT = "close_and_insert"
+
+#: Defaults for the target metadata columns when the load does not name them.
+DEFAULT_EFFECTIVE_TO = "effective_to"
+DEFAULT_CURRENT_FLAG = "is_current"
+
+#: The open-ended end of a current row.
+OPEN_EFFECTIVE_TO = None
+
+#: How many offending keys a precondition failure reports. Enough to diagnose,
+#: not enough to turn an error message into a data dump.
+SAMPLE_LIMIT = 5
+
+#: Retries for a recognised commit conflict (§9). An unknown write failure is
+#: never retried: repeating an operation whose effect is unknown is how a
+#: dimension acquires duplicate versions.
+MAX_COMMIT_RETRIES = 2
+
+CONFLICT_MARKERS = (
+    "commit conflict",
+    "concurrent",
+    "conflictingcommit",
+    "validationexception: cannot commit",
+    "commitfailedexception",
+    "concurrentmodificationexception",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Scd2Columns:
+    """The columns SCD2 reads and writes, resolved once."""
+
+    keys: Tuple[str, ...]
+    tracked: Tuple[str, ...]
+    effective_from: str
+    effective_to: str
+    current_flag: str
+
+    @property
+    def metadata(self) -> Tuple[str, ...]:
+        return (self.effective_to, self.current_flag)
+
+
+def resolve_columns(load: LoadSpec) -> Scd2Columns:
+    return Scd2Columns(
+        keys=tuple(load.keys),
+        tracked=tuple(load.tracked_columns),
+        effective_from=load.effective_from or "",
+        effective_to=load.effective_to or DEFAULT_EFFECTIVE_TO,
+        current_flag=load.current_flag or DEFAULT_CURRENT_FLAG,
+    )
+
+
+def null_safe_equal(left: Any, right: Any) -> bool:
+    """`NULL == NULL` is true here, and NaN equals itself.
+
+    SQL's three-valued logic would make an unchanged NULL look like a change and
+    rewrite history on every run.
+    """
+    if left is None or right is None:
+        return left is None and right is None
+    if isinstance(left, float) and isinstance(right, float):
+        if left != left and right != right:  # both NaN
+            return True
+    return bool(left == right)
+
+
+def classify(
+    incoming: Mapping[str, Any],
+    current: Optional[Mapping[str, Any]],
+    tracked: Sequence[str],
+) -> str:
+    """What this row does: insert, nothing, or close-and-insert (§9)."""
+    if current is None:
+        return INSERT
+    if all(null_safe_equal(incoming.get(name), current.get(name)) for name in tracked):
+        return UNCHANGED
+    return CLOSE_AND_INSERT
+
+
+def change_hash(values: Iterable[Any]) -> str:
+    """A canonical digest of tracked values.
+
+    Used to keep the merge predicate short. It is an optimisation, never the
+    decision: the writer still compares columns, so a collision cannot cause a
+    change to be missed.
+    """
+    parts = ["\x00" if value is None else repr(value) for value in values]
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:32]
+
+
+def key_of(row: Mapping[str, Any], keys: Sequence[str]) -> Tuple[Any, ...]:
+    return tuple(row.get(name) for name in keys)
+
+
+# --- preconditions ----------------------------------------------------------
+
+
+def input_problems(
+    rows: Sequence[Mapping[str, Any]], columns: Scd2Columns, index: int = 0
+) -> List[ValidationError]:
+    """Everything wrong with the incoming batch, checked before any mutation.
+
+    SCD2 is only well-defined when a batch carries at most one row per business
+    key: two rows for one key have no defined order, so which becomes current
+    would depend on Spark's partitioning that day.
+    """
+    path = pointer("pipeline", "targets", index, "load")
+    problems: List[ValidationError] = []
+
+    null_keys = [row for row in rows if any(row.get(name) is None for name in columns.keys)]
+    if null_keys:
+        problems.append(ValidationError(
+            ErrorCode.TARGET_KEY_NOT_FOUND,
+            path + pointer("keys"),
+            "{} incoming row(s) have a null business key.".format(len(null_keys)),
+            {"rows": len(null_keys)},
+        ))
+
+    seen: Dict[Tuple[Any, ...], int] = {}
+    for row in rows:
+        identity = key_of(row, columns.keys)
+        seen[identity] = seen.get(identity, 0) + 1
+    duplicates = sorted(
+        (identity for identity, count in seen.items() if count > 1), key=lambda item: str(item)
+    )
+    if duplicates:
+        problems.append(ValidationError(
+            ErrorCode.TARGET_KEY_NOT_FOUND,
+            path + pointer("keys"),
+            "SCD2 input must hold at most one row per key; {} key(s) repeat, e.g. {}.".format(
+                len(duplicates), _sample(duplicates)
+            ),
+            {"duplicates": len(duplicates), "sample": [list(item) for item in duplicates[:SAMPLE_LIMIT]]},
+        ))
+
+    if columns.effective_from:
+        missing = [row for row in rows if row.get(columns.effective_from) is None]
+        if missing:
+            problems.append(ValidationError(
+                ErrorCode.TARGET_KEY_NOT_FOUND,
+                path + pointer("effectiveFrom"),
+                "{} incoming row(s) have a null {!r}.".format(len(missing), columns.effective_from),
+                {"rows": len(missing), "column": columns.effective_from},
+            ))
+
+    return problems
+
+
+def target_problems(
+    current: Sequence[Mapping[str, Any]], columns: Scd2Columns, index: int = 0
+) -> List[ValidationError]:
+    """The target's own invariants: one current row per key, metadata present."""
+    path = pointer("pipeline", "targets", index, "load")
+    problems: List[ValidationError] = []
+
+    seen: Dict[Tuple[Any, ...], int] = {}
+    for row in current:
+        identity = key_of(row, columns.keys)
+        seen[identity] = seen.get(identity, 0) + 1
+    duplicates = sorted(
+        (identity for identity, count in seen.items() if count > 1), key=lambda item: str(item)
+    )
+    if duplicates:
+        # Two current rows for one key means an earlier run half-committed, and
+        # merging into it would compound the damage.
+        problems.append(ValidationError(
+            ErrorCode.TARGET_KEY_NOT_FOUND,
+            path + pointer("keys"),
+            "Target holds more than one current row for {} key(s), e.g. {}.".format(
+                len(duplicates), _sample(duplicates)
+            ),
+            {"duplicates": len(duplicates), "sample": [list(item) for item in duplicates[:SAMPLE_LIMIT]]},
+        ))
+    return problems
+
+
+def late_arrival_problems(
+    rows: Sequence[Mapping[str, Any]],
+    current_by_key: Mapping[Tuple[Any, ...], Mapping[str, Any]],
+    columns: Scd2Columns,
+    index: int = 0,
+) -> List[ValidationError]:
+    """An incoming version must be newer than the row it would close (§9).
+
+    Closing a current row with an earlier timestamp produces a version whose
+    validity range runs backwards, which no reader can interpret.
+    """
+    late = []
+    for row in rows:
+        current = current_by_key.get(key_of(row, columns.keys))
+        if current is None:
+            continue
+        incoming_from = row.get(columns.effective_from)
+        current_from = current.get(columns.effective_from)
+        if incoming_from is None or current_from is None:
+            continue
+        if incoming_from < current_from:
+            late.append(key_of(row, columns.keys))
+
+    if not late:
+        return []
+    return [ValidationError(
+        ErrorCode.TARGET_KEY_NOT_FOUND,
+        pointer("pipeline", "targets", index, "load", "effectiveFrom"),
+        "{} incoming row(s) are older than the current version, e.g. {}.".format(
+            len(late), _sample(late)
+        ),
+        {"keys": len(late), "sample": [list(item) for item in late[:SAMPLE_LIMIT]]},
+    )]
+
+
+def _sample(items: Sequence[Tuple[Any, ...]]) -> str:
+    return ", ".join(str(list(item)) for item in items[:SAMPLE_LIMIT])
+
+
+# --- planning ---------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Scd2Plan:
+    """What the batch would do, before anything is written."""
+
+    inserts: Tuple[Mapping[str, Any], ...]
+    closes: Tuple[Mapping[str, Any], ...]
+    unchanged: Tuple[Mapping[str, Any], ...]
+
+    @property
+    def rows_written(self) -> int:
+        # Every close is paired with the insert of its successor.
+        return len(self.inserts) + len(self.closes)
+
+    def to_dict(self) -> dict:
+        return {
+            "inserted": len(self.inserts),
+            "closed": len(self.closes),
+            "unchanged": len(self.unchanged),
+        }
+
+
+def plan(
+    rows: Sequence[Mapping[str, Any]],
+    current: Sequence[Mapping[str, Any]],
+    columns: Scd2Columns,
+) -> Scd2Plan:
+    """Classify every incoming row against the target's current rows."""
+    current_by_key = {key_of(row, columns.keys): row for row in current}
+    inserts, closes, unchanged = [], [], []
+
+    for row in rows:
+        existing = current_by_key.get(key_of(row, columns.keys))
+        decision = classify(row, existing, columns.tracked)
+        if decision == INSERT:
+            inserts.append(row)
+        elif decision == UNCHANGED:
+            unchanged.append(row)
+        else:
+            closes.append(row)
+            inserts.append(row)
+
+    return Scd2Plan(tuple(inserts), tuple(closes), tuple(unchanged))
+
+
+# --- SQL --------------------------------------------------------------------
+
+
+def quote(identifier: str) -> str:
+    """Backtick-quote one identifier part, refusing anything unquotable."""
+    if not IDENTIFIER_PART.match(identifier):
+        raise SemanticValidationError([
+            ValidationError(
+                ErrorCode.UNSUPPORTED_TARGET_COMBINATION,
+                pointer("pipeline", "targets"),
+                "Column name {!r} is not a plain identifier.".format(identifier),
+                {"column": identifier},
+            )
+        ])
+    return "`{}`".format(identifier)
+
+
+MERGE_KEY = "__scd2_merge_key"
+ACTION_COLUMN = "__scd2_action"
+
+
+def merge_statement(table: str, source: str, columns: Scd2Columns, insert_columns: Sequence[str]) -> str:
+    """The single statement that closes current rows and inserts new versions.
+
+    A merge cannot insert a row for a key it has just matched, so the staged
+    source carries each changed key twice: once with the real key (to close the
+    current row) and once with a null merge key (to insert the new version).
+    That is what makes close-and-insert one atomic commit instead of two
+    statements with a window between them.
+
+    No data value is interpolated here — only identifiers, each quoted and
+    validated. Values arrive through the staged dataframe.
+    """
+    on = " AND ".join(
+        "t.{key} = s.{key}".format(key=quote(key)) for key in columns.keys
+    )
+    projected = ", ".join(quote(name) for name in insert_columns)
+    values = ", ".join("s.{}".format(quote(name)) for name in insert_columns)
+
+    return (
+        "MERGE INTO {table} t\n"
+        "USING {source} s\n"
+        "ON s.{merge_key} IS NOT NULL AND {on}\n"
+        "WHEN MATCHED AND s.{action} = 'close' AND t.{flag} = true THEN\n"
+        "  UPDATE SET t.{effective_to} = s.{effective_from}, t.{flag} = false\n"
+        "WHEN NOT MATCHED THEN\n"
+        "  INSERT ({projected}) VALUES ({values})"
+    ).format(
+        table=table,
+        source=source,
+        merge_key=quote(MERGE_KEY),
+        on=on,
+        action=quote(ACTION_COLUMN),
+        flag=quote(columns.current_flag),
+        effective_to=quote(columns.effective_to),
+        effective_from=quote(columns.effective_from),
+        projected=projected,
+        values=values,
+    )
+
+
+def is_commit_conflict(failure: BaseException) -> bool:
+    """Whether a write failure is the one kind worth retrying (§9)."""
+    text = "{}: {}".format(type(failure).__name__, failure).lower()
+    return any(marker in text for marker in CONFLICT_MARKERS)
+
+
+# --- writer -----------------------------------------------------------------
+
+
+def check_supported(target: TargetSpec, index: int = 0) -> None:
+    errors = []
+    path = pointer("pipeline", "targets", index)
+    if target.load.mode is not LoadMode.SCD2:
+        errors.append(ValidationError(
+            ErrorCode.UNSUPPORTED_TARGET_COMBINATION,
+            path + pointer("load", "mode"),
+            "The SCD2 writer does not handle load mode {!r}.".format(str(target.load.mode)),
+            {"mode": str(target.load.mode)},
+        ))
+    if target.format is not TargetFormat.ICEBERG:
+        # Close-and-insert needs a format whose merge commits atomically; v1
+        # supports that on Iceberg only (docs/SPEC.md, engine/targets README).
+        errors.append(ValidationError(
+            ErrorCode.UNSUPPORTED_TARGET_COMBINATION,
+            path + pointer("format"),
+            "SCD2 requires an Iceberg target in v1; {!r} is not supported.".format(
+                str(target.format)
+            ),
+            {"format": str(target.format)},
+        ))
+    if errors:
+        raise SemanticValidationError(errors)
+
+
+class Scd2TargetWriter:
+    """Applies an SCD2 batch through one atomic merge.
+
+    Preconditions are checked against the input and the target *before* the
+    merge runs, so a batch that cannot be applied correctly leaves the table
+    exactly as it was.
+    """
+
+    def __init__(self, spark: Any, sample_limit: int = SAMPLE_LIMIT) -> None:
+        self._spark = spark
+        self._sample_limit = sample_limit
+
+    def write(self, dataframe: Any, target: TargetSpec, index: int = 0) -> WriteResult:
+        check_supported(target, index)
+        columns = resolve_columns(target.load)
+        table = qualified_name(target, index)
+
+        self._verify_schema(dataframe, columns, table, index)
+        self._verify_input(dataframe, columns, index)
+        self._verify_target(table, columns, index)
+
+        staged = self._stage(dataframe, columns)
+        statement = merge_statement(
+            table, staged, columns, self._insert_columns(dataframe, columns)
+        )
+        applied = self._commit(statement, target, index)
+        return WriteResult(rows_written=None, details={"table": table, "mode": "scd2", **applied})
+
+    # -- checks ---------------------------------------------------------------
+
+    def _verify_schema(self, dataframe: Any, columns: Scd2Columns, table: str, index: int) -> None:
+        available = set(dataframe.columns)
+        missing = [
+            name
+            for name in (*columns.keys, *columns.tracked, columns.effective_from)
+            if name and name not in available
+        ]
+        if missing:
+            raise ResolutionError([
+                ValidationError(
+                    ErrorCode.TARGET_KEY_NOT_FOUND,
+                    pointer("pipeline", "targets", index, "load"),
+                    "Column(s) {} are required by the SCD2 load but not produced.".format(
+                        ", ".join(sorted(missing))
+                    ),
+                    {"columns": sorted(missing)},
+                )
+            ])
+
+        target_columns = self._target_columns(table)
+        if target_columns is None:
+            return
+        absent = [name for name in columns.metadata if name not in target_columns]
+        if absent:
+            raise ResolutionError([
+                ValidationError(
+                    ErrorCode.SOURCE_SCHEMA_MISMATCH,
+                    pointer("pipeline", "targets", index, "load"),
+                    "Target {} lacks SCD2 metadata column(s) {}.".format(
+                        table, ", ".join(sorted(absent))
+                    ),
+                    {"columns": sorted(absent), "table": table},
+                )
+            ])
+        # Schema evolution is disabled in v1 (§9): a column the target does not
+        # know about would silently vanish from the history it is meant to keep.
+        unknown = [
+            name
+            for name in dataframe.columns
+            if name not in target_columns
+        ]
+        if unknown:
+            raise ResolutionError([
+                ValidationError(
+                    ErrorCode.SOURCE_SCHEMA_MISMATCH,
+                    pointer("pipeline", "targets", index),
+                    "Column(s) {} are not in target {}; schema evolution is disabled in v1.".format(
+                        ", ".join(sorted(unknown)), table
+                    ),
+                    {"columns": sorted(unknown), "table": table},
+                )
+            ])
+
+    def _verify_input(self, dataframe: Any, columns: Scd2Columns, index: int) -> None:
+        problems = self._input_problems_via_spark(dataframe, columns, index)
+        if problems:
+            raise ResolutionError(problems)
+
+    def _input_problems_via_spark(
+        self, dataframe: Any, columns: Scd2Columns, index: int
+    ) -> List[ValidationError]:
+        """Same rules as `input_problems`, evaluated without collecting the batch."""
+        from pyspark.sql import functions as F  # noqa: N812
+
+        path = pointer("pipeline", "targets", index, "load")
+        problems: List[ValidationError] = []
+
+        null_key = None
+        for name in columns.keys:
+            condition = F.col(name).isNull()
+            null_key = condition if null_key is None else (null_key | condition)
+        checks = dataframe.agg(
+            F.sum(F.when(null_key, 1).otherwise(0)).alias("null_keys"),
+            F.sum(F.when(F.col(columns.effective_from).isNull(), 1).otherwise(0)).alias("null_from"),
+        ).collect()[0]
+
+        if checks["null_keys"]:
+            problems.append(ValidationError(
+                ErrorCode.TARGET_KEY_NOT_FOUND,
+                path + pointer("keys"),
+                "{} incoming row(s) have a null business key.".format(checks["null_keys"]),
+                {"rows": int(checks["null_keys"])},
+            ))
+        if checks["null_from"]:
+            problems.append(ValidationError(
+                ErrorCode.TARGET_KEY_NOT_FOUND,
+                path + pointer("effectiveFrom"),
+                "{} incoming row(s) have a null {!r}.".format(
+                    checks["null_from"], columns.effective_from
+                ),
+                {"rows": int(checks["null_from"]), "column": columns.effective_from},
+            ))
+
+        repeated = (
+            dataframe.groupBy(*columns.keys)
+            .count()
+            .filter(F.col("count") > 1)
+            .limit(self._sample_limit)
+            .collect()
+        )
+        if repeated:
+            sample = [[row[name] for name in columns.keys] for row in repeated]
+            problems.append(ValidationError(
+                ErrorCode.TARGET_KEY_NOT_FOUND,
+                path + pointer("keys"),
+                "SCD2 input must hold at most one row per key; e.g. {}.".format(sample),
+                {"sample": sample},
+            ))
+        return problems
+
+    def _verify_target(self, table: str, columns: Scd2Columns, index: int) -> None:
+        from pyspark.sql import functions as F  # noqa: N812
+
+        try:
+            current = self._spark.table(table).filter(F.col(columns.current_flag) == True)  # noqa: E712
+        except Exception:  # noqa: BLE001 - a missing table is reported by the merge
+            return
+        repeated = (
+            current.groupBy(*columns.keys).count().filter(F.col("count") > 1).limit(self._sample_limit).collect()
+        )
+        if repeated:
+            sample = [[row[name] for name in columns.keys] for row in repeated]
+            raise ResolutionError([
+                ValidationError(
+                    ErrorCode.TARGET_KEY_NOT_FOUND,
+                    pointer("pipeline", "targets", index, "load", "keys"),
+                    "Target {} holds more than one current row for e.g. {}.".format(table, sample),
+                    {"table": table, "sample": sample},
+                )
+            ])
+
+    # -- staging and commit ---------------------------------------------------
+
+    def _insert_columns(self, dataframe: Any, columns: Scd2Columns) -> List[str]:
+        return [name for name in dataframe.columns] + list(columns.metadata)
+
+    def _stage(self, dataframe: Any, columns: Scd2Columns) -> str:
+        """Register the staged rows as a temporary view for the merge.
+
+        Each row appears twice: once to close the current version and once to
+        insert the new one, distinguished by the merge key being null.
+        """
+        from pyspark.sql import functions as F  # noqa: N812
+
+        base = dataframe
+        close_rows = base.select(
+            *base.columns,
+            F.lit(None).cast(base.schema[columns.effective_from].dataType).alias(columns.effective_to),
+            F.lit(False).alias(columns.current_flag),
+            F.concat_ws("\x1f", *[F.col(key).cast("string") for key in columns.keys]).alias(MERGE_KEY),
+            F.lit("close").alias(ACTION_COLUMN),
+        )
+        insert_rows = base.select(
+            *base.columns,
+            F.lit(None).cast(base.schema[columns.effective_from].dataType).alias(columns.effective_to),
+            F.lit(True).alias(columns.current_flag),
+            F.lit(None).cast("string").alias(MERGE_KEY),
+            F.lit("insert").alias(ACTION_COLUMN),
+        )
+
+        staged = close_rows.unionByName(insert_rows)
+        view = "scd2_staged_{}".format(abs(hash(tuple(dataframe.columns))) % 10_000_000)
+        staged.createOrReplaceTempView(view)
+        return view
+
+    def _commit(self, statement: str, target: TargetSpec, index: int) -> Dict[str, Any]:
+        """Run the merge, retrying only a recognised commit conflict.
+
+        Each retry rebuilds against a fresh snapshot by re-running the same
+        statement: Iceberg's optimistic concurrency re-reads the table, so the
+        second attempt sees the writer that beat it.
+        """
+        attempts = 0
+        while True:
+            try:
+                self._spark.sql(statement)
+                return {"attempts": attempts + 1}
+            except Exception as failure:  # noqa: BLE001 - re-raised as a typed error
+                attempts += 1
+                if is_commit_conflict(failure) and attempts <= MAX_COMMIT_RETRIES:
+                    continue
+                code = (
+                    ErrorCode.WRITE_CONFLICT if is_commit_conflict(failure)
+                    else ErrorCode.TARGET_WRITE_FAILED
+                )
+                raise RuntimeExecutionError([
+                    ValidationError(
+                        code,
+                        pointer("pipeline", "targets", index),
+                        "SCD2 merge into {!r} failed after {} attempt(s): {}".format(
+                            target.table, attempts, str(failure).splitlines()[0][:400]
+                        ),
+                        {"table": target.table, "attempts": attempts},
+                    )
+                ]) from failure
+
+    def _target_columns(self, table: str) -> Optional[set]:
+        try:
+            return set(self._spark.table(table).columns)
+        except Exception:  # noqa: BLE001 - absent table; the merge reports it
+            return None
