@@ -11,8 +11,8 @@
   "properties": {
     "version": {
       "type": "string",
-      "pattern": "^1\\.[012]$",
-      "description": "1.0; 1.1 for documents using `quality`; 1.2 for documents using `when`. The engine reads all three."
+      "pattern": "^1\\.[0-3]$",
+      "description": "1.0; 1.1 for `quality`; 1.2 for `when`; 1.3 for a `filter` join. The engine reads all of them."
     },
     "pipeline": {
       "type": "object",
@@ -801,11 +801,11 @@
       ]
     },
     "join": {
+      "description": "Dataframes derived from other dataframes. A `filter` derives one from a single input; every other type derives one from two (ADR 0007).",
       "type": "object",
       "required": [
         "name",
         "left",
-        "right",
         "type"
       ],
       "properties": {
@@ -826,7 +826,8 @@
             "full",
             "cross",
             "semi",
-            "anti"
+            "anti",
+            "filter"
           ]
         },
         "using": {
@@ -850,6 +851,36 @@
         }
       },
       "allOf": [
+        {
+          "description": "A filter reads one dataframe and keeps the rows its predicates admit. `right` and `using` are forbidden rather than ignored, so a document cannot carry a right-hand side that does nothing; `filters` is required, because a filter with no predicate is an alias with a misleading name.",
+          "if": {
+            "properties": {
+              "type": {
+                "const": "filter"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "filters"
+            ],
+            "properties": {
+              "right": false,
+              "using": false,
+              "filters": {
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "required": [
+              "right"
+            ]
+          }
+        },
         {
           "description": "A cross join has no keys.",
           "if": {

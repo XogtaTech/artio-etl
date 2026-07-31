@@ -144,11 +144,10 @@ def build_plan(
     for index, join in enumerate(pipeline.joins):
         declaration_index.setdefault(join.name, offset + index)
         # Both edges are retained even for a self-join, because each side is a
-        # separate consumption of the input; a guard's count is a third.
+        # separate consumption of the input; a guard's count is a third. A
+        # filter reads one input, so `inputs` decides the arity (ADR 0007).
         edge = guard_edge(join.when)
-        dependencies.setdefault(
-            join.name, (join.left, join.right) + ((edge,) if edge else ())
-        )
+        dependencies.setdefault(join.name, join.inputs + ((edge,) if edge else ()))
         kinds.setdefault(join.name, JOIN)
         explicit_cache.setdefault(join.name, None)
         node_guards.setdefault(join.name, join.when)
@@ -303,6 +302,8 @@ def _check_references(
     for index, join in enumerate(pipeline.joins):
         for side in ("left", "right"):
             reference = getattr(join, side)
+            if reference is None:
+                continue
             if reference not in nodes:
                 errors.append(ValidationError(
                     ErrorCode.JOIN_REFERENCE_NOT_FOUND,

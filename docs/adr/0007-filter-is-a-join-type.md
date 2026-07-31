@@ -1,0 +1,85 @@
+# 0007 — A filter is a join type, not a new node kind
+
+- **Status**: Accepted
+- **Date**: 2026-07-31
+- **Affects**: `schemas/pipeline.schema.json` (version 1.3),
+  `engine/src/etl_engine/models.py`, `interpreter/execute.py`,
+  `validation/semantic.py`, `lineage.py`, `ui/`
+
+## Context
+
+Row-level routing — the same source split by a predicate into two destinations —
+was already expressible, by pointing a `semi` join at one dataframe on both
+sides and hanging the predicate off its `filters`:
+
+```json
+{"name": "df_us", "left": "df_src", "right": "df_src", "type": "semi",
+ "using": ["id"], "filters": ["region = 'US'"]}
+```
+
+It works, and it is a trap. `semi` keeps left rows that find a match, and a
+match is a join on a key — so a row whose key is null matches nothing and
+disappears. Run against five rows with one null key, that pipeline routes four
+and reports success. It also pays for a join to do a filter's work.
+
+The pattern only exists because `filters` lived on the join node and nowhere
+else, so an author who wanted a predicate had to manufacture a join to hang it
+on. That is a contract gap being worked around, and the workaround silently
+loses data.
+
+## Decision
+
+`joins` gains `"type": "filter"`: one input, no keys, one or more predicates.
+
+```json
+{"name": "df_us", "left": "df_src", "type": "filter", "filters": ["region = 'US'"]}
+```
+
+`right` and `using` are absent — the schema forbids them on this type rather
+than ignoring them, so a document cannot carry a right-hand side that does
+nothing. `filters` becomes required, because a filter node with no predicate is
+an alias with a misleading name.
+
+**In `joins` rather than a new top-level array.** `joins` is not really a list
+of joins; it is the list of dataframes derived from other dataframes, which is
+why targets, guards, quality rules and lineage all treat a join output exactly
+like a block output. A filter derives one. A second array would add a plan node
+kind, a canvas node type, a reducer branch, and — worst — a second place to look
+when answering "where does `df_us` come from", all to carry a predicate list the
+join node already carries.
+
+The name is imperfect: `type: "filter"` inside `joins` reads oddly the first
+time. That is a smaller cost than splitting the derivation graph across two
+arrays, and the alternative names for the array (`derived`, `transforms`) would
+mean renaming a field every existing pipeline uses.
+
+## Alternatives considered
+
+- **Keep the self-join pattern.** Rejected on the null-key result above. A
+  construct that quietly drops rows is exactly what this contract exists to
+  prevent — the same failure shape as the Cobrix RDW default (ADR notes in
+  `sources/cobrix.py`).
+- **`filters` on blocks.** Does not solve routing: two filtered outputs from one
+  source would need two blocks reading the same path, so the source is read
+  twice, and the two reads can drift apart in their column lists.
+- **`filters` on targets.** Smaller, and strictly less useful: it produces no
+  named dataframe, so the filtered rows cannot be joined, quality-gated, guarded
+  or counted downstream, and the same predicate cannot be shared by two targets.
+  A filter node can be written to a target *and* read by something else.
+- **A `where` clause on the source SQL.** Only works for database sources, and
+  pushes the routing rule into a string the validator cannot reason about.
+
+## Consequences
+
+- `JoinSpec.right` becomes optional, and every consumer that assumed two inputs
+  now asks the node: `JoinSpec.inputs` returns one name or two. Planning,
+  cycle detection, column resolution, lineage and the canvas all go through it,
+  so arity lives in one place instead of six.
+- A filter node's output columns are its input's, unchanged — it can never
+  produce an ambiguous column, so that check does not apply to it.
+- Lineage records a filter's predicates as INDIRECT influence on the output,
+  which is what they are: they decide which rows survive without contributing a
+  value. This is the same treatment join keys already get.
+- Routing costs one read, one cache and two narrow filters, with no shuffle and
+  no dependence on a non-null key.
+- Schema goes to **1.3**; a document needs it only if it uses `type: "filter"`.

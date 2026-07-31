@@ -26,6 +26,8 @@ does not know.
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -54,7 +56,7 @@ DIRECT = "DIRECT"
 INDIRECT = "INDIRECT"
 
 #: Joins that contribute only their left input's columns downstream.
-LEFT_ONLY_JOINS = frozenset({JoinType.SEMI, JoinType.ANTI})
+LEFT_ONLY_JOINS = frozenset({JoinType.SEMI, JoinType.ANTI, JoinType.FILTER})
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +174,7 @@ def _join_origins(
 ) -> Dict[str, List[FieldOrigin]]:
     """Compose the origins of a join's inputs into the join's own outputs."""
     left = upstream.get(join.left, {})
-    right = upstream.get(join.right, {})
+    right = upstream.get(join.right, {}) if join.right else {}
     keys = set(join.using)
 
     origins: Dict[str, List[FieldOrigin]] = {}
@@ -201,7 +203,7 @@ def _join_influences(
     the distinction an impact analysis actually needs.
     """
     influences: List[FieldOrigin] = []
-    for side in (join.left, join.right):
+    for side in join.inputs:
         for key in join.using:
             for origin in upstream.get(side, {}).get(key, ()):
                 influences.append(
@@ -212,7 +214,29 @@ def _join_influences(
                         "{} join on {}".format(str(join.type), key),
                     )
                 )
+
+    # A filter has no keys, and its predicates are the only thing deciding which
+    # rows survive — the same INDIRECT relationship a join key has, and the one
+    # an impact analysis is looking for when it asks why rows went missing.
+    if join.is_filter and join.filters:
+        for name, sources in upstream.get(join.left, {}).items():
+            if not any(_mentions(condition, name) for condition in join.filters):
+                continue
+            for origin in sources:
+                influences.append(
+                    FieldOrigin(origin.dataset, origin.field, INDIRECT, "filter predicate")
+                )
     return influences
+
+
+def _mentions(condition: str, column: str) -> bool:
+    """Whether a predicate names this column.
+
+    Deliberately a word match rather than SQL parsing: lineage is derived
+    without a Spark session, and an over-broad INDIRECT edge is a far smaller
+    problem than a missing one.
+    """
+    return re.search(r"\b{}\b".format(re.escape(column)), condition) is not None
 
 
 def column_origins(
@@ -238,10 +262,12 @@ def column_origins(
     while remaining:
         progressed = False
         for join in list(remaining):
-            if join.left not in origins or join.right not in origins:
+            if any(name not in origins for name in join.inputs):
                 continue
             origins[join.name] = _join_origins(join, origins)
-            inherited = influences.get(join.left, []) + influences.get(join.right, [])
+            inherited = [
+                origin for name in join.inputs for origin in influences.get(name, [])
+            ]
             influences[join.name] = inherited + _join_influences(join, origins)
             remaining.remove(join)
             progressed = True

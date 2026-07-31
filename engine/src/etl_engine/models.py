@@ -58,6 +58,14 @@ class ArgumentKind(StrEnum):
 
 
 class JoinType(StrEnum):
+    """How a derived dataframe is built.
+
+    `FILTER` is the odd one: it reads a single input and keeps the rows its
+    predicates admit. It lives here rather than in a node kind of its own
+    because `joins` is the list of dataframes derived from other dataframes,
+    and a filter derives one (ADR 0007).
+    """
+
     INNER = "inner"
     LEFT = "left"
     RIGHT = "right"
@@ -65,6 +73,7 @@ class JoinType(StrEnum):
     CROSS = "cross"
     SEMI = "semi"
     ANTI = "anti"
+    FILTER = "filter"
 
 
 class TargetFormat(StrEnum):
@@ -416,8 +425,9 @@ class BlockSpec:
 class JoinSpec:
     name: str
     left: str
-    right: str
     type: JoinType
+    #: Absent for a `filter`, which reads one input. Every other type has two.
+    right: Optional[str] = None
     using: Tuple[str, ...] = ()
     filters: Tuple[str, ...] = ()
     when: Optional[GuardSpec] = None
@@ -427,20 +437,35 @@ class JoinSpec:
         return JoinSpec(
             name=document["name"],
             left=document["left"],
-            right=document["right"],
+            right=document.get("right"),
             type=JoinType(document["type"]),
             using=tuple(document.get("using", ())),
             filters=tuple(document.get("filters", ())),
             when=GuardSpec.parse(document["when"]) if "when" in document else None,
         )
 
+    @property
+    def is_filter(self) -> bool:
+        return self.type is JoinType.FILTER
+
+    @property
+    def inputs(self) -> Tuple[str, ...]:
+        """Every dataframe this node reads: one for a filter, two otherwise.
+
+        Planning, cycle detection, column resolution, lineage and the canvas all
+        ask here rather than reaching for `right`, so arity is decided once
+        instead of in six places that could disagree (ADR 0007).
+        """
+        return (self.left,) if self.right is None else (self.left, self.right)
+
     def to_dict(self) -> dict:
         result: dict = {
             "name": self.name,
             "left": self.left,
-            "right": self.right,
-            "type": str(self.type),
         }
+        if self.right is not None:
+            result["right"] = self.right
+        result["type"] = str(self.type)
         if self.using:
             result["using"] = list(self.using)
         if self.filters:

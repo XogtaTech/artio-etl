@@ -61,8 +61,9 @@ JOIN_HOW: Mapping[JoinType, str] = {
     JoinType.ANTI: "left_anti",
 }
 
-#: Joins that contribute only their left input's columns downstream.
-LEFT_ONLY_JOINS = frozenset({JoinType.SEMI, JoinType.ANTI})
+#: Joins that contribute only their left input's columns downstream. A filter
+#: has no other input to contribute one.
+LEFT_ONLY_JOINS = frozenset({JoinType.SEMI, JoinType.ANTI, JoinType.FILTER})
 
 SUCCEEDED = "succeeded"
 FAILED = "failed"
@@ -499,27 +500,32 @@ def _execute_join(
     parameters: Mapping[str, TypedValue],
 ) -> Any:
     left = _require_join_input(frames, join, index, "left")
-    right = _require_join_input(frames, join, index, "right")
     path = pointer("pipeline", "joins", index)
 
-    _verify_join_columns(join, left, right, path)
-
-    try:
-        if join.type is JoinType.CROSS:
-            frame = left.crossJoin(right)
-        else:
-            frame = left.join(right, on=list(join.using), how=JOIN_HOW[join.type])
-    except Exception as failure:  # noqa: BLE001 - re-raised as a typed error
-        # Spark resolves a join as it is built, so an incompatible key type
-        # surfaces here rather than at the write.
-        raise _analysis_error(
-            path, "Join {!r} could not be analysed".format(join.name), failure,
-            {"join": join.name},
-        ) from failure
+    if join.is_filter:
+        # One input, no keys, no match semantics — which is the entire reason
+        # this type exists. Routing rows through a self-join instead drops
+        # every row whose key is null (ADR 0007).
+        frame = left
+    else:
+        right = _require_join_input(frames, join, index, "right")
+        _verify_join_columns(join, left, right, path)
+        try:
+            if join.type is JoinType.CROSS:
+                frame = left.crossJoin(right)
+            else:
+                frame = left.join(right, on=list(join.using), how=JOIN_HOW[join.type])
+        except Exception as failure:  # noqa: BLE001 - re-raised as a typed error
+            # Spark resolves a join as it is built, so an incompatible key type
+            # surfaces here rather than at the write.
+            raise _analysis_error(
+                path, "Join {!r} could not be analysed".format(join.name), failure,
+                {"join": join.name},
+            ) from failure
 
     for position, condition in enumerate(join.filters):
-        # Post-join predicates. Parameters are rendered as escaped SQL literals
-        # by the renderer, never pasted in as text (blueprint §6.2).
+        # Predicates. Parameters are rendered as escaped SQL literals by the
+        # renderer, never pasted in as text (blueprint §6.2).
         filter_path = path + pointer("filters", position)
         rendered = render_sql(condition, parameters, filter_path)
         try:
