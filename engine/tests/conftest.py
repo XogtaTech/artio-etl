@@ -26,6 +26,10 @@ from etl_engine.spark_env import configure_environment
 #: a session after it starts.
 ICEBERG_PACKAGE_VARIABLE = "ETL_ENGINE_ICEBERG_PACKAGE"
 
+#: Set to a Deequ coordinate — e.g. `com.amazon.deequ:deequ:2.0.18-spark-4.1` —
+#: to run the quality tests against Deequ as well as the native evaluator.
+DEEQU_PACKAGE_VARIABLE = "ETL_ENGINE_DEEQU_PACKAGE"
+
 #: Catalog name the Iceberg-backed tests use.
 ICEBERG_CATALOG = "lake"
 
@@ -47,11 +51,21 @@ def spark(tmp_path_factory):
         .config("spark.sql.session.timeZone", "UTC")
     )
 
+    # Jars cannot join a running JVM, so every package a test might need is
+    # resolved here, before the one session starts.
+    packages = [
+        os.environ.get(variable)
+        for variable in (ICEBERG_PACKAGE_VARIABLE, DEEQU_PACKAGE_VARIABLE)
+    ]
+    coordinates = ",".join(package for package in packages if package)
+    if coordinates:
+        builder = builder.config("spark.jars.packages", coordinates)
+
     package = os.environ.get(ICEBERG_PACKAGE_VARIABLE)
     if package:
         warehouse = tmp_path_factory.mktemp("iceberg-warehouse")
         builder = (
-            builder.config("spark.jars.packages", package)
+            builder
             .config(
                 "spark.sql.catalog.{}".format(ICEBERG_CATALOG),
                 "org.apache.iceberg.spark.SparkCatalog",
@@ -86,3 +100,19 @@ def iceberg(spark):
             )
         )
     return ICEBERG_CATALOG
+
+
+@pytest.fixture(scope="session")
+def deequ(spark):
+    """The shared session, once Deequ is known to be on its classpath.
+
+    Deequ cannot be added to a session that has already started, so it is the
+    same session as everything else — asked for up front or not at all.
+    """
+    if not os.environ.get(DEEQU_PACKAGE_VARIABLE):
+        pytest.skip(
+            "set {} (e.g. com.amazon.deequ:deequ:2.0.18-spark-4.1) to run Deequ".format(
+                DEEQU_PACKAGE_VARIABLE
+            )
+        )
+    return spark

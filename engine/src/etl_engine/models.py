@@ -83,6 +83,27 @@ class DeleteMode(StrEnum):
     SOFT = "soft"
 
 
+class RuleKind(StrEnum):
+    NOT_NULL = "notNull"
+    UNIQUE = "unique"
+    IN_SET = "inSet"
+    BETWEEN = "between"
+    MATCHES = "matches"
+    MAX_LENGTH = "maxLength"
+
+
+class FailureAction(StrEnum):
+    """What a failed rule does to the run.
+
+    `FAIL` stops before the write; rejected rows still reach the dead-letter
+    table, because the rows that broke a load are the ones an operator needs.
+    """
+
+    FAIL = "fail"
+    WARN = "warn"
+    QUARANTINE = "quarantine"
+
+
 def _freeze(value: JsonValue) -> JsonValue:
     """Deep-freeze parsed JSON so a definition cannot be mutated in place."""
     if isinstance(value, dict):
@@ -287,6 +308,7 @@ class BlockSpec:
     source: Any
     columns: Tuple[ColumnSpec, ...] = ()
     cache: Optional[bool] = None
+    quality: Optional["QualitySpec"] = None
 
     @staticmethod
     def parse(document: Mapping[str, JsonValue]) -> "BlockSpec":
@@ -295,6 +317,7 @@ class BlockSpec:
             source=parse_source(document["source"]),
             columns=tuple(ColumnSpec.parse(item) for item in document.get("columns", ())),
             cache=document.get("cache"),
+            quality=QualitySpec.parse(document["quality"]) if "quality" in document else None,
         )
 
     def to_dict(self) -> dict:
@@ -303,6 +326,8 @@ class BlockSpec:
             result["columns"] = [column.to_dict() for column in self.columns]
         if self.cache is not None:
             result["cache"] = self.cache
+        if self.quality is not None:
+            result["quality"] = self.quality.to_dict()
         return result
 
 
@@ -402,12 +427,138 @@ class LoadSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class DeadLetterSpec:
+    """Where rejected rows go. Mandatory wherever quality rules exist."""
+
+    format: TargetFormat
+    catalog: str
+    table: str
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "DeadLetterSpec":
+        return DeadLetterSpec(
+            format=TargetFormat(document["format"]),
+            catalog=document["catalog"],
+            table=document["table"],
+        )
+
+    def to_dict(self) -> dict:
+        return {"format": str(self.format), "catalog": self.catalog, "table": self.table}
+
+
+@dataclass(frozen=True, slots=True)
+class ColumnRule:
+    """A constraint on one column's values."""
+
+    column: str
+    kind: RuleKind
+    values: Tuple[JsonValue, ...] = ()
+    minimum: Optional[float] = None
+    maximum: Optional[float] = None
+    pattern: Optional[str] = None
+    length: Optional[int] = None
+    #: Fraction of rows allowed to fail before the rule does. Zero by default:
+    #: a threshold nobody chose is not a threshold anyone should rely on.
+    tolerance: float = 0.0
+
+    @property
+    def name(self) -> str:
+        return "{}_{}".format(self.column, str(self.kind))
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "ColumnRule":
+        return ColumnRule(
+            column=document["column"],
+            kind=RuleKind(document["kind"]),
+            values=tuple(document.get("values", ())),
+            minimum=document.get("minimum"),
+            maximum=document.get("maximum"),
+            pattern=document.get("pattern"),
+            length=document.get("length"),
+            tolerance=document.get("tolerance", 0.0),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {"column": self.column, "kind": str(self.kind)}
+        if self.values:
+            result["values"] = list(self.values)
+        if self.minimum is not None:
+            result["minimum"] = self.minimum
+        if self.maximum is not None:
+            result["maximum"] = self.maximum
+        if self.pattern is not None:
+            result["pattern"] = self.pattern
+        if self.length is not None:
+            result["length"] = self.length
+        if self.tolerance:
+            result["tolerance"] = self.tolerance
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class RowRule:
+    """A predicate every row must satisfy."""
+
+    name: str
+    expression: str
+    tolerance: float = 0.0
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "RowRule":
+        return RowRule(
+            name=document["name"],
+            expression=document["expression"],
+            tolerance=document.get("tolerance", 0.0),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {"name": self.name, "expression": self.expression}
+        if self.tolerance:
+            result["tolerance"] = self.tolerance
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class QualitySpec:
+    """Rules, and where the rows that break them go."""
+
+    dead_letter: DeadLetterSpec
+    on_failure: FailureAction = FailureAction.FAIL
+    columns: Tuple[ColumnRule, ...] = ()
+    rows: Tuple[RowRule, ...] = ()
+
+    @property
+    def rule_names(self) -> Tuple[str, ...]:
+        return tuple(rule.name for rule in self.columns) + tuple(rule.name for rule in self.rows)
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "QualitySpec":
+        return QualitySpec(
+            dead_letter=DeadLetterSpec.parse(document["deadLetter"]),
+            on_failure=FailureAction(document.get("onFailure", "fail")),
+            columns=tuple(ColumnRule.parse(item) for item in document.get("columns", ())),
+            rows=tuple(RowRule.parse(item) for item in document.get("rows", ())),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {"deadLetter": self.dead_letter.to_dict()}
+        if self.on_failure is not FailureAction.FAIL:
+            result["onFailure"] = str(self.on_failure)
+        if self.columns:
+            result["columns"] = [rule.to_dict() for rule in self.columns]
+        if self.rows:
+            result["rows"] = [rule.to_dict() for rule in self.rows]
+        return result
+
+
+@dataclass(frozen=True, slots=True)
 class TargetSpec:
     block: str
     format: TargetFormat
     catalog: str
     table: str
     load: LoadSpec
+    quality: Optional[QualitySpec] = None
 
     @staticmethod
     def parse(document: Mapping[str, JsonValue]) -> "TargetSpec":
@@ -417,16 +568,20 @@ class TargetSpec:
             catalog=document["catalog"],
             table=document["table"],
             load=LoadSpec.parse(document["load"]),
+            quality=QualitySpec.parse(document["quality"]) if "quality" in document else None,
         )
 
     def to_dict(self) -> dict:
-        return {
+        result = {
             "block": self.block,
             "format": str(self.format),
             "catalog": self.catalog,
             "table": self.table,
             "load": self.load.to_dict(),
         }
+        if self.quality is not None:
+            result["quality"] = self.quality.to_dict()
+        return result
 
 
 @dataclass(frozen=True, slots=True)
