@@ -13,7 +13,16 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | { [key:
 
 export type SourceKind = 'jdbc' | 'odbc' | 'file'
 export type FileFormat = 'ebcdic' | 'csv' | 'fixed' | 'avro' | 'parquet' | 'orc'
-export type JoinType = 'inner' | 'left' | 'right' | 'full' | 'cross' | 'semi' | 'anti'
+export type JoinType =
+  | 'inner'
+  | 'left'
+  | 'right'
+  | 'full'
+  | 'cross'
+  | 'semi'
+  | 'anti'
+  /** One input, no keys: keeps the rows its predicates admit (ADR 0007). */
+  | 'filter'
 export type LoadMode = 'append' | 'overwrite' | 'scd2' | 'cdc'
 
 export interface TransformArg {
@@ -93,7 +102,8 @@ export interface Block {
 export interface Join {
   name: string
   left: string
-  right: string
+  /** Absent for a `filter`, which reads one input. */
+  right?: string
   type: JoinType
   using?: string[]
   filters?: string[]
@@ -180,8 +190,8 @@ export interface PipelineBody {
 }
 
 export interface PipelineDocument {
-  /** 1.1 once anything uses `quality`, 1.2 once anything uses `when`. */
-  version: '1.0' | '1.1' | '1.2'
+  /** 1.1 for `quality`, 1.2 for `when`, 1.3 for a `filter` join. */
+  version: '1.0' | '1.1' | '1.2' | '1.3'
   pipeline: PipelineBody
 }
 
@@ -207,6 +217,16 @@ export const findBlock = (document: PipelineDocument, name: string): Block | und
 export const findJoin = (document: PipelineDocument, name: string): Join | undefined =>
   (document.pipeline.joins ?? []).find((join) => join.name === name)
 
+/**
+ * Every dataframe a derived node reads: one for a filter, two otherwise.
+ *
+ * The canvas, the reducer and the validator all ask here rather than reaching
+ * for `right`, so arity is decided once — the same reason `JoinSpec.inputs`
+ * exists in the engine (ADR 0007).
+ */
+export const joinInputs = (join: Join): string[] =>
+  join.right === undefined ? [join.left] : [join.left, join.right]
+
 /** Every target that writes this dataframe. Any named dataframe may be one. */
 export const targetsOf = (document: PipelineDocument, name: string): Target[] =>
   document.pipeline.targets.filter((target) => target.block === name)
@@ -229,10 +249,11 @@ export const producedColumns = (document: PipelineDocument, name: string): strin
   const join = findJoin(document, name)
   if (!join) return []
   const left = findBlock(document, join.left)
-  const right = findBlock(document, join.right)
   const leftColumns = left ? outputColumns(left) : producedColumns(document, join.left)
-  // A semi or anti join contributes only its left input's columns.
-  if (join.type === 'semi' || join.type === 'anti') return leftColumns
+  // A semi or anti join contributes only its left input's columns; a filter
+  // changes which rows survive, never which columns exist.
+  if (join.right === undefined || join.type === 'semi' || join.type === 'anti') return leftColumns
+  const right = findBlock(document, join.right)
   const rightColumns = right ? outputColumns(right) : producedColumns(document, join.right)
   return [...new Set([...leftColumns, ...rightColumns])]
 }
@@ -253,8 +274,11 @@ export const ruleNames = (quality?: Quality): string[] => [
  * Quality arrived in 1.1, so a document only claims it when it uses one — a
  * pipeline that never declares a rule stays readable by a 1.0 engine.
  */
-export const requiredVersion = (document: PipelineDocument): '1.0' | '1.1' | '1.2' => {
+export const requiredVersion = (
+  document: PipelineDocument,
+): '1.0' | '1.1' | '1.2' | '1.3' => {
   const body = document.pipeline
+  if ((body.joins ?? []).some((join) => join.type === 'filter')) return '1.3'
   const usesGuards =
     body.blocks.some((block) => block.when) ||
     (body.joins ?? []).some((join) => join.when) ||

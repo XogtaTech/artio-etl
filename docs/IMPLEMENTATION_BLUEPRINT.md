@@ -165,6 +165,20 @@ join. This is intentionally stricter than Spark.
 Join references may point to source blocks or earlier/later-declared join
 outputs. Array order is presentation order, not execution order.
 
+### 3.4a Filter nodes
+
+`joins` holds every dataframe derived from another dataframe, so `type:
+"filter"` lives there: one input, no `right`, no `using`, and at least one
+predicate. The schema forbids the join fields on it rather than ignoring them.
+
+This exists because the alternative was a self `semi` join carrying the
+predicate, which drops every row whose join key is null and reports success
+(ADR 0007). Two filters over one source is the routing case: one read, one
+cache, two narrow filters.
+
+`JoinSpec.inputs` answers arity — one name or two — and planning, cycle
+detection, column resolution and lineage all use it rather than reading `right`.
+
 ### 3.5 Target load variants
 
 Represent `load` as a discriminated union instead of one permissive object,

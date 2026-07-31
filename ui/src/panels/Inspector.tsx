@@ -44,7 +44,7 @@ import type { Problem } from '../state/validate'
 import { AlertIcon } from '../shell/icons'
 
 const FILE_FORMATS: FileFormat[] = ['parquet', 'orc', 'avro', 'csv', 'fixed', 'ebcdic']
-const JOIN_TYPES = ['inner', 'left', 'right', 'full', 'cross', 'semi', 'anti'] as const
+const JOIN_TYPES = ['inner', 'left', 'right', 'full', 'cross', 'semi', 'anti', 'filter'] as const
 const LOAD_MODES: LoadMode[] = ['append', 'overwrite', 'scd2', 'cdc']
 
 const list = (value: string): string[] =>
@@ -603,11 +603,14 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
     const block = findBlock(document, name)
     return block ? outputColumns(block) : []
   }
-  const shared = columnsOf(join.left).filter((column) => columnsOf(join.right).includes(column))
+  const isFilter = join.type === 'filter'
+  const shared = join.right
+    ? columnsOf(join.left).filter((column) => columnsOf(join.right!).includes(column))
+    : []
 
   return (
     <div className="panel-section">
-      <h4>Join</h4>
+      <h4>{isFilter ? 'Filter' : 'Join'}</h4>
 
       <div className="field-row">
         <label>Type</label>
@@ -615,10 +618,25 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
           value={join.type}
           onChange={(event) => {
             const type = event.target.value as Join['type']
-            // A cross join takes no keys; dropping them keeps the document
-            // valid instead of letting the validator complain about a choice
-            // the editor just made.
-            set({ type, using: type === 'cross' ? undefined : (join.using ?? shared.slice(0, 1)) })
+            // Each type is switched *into* a valid shape rather than left for
+            // the validator to complain about a choice the editor just made. A
+            // filter has one input and no keys; everything else needs a right
+            // side back, and a cross join takes no keys.
+            if (type === 'filter') {
+              return set({
+                type,
+                right: undefined,
+                using: undefined,
+                filters: (join.filters ?? []).length > 0
+                  ? join.filters
+                  : [`${columnsOf(join.left)[0] ?? 'column'} is not null`],
+              })
+            }
+            set({
+              type,
+              right: join.right ?? names.find((name) => name !== join.name) ?? join.left,
+              using: type === 'cross' ? undefined : (join.using ?? shared.slice(0, 1)),
+            })
           }}
         >
           {JOIN_TYPES.map((type) => (
@@ -630,7 +648,7 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
       </div>
 
       <div className="field-row">
-        <label>Left</label>
+        <label>{isFilter ? 'Input' : 'Left'}</label>
         <select value={join.left} onChange={(event) => set({ left: event.target.value })}>
           {names.map((name) => (
             <option value={name} key={name}>
@@ -640,18 +658,20 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
         </select>
       </div>
 
-      <div className="field-row">
-        <label>Right</label>
-        <select value={join.right} onChange={(event) => set({ right: event.target.value })}>
-          {names.map((name) => (
-            <option value={name} key={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </div>
+      {!isFilter && (
+        <div className="field-row">
+          <label>Right</label>
+          <select value={join.right ?? ''} onChange={(event) => set({ right: event.target.value })}>
+            {names.map((name) => (
+              <option value={name} key={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
-      {join.type !== 'cross' && (
+      {!isFilter && join.type !== 'cross' && (
         <div className="field-row">
           <label>Using</label>
           <input
@@ -677,11 +697,19 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
         />
       </div>
 
-      {join.type !== 'cross' && shared.length > 0 && (
+      {!isFilter && join.type !== 'cross' && shared.length > 0 && (
         <p className="hint">Available on both inputs: {shared.join(', ')}.</p>
       )}
       <p className="hint">
-        Filters run <b>after</b> the join; source-side filtering belongs in the source query.
+        {isFilter ? (
+          <>
+            One predicate per line; a row must satisfy all of them. This derives a
+            named dataframe, so two filters over one source route rows to two
+            targets — with the source read once.
+          </>
+        ) : (
+          <>Filters run <b>after</b> the join; source-side filtering belongs in the source query.</>
+        )}
       </p>
     </div>
   )

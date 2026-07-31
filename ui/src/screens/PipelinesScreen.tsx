@@ -192,6 +192,19 @@ const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => 
             + Add join
           </button>
 
+          <button
+            className="button"
+            disabled={counts.dataframes < 1}
+            title={
+              counts.dataframes < 1
+                ? 'A filter needs a dataframe to read'
+                : 'Derive a filtered dataframe from the most recent one'
+            }
+            onClick={() => dispatch({ type: 'addFilter' })}
+          >
+            + Add filter
+          </button>
+
           <span className="chip gray">{counts.dataframes} dataframes</span>
           <span className="chip gray">{counts.joins} joins</span>
           <span className="chip gray">{counts.targets} targets</span>

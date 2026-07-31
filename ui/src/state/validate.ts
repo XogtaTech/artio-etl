@@ -17,6 +17,7 @@ import type { ErrorObject } from 'ajv'
 import schema from '@schemas/pipeline.schema.json'
 import {
   dataframeNames,
+  joinInputs,
   outputColumns,
   producedColumns,
   requiredVersion,
@@ -106,12 +107,13 @@ const semantic = (document: PipelineDocument): Problem[] => {
     }
     seen.add(join.name)
 
-    ;(['left', 'right'] as const).forEach((side) => {
-      if (!names.has(join[side])) {
+    joinInputs(join).forEach((reference, position) => {
+      const side = position === 0 ? 'left' : 'right'
+      if (!names.has(reference)) {
         problems.push({
           code: 'JOIN_REFERENCE_NOT_FOUND',
           path: `/pipeline/joins/${index}/${side}`,
-          message: `Join '${join.name}' references unknown dataframe '${join[side]}'.`,
+          message: `Join '${join.name}' references unknown dataframe '${reference}'.`,
         })
       }
     })
@@ -327,7 +329,7 @@ const cycles = (document: PipelineDocument): Problem[] => {
   const edges = new Map<string, string[]>()
   document.pipeline.blocks.forEach((block) => edges.set(block.name, guardEdge(block.when, block.name)))
   ;(document.pipeline.joins ?? []).forEach((join) =>
-    edges.set(join.name, [join.left, join.right, ...guardEdge(join.when, join.name)]),
+    edges.set(join.name, [...joinInputs(join), ...guardEdge(join.when, join.name)]),
   )
 
   const state = new Map<string, number>()

@@ -116,6 +116,7 @@ export const BlockNode = ({ data, selected }: NodeProps) => {
 export const JoinNode = ({ data, selected }: NodeProps) => {
   const { join, targets } = data as JoinNodeData
   const keys = (join.using ?? []).join(', ')
+  const isFilter = join.type === 'filter'
 
   const conditional = Boolean(join.when) || targets.some((target) => target.when)
 
@@ -125,23 +126,34 @@ export const JoinNode = ({ data, selected }: NodeProps) => {
       <div className="node-body">
         <div className="node-top">
           <span className="node-name">{join.name}</span>
-          <span className="chip violet">{join.type} join</span>
+          <span className="chip violet">{isFilter ? 'filter' : `${join.type} join`}</span>
         </div>
         <div className="node-meta">
+          {isFilter ? (
+            // The predicates are what this node *is*, so they take the line the
+            // join keys would have used rather than hiding in a footer count.
+            <div className="node-meta-row">
+              <span className="key">where</span>
+              <span className="value" title={(join.filters ?? []).join(' AND ')}>
+                {(join.filters ?? []).join(' AND ') || '—'}
+              </span>
+            </div>
+          ) : (
+            <div className="node-meta-row">
+              <span className="key">using</span>
+              <span className="value">{keys || '—'}</span>
+            </div>
+          )}
           <div className="node-meta-row">
-            <span className="key">using</span>
-            <span className="value">{keys || '—'}</span>
-          </div>
-          <div className="node-meta-row">
-            <span className="key">inputs</span>
+            <span className="key">{isFilter ? 'from' : 'inputs'}</span>
             <span className="value">
-              {join.left} · {join.right}
+              {isFilter ? join.left : `${join.left} · ${join.right}`}
             </span>
           </div>
         </div>
-        {(targets.length > 0 || (join.filters ?? []).length > 0 || join.when) && (
+        {(targets.length > 0 || (!isFilter && (join.filters ?? []).length > 0) || join.when) && (
           <div className="node-foot">
-            {(join.filters ?? []).length > 0 && (
+            {!isFilter && (join.filters ?? []).length > 0 && (
               <span className="chip gray">{(join.filters ?? []).length} filter</span>
             )}
             <QualityBadge targets={targets} />

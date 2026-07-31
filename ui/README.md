@@ -99,6 +99,12 @@ valid.
   pipeline "works" while writing nothing. The panel distinguishes the two kinds
   by what they cost an author: a run parameter is known before the run, so the
   engine's plan shows which branch executes; a row count is only known mid-run.
+- **Routing is a filter node, not a self-join.** `+ Add filter` derives a named
+  dataframe from one input with `type: "filter"`; two of them over one source
+  send rows to two targets. The panel switches a node *into* a valid shape when
+  its type changes — picking `filter` drops the right side and the keys and
+  seeds a predicate — so the editor never leaves behind a document its own
+  validator rejects.
 - **A conditional node is drawn as conditional.** Dashed border, dashed accent
   and a chip reading `runs only if …` or `writes only if …`, because a canvas
   that draws a branch that may not run identically to one that always does is

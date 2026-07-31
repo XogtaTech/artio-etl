@@ -25,7 +25,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import './canvas.css'
 import { nodeTypes } from './nodes'
-import { type PipelineDocument, targetsOf } from '../state/pipeline'
+import { joinInputs, type PipelineDocument, targetsOf } from '../state/pipeline'
 
 const COLUMN_WIDTH = 300
 const ROW_HEIGHT = 150
@@ -43,9 +43,8 @@ const layout = (document: PipelineDocument): Record<string, { x: number; y: numb
   // array order is presentation order, not execution order.
   for (let pass = 0; pass < joins.length + 1; pass += 1) {
     joins.forEach((join) => {
-      const left = depth.get(join.left) ?? 0
-      const right = depth.get(join.right) ?? 0
-      depth.set(join.name, Math.max(left, right) + 1)
+      const inputs = joinInputs(join).map((name) => depth.get(name) ?? 0)
+      depth.set(join.name, Math.max(...inputs) + 1)
     })
   }
 
@@ -101,20 +100,16 @@ export const Canvas = ({ document, selected, onSelect, onMove }: CanvasProps) =>
 
   const edges = useMemo<Edge[]>(
     () =>
-      (document.pipeline.joins ?? []).flatMap((join) => {
+      (document.pipeline.joins ?? []).flatMap((join) =>
         // A self-join contributes two edges, matching how the planner counts
-        // consumption.
-        const sides: Array<['left' | 'right', string]> = [
-          ['left', join.left],
-          ['right', join.right],
-        ]
-        return sides.map(([side, source]) => ({
-          id: `${source}->${join.name}:${side}`,
+        // consumption; a filter contributes one, because it reads one input.
+        joinInputs(join).map((source, position) => ({
+          id: `${source}->${join.name}:${position === 0 ? 'left' : 'right'}`,
           source,
           target: join.name,
           animated: false,
-        }))
-      }),
+        })),
+      ),
     [document],
   )
 

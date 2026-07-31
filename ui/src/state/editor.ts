@@ -18,6 +18,7 @@ import { useCallback, useMemo, useReducer } from 'react'
 import {
   dataframeNames,
   findBlock,
+  joinInputs,
   outputColumns,
   requiredVersion,
   type Block,
@@ -48,6 +49,7 @@ export type EditorAction =
   | { type: 'moveNode'; name: string; x: number; y: number }
   | { type: 'addBlock'; kind: SourceKind }
   | { type: 'addJoin' }
+  | { type: 'addFilter'; input?: string }
   | { type: 'renameNode'; from: string; to: string }
   | { type: 'removeNode'; name: string }
   | { type: 'setSource'; block: string; source: Source }
@@ -140,9 +142,14 @@ const columnsOf = (document: PipelineDocument, name: string): string[] => {
   if (block) return outputColumns(block)
   const join = (document.pipeline.joins ?? []).find((candidate) => candidate.name === name)
   if (!join) return []
-  const left = findBlock(document, join.left)
-  const right = findBlock(document, join.right)
-  return [...new Set([...(left ? outputColumns(left) : []), ...(right ? outputColumns(right) : [])])]
+  return [
+    ...new Set(
+      joinInputs(join).flatMap((input) => {
+        const block = findBlock(document, input)
+        return block ? outputColumns(block) : []
+      }),
+    ),
+  ]
 }
 
 /** Everything that names a dataframe, so a rename cannot leave a dangling ref. */
@@ -165,7 +172,9 @@ const renameReferences = (
       ...join,
       name: join.name === from ? to : join.name,
       left: join.left === from ? to : join.left,
-      right: join.right === from ? to : join.right,
+      // Rewritten only when present: writing `right: undefined` onto a filter
+      // would add the key the schema forbids on it.
+      ...(join.right === undefined ? {} : { right: join.right === from ? to : join.right }),
     })),
     targets: pipeline.targets.map((target) =>
       target.block === from ? { ...target, block: to } : target,
@@ -177,7 +186,7 @@ const renameReferences = (
 /** What would break if this dataframe disappeared. */
 export const referencesTo = (document: PipelineDocument, name: string): string[] => [
   ...(document.pipeline.joins ?? [])
-    .filter((join) => join.name !== name && (join.left === name || join.right === name))
+    .filter((join) => join.name !== name && joinInputs(join).includes(name))
     .map((join) => `join ${join.name}`),
   ...document.pipeline.targets
     .filter((target) => target.block === name)
@@ -229,6 +238,20 @@ export const editorReducer = (state: EditorState, action: EditorAction): EditorS
         using: [shared[0] ?? columnsOf(state.document, left)[0] ?? 'id'],
       }
       return withPipeline(state, { joins: [...(pipeline.joins ?? []), join] }, join.name)
+    }
+
+    case 'addFilter': {
+      const input = action.input ?? dataframeNames(state.document).slice(-1)[0]
+      if (!input) return state
+      const node: Join = {
+        name: uniqueName(state.document, 'df_filtered'),
+        left: input,
+        type: 'filter',
+        // The schema requires at least one predicate, so the node is created
+        // valid rather than invalid-until-typed-into.
+        filters: [`${columnsOf(state.document, input)[0] ?? 'column'} is not null`],
+      }
+      return withPipeline(state, { joins: [...(pipeline.joins ?? []), node] }, node.name)
     }
 
     case 'renameNode': {
