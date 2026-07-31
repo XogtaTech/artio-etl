@@ -314,3 +314,63 @@ def test_a_passthrough_reads_its_input_once_however_many_share_the_source(routed
     assert plan.node("df_src").consumer_count == 3
     assert plan.node("df_src").cache is True
     assert set(routed(doc)) == {"g.a", "g.b", "g.c"}
+
+
+# --- ingestion --------------------------------------------------------------
+
+def ingestion(predicates=("region = 'US'",), transform=None):
+    """One source, one passthrough, one target — and no join anywhere.
+
+    Worth its own case: before this type existed a single-source pipeline had
+    no way to filter rows at all, because blocks carry no predicates and the
+    self-join workaround needed a key to match on.
+    """
+    columns = [
+        {"name": "id", "type": "bigint", "keep": True},
+        {"name": "region", "type": "string", "keep": True},
+        {"name": "name", "type": "string", "keep": True,
+         **({"transform": transform} if transform else {})},
+    ]
+    return document(
+        [block(columns=columns)],
+        [passthrough("df_clean", predicates=predicates)],
+        [target("df_clean", "bronze.records")],
+    )
+
+
+def test_a_pipeline_whose_only_derived_node_takes_one_input_is_valid() -> None:
+    doc = ingestion()
+
+    assert structural_errors(doc) == []
+    assert validate_semantics(parse_pipeline(doc), registry=REGISTRY).ok
+
+
+def test_ingestion_does_not_cache_a_source_with_one_consumer() -> None:
+    # Routing caches because two passthroughs read the source; ingestion has
+    # one, and caching a frame read once buys nothing but memory.
+    plan = build_plan(parse_pipeline(ingestion()))
+
+    assert plan.node("df_src").consumer_count == 1
+    assert plan.node("df_src").cache is False
+
+
+def test_predicates_run_after_projection_so_they_name_output_columns(routed) -> None:
+    """A predicate sees the projected dataframe, not the raw source.
+
+    That is the difference between `name = 'alice'` matching and not matching
+    once an author adds `upper` to the column, so it is asserted rather than
+    left for someone to discover mid-ingestion.
+    """
+    doc = ingestion(predicates=("name = 'ALICE'",), transform={"fn": "upper"})
+    doc["pipeline"]["targets"][0]["table"] = "gold.us"
+
+    assert routed(doc)["gold.us"] == ["ALICE"]
+
+
+def test_ingestion_keeps_rows_with_no_key(routed) -> None:
+    # The whole point, restated for the single-source case: no key, no match
+    # semantics, nothing to lose a null-keyed row to.
+    doc = ingestion()
+    doc["pipeline"]["targets"][0]["table"] = "gold.us"
+
+    assert "no-key" in routed(doc)["gold.us"]

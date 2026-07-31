@@ -90,5 +90,15 @@ existing pipeline uses.
   value. This is the same treatment join keys already get.
 - Routing costs one read, one cache and two narrow filters, with no shuffle and
   no dependence on a non-null key.
+- **Ingestion gains row filtering it did not have.** A single-source pipeline
+  previously had no way to filter at all: blocks carry no predicates, and the
+  self-join workaround needed a key to match on. `source -> passthrough ->
+  target` is now a complete pipeline with no join anywhere in the document.
+- **A passthrough discards rows silently, and that is the wrong tool for
+  rejects.** Rows excluded by a predicate leave no trace — correct when they are
+  *routed* somewhere else, wrong when they are bad data being dropped. Rejection
+  belongs to `quality` with its dead-letter table, for exactly the reasons in
+  ADR 0005: a load that discards rows without saying which turns a data problem
+  into an investigation with no evidence.
 - Schema goes to **1.3**; a document needs it only if it uses
   `type: "passthrough"`.

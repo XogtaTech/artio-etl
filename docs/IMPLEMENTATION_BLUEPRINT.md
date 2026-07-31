@@ -181,6 +181,15 @@ cache, two narrow filters.
 `JoinSpec.inputs` answers arity — one name or two — and planning, cycle
 detection, column resolution and lineage all use it rather than reading `right`.
 
+`source -> passthrough -> target` is a complete pipeline, which is how a
+single-source ingestion filters rows; before this there was no way to, since
+blocks carry no predicates. Predicates run after projection and transforms, so
+they name output names (`alias ?? name`).
+
+Filtering is not rejection. A predicate drops rows silently, which is right when
+they are routed elsewhere and wrong when they are bad data — that case belongs
+to `quality` and its dead-letter table (ADR 0005).
+
 ### 3.5 Target load variants
 
 Represent `load` as a discriminated union instead of one permissive object,
