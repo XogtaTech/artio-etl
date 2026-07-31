@@ -352,6 +352,8 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
             artifacts=artifacts,
             parameters=parameters,
             on_stage=progress.append,
+            quality=_quality_evaluator(arguments, spark, parameters),
+            run_id=recorder.run_id,
         )
     except PipelineValidationError as failure:
         manifest = recorder.failed(failure, _partial(pipeline, progress))
@@ -411,6 +413,18 @@ def _run_lineage(arguments, pipeline, manifest: Mapping[str, Any], err: TextIO) 
     if not result.emitted:
         # Never fatal: a collector being down is not a data problem.
         print("lineage not published ({})".format(result.reason), file=err)
+
+
+def _quality_evaluator(arguments, spark, parameters):
+    """The evaluator a run's quality rules are judged by.
+
+    Built whether or not the pipeline declares rules: constructing it is cheap,
+    and the executor refuses a pipeline with rules and no evaluator rather than
+    running as though they had passed.
+    """
+    from etl_engine.quality import build_evaluator
+
+    return build_evaluator(spark, getattr(arguments, "quality_evaluator", "native"), parameters)
 
 
 def _conf_overrides(entries: Sequence[str], err: TextIO) -> Mapping[str, str]:
@@ -517,6 +531,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         metavar="KEY=VALUE",
         help="Spark configuration entry; repeatable",
+    )
+    run.add_argument(
+        "--quality-evaluator",
+        choices=["native", "deequ"],
+        default="native",
+        help="how quality rules are evaluated: native (no jar) or deequ",
     )
     run.add_argument(
         "--merge-strategy",

@@ -338,3 +338,195 @@ def test_several_reports_summarise_together() -> None:
     assert summary["verdict"] == "failed"
     assert summary["rejectedRows"] == 4
     assert summary["failedRules"] == ["df_customers:email_notNull"] * 2
+
+
+# --- enforced during execution ----------------------------------------------
+
+def pipeline_with_quality(quality_document, path="customers"):
+    from etl_engine.models import parse_pipeline
+
+    return parse_pipeline({
+        "version": "1.1",
+        "pipeline": {
+            "name": "dq_smoke",
+            "blocks": [{
+                "name": "df_customers",
+                "source": {"kind": "file", "connection": "lake", "format": "parquet", "path": path},
+                "columns": [
+                    {"name": "cust_id", "type": "bigint", "keep": True},
+                    {"name": "email", "type": "string", "keep": True},
+                    {"name": "acct_type", "type": "string", "keep": True},
+                    {"name": "amount", "type": "int", "keep": True},
+                ],
+            }],
+            "targets": [{
+                "block": "df_customers", "format": "iceberg", "catalog": "spark_catalog",
+                "table": "gold.customers", "load": {"mode": "append"},
+                "quality": quality_document,
+            }],
+        },
+    })
+
+
+class RecordingWriter:
+    """Captures what each target received, so the DLQ can be inspected."""
+
+    def __init__(self) -> None:
+        self.writes = []
+
+    def write(self, dataframe, target, index=0):
+        from etl_engine.interpreter.execute import WriteResult
+
+        self.writes.append((target.table, dataframe.collect()))
+        return WriteResult(rows_written=len(self.writes[-1][1]))
+
+
+def run_pipeline(spark, tmp_path, quality_document, registry=None):
+    from etl_engine.interpreter.execute import execute_plan
+    from etl_engine.interpreter.plan import build_plan
+    from etl_engine.quality import build_evaluator
+    from etl_engine.sources.connections import Connection, MappingConnectionResolver
+    from etl_engine.sources.files import FileSourceReader
+
+    spark.createDataFrame(ROWS, CUSTOMERS).write.mode("overwrite").parquet(
+        str(tmp_path / "customers")
+    )
+    pipeline = pipeline_with_quality(quality_document)
+    reader = FileSourceReader(
+        spark, MappingConnectionResolver({"lake": Connection("lake", str(tmp_path))})
+    )
+    writer = RecordingWriter()
+    result = execute_plan(
+        build_plan(pipeline), pipeline, reader, writer,
+        registry if registry is not None else json.loads(
+            (Path(__file__).resolve().parents[2] / "schemas/transform-registry.json").read_text()
+        ),
+        quality=build_evaluator(spark, "native"),
+        run_id="01924f1e-6d7b-7c3a-9f21-000000000001",
+    )
+    return result, writer
+
+
+DLQ_DOCUMENT = {"format": "iceberg", "catalog": "spark_catalog", "table": "gold.rejects"}
+
+
+def test_quarantine_writes_passing_rows_and_diverts_the_rest(spark, tmp_path) -> None:
+    result, writer = run_pipeline(spark, tmp_path, {
+        "deadLetter": DLQ_DOCUMENT,
+        "onFailure": "quarantine",
+        "columns": [{"column": "email", "kind": "notNull"}],
+    })
+
+    written = {table: rows for table, rows in writer.writes}
+    assert len(written["gold.customers"]) == 3
+    assert len(written["gold.rejects"]) == 1
+    assert result.quality[0].rejected_rows == 1
+
+
+def test_a_failing_gate_stops_the_run_after_writing_the_rejects(spark, tmp_path) -> None:
+    # The evidence lands even though the run does not: ADR 0005.
+    with pytest.raises(ResolutionError) as failure:
+        run_pipeline(spark, tmp_path, {
+            "deadLetter": DLQ_DOCUMENT,
+            "onFailure": "fail",
+            "columns": [{"column": "email", "kind": "notNull"}],
+        })
+
+    assert "email_notNull" in failure.value.errors[0].message
+    assert failure.value.errors[0].details["rejectedRows"] == 1
+
+
+def test_the_rejects_reach_the_dead_letter_table_before_the_failure(spark, tmp_path) -> None:
+    # The property ADR 0005 rests on: a stopped run still leaves the evidence.
+    from etl_engine.interpreter.execute import execute_plan
+    from etl_engine.interpreter.plan import build_plan
+    from etl_engine.quality import build_evaluator
+    from etl_engine.sources.connections import Connection, MappingConnectionResolver
+    from etl_engine.sources.files import FileSourceReader
+
+    spark.createDataFrame(ROWS, CUSTOMERS).write.mode("overwrite").parquet(str(tmp_path / "customers"))
+    pipeline = pipeline_with_quality({
+        "deadLetter": DLQ_DOCUMENT,
+        "onFailure": "fail",
+        "columns": [{"column": "email", "kind": "notNull"}],
+    })
+    reader = FileSourceReader(
+        spark, MappingConnectionResolver({"lake": Connection("lake", str(tmp_path))})
+    )
+    writer = RecordingWriter()
+
+    with pytest.raises(ResolutionError):
+        execute_plan(
+            build_plan(pipeline), pipeline, reader, writer,
+            json.loads((Path(__file__).resolve().parents[2] / "schemas/transform-registry.json").read_text()),
+            quality=build_evaluator(spark, "native"),
+        )
+
+    written = dict(writer.writes)
+    assert "gold.rejects" in written and len(written["gold.rejects"]) == 1
+    # The target itself was never written: the gate stopped the run first.
+    assert "gold.customers" not in written
+
+
+def test_warn_writes_everything_and_still_reports(spark, tmp_path) -> None:
+    result, writer = run_pipeline(spark, tmp_path, {
+        "deadLetter": DLQ_DOCUMENT,
+        "onFailure": "warn",
+        "columns": [{"column": "email", "kind": "notNull"}],
+    })
+
+    written = {table: rows for table, rows in writer.writes}
+    assert len(written["gold.customers"]) == 4
+    assert not result.quality[0].passed
+
+
+def test_a_passing_gate_writes_nothing_to_the_dead_letter_table(spark, tmp_path) -> None:
+    result, writer = run_pipeline(spark, tmp_path, {
+        "deadLetter": DLQ_DOCUMENT,
+        "columns": [{"column": "cust_id", "kind": "notNull"}],
+    })
+
+    assert [table for table, _ in writer.writes] == ["gold.customers"]
+    assert result.quality[0].passed
+
+
+def test_internal_columns_never_reach_the_target(spark, tmp_path) -> None:
+    _, writer = run_pipeline(spark, tmp_path, {
+        "deadLetter": DLQ_DOCUMENT,
+        "onFailure": "quarantine",
+        "columns": [{"column": "email", "kind": "notNull"}],
+    })
+
+    rows = dict(writer.writes)["gold.customers"]
+    assert set(rows[0].asDict()) == {"cust_id", "email", "acct_type", "amount"}
+
+
+def test_a_rejected_row_carries_its_run_and_reason(spark, tmp_path) -> None:
+    _, writer = run_pipeline(spark, tmp_path, {
+        "deadLetter": DLQ_DOCUMENT,
+        "onFailure": "quarantine",
+        "columns": [{"column": "email", "kind": "notNull"}],
+    })
+
+    rejected = dict(writer.writes)["gold.rejects"][0].asDict()
+    assert rejected["_dq_dataframe"] == "df_customers"
+    assert rejected["_dq_run_id"] == "01924f1e-6d7b-7c3a-9f21-000000000001"
+
+
+def test_rules_without_an_evaluator_refuse_to_run(spark, tmp_path) -> None:
+    # Running as though the rules had passed would be worse than refusing.
+    from etl_engine.interpreter.execute import execute_plan
+    from etl_engine.interpreter.plan import build_plan
+    from etl_engine.sources.connections import Connection, MappingConnectionResolver
+    from etl_engine.sources.files import FileSourceReader
+
+    spark.createDataFrame(ROWS, CUSTOMERS).write.mode("overwrite").parquet(str(tmp_path / "customers"))
+    pipeline = pipeline_with_quality({
+        "deadLetter": DLQ_DOCUMENT, "columns": [{"column": "email", "kind": "notNull"}]
+    })
+    reader = FileSourceReader(
+        spark, MappingConnectionResolver({"lake": Connection("lake", str(tmp_path))})
+    )
+
+    with pytest.raises(ResolutionError, match="no evaluator was configured"):
+        execute_plan(build_plan(pipeline), pipeline, reader, RecordingWriter(), {"functions": []})

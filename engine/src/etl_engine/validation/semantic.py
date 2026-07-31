@@ -67,6 +67,7 @@ def validate_semantics(
     _check_join_keys(pipeline, columns, errors)
     _check_targets(pipeline, columns, errors)
     _check_sources(pipeline, errors)
+    _check_quality(pipeline, columns, errors)
     _check_placeholders(pipeline, errors)
     _check_inline_credentials(pipeline, errors)
     if registry is not None:
@@ -267,6 +268,91 @@ def _check_sources(pipeline: PipelineDefinition, errors: ErrorAccumulator) -> No
                 source.sql or "",
                 pointer("pipeline", "blocks", index, "source", "sql"),
             ))
+
+
+def _check_quality(
+    pipeline: PipelineDefinition,
+    columns: Mapping[str, Optional[Tuple[str, ...]]],
+    errors: ErrorAccumulator,
+) -> None:
+    """Quality rules must name columns that exist, and reject somewhere else.
+
+    A rule against a column the dataframe does not produce is a typo that would
+    otherwise surface at read time, on a cluster, hours later. And a dead-letter
+    table pointed at its own target would mix rejected rows into the data they
+    were rejected from — the one destination it must not be.
+    """
+    for index, block in enumerate(pipeline.blocks):
+        if block.quality is None:
+            continue
+        _check_quality_block(
+            block.quality,
+            columns.get(block.name),
+            block.name,
+            pointer("pipeline", "blocks", index, "quality"),
+            errors,
+        )
+
+    for index, target in enumerate(pipeline.targets):
+        if target.quality is None:
+            continue
+        path = pointer("pipeline", "targets", index, "quality")
+        _check_quality_block(
+            target.quality, columns.get(target.block), target.block, path, errors
+        )
+
+        dead_letter = target.quality.dead_letter
+        if (dead_letter.catalog, dead_letter.table) == (target.catalog, target.table):
+            errors.add(
+                ErrorCode.UNSUPPORTED_TARGET_COMBINATION,
+                path + pointer("deadLetter"),
+                "The dead-letter table is the target itself; rejected rows would be "
+                "written into the data they were rejected from.",
+                table=target.table,
+            )
+
+
+def _check_quality_block(
+    quality,
+    available: Optional[Tuple[str, ...]],
+    dataframe: str,
+    path: str,
+    errors: ErrorAccumulator,
+) -> None:
+    seen: Set[str] = set()
+    for position, rule in enumerate(quality.columns):
+        if rule.name in seen:
+            errors.add(
+                ErrorCode.DUPLICATE_OUTPUT_COLUMN,
+                path + pointer("columns", position),
+                "Rule {!r} is declared more than once; its results would be "
+                "indistinguishable.".format(rule.name),
+                rule=rule.name,
+            )
+        seen.add(rule.name)
+
+        # An undeclared schema is unknowable until read, so a rule against it is
+        # checked at resolution rather than guessed at here.
+        if available is not None and rule.column not in available:
+            errors.add(
+                ErrorCode.COLUMN_NOT_FOUND,
+                path + pointer("columns", position, "column"),
+                "Quality rule names column {!r}, which {!r} does not produce.".format(
+                    rule.column, dataframe
+                ),
+                column=rule.column,
+                dataframe=dataframe,
+            )
+
+    for position, rule in enumerate(quality.rows):
+        if rule.name in seen:
+            errors.add(
+                ErrorCode.DUPLICATE_OUTPUT_COLUMN,
+                path + pointer("rows", position),
+                "Rule {!r} is declared more than once.".format(rule.name),
+                rule=rule.name,
+            )
+        seen.add(rule.name)
 
 
 def _check_join_keys(

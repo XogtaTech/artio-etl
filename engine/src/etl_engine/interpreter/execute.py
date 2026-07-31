@@ -110,6 +110,8 @@ class ExecutionResult:
     pipeline_name: str
     status: str
     stages: Tuple[StageResult, ...]
+    #: One report per dataframe that declared quality rules.
+    quality: Tuple[Any, ...] = ()
 
     def stage(self, name: str) -> StageResult:
         for candidate in self.stages:
@@ -118,11 +120,14 @@ class ExecutionResult:
         raise KeyError(name)
 
     def to_dict(self) -> dict:
-        return {
+        record = {
             "pipeline": self.pipeline_name,
             "status": self.status,
             "stages": [stage.to_dict() for stage in self.stages],
         }
+        if self.quality:
+            record["quality"] = [report.to_dict() for report in self.quality]
+        return record
 
 
 class CacheLedger:
@@ -207,6 +212,8 @@ def execute_plan(
     parameters: Optional[Mapping[str, TypedValue]] = None,
     clock: Callable[[], float] = time.monotonic,
     on_stage: Optional[Callable[[StageResult], None]] = None,
+    quality: Optional[Any] = None,
+    run_id: Optional[str] = None,
 ) -> ExecutionResult:
     """Run every node in plan order, then every target in declaration order.
 
@@ -223,6 +230,7 @@ def execute_plan(
     ledger = CacheLedger(plan)
     frames: Dict[str, Any] = {}
     stages: List[StageResult] = []
+    reports: List[Any] = []
     current: Optional[Tuple[str, str, float]] = None
 
     def settle(name: str, kind: str, status: str, started: float, **extra) -> None:
@@ -247,6 +255,12 @@ def execute_plan(
             else:  # pragma: no cover - the planner emits no other kind
                 raise ValueError("unknown plan node kind {!r}".format(node.kind))
 
+            if node.kind == BLOCK and blocks[node.name][1].quality is not None:
+                frame = _enforce_quality(
+                    frame, blocks[node.name][1].quality, node.name, quality, writer,
+                    run_id, blocks[node.name][0], reports,
+                )
+
             if node.cache:
                 frame = _cache(frame)
                 ledger.hold(node.name, frame)
@@ -259,6 +273,10 @@ def execute_plan(
             name = "{} -> {}".format(target.block, target.table)
             current = (name, "target", started)
             frame = _require_frame(frames, target.block, index)
+            if target.quality is not None:
+                frame = _enforce_quality(
+                    frame, target.quality, target.block, quality, writer, run_id, index, reports,
+                )
             result = _write(writer, frame, target, index)
             settle(name, "target", SUCCEEDED, started, rows_written=result.rows_written)
             current = None
@@ -273,8 +291,69 @@ def execute_plan(
 
     ledger.release_all()
     return ExecutionResult(
-        pipeline_name=pipeline.name, status=SUCCEEDED, stages=tuple(stages)
+        pipeline_name=pipeline.name,
+        status=SUCCEEDED,
+        stages=tuple(stages),
+        quality=tuple(reports),
     )
+
+
+def _enforce_quality(
+    frame: Any,
+    specification: Any,
+    dataframe: str,
+    evaluator: Optional[Any],
+    writer: TargetWriter,
+    run_id: Optional[str],
+    index: int,
+    reports: List[Any],
+) -> Any:
+    """Evaluate the rules, write the rejects, then let the policy decide.
+
+    The order is the point: rejected rows reach the dead-letter table under
+    every action, including `fail`. A run that stops because a rule failed is
+    exactly the run whose rejected rows someone needs to look at, and discarding
+    them would leave an operator with a code and no evidence (ADR 0005).
+    """
+    from etl_engine.models import FailureAction
+    from etl_engine.quality import build_evaluator
+    from etl_engine.quality.gate import (
+        annotate_rejected,
+        apply_policy,
+        dead_letter_target,
+        split,
+        strip,
+        with_rejected_count,
+    )
+
+    if evaluator is None:
+        # No evaluator was supplied, so the rules cannot be honoured. Running
+        # the pipeline as though they had passed would be worse than refusing.
+        raise ResolutionError([
+            ValidationError(
+                ErrorCode.UNSUPPORTED_TARGET_COMBINATION,
+                pointer("pipeline", "targets", index, "quality"),
+                "{!r} declares quality rules but no evaluator was configured.".format(dataframe),
+                {"dataframe": dataframe},
+            )
+        ])
+
+    report, annotated = evaluator.evaluate(frame, specification, dataframe)
+    passing, rejected = split(annotated, specification)
+
+    rejected_count = rejected.count()
+    if rejected_count:
+        stamped = annotate_rejected(strip(rejected, specification), dataframe, run_id)
+        _write(writer, stamped, dead_letter_target(specification, dataframe), index)
+
+    report = with_rejected_count(report, rejected_count)
+    reports.append(report)
+    apply_policy(report, dataframe, index)
+
+    # Quarantine continues with what passed; warn continues with everything,
+    # because the author asked to be told rather than filtered.
+    kept = passing if specification.on_failure is FailureAction.QUARANTINE else annotated
+    return strip(kept, specification)
 
 
 def _execute_block(
