@@ -312,3 +312,31 @@ def test_without_connections_namespaces_say_so() -> None:
 
     namespaces = {dataset["namespace"] for dataset in json.loads(out)["inputs"]}
     assert namespaces == {"connection://oracle_crm", "connection://mainframe_landing"}
+
+
+# --- allocation -------------------------------------------------------------
+
+def test_an_explicit_conf_overrides_the_allocator(tmp_path: Path) -> None:
+    # An operator overriding a computed setting has a reason the allocator
+    # cannot see, so --conf is applied last.
+    from etl_engine.allocation import allocate
+    from etl_engine.cli import _conf_overrides
+    from etl_engine.interpreter.plan import build_plan
+    from etl_engine.models import parse_pipeline
+
+    pipeline = parse_pipeline(example())
+    allocation = allocate(build_plan(pipeline), pipeline)
+    settings = dict(allocation.settings)
+    settings.update(_conf_overrides(["spark.sql.shuffle.partitions=99"], io.StringIO()))
+
+    assert allocation.settings["spark.sql.shuffle.partitions"] != "99"
+    assert settings["spark.sql.shuffle.partitions"] == "99"
+
+
+def test_a_malformed_conf_is_a_usage_error() -> None:
+    from etl_engine.cli import _conf_overrides
+
+    with pytest.raises(SystemExit) as failure:
+        _conf_overrides(["not-a-pair"], io.StringIO())
+
+    assert failure.value.code == EXIT_USAGE

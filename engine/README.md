@@ -118,6 +118,19 @@ The token comes from `ETL_ENGINE_LINEAGE_TOKEN`, never a flag: a credential on a
 command line lands in shell history and process listings. Delivery failure is
 reported and never fatal — a collector being down is not a data problem.
 
+`--allocate auto` (the default) sizes the run before the session starts, from
+the plan's shape on a first run and from the pipeline's own manifests after
+that: how many sources can be read in parallel, how many joins imply a shuffle,
+what will be cached, whether an SCD2/CDC target reads the table as well as the
+batch, and what recent runs actually took. `--cluster-budget FILE` is a ceiling,
+never a target. Every number is printed with the reason it was chosen, and an
+explicit `--conf` always wins — an operator overriding the allocator has a
+reason it cannot see.
+
+Where more executors would not help, it says so rather than adding them: a JDBC
+source without `partitionColumn`/`numPartitions` is read through one connection
+however large the cluster is.
+
 Layout:
 
 - `src/etl_engine/` — package root; `main.py` is the entrypoint (`python -m etl_engine.main <command>`)

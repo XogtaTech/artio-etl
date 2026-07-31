@@ -324,17 +324,26 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     # Stages are collected as they settle, so a failed run's manifest still
     # shows how far it got.
     progress: List[Any] = []
+    plan = build_plan(pipeline)
+
+    # Sizing happens before the session exists, because executor settings
+    # cannot be changed once a JVM is running. Explicit --conf always wins: an
+    # operator overriding the allocator has a reason the allocator cannot see.
+    allocation = _allocate(arguments, plan, pipeline, err)
+    settings = dict(allocation.settings) if allocation else {}
+    settings.update(_conf_overrides(getattr(arguments, "conf", None) or [], err))
+
     # Catalogs and jars are applied at session build: a jar cannot join a
     # running JVM, and a catalog configured late would not exist at write time.
     spark = build_session(
         master=arguments.master,
         application="etl-engine-run",
         catalogs=load_catalogs(getattr(arguments, "catalogs_file", None)),
-        configuration=_conf_overrides(getattr(arguments, "conf", None) or [], err),
+        configuration=settings,
     )
     try:
         execution = execute_plan(
-            build_plan(pipeline),
+            plan,
             pipeline,
             build_source_registry(spark, connections, parameters),
             build_target_writer(
@@ -413,6 +422,36 @@ def _run_lineage(arguments, pipeline, manifest: Mapping[str, Any], err: TextIO) 
     if not result.emitted:
         # Never fatal: a collector being down is not a data problem.
         print("lineage not published ({})".format(result.reason), file=err)
+
+
+def _allocate(arguments, plan, pipeline, err: TextIO):
+    """Size the run from its plan and its history, unless told not to.
+
+    Reported rather than applied silently: an allocator whose numbers cannot be
+    interrogated is one an operator switches off the first time it is wrong.
+    """
+    if getattr(arguments, "allocate", "auto") != "auto":
+        return None
+
+    from etl_engine.allocation import ClusterBudget, allocate, history_from_manifests
+
+    budget = ClusterBudget()
+    if getattr(arguments, "cluster_budget", None):
+        budget = ClusterBudget.parse(_read_json(Path(arguments.cluster_budget), err))
+
+    history = history_from_manifests(
+        Path(arguments.manifest_dir) if getattr(arguments, "manifest_dir", None) else None,
+        pipeline.name,
+    )
+    allocation = allocate(plan, pipeline, budget, history)
+
+    if not getattr(arguments, "as_json", False):
+        print("allocation (from {}):".format(allocation.to_dict()["basedOn"]), file=err)
+        for decision in allocation.decisions:
+            print("  {} = {}  — {}".format(decision.key, decision.value, decision.reason), file=err)
+        for note in allocation.recommendations:
+            print("  note: {}".format(note), file=err)
+    return allocation
 
 
 def _quality_evaluator(arguments, spark, parameters):
@@ -531,6 +570,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         metavar="KEY=VALUE",
         help="Spark configuration entry; repeatable",
+    )
+    run.add_argument(
+        "--allocate",
+        choices=["auto", "off"],
+        default="auto",
+        help="size executors from the plan and past runs (default), or leave Spark's defaults",
+    )
+    run.add_argument(
+        "--cluster-budget",
+        help="JSON ceiling for the allocator: max executors, cores, memory",
     )
     run.add_argument(
         "--quality-evaluator",
