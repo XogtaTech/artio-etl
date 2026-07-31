@@ -1,0 +1,404 @@
+"""Node execution and cache release (blueprint row 19, §7.3 and §8).
+
+Orchestration is written against ports — a source reader, a target writer — so
+a real run and a dry run share this file exactly. Only acquisition and
+persistence differ, which is what makes "dry-run uses the same executor" a
+property of the code rather than a promise in a document.
+
+The cache ledger is the part worth reading carefully. The planner decides *what*
+to cache; this module decides *when to let go*. Every dependency edge and every
+target reference is one consumption, so a dataframe is unpersisted the moment
+its last consumer finishes rather than at the end of the run. A self-join
+consumes its input twice and decrements twice. On failure every cached frame is
+released before the error propagates, because an aborted run that leaves blocks
+pinned in the executors' storage memory degrades the next one.
+
+Spark is imported lazily and only for the join path, so a caller can import this
+module to inspect its types without paying for a JVM.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Tuple
+
+from etl_engine.errors import (
+    ErrorCode,
+    ResolutionError,
+    RuntimeExecutionError,
+    ValidationError,
+    pointer,
+)
+from etl_engine.interpreter.plan import BLOCK, JOIN, ExecutionPlan
+from etl_engine.models import (
+    BlockSpec,
+    JoinSpec,
+    JoinType,
+    PipelineDefinition,
+    TargetSpec,
+)
+from etl_engine.parameters import TypedValue, render_sql
+from etl_engine.sources.base import ArtifactMap, verify_discovered_schema
+from etl_engine.transforms.apply import apply_block
+
+#: Spark's name for each join type. Semi and anti joins keep only left columns.
+JOIN_HOW: Mapping[JoinType, str] = {
+    JoinType.INNER: "inner",
+    JoinType.LEFT: "left",
+    JoinType.RIGHT: "right",
+    JoinType.FULL: "full",
+    JoinType.CROSS: "cross",
+    JoinType.SEMI: "left_semi",
+    JoinType.ANTI: "left_anti",
+}
+
+#: Joins that contribute only their left input's columns downstream.
+LEFT_ONLY_JOINS = frozenset({JoinType.SEMI, JoinType.ANTI})
+
+SUCCEEDED = "succeeded"
+FAILED = "failed"
+
+
+class SourceReader(Protocol):
+    def read(self, block: BlockSpec, artifacts: ArtifactMap) -> Any:
+        ...
+
+
+class TargetWriter(Protocol):
+    def write(self, dataframe: Any, target: TargetSpec) -> "WriteResult":
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class WriteResult:
+    """What a writer reports back.
+
+    `rows_written` is optional because counting rows can cost an extra Spark
+    action (blueprint §12); a writer supplies it only when the format hands it
+    over for free.
+    """
+
+    rows_written: Optional[int] = None
+    details: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class StageResult:
+    name: str
+    kind: str
+    status: str
+    duration_seconds: float
+    rows_written: Optional[int] = None
+    cached: bool = False
+
+    def to_dict(self) -> dict:
+        result = {
+            "name": self.name,
+            "kind": self.kind,
+            "status": self.status,
+            "durationSeconds": round(self.duration_seconds, 6),
+            "cached": self.cached,
+        }
+        if self.rows_written is not None:
+            result["rowsWritten"] = self.rows_written
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionResult:
+    pipeline_name: str
+    status: str
+    stages: Tuple[StageResult, ...]
+
+    def stage(self, name: str) -> StageResult:
+        for candidate in self.stages:
+            if candidate.name == name:
+                return candidate
+        raise KeyError(name)
+
+    def to_dict(self) -> dict:
+        return {
+            "pipeline": self.pipeline_name,
+            "status": self.status,
+            "stages": [stage.to_dict() for stage in self.stages],
+        }
+
+
+class CacheLedger:
+    """Tracks remaining consumers and releases a frame when it reaches zero.
+
+    Consumption is counted at **materialization**, not at plan position: Spark
+    is lazy, and a cached block is only populated when a target write forces it.
+    Decrementing when a join is *constructed* would unpersist the input before
+    anything had been cached, which is why a completed write is the only event
+    that moves this ledger. A node whose count reaches zero retires and passes
+    one consumption on to each of its own dependencies, so releases cascade
+    upstream in the order the data actually stopped being needed. See
+    ADR 0003.
+    """
+
+    def __init__(self, plan: ExecutionPlan) -> None:
+        self._remaining: Dict[str, int] = {
+            node.name: node.consumer_count for node in plan.nodes
+        }
+        self._dependencies: Dict[str, Tuple[str, ...]] = {
+            node.name: node.dependencies for node in plan.nodes
+        }
+        self._cached: Dict[str, Any] = {}
+        self._retired: set = set()
+        self.released: List[str] = []
+
+    def hold(self, name: str, frame: Any) -> None:
+        """Record a frame as cached so it can be released later."""
+        self._cached[name] = frame
+
+    def finish(self, name: str) -> None:
+        """Count one completed consumption, retiring the node at zero."""
+        if name not in self._remaining:
+            return
+        self._remaining[name] -= 1
+        if self._remaining[name] <= 0:
+            self._retire(name)
+
+    def _retire(self, name: str) -> None:
+        if name in self._retired:
+            return
+        self._retired.add(name)
+        self.release(name)
+        # This node will never be read again, so its inputs have one fewer
+        # consumer. A self-join lists its input twice and decrements twice.
+        for dependency in self._dependencies.get(name, ()):
+            self.finish(dependency)
+
+    def release(self, name: str) -> None:
+        frame = self._cached.pop(name, None)
+        if frame is None:
+            return
+        _unpersist(frame)
+        self.released.append(name)
+
+    def release_all(self) -> None:
+        """End-of-run and failure cleanup: nothing stays pinned afterwards."""
+        for name in list(self._cached):
+            self.release(name)
+
+    @property
+    def held(self) -> Tuple[str, ...]:
+        return tuple(sorted(self._cached))
+
+    def remaining(self, name: str) -> int:
+        return self._remaining.get(name, 0)
+
+
+def _unpersist(frame: Any) -> None:
+    unpersist = getattr(frame, "unpersist", None)
+    if callable(unpersist):
+        unpersist()
+
+
+def execute_plan(
+    plan: ExecutionPlan,
+    pipeline: PipelineDefinition,
+    reader: SourceReader,
+    writer: TargetWriter,
+    registry: Mapping[str, Any],
+    artifacts: Optional[ArtifactMap] = None,
+    parameters: Optional[Mapping[str, TypedValue]] = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> ExecutionResult:
+    """Run every node in plan order, then every target in declaration order."""
+    artifacts = artifacts or {}
+    parameters = dict(parameters or {})
+    blocks = {block.name: (index, block) for index, block in enumerate(pipeline.blocks)}
+    joins = {join.name: (index, join) for index, join in enumerate(pipeline.joins)}
+
+    ledger = CacheLedger(plan)
+    frames: Dict[str, Any] = {}
+    stages: List[StageResult] = []
+
+    try:
+        for node in plan.nodes:
+            started = clock()
+            if node.kind == BLOCK:
+                index, block = blocks[node.name]
+                frame = _execute_block(block, index, reader, registry, artifacts)
+            elif node.kind == JOIN:
+                index, join = joins[node.name]
+                frame = _execute_join(join, index, frames, parameters)
+            else:  # pragma: no cover - the planner emits no other kind
+                raise ValueError("unknown plan node kind {!r}".format(node.kind))
+
+            if node.cache:
+                frame = _cache(frame)
+                ledger.hold(node.name, frame)
+            frames[node.name] = frame
+            stages.append(StageResult(
+                name=node.name,
+                kind=node.kind,
+                status=SUCCEEDED,
+                duration_seconds=clock() - started,
+                cached=node.cache,
+            ))
+
+        for index, target in enumerate(pipeline.targets):
+            started = clock()
+            frame = _require_frame(frames, target.block, index)
+            result = _write(writer, frame, target, index)
+            stages.append(StageResult(
+                name="{} -> {}".format(target.block, target.table),
+                kind="target",
+                status=SUCCEEDED,
+                duration_seconds=clock() - started,
+                rows_written=result.rows_written,
+            ))
+            # A completed write is the materialization event that lets the
+            # ledger release this target's input and cascade upstream.
+            ledger.finish(target.block)
+    except Exception:
+        ledger.release_all()
+        raise
+
+    ledger.release_all()
+    return ExecutionResult(
+        pipeline_name=pipeline.name, status=SUCCEEDED, stages=tuple(stages)
+    )
+
+
+def _execute_block(
+    block: BlockSpec,
+    index: int,
+    reader: SourceReader,
+    registry: Mapping[str, Any],
+    artifacts: ArtifactMap,
+) -> Any:
+    """Read, check the discovered schema, then project and transform."""
+    frame = reader.read(block, artifacts)
+    verify_discovered_schema(block, list(frame.columns), index)
+    return apply_block(frame, block, registry, index)
+
+
+def _execute_join(
+    join: JoinSpec,
+    index: int,
+    frames: Mapping[str, Any],
+    parameters: Mapping[str, TypedValue],
+) -> Any:
+    left = _require_join_input(frames, join, index, "left")
+    right = _require_join_input(frames, join, index, "right")
+    path = pointer("pipeline", "joins", index)
+
+    _verify_join_columns(join, left, right, path)
+
+    if join.type is JoinType.CROSS:
+        frame = left.crossJoin(right)
+    else:
+        frame = left.join(right, on=list(join.using), how=JOIN_HOW[join.type])
+
+    for position, condition in enumerate(join.filters):
+        # Post-join predicates. Parameters are rendered as escaped SQL literals
+        # by the renderer, never pasted in as text (blueprint §6.2).
+        rendered = render_sql(condition, parameters, path + pointer("filters", position))
+        frame = frame.filter(rendered)
+    return frame
+
+
+def _verify_join_columns(join: JoinSpec, left: Any, right: Any, path: str) -> None:
+    """Keys must exist on both sides, and non-key names must not collide.
+
+    Spark would keep both copies of a duplicated non-key name and make every
+    later reference ambiguous, so this is intentionally stricter than Spark
+    (blueprint §3.4): alias the column in its source block instead.
+    """
+    errors: List[ValidationError] = []
+    left_columns, right_columns = list(left.columns), list(right.columns)
+
+    if join.type is JoinType.CROSS and join.using:
+        errors.append(ValidationError(
+            ErrorCode.JOIN_KEY_NOT_FOUND,
+            path + pointer("using"),
+            "A cross join does not take join keys.",
+            {"join": join.name},
+        ))
+
+    for position, key in enumerate(join.using):
+        for side, available in (("left", left_columns), ("right", right_columns)):
+            if key not in available:
+                errors.append(ValidationError(
+                    ErrorCode.JOIN_KEY_NOT_FOUND,
+                    path + pointer("using", position),
+                    "Join {!r} key {!r} is not present on its {} input.".format(
+                        join.name, key, side
+                    ),
+                    {"join": join.name, "key": key, "side": side},
+                ))
+
+    if join.type not in LEFT_ONLY_JOINS:
+        shared = sorted((set(left_columns) & set(right_columns)) - set(join.using))
+        if shared:
+            errors.append(ValidationError(
+                ErrorCode.AMBIGUOUS_JOIN_OUTPUT,
+                path,
+                "Join {!r} would produce ambiguous column(s) {}; alias them in the source blocks.".format(
+                    join.name, ", ".join(shared)
+                ),
+                {"join": join.name, "columns": shared},
+            ))
+
+    if errors:
+        raise ResolutionError(errors)
+
+
+def _require_join_input(frames: Mapping[str, Any], join: JoinSpec, index: int, side: str) -> Any:
+    name = getattr(join, side)
+    if name not in frames:
+        raise ResolutionError([
+            ValidationError(
+                ErrorCode.JOIN_REFERENCE_NOT_FOUND,
+                pointer("pipeline", "joins", index, side),
+                "Join {!r} references unknown dataframe {!r}.".format(join.name, name),
+                {"reference": name},
+            )
+        ])
+    return frames[name]
+
+
+def _require_frame(frames: Mapping[str, Any], name: str, index: int) -> Any:
+    if name not in frames:
+        raise ResolutionError([
+            ValidationError(
+                ErrorCode.TARGET_REFERENCE_NOT_FOUND,
+                pointer("pipeline", "targets", index, "block"),
+                "Target references unknown dataframe {!r}.".format(name),
+                {"reference": name},
+            )
+        ])
+    return frames[name]
+
+
+def _write(writer: TargetWriter, frame: Any, target: TargetSpec, index: int) -> WriteResult:
+    try:
+        result = writer.write(frame, target)
+    except RuntimeExecutionError:
+        raise
+    except Exception as failure:  # noqa: BLE001 - re-raised as a typed error
+        raise RuntimeExecutionError([
+            ValidationError(
+                ErrorCode.TARGET_WRITE_FAILED,
+                pointer("pipeline", "targets", index),
+                "Writing {!r} failed: {}".format(
+                    target.table, str(failure).splitlines()[0][:500]
+                ),
+                {"table": target.table, "mode": str(target.load.mode)},
+            )
+        ]) from failure
+    return result if result is not None else WriteResult()
+
+
+def _cache(frame: Any) -> Any:
+    """Cache lazily; writers and downstream actions materialise it (§7.3)."""
+    cache = getattr(frame, "cache", None)
+    if not callable(cache):
+        return frame
+    cached = cache()
+    return frame if cached is None else cached

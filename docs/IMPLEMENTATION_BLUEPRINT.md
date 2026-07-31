@@ -457,10 +457,13 @@ PIPELINE_CYCLE: df_a -> df_b -> df_c -> df_a
 ### 7.3 Cache lifetime
 
 Execution maintains a remaining-consumer counter. Cache a node immediately
-after materialization if its plan says `cache`. After each consuming join or
-target completes, decrement each input's counter. Unpersist a cached dataframe
-when its counter reaches zero, including on failure cleanup. A self-join
-decrements twice.
+after materialization if its plan says `cache`. Decrement each input's counter
+when a consumption completes, and unpersist a cached dataframe when its counter
+reaches zero, including on failure cleanup. A self-join decrements twice.
+
+Because Spark is lazy, a join "completing" is not a consumption: the only event
+that moves the counter is a completed target write, from which releases cascade
+upstream. See [ADR 0003](adr/0003-cache-release-follows-materialization.md).
 
 Caching is lazy by default. Writers and downstream actions materialize it. Dry
 run may call a zero-row action to force analyzer resolution.
