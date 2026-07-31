@@ -599,14 +599,13 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
 
   const set = (patch: Partial<Join>) => dispatch({ type: 'setJoin', name: join.name, join: patch })
 
-  const columnsOf = (name: string): string[] => {
-    const block = findBlock(document, name)
-    return block ? outputColumns(block) : []
-  }
+  // Resolved through the whole chain, so an input that is itself derived still
+  // reports its columns.
+  const columnsOf = (name: string): string[] => producedColumns(document, name)
   const isPassthrough = join.type === 'passthrough'
-  const shared = join.right
-    ? columnsOf(join.left).filter((column) => columnsOf(join.right!).includes(column))
-    : []
+  const sharedWith = (right: string): string[] =>
+    columnsOf(join.left).filter((column) => columnsOf(right).includes(column))
+  const shared = join.right ? sharedWith(join.right) : []
 
   return (
     <div className="panel-section">
@@ -632,10 +631,19 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
                   : [`${columnsOf(join.left)[0] ?? 'column'} is not null`],
               })
             }
+            const right = join.right ?? names.find((name) => name !== join.name) ?? join.left
+            if (type === 'cross') return set({ type, right, using: undefined })
+            // Keys are chosen against the *new* right-hand side. Reusing the
+            // old `shared` list emitted `using: []` when converting away from a
+            // passthrough — which has no right side, so nothing is shared —
+            // and the schema requires at least one key on a keyed join.
+            const existing = join.using ?? []
             set({
               type,
-              right: join.right ?? names.find((name) => name !== join.name) ?? join.left,
-              using: type === 'cross' ? undefined : (join.using ?? shared.slice(0, 1)),
+              right,
+              using: existing.length > 0
+                ? existing
+                : [sharedWith(right)[0] ?? columnsOf(join.left)[0] ?? 'id'],
             })
           }}
         >

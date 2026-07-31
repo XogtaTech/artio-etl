@@ -17,9 +17,8 @@
 import { useCallback, useMemo, useReducer } from 'react'
 import {
   dataframeNames,
-  findBlock,
   joinInputs,
-  outputColumns,
+  producedColumns,
   requiredVersion,
   type Block,
   type Column,
@@ -137,20 +136,16 @@ export const defaultLoad = (mode: LoadMode, columns: string[]): Load => {
   }
 }
 
-const columnsOf = (document: PipelineDocument, name: string): string[] => {
-  const block = findBlock(document, name)
-  if (block) return outputColumns(block)
-  const join = (document.pipeline.joins ?? []).find((candidate) => candidate.name === name)
-  if (!join) return []
-  return [
-    ...new Set(
-      joinInputs(join).flatMap((input) => {
-        const block = findBlock(document, input)
-        return block ? outputColumns(block) : []
-      }),
-    ),
-  ]
-}
+/**
+ * The columns a dataframe produces, resolved through the whole chain.
+ *
+ * Delegates rather than walking the graph again: a resolver that stopped at the
+ * first derived input returned nothing for `source -> a -> b`, which is how a
+ * new passthrough over `b` ended up seeded with a predicate naming a column
+ * that does not exist.
+ */
+const columnsOf = (document: PipelineDocument, name: string): string[] =>
+  producedColumns(document, name)
 
 /** Everything that names a dataframe, so a rename cannot leave a dangling ref. */
 const renameReferences = (
@@ -248,8 +243,15 @@ export const editorReducer = (state: EditorState, action: EditorAction): EditorS
         left: input,
         type: 'passthrough',
         // The schema requires at least one predicate, so the node is created
-        // valid rather than invalid-until-typed-into.
-        filters: [`${columnsOf(state.document, input)[0] ?? 'column'} is not null`],
+        // valid rather than invalid-until-typed-into. With no column to name —
+        // a source whose schema is discovered at read — the seed is a no-op
+        // predicate the author replaces, never a fabricated column name, which
+        // would validate here and fail in Spark.
+        filters: [
+          columnsOf(state.document, input)[0]
+            ? `${columnsOf(state.document, input)[0]} is not null`
+            : 'true',
+        ],
       }
       return withPipeline(state, { joins: [...(pipeline.joins ?? []), node] }, node.name)
     }

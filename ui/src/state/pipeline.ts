@@ -242,19 +242,29 @@ export const outputColumns = (block: Block): string[] =>
  * available" has to resolve both — a validator that only understood blocks
  * would pass every rule attached to a join.
  */
-export const producedColumns = (document: PipelineDocument, name: string): string[] => {
+export const producedColumns = (
+  document: PipelineDocument,
+  name: string,
+  // Guards the recursion. A half-edited document can hold a cycle — the
+  // validator reports it, but rendering must survive long enough to show that
+  // report rather than blowing the stack first.
+  seen: Set<string> = new Set(),
+): string[] => {
+  if (seen.has(name)) return []
+  seen.add(name)
+
   const block = findBlock(document, name)
   if (block) return outputColumns(block)
 
   const join = findJoin(document, name)
   if (!join) return []
   const left = findBlock(document, join.left)
-  const leftColumns = left ? outputColumns(left) : producedColumns(document, join.left)
+  const leftColumns = left ? outputColumns(left) : producedColumns(document, join.left, seen)
   // A semi or anti join contributes only its left input's columns; a
   // passthrough changes which rows survive, never which columns exist.
   if (join.right === undefined || join.type === 'semi' || join.type === 'anti') return leftColumns
   const right = findBlock(document, join.right)
-  const rightColumns = right ? outputColumns(right) : producedColumns(document, join.right)
+  const rightColumns = right ? outputColumns(right) : producedColumns(document, join.right, seen)
   return [...new Set([...leftColumns, ...rightColumns])]
 }
 

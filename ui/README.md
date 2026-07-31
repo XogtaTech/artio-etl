@@ -103,8 +103,16 @@ valid.
   named dataframe from one input with `type: "passthrough"`; two of them over one
   source send rows to two targets. The panel switches a node *into* a valid shape
   when its type changes — picking `passthrough` drops the right side and the keys
-  and seeds a predicate — so the editor never leaves behind a document its own
-  validator rejects.
+  and seeds a predicate; picking a keyed type back restores a right side and
+  chooses a key *against that new input* — so the editor never leaves behind a
+  document its own validator rejects.
+- **One resolver answers "what columns does this produce".** `producedColumns`
+  walks the whole chain and every caller delegates to it. Two shallow copies of
+  that logic previously stopped at the first derived input, which is how a
+  passthrough over `source -> a -> b` got seeded with a predicate naming a
+  column that does not exist — valid to the schema, and a Spark analysis error
+  at run time. It is recursion-guarded, because a half-edited document can hold
+  a cycle and rendering has to survive long enough to report it.
 - **A conditional node is drawn as conditional.** Dashed border, dashed accent
   and a chip reading `runs only if …` or `writes only if …`, because a canvas
   that draws a branch that may not run identically to one that always does is
