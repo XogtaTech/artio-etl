@@ -3,11 +3,11 @@
 The golden check runs against a committed catalog snapshot rather than a live
 session, so it works without Spark or a JVM. `test_live_spark_catalog_still_matches`
 covers the case the snapshot cannot: that Spark still provides what the overlay
-allowlists. It is skipped unless pyspark and a JVM are available.
+allowlists. It uses the shared session from conftest, which skips when no JDK is
+installed.
 """
 
 import json
-import os
 import random
 from pathlib import Path
 
@@ -251,29 +251,16 @@ def test_rendered_output_ends_with_a_newline(catalog, overlay, snapshot) -> None
     assert render(build_registry(catalog, overlay, snapshot["sparkVersion"])).endswith("}\n")
 
 
-@pytest.mark.skipif(
-    not os.environ.get("JAVA_HOME"), reason="JAVA_HOME is required to start a Spark session"
-)
-def test_live_spark_catalog_still_matches(overlay, snapshot) -> None:
+def test_live_spark_catalog_still_matches(spark, overlay, snapshot) -> None:
     # Guards the one thing the snapshot cannot: that the installed Spark still
-    # provides every allowlisted function.
-    pyspark = pytest.importorskip("pyspark")
-    from pyspark.sql import SparkSession
+    # provides every allowlisted function. The session comes from conftest, so
+    # it is discovered rather than requiring an exported JAVA_HOME.
+    import pyspark
 
     from etl_engine.registry.generate import read_spark_catalog
 
-    spark = (
-        SparkSession.builder.master("local[1]")
-        .appName("etl-engine-registry-test")
-        .config("spark.ui.enabled", "false")
-        .getOrCreate()
-    )
-    try:
-        live = read_spark_catalog(spark)
-        version = spark.version
-    finally:
-        spark.stop()
+    live = read_spark_catalog(spark)
 
-    assert short_version(version) == snapshot["sparkVersion"].rsplit(".", 1)[0]
+    assert short_version(spark.version) == snapshot["sparkVersion"].rsplit(".", 1)[0]
     missing = sorted(set(overlay["functions"]) - {item.name for item in live})
     assert not missing, "installed Spark {} lacks: {}".format(pyspark.__version__, missing)

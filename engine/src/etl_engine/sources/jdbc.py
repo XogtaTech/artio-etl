@@ -23,8 +23,7 @@ it is the only caller that knows the block's index for the error pointer.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
-from typing import Any, Dict, Mapping, Optional, Protocol
+from typing import Any, Dict, Mapping, Optional
 
 from etl_engine.errors import (
     ErrorCode,
@@ -35,6 +34,11 @@ from etl_engine.errors import (
 )
 from etl_engine.models import BlockSpec, DatabaseMode, DatabaseSource
 from etl_engine.parameters import TypedValue, forbid_placeholders, render_sql
+from etl_engine.sources.connections import (
+    Connection,
+    ConnectionResolver,
+    MappingConnectionResolver,
+)
 from etl_engine.sources.options import option_errors, render_options
 from etl_engine.sources.sql import read_only_errors
 
@@ -45,49 +49,15 @@ JDBC_FORMAT = "jdbc"
 ENGINE_OWNED = ("url", "driver", "dbtable", "query", "user", "password")
 
 
-@dataclass(frozen=True, repr=False)
-class Connection:
-    """A resolved database connection.
-
-    `properties` carries whatever the driver needs — user, password, SSL
-    settings — and is never rendered into a message, a plan, or a manifest.
-    """
-
-    name: str
-    url: str
-    driver: Optional[str] = None
-    properties: Mapping[str, str] = field(default_factory=dict)
-
-    def __repr__(self) -> str:
-        # Redacted deliberately: this object ends up in exception context.
-        return "Connection(name={!r}, properties=<{} redacted>)".format(
-            self.name, len(self.properties)
-        )
-
-
-class ConnectionResolver(Protocol):
-    def resolve(self, name: str) -> Connection:
-        ...
-
-
-class MappingConnectionResolver:
-    """Resolver backed by an in-memory mapping, for tests and dry runs."""
-
-    def __init__(self, connections: Mapping[str, Connection]) -> None:
-        self._connections = dict(connections)
-
-    def resolve(self, name: str) -> Connection:
-        connection = self._connections.get(name)
-        if connection is None:
-            raise RuntimeExecutionError([
-                ValidationError(
-                    ErrorCode.CONNECTION_UNAVAILABLE,
-                    pointer("connections", name),
-                    "Connection {!r} is not registered.".format(name),
-                    {"connection": name, "registered": sorted(self._connections)},
-                )
-            ])
-        return connection
+#: Re-exported so a caller that reads a database source imports one module.
+__all__ = [
+    "Connection",
+    "ConnectionResolver",
+    "JdbcSourceReader",
+    "MappingConnectionResolver",
+    "build_read_options",
+    "redacted_options",
+]
 
 
 def build_read_options(
