@@ -134,6 +134,46 @@ def command_plan(arguments, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
+def command_dry_run(arguments, out: TextIO, err: TextIO) -> int:
+    """Analyse a pipeline against a fixture bundle. Needs Spark; writes nothing."""
+    result = _load_and_validate(arguments, out, err)
+    if result is None:
+        return EXIT_INVALID
+    pipeline, _ = result
+
+    fixtures = Path(arguments.fixtures)
+    if not fixtures.is_dir():
+        print("fixtures directory not found: {}".format(fixtures), file=err)
+        return EXIT_USAGE
+
+    from etl_engine.dry_run import build_local_session, dry_run
+
+    registry_path = Path(arguments.registry) if arguments.registry else DEFAULT_REGISTRY
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+
+    parameters = {}
+    if getattr(arguments, "parameters_file", None):
+        supplied = _read_json(Path(arguments.parameters_file), err)
+        parameters = parse_parameters(pipeline.parameters, supplied)
+
+    spark = build_local_session(arguments.master)
+    try:
+        report = dry_run(spark, pipeline, fixtures, registry, parameters)
+    except PipelineValidationError as failure:
+        _report(failure.errors, arguments.as_json, err, "dry-run errors")
+        return EXIT_INVALID
+    finally:
+        spark.stop()
+
+    if arguments.as_json:
+        print(json.dumps(report.to_dict(), indent=2, sort_keys=True), file=out)
+    else:
+        print("{} dry-run succeeded".format(report.pipeline_name), file=out)
+        for stage in report.execution.stages:
+            print("  {} ({})".format(stage.name, stage.kind), file=out)
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="etl-engine", description="Validate and plan pipelines")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -151,6 +191,12 @@ def build_parser() -> argparse.ArgumentParser:
     common(plan)
     plan.add_argument("--parameters-file", help="runtime parameter values as a JSON object")
     plan.add_argument("--commit", help="commit SHA to record in the plan")
+
+    dry = commands.add_parser("dry-run", help="Analyse against a fixture bundle; writes nothing")
+    common(dry)
+    dry.add_argument("--fixtures", required=True, help="fixture bundle directory")
+    dry.add_argument("--parameters-file", help="runtime parameter values as a JSON object")
+    dry.add_argument("--master", default="local[*]", help="Spark master (default local[*])")
     return parser
 
 
@@ -164,7 +210,11 @@ def main(
     parser = build_parser()
     arguments = parser.parse_args(argv)
 
-    handlers = {"validate": command_validate, "plan": command_plan}
+    handlers = {
+        "validate": command_validate,
+        "plan": command_plan,
+        "dry-run": command_dry_run,
+    }
     try:
         return handlers[arguments.command](arguments, out, err)
     except SystemExit as exit_request:

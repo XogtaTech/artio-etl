@@ -1,0 +1,9 @@
+{
+  "columns": [
+    { "name": "order_id", "type": "bigint" },
+    { "name": "region_cd", "type": "string" },
+    { "name": "order_ts", "type": "string" },
+    { "name": "_op", "type": "string" },
+    { "name": "_sequence", "type": "bigint" }
+  ]
+}

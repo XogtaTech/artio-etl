@@ -217,3 +217,38 @@ def test_missing_required_argument_is_a_usage_error() -> None:
         main(["validate"])
 
     assert failure.value.code == EXIT_USAGE
+
+
+# --- dry-run ----------------------------------------------------------------
+
+FIXTURES = REPOSITORY_ROOT / "examples/fixtures/customer_dim_load"
+
+
+def test_dry_run_requires_a_fixtures_directory() -> None:
+    with pytest.raises(SystemExit) as failure:
+        main(["dry-run", "--file", str(EXAMPLE)])
+
+    assert failure.value.code == EXIT_USAGE
+
+
+def test_a_missing_fixtures_directory_is_a_usage_error(tmp_path: Path) -> None:
+    # Exit 2, not 1: the check could not run, the pipeline is not wrong. No
+    # Spark session is started to find that out.
+    code, _, err = run(
+        "dry-run", "--file", str(EXAMPLE), "--fixtures", str(tmp_path / "absent")
+    )
+
+    assert code == EXIT_USAGE
+    assert "fixtures directory not found" in err
+
+
+def test_dry_run_validates_before_starting_spark(tmp_path: Path) -> None:
+    document = example()
+    document["pipeline"]["joins"][0]["left"] = "df_missing"
+
+    code, _, err = run(
+        "dry-run", "--file", str(write(tmp_path, document)), "--fixtures", str(FIXTURES)
+    )
+
+    assert code == EXIT_INVALID
+    assert "JOIN_REFERENCE_NOT_FOUND" in err

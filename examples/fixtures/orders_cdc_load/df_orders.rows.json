@@ -1,0 +1,5 @@
+[
+  { "order_id": 5001, "region_cd": "NA", "order_ts": "2026-07-29T09:00:00", "_op": "I", "_sequence": 1 },
+  { "order_id": 5001, "region_cd": "NA", "order_ts": "2026-07-29T09:05:00", "_op": "U", "_sequence": 2 },
+  { "order_id": 5002, "region_cd": "EU", "order_ts": "2026-07-29T09:10:00", "_op": "I", "_sequence": 1 }
+]

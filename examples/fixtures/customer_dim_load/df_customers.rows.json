@@ -1,0 +1,4 @@
+[
+  { "cust_id": 1001, "email": "ada@example.com", "updated_dt": "2026-07-29T10:00:00", "legacy_cd": "X1" },
+  { "cust_id": 1002, "email": "bo@example.com", "updated_dt": "2026-07-29T11:30:00", "legacy_cd": "X2" }
+]

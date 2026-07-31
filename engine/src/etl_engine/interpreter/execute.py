@@ -290,17 +290,43 @@ def _execute_join(
 
     _verify_join_columns(join, left, right, path)
 
-    if join.type is JoinType.CROSS:
-        frame = left.crossJoin(right)
-    else:
-        frame = left.join(right, on=list(join.using), how=JOIN_HOW[join.type])
+    try:
+        if join.type is JoinType.CROSS:
+            frame = left.crossJoin(right)
+        else:
+            frame = left.join(right, on=list(join.using), how=JOIN_HOW[join.type])
+    except Exception as failure:  # noqa: BLE001 - re-raised as a typed error
+        # Spark resolves a join as it is built, so an incompatible key type
+        # surfaces here rather than at the write.
+        raise _analysis_error(
+            path, "Join {!r} could not be analysed".format(join.name), failure,
+            {"join": join.name},
+        ) from failure
 
     for position, condition in enumerate(join.filters):
         # Post-join predicates. Parameters are rendered as escaped SQL literals
         # by the renderer, never pasted in as text (blueprint §6.2).
-        rendered = render_sql(condition, parameters, path + pointer("filters", position))
-        frame = frame.filter(rendered)
+        filter_path = path + pointer("filters", position)
+        rendered = render_sql(condition, parameters, filter_path)
+        try:
+            frame = frame.filter(rendered)
+        except Exception as failure:  # noqa: BLE001 - re-raised as a typed error
+            raise _analysis_error(
+                filter_path, "Join filter could not be analysed", failure,
+                {"join": join.name},
+            ) from failure
     return frame
+
+
+def _analysis_error(path: str, summary: str, failure: Exception, details: dict) -> ResolutionError:
+    return ResolutionError([
+        ValidationError(
+            ErrorCode.SQL_PARSE_ERROR,
+            path,
+            "{}: {}".format(summary, str(failure).splitlines()[0][:500]),
+            details,
+        )
+    ])
 
 
 def _verify_join_columns(join: JoinSpec, left: Any, right: Any, path: str) -> None:

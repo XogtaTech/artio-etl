@@ -14,20 +14,40 @@ Run lifecycle (spec §6):
 
 ## Local development
 
-Spark 4.2 needs Python 3.10+ and a JDK. `spark-submit` finds a JDK on its own,
-but a session started from Python does not, so `JAVA_HOME` must be exported:
+Spark 4.2 needs Python 3.10+ and a JDK:
 
 ```bash
 python3.14 -m venv .venv
 .venv/bin/python -m pip install "pyspark==4.2.*" "jsonschema>=4" pytest
-export JAVA_HOME=$(/opt/homebrew/bin/brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home
 ```
 
 Run the checks from the repository root:
 
 ```bash
-.venv/bin/python -m pytest              # no Spark needed
-JAVA_HOME=... .venv/bin/python -m pytest -k live   # also exercises a real session
+.venv/bin/python -m pytest
+```
+
+`etl_engine.spark_env` finds a JDK (`JAVA_HOME`, `/usr/libexec/java_home`,
+Homebrew, `/usr/lib/jvm`) and pins `PYSPARK_PYTHON` to the running interpreter —
+Spark otherwise launches workers with whatever `python3` is first on `PATH`,
+which on macOS is the system 3.9 and fails inside PySpark. The tests and the
+dry-run CLI both use it, so a local session starts the same way either side.
+Tests that need a session skip cleanly when no JDK is installed.
+
+Tests that need a real table format are opt-in, because no Iceberg runtime
+targets Spark 4.2 yet and jars cannot be added after a session starts:
+
+```bash
+ETL_ENGINE_ICEBERG_PACKAGE=org.apache.iceberg:iceberg-spark-runtime-4.2_2.13:<version> \
+  .venv/bin/python -m pytest engine/tests/test_targets_append.py
+```
+
+Dry-run an example against its fixture bundle:
+
+```bash
+PYTHONPATH=engine/src .venv/bin/python -m etl_engine.cli dry-run \
+  --file examples/customer_dim_load.pipeline.json \
+  --fixtures examples/fixtures/customer_dim_load
 ```
 
 Most tests run without Spark: the transform registry is generated from a

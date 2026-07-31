@@ -1,0 +1,7 @@
+{
+  "columns": [
+    { "name": "cust_id", "type": "bigint" },
+    { "name": "acct_type", "type": "string" },
+    { "name": "acct_status", "type": "string" }
+  ]
+}

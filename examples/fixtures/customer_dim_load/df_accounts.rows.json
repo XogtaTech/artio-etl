@@ -1,0 +1,4 @@
+[
+  { "cust_id": 1001, "acct_type": "SAVINGS", "acct_status": "A" },
+  { "cust_id": 1002, "acct_type": "CHECKING", "acct_status": "C" }
+]
