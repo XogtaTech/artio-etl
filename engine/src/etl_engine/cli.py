@@ -3,6 +3,8 @@
 * `validate` and `plan` — the CI gate for pipeline pull requests. Neither needs
   Spark or network access, which is what lets them run on every push.
 * `dry-run` — analysis against a fixture bundle. Needs Spark; writes nothing.
+* `lineage` — OpenLineage extract. Needs neither Spark nor a run, because the
+  lineage of a pipeline is a property of its definition.
 * `run` — the full lifecycle: fetch, validate, plan, execute, manifest.
 
 Exit codes are part of the contract, not an afterthought:
@@ -177,6 +179,54 @@ def command_dry_run(arguments, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
+def command_lineage(arguments, out: TextIO, err: TextIO) -> int:
+    """Emit the pipeline's lineage as an OpenLineage JobEvent.
+
+    Static by design: the lineage of a pipeline is a property of the document,
+    not of any run, so this needs neither Spark nor a completed execution — it
+    can gate a pull request the same way `validate` does.
+    """
+    result = _load_and_validate(arguments, out, err)
+    if result is None:
+        return EXIT_INVALID
+    pipeline, _ = result
+
+    from etl_engine.lineage import LineageContext, job_event
+    from etl_engine.sources import parse_connections
+
+    connections = (
+        parse_connections(_read_json(Path(arguments.connections_file), err))
+        if arguments.connections_file else {}
+    )
+    context = LineageContext(
+        namespace=arguments.namespace,
+        repository=arguments.repository,
+        path=arguments.file,
+        commit_sha=arguments.commit,
+        connections=connections,
+    )
+    print(json.dumps(job_event(pipeline, context), indent=2, sort_keys=True), file=out)
+    return EXIT_OK
+
+
+def _emit_lineage(directory: str, events: Sequence[Mapping[str, Any]]) -> None:
+    """Write lineage events as one JSON document per event.
+
+    Files rather than an HTTP push: an engine that blocked a run on a lineage
+    endpoint being up would make lineage collection an availability risk for the
+    pipeline. A collector tails the directory.
+    """
+    target = Path(directory)
+    target.mkdir(parents=True, exist_ok=True)
+    for index, event in enumerate(events):
+        name = "{}_{}_{}.json".format(
+            event.get("run", {}).get("runId", "job"), index, event.get("eventType", "JOB")
+        )
+        (target / name).write_text(
+            json.dumps(event, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+
+
 def _load_document(arguments, err: TextIO):
     """Read the pipeline document, from a file or from Bitbucket at a ref.
 
@@ -297,11 +347,13 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
         )
     except PipelineValidationError as failure:
         manifest = recorder.failed(failure, _partial(pipeline, progress))
+        _run_lineage(arguments, pipeline, manifest)
         _report(failure.errors, arguments.as_json, err, "run errors")
         _print_run_id(manifest, arguments.as_json, err)
         return EXIT_INVALID
     except Exception as failure:  # noqa: BLE001 - recorded, then reported as exit 1
         manifest = recorder.failed(failure, _partial(pipeline, progress))
+        _run_lineage(arguments, pipeline, manifest)
         print("run failed: {}".format(manifest["error"]["message"]), file=err)
         _print_run_id(manifest, arguments.as_json, err)
         return EXIT_INVALID
@@ -309,6 +361,7 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
         spark.stop()
 
     manifest = recorder.succeeded(execution)
+    _run_lineage(arguments, pipeline, manifest)
     if arguments.as_json:
         print(json.dumps(manifest, indent=2, sort_keys=True), file=out)
     else:
@@ -316,6 +369,25 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
         for stage in execution.stages:
             print("  {} ({})".format(stage.name, stage.kind), file=out)
     return EXIT_OK
+
+
+def _run_lineage(arguments, pipeline, manifest: Mapping[str, Any]) -> None:
+    """Emit lineage for a finished run, if a destination was configured.
+
+    Derived from the manifest so the lineage agrees with the record of what
+    happened — including for a failed run, where knowing which targets were
+    *not* written is the useful part.
+    """
+    directory = getattr(arguments, "lineage_dir", None)
+    if not directory:
+        return
+    from etl_engine.lineage import LineageContext, events_for_manifest
+
+    context = LineageContext(
+        namespace=getattr(arguments, "namespace", "etl-engine"),
+        repository=getattr(arguments, "repository", None),
+    )
+    _emit_lineage(directory, events_for_manifest(pipeline, manifest, context))
 
 
 def _conf_overrides(entries: Sequence[str], err: TextIO) -> Mapping[str, str]:
@@ -372,6 +444,19 @@ def build_parser() -> argparse.ArgumentParser:
     dry.add_argument("--parameters-file", help="runtime parameter values as a JSON object")
     dry.add_argument("--master", default="local[*]", help="Spark master (default local[*])")
 
+    lineage = commands.add_parser(
+        "lineage", help="Emit OpenLineage for a pipeline; needs neither Spark nor a run"
+    )
+    common(lineage)
+    lineage.add_argument("--parameters-file", help="runtime parameter values as a JSON object")
+    lineage.add_argument(
+        "--connections-file",
+        help="resolves dataset namespaces; without it they read connection://<name>",
+    )
+    lineage.add_argument("--namespace", default="etl-engine", help="OpenLineage job namespace")
+    lineage.add_argument("--repository", help="repository URL for the source-code facet")
+    lineage.add_argument("--commit", help="commit SHA the document was read at")
+
     run = commands.add_parser("run", help="Fetch, validate, plan, execute and emit a manifest")
     source = run.add_mutually_exclusive_group(required=True)
     source.add_argument("--file", help="pipeline JSON to read from disk")
@@ -383,6 +468,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--connections-file", help="connection definitions; mount as a secret")
     run.add_argument("--catalogs-file", help="catalog definitions wired into the session")
     run.add_argument("--manifest-dir", help="directory to write run manifests to")
+    run.add_argument("--lineage-dir", help="directory to write OpenLineage events to")
+    run.add_argument("--namespace", default="etl-engine", help="OpenLineage job namespace")
+    run.add_argument("--repository", help="repository URL for the source-code facet")
     run.add_argument("--master", default="local[*]", help="Spark master (default local[*])")
     run.add_argument(
         "--create-missing-tables",
@@ -421,6 +509,7 @@ def main(
         "validate": command_validate,
         "plan": command_plan,
         "dry-run": command_dry_run,
+        "lineage": command_lineage,
         "run": command_run,
     }
     try:

@@ -67,6 +67,7 @@ JAVA_HOME=... PYTHONPATH=engine/src .venv/bin/python -m etl_engine.registry.gene
 etl-engine validate --file pipelines/customer.json
 etl-engine plan     --file pipelines/customer.json --json
 etl-engine dry-run  --file pipelines/customer.json --fixtures fixtures/customer
+etl-engine lineage  --file pipelines/customer.json --connections-file connections.json
 etl-engine run      --pipeline pipelines/customer.json --ref main \
                     --parameters-file /run/raaga/parameters.json \
                     --connections-file /run/secrets/connections.json \
@@ -90,6 +91,15 @@ table's new state and replaces it, which runs on any format Spark can write and
 scales with the table. `--conf KEY=VALUE` passes Spark settings a deployment
 needs and a pipeline has no business knowing (a local Hive metastore, executor
 sizing, an S3 endpoint).
+
+`lineage` emits OpenLineage. Column-level lineage is **derived, not inferred**:
+a declarative pipeline already states where every column comes from, so tracing
+an output field back to its source field is a graph walk, available before a run
+rather than reconstructed from a query plan afterwards. It needs neither Spark
+nor an execution, so it gates a pull request the way `validate` does. A run adds
+`--lineage-dir` to emit START and COMPLETE/FAIL events built from the manifest —
+files rather than an HTTP push, because a run should not fail when a lineage
+collector is down.
 
 Layout:
 

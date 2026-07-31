@@ -7,6 +7,8 @@
 
 - **run-manifest.schema.json** — the record of one run: which commit it read, what each stage did, what was written, and — when it failed — a stable code, the stage it failed in, and whether a retry is worth attempting. The engine emits it and the control-plane API serves it, so both validate against this file. Two rules the schema itself enforces: a finished run has an end time, and a failed run carries an error (and nothing else does). Run IDs are UUIDv7 or ULID so runs page in creation order; `commitSha` accepts the literal `local`, which marks a run against a working copy and must not be mistaken for a reproducible one.
 
+- **openlineage/** — the vendored OpenLineage spec (`2-0-2`) and the facet schemas the engine emits. Vendored rather than fetched so the contract can be validated offline: a test suite that reached the network to check a contract would fail for reasons unrelated to the code. Upgrading the spec is a deliberate act, visible in a diff.
+
 Structural rules enforced here include the mandatory `version` field, named connection references, transform argument shapes, and load-mode shapes. Cross-document and graph rules — unique dataframe names, resolved references, registry membership, cycle detection, and credential-pattern rejection — are enforced by the shared semantic validators described in `docs/IMPLEMENTATION_BLUEPRINT.md`.
 
 Schema changes require a version bump and must keep the engine able to read older versions.

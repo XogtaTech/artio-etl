@@ -252,3 +252,63 @@ def test_dry_run_validates_before_starting_spark(tmp_path: Path) -> None:
 
     assert code == EXIT_INVALID
     assert "JOIN_REFERENCE_NOT_FOUND" in err
+
+
+# --- lineage ----------------------------------------------------------------
+
+def test_lineage_emits_a_job_event() -> None:
+    code, out, _ = run("lineage", "--file", str(EXAMPLE))
+
+    event = json.loads(out)
+    assert code == EXIT_OK
+    assert event["job"]["name"] == "customer_dim_load"
+    # A JobEvent, not a RunEvent: lineage is a property of the definition.
+    assert "run" not in event
+
+
+def test_lineage_reports_column_level_mapping() -> None:
+    _, out, _ = run("lineage", "--file", str(EXAMPLE))
+
+    fields = json.loads(out)["outputs"][0]["facets"]["columnLineage"]["fields"]
+
+    assert set(fields) == {"cust_id", "email", "updated_dt", "acct_type", "acct_status"}
+
+
+def test_lineage_needs_no_spark_or_run() -> None:
+    # It is a pull-request gate like validate, so it must stay cheap.
+    code, _, _ = run("lineage", "--file", str(CDC_EXAMPLE))
+
+    assert code == EXIT_OK
+
+
+def test_an_invalid_pipeline_produces_no_lineage(tmp_path: Path) -> None:
+    document = example()
+    document["pipeline"]["joins"][0]["left"] = "df_missing"
+
+    code, out, err = run("lineage", "--file", str(write(tmp_path, document)))
+
+    assert code == EXIT_INVALID
+    assert out == ""
+    assert "JOIN_REFERENCE_NOT_FOUND" in err
+
+
+def test_connections_resolve_dataset_namespaces(tmp_path: Path) -> None:
+    connections = write(tmp_path, {
+        "connections": {
+            "oracle_crm": {"url": "jdbc:oracle:thin:@crm.example.com:1521/CRM"},
+            "mainframe_landing": {"url": "s3a://raaga-lake/landing"},
+        }
+    }, "connections.json")
+
+    _, out, _ = run("lineage", "--file", str(EXAMPLE), "--connections-file", str(connections))
+
+    namespaces = {dataset["namespace"] for dataset in json.loads(out)["inputs"]}
+    assert "s3a://raaga-lake" in namespaces
+
+
+def test_without_connections_namespaces_say_so() -> None:
+    # Guessing a host would point the lineage graph at the wrong system.
+    _, out, _ = run("lineage", "--file", str(EXAMPLE))
+
+    namespaces = {dataset["namespace"] for dataset in json.loads(out)["inputs"]}
+    assert namespaces == {"connection://oracle_crm", "connection://mainframe_landing"}
