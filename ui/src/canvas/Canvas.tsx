@@ -30,6 +30,9 @@ import { type PipelineDocument, targetsOf } from '../state/pipeline'
 const COLUMN_WIDTH = 300
 const ROW_HEIGHT = 150
 
+/** Below this many nodes the whole graph fits on screen, so a minimap is noise. */
+const MINIMAP_THRESHOLD = 6
+
 /** Depth = longest path from a source, so joins sit right of their inputs. */
 const layout = (document: PipelineDocument): Record<string, { x: number; y: number }> => {
   const depth = new Map<string, number>()
@@ -143,7 +146,20 @@ export const Canvas = ({ document, selected, onSelect, onMove }: CanvasProps) =>
       >
         <Background variant={BackgroundVariant.Dots} gap={18} size={1.4} color="var(--canvas-dot)" />
         <Controls showInteractive={false} position="bottom-right" />
-        <MiniMap pannable zoomable position="top-right" nodeStrokeWidth={2} maskColor="transparent" />
+        {/* A minimap of four nodes is furniture: it only earns its place once
+            the graph outgrows the viewport. Nodes are coloured by kind, and the
+            mask is visible — without both it renders as an empty white box. */}
+        {nodes.length > MINIMAP_THRESHOLD && (
+          <MiniMap
+            pannable
+            zoomable
+            position="top-right"
+            nodeStrokeWidth={2}
+            nodeColor={(node) => (node.type === 'join' ? 'var(--violet-600)' : 'var(--blue-600)')}
+            nodeStrokeColor="var(--border-strong)"
+            maskColor="rgba(102, 112, 133, 0.12)"
+          />
+        )}
       </ReactFlow>
       <div className="canvas-legend">
         <span>

@@ -59,6 +59,7 @@ export interface Block {
   source: Source
   columns?: Column[]
   cache?: boolean
+  quality?: Quality
 }
 
 export interface Join {
@@ -84,12 +85,47 @@ export interface Load {
   deleteMode?: 'hard' | 'soft'
 }
 
+export type RuleKind = 'notNull' | 'unique' | 'inSet' | 'between' | 'matches' | 'maxLength'
+export type FailureAction = 'fail' | 'warn' | 'quarantine'
+
+export interface DeadLetter {
+  format: 'iceberg' | 'delta'
+  catalog: string
+  table: string
+}
+
+export interface ColumnRule {
+  column: string
+  kind: RuleKind
+  values?: Array<string | number | boolean>
+  minimum?: number
+  maximum?: number
+  pattern?: string
+  length?: number
+  tolerance?: number
+}
+
+export interface RowRule {
+  name: string
+  expression: string
+  tolerance?: number
+}
+
+/** Rules, and — required by the contract — where rejected rows go. */
+export interface Quality {
+  deadLetter: DeadLetter
+  onFailure?: FailureAction
+  columns?: ColumnRule[]
+  rows?: RowRule[]
+}
+
 export interface Target {
   block: string
   format: 'iceberg' | 'delta'
   catalog: string
   table: string
   load: Load
+  quality?: Quality
 }
 
 export interface Parameter {
@@ -114,7 +150,8 @@ export interface PipelineBody {
 }
 
 export interface PipelineDocument {
-  version: '1.0'
+  /** 1.1 once anything uses `quality`; the engine reads both. */
+  version: '1.0' | '1.1'
   pipeline: PipelineBody
 }
 
@@ -147,6 +184,51 @@ export const targetsOf = (document: PipelineDocument, name: string): Target[] =>
 /** Output columns of a block: `alias ?? name`, kept ones only. */
 export const outputColumns = (block: Block): string[] =>
   (block.columns ?? []).filter((column) => column.keep).map((column) => column.alias ?? column.name)
+
+/**
+ * The columns a dataframe produces, whether it is a block or a join.
+ *
+ * A target may write either, so anything checking rules against "the columns
+ * available" has to resolve both — a validator that only understood blocks
+ * would pass every rule attached to a join.
+ */
+export const producedColumns = (document: PipelineDocument, name: string): string[] => {
+  const block = findBlock(document, name)
+  if (block) return outputColumns(block)
+
+  const join = findJoin(document, name)
+  if (!join) return []
+  const left = findBlock(document, join.left)
+  const right = findBlock(document, join.right)
+  const leftColumns = left ? outputColumns(left) : producedColumns(document, join.left)
+  // A semi or anti join contributes only its left input's columns.
+  if (join.type === 'semi' || join.type === 'anti') return leftColumns
+  const rightColumns = right ? outputColumns(right) : producedColumns(document, join.right)
+  return [...new Set([...leftColumns, ...rightColumns])]
+}
+
+/** How many rules a quality block declares, for a canvas badge. */
+export const ruleCount = (quality?: Quality): number =>
+  (quality?.columns?.length ?? 0) + (quality?.rows?.length ?? 0)
+
+/** Every rule's name, matching how the engine names them. */
+export const ruleNames = (quality?: Quality): string[] => [
+  ...(quality?.columns ?? []).map((rule) => `${rule.column}_${rule.kind}`),
+  ...(quality?.rows ?? []).map((rule) => rule.name),
+]
+
+/**
+ * The version a document needs.
+ *
+ * Quality arrived in 1.1, so a document only claims it when it uses one — a
+ * pipeline that never declares a rule stays readable by a 1.0 engine.
+ */
+export const requiredVersion = (document: PipelineDocument): '1.0' | '1.1' => {
+  const body = document.pipeline
+  const usesQuality =
+    body.blocks.some((block) => block.quality) || body.targets.some((target) => target.quality)
+  return usesQuality ? '1.1' : '1.0'
+}
 
 /** A short, credential-free description of where a block reads from. */
 export const describeSource = (source: Source): string => {

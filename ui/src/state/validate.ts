@@ -18,7 +18,11 @@ import schema from '@schemas/pipeline.schema.json'
 import {
   dataframeNames,
   outputColumns,
+  producedColumns,
+  requiredVersion,
+  ruleNames,
   type PipelineDocument,
+  type Quality,
 } from './pipeline'
 import { transformProblems } from './registry'
 
@@ -131,6 +135,71 @@ const semantic = (document: PipelineDocument): Problem[] => {
   })
 
   problems.push(...cycles(document))
+  problems.push(...quality(document))
+  return problems
+}
+
+/**
+ * Quality rules, checked the way the engine's semantic stage checks them: a
+ * rule must name a column the dataframe produces, a rule name must be unique,
+ * and the dead-letter table must not be the target it protects.
+ */
+const quality = (document: PipelineDocument): Problem[] => {
+  const problems: Problem[] = []
+
+  const check = (spec: Quality | undefined, available: string[], path: string, owner: string) => {
+    if (!spec) return
+    const columns = new Set(available)
+    ;(spec.columns ?? []).forEach((rule, index) => {
+      if (available.length > 0 && !columns.has(rule.column)) {
+        problems.push({
+          code: 'COLUMN_NOT_FOUND',
+          path: `${path}/columns/${index}/column`,
+          message: `Quality rule names column '${rule.column}', which '${owner}' does not produce.`,
+        })
+      }
+    })
+
+    const names = ruleNames(spec)
+    names.forEach((name, index) => {
+      if (names.indexOf(name) !== index) {
+        problems.push({
+          code: 'DUPLICATE_OUTPUT_COLUMN',
+          path,
+          message: `Rule '${name}' is declared more than once; its results would be indistinguishable.`,
+        })
+      }
+    })
+  }
+
+  document.pipeline.blocks.forEach((block, index) =>
+    check(block.quality, outputColumns(block), `/pipeline/blocks/${index}/quality`, block.name),
+  )
+
+  document.pipeline.targets.forEach((target, index) => {
+    const path = `/pipeline/targets/${index}/quality`
+    // The target may write a join, not only a block.
+    check(target.quality, producedColumns(document, target.block), path, target.block)
+
+    const deadLetter = target.quality?.deadLetter
+    if (deadLetter && deadLetter.catalog === target.catalog && deadLetter.table === target.table) {
+      problems.push({
+        code: 'UNSUPPORTED_TARGET_COMBINATION',
+        path: `${path}/deadLetter`,
+        message:
+          'The dead-letter table is the target itself; rejected rows would be written into the data they were rejected from.',
+      })
+    }
+  })
+
+  if (document.version !== requiredVersion(document)) {
+    problems.push({
+      code: 'UNSUPPORTED_VERSION',
+      path: '/version',
+      message: `This document needs version ${requiredVersion(document)}; it declares ${document.version}.`,
+    })
+  }
+
   return problems
 }
 

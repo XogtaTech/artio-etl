@@ -484,3 +484,45 @@
   font-size: 11.5px;
   color: var(--text-faint);
 }
+
+/* --- quality -------------------------------------------------------------- */
+
+.dead-letter {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--amber-600);
+  border-radius: var(--radius);
+  background: var(--amber-50);
+}
+
+.dead-letter .label {
+  margin-bottom: 9px;
+  color: var(--amber-600);
+}
+
+.rule-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 11px;
+  margin-bottom: 9px;
+  background: var(--page);
+}
+
+.rule-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.rule-head select,
+.rule-head input {
+  width: auto;
+  flex: 1;
+  padding: 4px 7px;
+  font-size: 11.5px;
+}
+
+.button.small.danger {
+  margin-left: 0;
+}

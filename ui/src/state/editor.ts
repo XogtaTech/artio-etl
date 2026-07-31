@@ -19,6 +19,7 @@ import {
   dataframeNames,
   findBlock,
   outputColumns,
+  requiredVersion,
   type Block,
   type Column,
   type Design,
@@ -27,11 +28,15 @@ import {
   type Load,
   type LoadMode,
   type PipelineDocument,
+  type Quality,
   type Source,
   type SourceKind,
   type Target,
 } from './pipeline'
 import { validateDocument, type Problem } from './validate'
+
+/** Quality attaches to a block (what was read) or a target (what is written). */
+export type QualityOwner = { kind: 'block' | 'target'; index: number }
 
 export type EditorAction =
   | { type: 'load'; document: PipelineDocument; commitSha: string }
@@ -52,6 +57,7 @@ export type EditorAction =
   | { type: 'setTarget'; index: number; target: Partial<Target> }
   | { type: 'setLoadMode'; index: number; mode: LoadMode }
   | { type: 'setLoad'; index: number; load: Partial<Load> }
+  | { type: 'setQuality'; owner: QualityOwner; quality: Quality | undefined }
   | { type: 'setName'; name: string }
   | { type: 'setDescription'; description: string }
 
@@ -343,6 +349,28 @@ export const editorReducer = (state: EditorState, action: EditorAction): EditorS
         ),
       })
 
+    case 'setQuality': {
+      const { owner } = action
+      const patched = owner.kind === 'block'
+        ? {
+            blocks: pipeline.blocks.map((block, index) =>
+              index === owner.index ? withQuality(block, action.quality) : block,
+            ),
+          }
+        : {
+            targets: pipeline.targets.map((target, index) =>
+              index === owner.index ? withQuality(target, action.quality) : target,
+            ),
+          }
+      const next = withPipeline(state, patched)
+      // Quality arrived in 1.1: a document claims the version it needs, so a
+      // pipeline that declares no rules stays readable by a 1.0 engine.
+      return {
+        ...next,
+        document: { ...next.document, version: requiredVersion(next.document) },
+      }
+    }
+
     case 'setName':
       return withPipeline(state, { name: action.name })
 
@@ -376,6 +404,32 @@ export const useEditor = (initial: PipelineDocument, commitSha = 'local') => {
 
   return { state, dispatch, problems, load }
 }
+
+/** Attach or remove a quality block without leaving an empty key behind. */
+const withQuality = <T extends { quality?: Quality }>(owner: T, quality: Quality | undefined): T => {
+  if (!quality) {
+    const { quality: _removed, ...rest } = owner
+    return rest as T
+  }
+  return { ...owner, quality }
+}
+
+/**
+ * A new quality block, valid the moment it exists.
+ *
+ * The dead-letter destination is required by the contract, so it is created
+ * with the rules rather than left for the author to remember — that ordering is
+ * the whole point of ADR 0005.
+ */
+export const newQuality = (dataframe: string, catalog: string, column?: string): Quality => ({
+  deadLetter: {
+    format: 'iceberg',
+    catalog: catalog || 'catalog',
+    table: `quarantine.${dataframe.replace(/^df_/, '')}_rejected`,
+  },
+  onFailure: 'fail',
+  columns: [{ column: column ?? 'id', kind: 'notNull' }],
+})
 
 /** Serialize for save or download: stable key order, no ephemeral state. */
 export const serialize = (document: PipelineDocument): string =>

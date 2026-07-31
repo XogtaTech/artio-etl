@@ -8,7 +8,13 @@
 
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { TargetIcon } from '../shell/icons'
-import { describeSource, type Block, type Join, type Target } from '../state/pipeline'
+import {
+  describeSource,
+  ruleCount,
+  type Block,
+  type Join,
+  type Target,
+} from '../state/pipeline'
 
 export interface BlockNodeData extends Record<string, unknown> {
   block: Block
@@ -30,6 +36,17 @@ const TargetBadges = ({ targets }: { targets: Target[] }) => (
     ))}
   </>
 )
+
+/** Rules on the dataframe itself or on anything that writes it. */
+const QualityBadge = ({ quality, targets }: { quality?: Block['quality']; targets: Target[] }) => {
+  const rules = ruleCount(quality) + targets.reduce((total, target) => total + ruleCount(target.quality), 0)
+  if (!rules) return null
+  return (
+    <span className="chip amber" title="data quality rules">
+      {rules} rule{rules === 1 ? '' : 's'}
+    </span>
+  )
+}
 
 export const BlockNode = ({ data, selected }: NodeProps) => {
   const { block, targets } = data as BlockNodeData
@@ -60,6 +77,7 @@ export const BlockNode = ({ data, selected }: NodeProps) => {
           </span>
           {transformed > 0 && <span className="chip violet">{transformed} transform</span>}
           {block.cache && <span className="chip amber">cached</span>}
+          <QualityBadge quality={block.quality} targets={targets} />
           <TargetBadges targets={targets} />
         </div>
       </div>
@@ -98,6 +116,7 @@ export const JoinNode = ({ data, selected }: NodeProps) => {
             {(join.filters ?? []).length > 0 && (
               <span className="chip gray">{(join.filters ?? []).length} filter</span>
             )}
+            <QualityBadge targets={targets} />
             <TargetBadges targets={targets} />
           </div>
         )}

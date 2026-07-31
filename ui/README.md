@@ -69,6 +69,16 @@ nothing is overwritten, and the edit is re-based by re-opening the pipeline.
   column is the implicit first argument and is shown in the call preview but
   never stored as one. Raw SQL is not accepted anywhere: a tagged
   literal/column pair is the only argument shape the contract has.
+- **Quality rules are authored, not hand-edited.** Adding rules to a block or a
+  target creates the dead-letter destination with them, because the contract
+  requires one and a destination an author can skip is one they will
+  (ADR 0005). Column rules pick from the columns the dataframe actually
+  produces — including when it is a join — and the same checks the engine's
+  semantic stage runs happen while you type: unknown column, duplicate rule,
+  dead-letter table pointed at its own target.
+- **The document claims the version it needs.** Quality arrived in schema 1.1,
+  so adding a rule moves the document to 1.1 and removing the last one moves it
+  back — a pipeline that declares no rules stays readable by a 1.0 engine.
 - **Argument checks match the engine's**, from the same registry — arity, kind,
   JSON type, enum, minimum/maximum, pattern — with the same error codes and JSON
   Pointers, so a problem reads the same in the editor and in CI.

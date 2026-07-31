@@ -17,6 +17,7 @@
 
 import { useMemo, useState } from 'react'
 import './panels.css'
+import { QualityEditor } from './QualityEditor'
 import { TransformEditor } from './TransformEditor'
 import { describeCall } from '../state/registry'
 import {
@@ -24,6 +25,7 @@ import {
   findJoin,
   isFileSource,
   outputColumns,
+  producedColumns,
   targetsOf,
   type Block,
   type Column,
@@ -125,8 +127,29 @@ export const Inspector = ({ document, selected, problems, dispatch }: InspectorP
       <div className="inspector-body">
         {block && <SourceSection block={block} dispatch={dispatch} />}
         {block && <ColumnsSection block={block} dispatch={dispatch} />}
+        {block && (
+          <QualityEditor
+            quality={block.quality}
+            columns={outputColumns(block)}
+            dataframe={block.name}
+            catalog={document.pipeline.targets[0]?.catalog ?? 'catalog'}
+            onChange={(quality) =>
+              dispatch({
+                type: 'setQuality',
+                owner: { kind: 'block', index: document.pipeline.blocks.indexOf(block) },
+                quality,
+              })
+            }
+          />
+        )}
         {join && <JoinSection join={join} document={document} dispatch={dispatch} />}
-        <TargetsSection document={document} name={selected} targets={targets} dispatch={dispatch} />
+        <TargetsSection
+          document={document}
+          name={selected}
+          targets={targets}
+          dispatch={dispatch}
+          columns={producedColumns(document, selected)}
+        />
         {scopedProblems.length > 0 && <ProblemsSection problems={scopedProblems} />}
       </div>
     </aside>
@@ -632,9 +655,11 @@ interface TargetsSectionProps {
   name: string
   targets: Target[]
   dispatch: (action: EditorAction) => void
+  /** Output columns of the dataframe being written, for the rule pickers. */
+  columns: string[]
 }
 
-const TargetsSection = ({ document, name, targets, dispatch }: TargetsSectionProps) => (
+const TargetsSection = ({ document, name, targets, dispatch, columns }: TargetsSectionProps) => (
   <div className="panel-section">
     <h4>Target loads · {targets.length}</h4>
 
@@ -647,7 +672,20 @@ const TargetsSection = ({ document, name, targets, dispatch }: TargetsSectionPro
 
     {targets.map((target) => {
       const index = document.pipeline.targets.indexOf(target)
-      return <TargetEditor key={index} target={target} index={index} dispatch={dispatch} />
+      return (
+        <div key={index}>
+          <TargetEditor target={target} index={index} dispatch={dispatch} />
+          <QualityEditor
+            quality={target.quality}
+            columns={columns}
+            dataframe={target.block}
+            catalog={target.catalog}
+            onChange={(quality) =>
+              dispatch({ type: 'setQuality', owner: { kind: 'target', index }, quality })
+            }
+          />
+        </div>
+      )
     })}
 
     <button
