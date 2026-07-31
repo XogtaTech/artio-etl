@@ -116,7 +116,7 @@ export const BlockNode = ({ data, selected }: NodeProps) => {
 export const JoinNode = ({ data, selected }: NodeProps) => {
   const { join, targets } = data as JoinNodeData
   const keys = (join.using ?? []).join(', ')
-  const isFilter = join.type === 'filter'
+  const isPassthrough = join.type === 'passthrough'
 
   const conditional = Boolean(join.when) || targets.some((target) => target.when)
 
@@ -126,10 +126,10 @@ export const JoinNode = ({ data, selected }: NodeProps) => {
       <div className="node-body">
         <div className="node-top">
           <span className="node-name">{join.name}</span>
-          <span className="chip violet">{isFilter ? 'filter' : `${join.type} join`}</span>
+          <span className="chip violet">{isPassthrough ? 'passthrough' : `${join.type} join`}</span>
         </div>
         <div className="node-meta">
-          {isFilter ? (
+          {isPassthrough ? (
             // The predicates are what this node *is*, so they take the line the
             // join keys would have used rather than hiding in a footer count.
             <div className="node-meta-row">
@@ -145,15 +145,15 @@ export const JoinNode = ({ data, selected }: NodeProps) => {
             </div>
           )}
           <div className="node-meta-row">
-            <span className="key">{isFilter ? 'from' : 'inputs'}</span>
+            <span className="key">{isPassthrough ? 'from' : 'inputs'}</span>
             <span className="value">
-              {isFilter ? join.left : `${join.left} · ${join.right}`}
+              {isPassthrough ? join.left : `${join.left} · ${join.right}`}
             </span>
           </div>
         </div>
-        {(targets.length > 0 || (!isFilter && (join.filters ?? []).length > 0) || join.when) && (
+        {(targets.length > 0 || (!isPassthrough && (join.filters ?? []).length > 0) || join.when) && (
           <div className="node-foot">
-            {!isFilter && (join.filters ?? []).length > 0 && (
+            {!isPassthrough && (join.filters ?? []).length > 0 && (
               <span className="chip gray">{(join.filters ?? []).length} filter</span>
             )}
             <QualityBadge targets={targets} />

@@ -165,15 +165,17 @@ join. This is intentionally stricter than Spark.
 Join references may point to source blocks or earlier/later-declared join
 outputs. Array order is presentation order, not execution order.
 
-### 3.4a Filter nodes
+### 3.4a Passthrough nodes
 
 `joins` holds every dataframe derived from another dataframe, so `type:
-"filter"` lives there: one input, no `right`, no `using`, and at least one
+"passthrough"` lives there: one input, no `right`, no `using`, and at least one
 predicate. The schema forbids the join fields on it rather than ignoring them.
+It is named for its shape — rows pass through, minus the ones the predicates
+exclude — rather than `filter`, which would read as a kind of join.
 
 This exists because the alternative was a self `semi` join carrying the
 predicate, which drops every row whose join key is null and reports success
-(ADR 0007). Two filters over one source is the routing case: one read, one
+(ADR 0007). Two passthroughs over one source is the routing case: one read, one
 cache, two narrow filters.
 
 `JoinSpec.inputs` answers arity — one name or two — and planning, cycle

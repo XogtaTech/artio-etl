@@ -145,7 +145,7 @@ def build_plan(
         declaration_index.setdefault(join.name, offset + index)
         # Both edges are retained even for a self-join, because each side is a
         # separate consumption of the input; a guard's count is a third. A
-        # filter reads one input, so `inputs` decides the arity (ADR 0007).
+        # passthrough reads one input, so `inputs` decides arity (ADR 0007).
         edge = guard_edge(join.when)
         dependencies.setdefault(join.name, join.inputs + ((edge,) if edge else ()))
         kinds.setdefault(join.name, JOIN)

@@ -61,9 +61,9 @@ JOIN_HOW: Mapping[JoinType, str] = {
     JoinType.ANTI: "left_anti",
 }
 
-#: Joins that contribute only their left input's columns downstream. A filter
-#: has no other input to contribute one.
-LEFT_ONLY_JOINS = frozenset({JoinType.SEMI, JoinType.ANTI, JoinType.FILTER})
+#: Joins that contribute only their left input's columns downstream. A
+#: passthrough has no other input to contribute one.
+LEFT_ONLY_JOINS = frozenset({JoinType.SEMI, JoinType.ANTI, JoinType.PASSTHROUGH})
 
 SUCCEEDED = "succeeded"
 FAILED = "failed"
@@ -502,7 +502,7 @@ def _execute_join(
     left = _require_join_input(frames, join, index, "left")
     path = pointer("pipeline", "joins", index)
 
-    if join.is_filter:
+    if join.is_passthrough:
         # One input, no keys, no match semantics — which is the entire reason
         # this type exists. Routing rows through a self-join instead drops
         # every row whose key is null (ADR 0007).

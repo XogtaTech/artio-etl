@@ -21,8 +21,8 @@ export type JoinType =
   | 'cross'
   | 'semi'
   | 'anti'
-  /** One input, no keys: keeps the rows its predicates admit (ADR 0007). */
-  | 'filter'
+  /** One input, no keys: passes through the rows its predicates admit (ADR 0007). */
+  | 'passthrough'
 export type LoadMode = 'append' | 'overwrite' | 'scd2' | 'cdc'
 
 export interface TransformArg {
@@ -102,7 +102,7 @@ export interface Block {
 export interface Join {
   name: string
   left: string
-  /** Absent for a `filter`, which reads one input. */
+  /** Absent for a `passthrough`, which reads one input. */
   right?: string
   type: JoinType
   using?: string[]
@@ -190,7 +190,7 @@ export interface PipelineBody {
 }
 
 export interface PipelineDocument {
-  /** 1.1 for `quality`, 1.2 for `when`, 1.3 for a `filter` join. */
+  /** 1.1 for `quality`, 1.2 for `when`, 1.3 for a `passthrough` join. */
   version: '1.0' | '1.1' | '1.2' | '1.3'
   pipeline: PipelineBody
 }
@@ -218,7 +218,7 @@ export const findJoin = (document: PipelineDocument, name: string): Join | undef
   (document.pipeline.joins ?? []).find((join) => join.name === name)
 
 /**
- * Every dataframe a derived node reads: one for a filter, two otherwise.
+ * Every dataframe a derived node reads: one for a passthrough, two otherwise.
  *
  * The canvas, the reducer and the validator all ask here rather than reaching
  * for `right`, so arity is decided once — the same reason `JoinSpec.inputs`
@@ -250,8 +250,8 @@ export const producedColumns = (document: PipelineDocument, name: string): strin
   if (!join) return []
   const left = findBlock(document, join.left)
   const leftColumns = left ? outputColumns(left) : producedColumns(document, join.left)
-  // A semi or anti join contributes only its left input's columns; a filter
-  // changes which rows survive, never which columns exist.
+  // A semi or anti join contributes only its left input's columns; a
+  // passthrough changes which rows survive, never which columns exist.
   if (join.right === undefined || join.type === 'semi' || join.type === 'anti') return leftColumns
   const right = findBlock(document, join.right)
   const rightColumns = right ? outputColumns(right) : producedColumns(document, join.right)
@@ -278,7 +278,7 @@ export const requiredVersion = (
   document: PipelineDocument,
 ): '1.0' | '1.1' | '1.2' | '1.3' => {
   const body = document.pipeline
-  if ((body.joins ?? []).some((join) => join.type === 'filter')) return '1.3'
+  if ((body.joins ?? []).some((join) => join.type === 'passthrough')) return '1.3'
   const usesGuards =
     body.blocks.some((block) => block.when) ||
     (body.joins ?? []).some((join) => join.when) ||

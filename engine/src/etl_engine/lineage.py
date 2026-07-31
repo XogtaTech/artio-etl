@@ -56,7 +56,7 @@ DIRECT = "DIRECT"
 INDIRECT = "INDIRECT"
 
 #: Joins that contribute only their left input's columns downstream.
-LEFT_ONLY_JOINS = frozenset({JoinType.SEMI, JoinType.ANTI, JoinType.FILTER})
+LEFT_ONLY_JOINS = frozenset({JoinType.SEMI, JoinType.ANTI, JoinType.PASSTHROUGH})
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,10 +215,10 @@ def _join_influences(
                     )
                 )
 
-    # A filter has no keys, and its predicates are the only thing deciding which
-    # rows survive — the same INDIRECT relationship a join key has, and the one
-    # an impact analysis is looking for when it asks why rows went missing.
-    if join.is_filter and join.filters:
+    # A passthrough has no keys, and its predicates are the only thing deciding
+    # which rows survive — the same INDIRECT relationship a join key has, and
+    # the one an impact analysis wants when it asks why rows went missing.
+    if join.is_passthrough and join.filters:
         for name, sources in upstream.get(join.left, {}).items():
             if not any(_mentions(condition, name) for condition in join.filters):
                 continue

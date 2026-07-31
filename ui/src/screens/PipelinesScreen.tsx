@@ -197,12 +197,12 @@ const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => 
             disabled={counts.dataframes < 1}
             title={
               counts.dataframes < 1
-                ? 'A filter needs a dataframe to read'
+                ? 'A passthrough needs a dataframe to read'
                 : 'Derive a filtered dataframe from the most recent one'
             }
-            onClick={() => dispatch({ type: 'addFilter' })}
+            onClick={() => dispatch({ type: 'addPassthrough' })}
           >
-            + Add filter
+            + Add passthrough
           </button>
 
           <span className="chip gray">{counts.dataframes} dataframes</span>

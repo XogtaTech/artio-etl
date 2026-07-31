@@ -49,7 +49,7 @@ export type EditorAction =
   | { type: 'moveNode'; name: string; x: number; y: number }
   | { type: 'addBlock'; kind: SourceKind }
   | { type: 'addJoin' }
-  | { type: 'addFilter'; input?: string }
+  | { type: 'addPassthrough'; input?: string }
   | { type: 'renameNode'; from: string; to: string }
   | { type: 'removeNode'; name: string }
   | { type: 'setSource'; block: string; source: Source }
@@ -240,13 +240,13 @@ export const editorReducer = (state: EditorState, action: EditorAction): EditorS
       return withPipeline(state, { joins: [...(pipeline.joins ?? []), join] }, join.name)
     }
 
-    case 'addFilter': {
+    case 'addPassthrough': {
       const input = action.input ?? dataframeNames(state.document).slice(-1)[0]
       if (!input) return state
       const node: Join = {
         name: uniqueName(state.document, 'df_filtered'),
         left: input,
-        type: 'filter',
+        type: 'passthrough',
         // The schema requires at least one predicate, so the node is created
         // valid rather than invalid-until-typed-into.
         filters: [`${columnsOf(state.document, input)[0] ?? 'column'} is not null`],

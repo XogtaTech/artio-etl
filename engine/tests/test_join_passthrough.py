@@ -1,8 +1,8 @@
-"""ADR 0007 check: `type: "filter"` — a derived dataframe from one input.
+"""ADR 0007 check: `type: "passthrough"` — a derived dataframe from one input.
 
 The feature exists because the workaround it replaces silently loses rows, so
 the test that matters most is the comparison: the same routing expressed as a
-self semi-join and as a filter, over data with a null key. One drops a row and
+self semi-join and as a passthrough, over data with a null key. One drops a row and
 reports success. That contrast is the justification, so it is asserted rather
 than described.
 """
@@ -38,8 +38,8 @@ def block(name="df_src", columns=None):
     }
 
 
-def filter_node(name, left="df_src", predicates=("region = 'US'",)):
-    return {"name": name, "left": left, "type": "filter", "filters": list(predicates)}
+def passthrough(name, left="df_src", predicates=("region = 'US'",)):
+    return {"name": name, "left": left, "type": "passthrough", "filters": list(predicates)}
 
 
 def target(block_name, table):
@@ -59,7 +59,7 @@ def routing(columns=None):
     """One source split two ways — the case the type was added for."""
     return document(
         [block(columns=columns)],
-        [filter_node("df_us"), filter_node("df_rest", predicates=("region <> 'US'",))],
+        [passthrough("df_us"), passthrough("df_rest", predicates=("region <> 'US'",))],
         [target("df_us", "gold.us"), target("df_rest", "gold.rest")],
     )
 
@@ -70,7 +70,7 @@ def codes(report):
 
 # --- the contract -----------------------------------------------------------
 
-def test_a_filter_needs_no_right_hand_side() -> None:
+def test_a_passthrough_needs_no_right_hand_side() -> None:
     assert structural_errors(routing()) == []
 
 
@@ -81,19 +81,19 @@ def test_a_filter_needs_no_right_hand_side() -> None:
         pytest.param({"using": ["id"]}, id="join keys"),
     ],
 )
-def test_a_filter_may_not_carry_join_fields(malformed) -> None:
+def test_a_passthrough_may_not_carry_join_fields(malformed) -> None:
     # Forbidden rather than ignored: a document must not carry a field that
     # does nothing, because the next reader will assume it does something.
-    node = {**filter_node("df_us"), **malformed}
+    node = {**passthrough("df_us"), **malformed}
     assert structural_errors(document([block()], [node], [target("df_us", "g.t")])) != []
 
 
 @pytest.mark.parametrize(
     "predicates", [pytest.param(None, id="omitted"), pytest.param([], id="empty")]
 )
-def test_a_filter_without_a_predicate_is_refused(predicates) -> None:
-    # A filter that filters nothing is an alias with a misleading name.
-    node = {"name": "df_us", "left": "df_src", "type": "filter"}
+def test_a_passthrough_without_a_predicate_is_refused(predicates) -> None:
+    # A passthrough with no predicate is an alias with a misleading name.
+    node = {"name": "df_us", "left": "df_src", "type": "passthrough"}
     if predicates is not None:
         node["filters"] = predicates
     assert structural_errors(document([block()], [node], [target("df_us", "g.t")])) != []
@@ -104,34 +104,34 @@ def test_every_other_join_type_still_requires_two_inputs() -> None:
     assert structural_errors(document([block()], [node], [target("df_j", "g.t")])) != []
 
 
-def test_a_filter_survives_a_round_trip_through_the_model() -> None:
+def test_a_passthrough_survives_a_round_trip_through_the_model() -> None:
     assert parse_pipeline(routing()).to_dict() == routing()
 
 
 def test_a_node_reports_its_own_arity() -> None:
     # Six call sites used to reach for `right`; they now ask here instead.
-    filtered = JoinSpec.parse(filter_node("df_us"))
+    filtered = JoinSpec.parse(passthrough("df_us"))
     joined = JoinSpec.parse({"name": "df_j", "left": "a", "right": "b", "type": "inner"})
 
-    assert filtered.inputs == ("df_src",) and filtered.is_filter
-    assert joined.inputs == ("a", "b") and not joined.is_filter
+    assert filtered.inputs == ("df_src",) and filtered.is_passthrough
+    assert joined.inputs == ("a", "b") and not joined.is_passthrough
 
 
 # --- planning and validation ------------------------------------------------
 
-def test_a_filter_reads_one_dataframe() -> None:
+def test_a_passthrough_reads_one_dataframe() -> None:
     plan = build_plan(parse_pipeline(routing()))
 
     assert plan.node("df_us").dependencies == ("df_src",)
-    # Two filters, one read each — where two self-joins would have counted four.
+    # Two passthroughs, one read each — two self-joins would have counted four.
     assert plan.node("df_src").consumer_count == 2
     assert plan.node("df_src").cache is True
 
 
-def test_a_filter_is_ordered_after_the_dataframe_it_reads() -> None:
+def test_a_passthrough_is_ordered_after_the_dataframe_it_reads() -> None:
     doc = document(
         [block()],
-        [filter_node("df_second", left="df_first"), filter_node("df_first")],
+        [passthrough("df_second", left="df_first"), passthrough("df_first")],
         [target("df_second", "g.t")],
     )
     order = build_plan(parse_pipeline(doc)).order
@@ -139,24 +139,24 @@ def test_a_filter_is_ordered_after_the_dataframe_it_reads() -> None:
     assert order.index("df_first") < order.index("df_second")
 
 
-def test_a_filter_on_an_unknown_dataframe_is_reported() -> None:
-    doc = document([block()], [filter_node("df_us", left="df_missing")],
+def test_a_passthrough_on_an_unknown_dataframe_is_reported() -> None:
+    doc = document([block()], [passthrough("df_us", left="df_missing")],
                    [target("df_us", "g.t")])
 
     assert ErrorCode.JOIN_REFERENCE_NOT_FOUND in codes(validate_semantics(parse_pipeline(doc)))
 
 
-def test_filters_can_close_a_cycle_and_it_is_detected() -> None:
+def test_passthroughs_can_close_a_cycle_and_it_is_detected() -> None:
     doc = document(
         [block()],
-        [filter_node("df_a", left="df_b"), filter_node("df_b", left="df_a")],
+        [passthrough("df_a", left="df_b"), passthrough("df_b", left="df_a")],
         [target("df_a", "g.t")],
     )
 
     assert ErrorCode.DEPENDENCY_CYCLE in codes(validate_semantics(parse_pipeline(doc)))
 
 
-def test_a_filter_produces_exactly_its_input_columns() -> None:
+def test_a_passthrough_produces_exactly_its_input_columns() -> None:
     columns = [
         {"name": "id", "type": "bigint", "keep": True},
         {"name": "region", "type": "string", "keep": True},
@@ -168,13 +168,13 @@ def test_a_filter_produces_exactly_its_input_columns() -> None:
     assert report.columns["df_rest"] == ("id", "region")
 
 
-def test_a_filter_can_never_produce_an_ambiguous_column() -> None:
+def test_a_passthrough_can_never_produce_an_ambiguous_column() -> None:
     # It contributes no second input, so the check that catches a name arriving
-    # from both sides does not apply — chaining filters must stay legal.
+    # from both sides does not apply — chaining passthroughs must stay legal.
     columns = [{"name": "id", "type": "bigint", "keep": True}]
     doc = document(
         [block(columns=columns)],
-        [filter_node("df_a"), filter_node("df_b", left="df_a", predicates=("id > 1",))],
+        [passthrough("df_a"), passthrough("df_b", left="df_a", predicates=("id > 1",))],
         [target("df_b", "g.t")],
     )
     report = validate_semantics(parse_pipeline(doc), registry=REGISTRY)
@@ -183,7 +183,7 @@ def test_a_filter_can_never_produce_an_ambiguous_column() -> None:
     assert ErrorCode.AMBIGUOUS_JOIN_OUTPUT not in codes(report)
 
 
-def test_a_filter_target_can_carry_quality_rules_like_any_dataframe() -> None:
+def test_a_passthrough_target_can_carry_quality_rules_like_any_dataframe() -> None:
     # The point of deriving a *named* dataframe rather than filtering at the
     # write: everything downstream treats it as an ordinary input.
     columns = [{"name": "id", "type": "bigint", "keep": True}]
@@ -199,7 +199,7 @@ def test_a_filter_target_can_carry_quality_rules_like_any_dataframe() -> None:
 
 # --- lineage ----------------------------------------------------------------
 
-def test_a_filter_predicate_is_recorded_as_an_indirect_influence() -> None:
+def test_a_passthrough_predicate_is_recorded_as_an_indirect_influence() -> None:
     """Predicates decide which rows survive without contributing a value.
 
     That is exactly OpenLineage's INDIRECT, and it is what an impact analysis
@@ -262,7 +262,7 @@ def routed(spark, tmp_path):
     return run
 
 
-def test_routing_with_a_filter_keeps_every_row(routed) -> None:
+def test_routing_with_a_passthrough_keeps_every_row(routed) -> None:
     result = routed(routing())
 
     assert result["gold.us"] == ["alice", "carla", "no-key"]
@@ -290,22 +290,22 @@ def test_the_self_join_it_replaces_drops_the_null_key_row(routed) -> None:
 def test_several_predicates_all_apply(routed) -> None:
     doc = document(
         [block()],
-        [filter_node("df_us", predicates=("region = 'US'", "name <> 'no-key'"))],
+        [passthrough("df_us", predicates=("region = 'US'", "name <> 'no-key'"))],
         [target("df_us", "gold.us")],
     )
 
     assert routed(doc)["gold.us"] == ["alice", "carla"]
 
 
-def test_a_filter_reads_its_input_once_however_many_filters_share_it(routed, spark) -> None:
+def test_a_passthrough_reads_its_input_once_however_many_share_the_source(routed, spark) -> None:
     # Three filters over one source: the planner caches it and the reader is
     # asked for it once, which is the cost argument for this type.
     doc = document(
         [block()],
         [
-            filter_node("df_a", predicates=("region = 'US'",)),
-            filter_node("df_b", predicates=("region = 'EU'",)),
-            filter_node("df_c", predicates=("id > 2",)),
+            passthrough("df_a", predicates=("region = 'US'",)),
+            passthrough("df_b", predicates=("region = 'EU'",)),
+            passthrough("df_c", predicates=("id > 2",)),
         ],
         [target("df_a", "g.a"), target("df_b", "g.b"), target("df_c", "g.c")],
     )

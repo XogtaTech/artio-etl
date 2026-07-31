@@ -38,7 +38,7 @@ PLACEHOLDER = re.compile(r"\$\{([^}]*)\}")
 SECRET_KEY = re.compile(r"password|token|secret|credential|private[-_]?key|passphrase|api[-_]?key", re.IGNORECASE)
 
 # Joins that contribute only their left input's columns downstream.
-LEFT_ONLY_JOINS = frozenset({JoinType.SEMI, JoinType.ANTI, JoinType.FILTER})
+LEFT_ONLY_JOINS = frozenset({JoinType.SEMI, JoinType.ANTI, JoinType.PASSTHROUGH})
 
 
 @dataclass
@@ -139,7 +139,7 @@ def _check_references(
     for index, join in enumerate(pipeline.joins):
         for side in ("left", "right"):
             reference = getattr(join, side)
-            # A filter has no right-hand side; the schema forbids one.
+            # A passthrough has no right-hand side; the schema forbids one.
             if reference is None:
                 continue
             if reference not in producers:
@@ -316,8 +316,8 @@ def _resolve_columns(
             continue
         index, join = joins[name]
         left = columns.get(join.left)
-        if join.is_filter:
-            # A filter changes which rows survive, never which columns exist.
+        if join.is_passthrough:
+            # A passthrough changes which rows survive, not which columns exist.
             columns[name] = None if left is None else tuple(left)
             continue
         right = columns.get(join.right)

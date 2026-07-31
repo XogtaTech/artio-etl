@@ -44,7 +44,7 @@ import type { Problem } from '../state/validate'
 import { AlertIcon } from '../shell/icons'
 
 const FILE_FORMATS: FileFormat[] = ['parquet', 'orc', 'avro', 'csv', 'fixed', 'ebcdic']
-const JOIN_TYPES = ['inner', 'left', 'right', 'full', 'cross', 'semi', 'anti', 'filter'] as const
+const JOIN_TYPES = ['inner', 'left', 'right', 'full', 'cross', 'semi', 'anti', 'passthrough'] as const
 const LOAD_MODES: LoadMode[] = ['append', 'overwrite', 'scd2', 'cdc']
 
 const list = (value: string): string[] =>
@@ -603,14 +603,14 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
     const block = findBlock(document, name)
     return block ? outputColumns(block) : []
   }
-  const isFilter = join.type === 'filter'
+  const isPassthrough = join.type === 'passthrough'
   const shared = join.right
     ? columnsOf(join.left).filter((column) => columnsOf(join.right!).includes(column))
     : []
 
   return (
     <div className="panel-section">
-      <h4>{isFilter ? 'Filter' : 'Join'}</h4>
+      <h4>{isPassthrough ? 'Passthrough' : 'Join'}</h4>
 
       <div className="field-row">
         <label>Type</label>
@@ -620,9 +620,9 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
             const type = event.target.value as Join['type']
             // Each type is switched *into* a valid shape rather than left for
             // the validator to complain about a choice the editor just made. A
-            // filter has one input and no keys; everything else needs a right
-            // side back, and a cross join takes no keys.
-            if (type === 'filter') {
+            // passthrough has one input and no keys; everything else needs a
+            // right side back, and a cross join takes no keys.
+            if (type === 'passthrough') {
               return set({
                 type,
                 right: undefined,
@@ -648,7 +648,7 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
       </div>
 
       <div className="field-row">
-        <label>{isFilter ? 'Input' : 'Left'}</label>
+        <label>{isPassthrough ? 'Input' : 'Left'}</label>
         <select value={join.left} onChange={(event) => set({ left: event.target.value })}>
           {names.map((name) => (
             <option value={name} key={name}>
@@ -658,7 +658,7 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
         </select>
       </div>
 
-      {!isFilter && (
+      {!isPassthrough && (
         <div className="field-row">
           <label>Right</label>
           <select value={join.right ?? ''} onChange={(event) => set({ right: event.target.value })}>
@@ -671,7 +671,7 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
         </div>
       )}
 
-      {!isFilter && join.type !== 'cross' && (
+      {!isPassthrough && join.type !== 'cross' && (
         <div className="field-row">
           <label>Using</label>
           <input
@@ -697,11 +697,11 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
         />
       </div>
 
-      {!isFilter && join.type !== 'cross' && shared.length > 0 && (
+      {!isPassthrough && join.type !== 'cross' && shared.length > 0 && (
         <p className="hint">Available on both inputs: {shared.join(', ')}.</p>
       )}
       <p className="hint">
-        {isFilter ? (
+        {isPassthrough ? (
           <>
             One predicate per line; a row must satisfy all of them. This derives a
             named dataframe, so two filters over one source route rows to two

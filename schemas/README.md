@@ -21,7 +21,7 @@ the contract does not invalidate every pipeline that ignores it:
 | `1.0` | everything else |
 | `1.1` | `quality` — data quality rules and their dead-letter table (ADR 0005) |
 | `1.2` | `when` — conditional execution guards (ADR 0006) |
-| `1.3` | a `filter` join — a dataframe derived from one input (ADR 0007) |
+| `1.3` | a `passthrough` join — a dataframe derived from one input (ADR 0007) |
 
 The editor computes this from the document rather than pinning a constant, so
 removing the last guard takes a document back to 1.1 or 1.0.

@@ -60,10 +60,10 @@ class ArgumentKind(StrEnum):
 class JoinType(StrEnum):
     """How a derived dataframe is built.
 
-    `FILTER` is the odd one: it reads a single input and keeps the rows its
-    predicates admit. It lives here rather than in a node kind of its own
-    because `joins` is the list of dataframes derived from other dataframes,
-    and a filter derives one (ADR 0007).
+    `PASSTHROUGH` is the odd one: it reads a single input and passes through
+    the rows its predicates admit. It lives here rather than in a node kind of
+    its own because `joins` is the list of dataframes derived from other
+    dataframes, and a passthrough derives one (ADR 0007).
     """
 
     INNER = "inner"
@@ -73,7 +73,7 @@ class JoinType(StrEnum):
     CROSS = "cross"
     SEMI = "semi"
     ANTI = "anti"
-    FILTER = "filter"
+    PASSTHROUGH = "passthrough"
 
 
 class TargetFormat(StrEnum):
@@ -426,7 +426,7 @@ class JoinSpec:
     name: str
     left: str
     type: JoinType
-    #: Absent for a `filter`, which reads one input. Every other type has two.
+    #: Absent for a `passthrough`, which reads one input. Others have two.
     right: Optional[str] = None
     using: Tuple[str, ...] = ()
     filters: Tuple[str, ...] = ()
@@ -445,12 +445,12 @@ class JoinSpec:
         )
 
     @property
-    def is_filter(self) -> bool:
-        return self.type is JoinType.FILTER
+    def is_passthrough(self) -> bool:
+        return self.type is JoinType.PASSTHROUGH
 
     @property
     def inputs(self) -> Tuple[str, ...]:
-        """Every dataframe this node reads: one for a filter, two otherwise.
+        """Every dataframe this node reads: one for a passthrough, two otherwise.
 
         Planning, cycle detection, column resolution, lineage and the canvas all
         ask here rather than reaching for `right`, so arity is decided once
