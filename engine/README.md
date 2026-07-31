@@ -96,10 +96,27 @@ sizing, an S3 endpoint).
 a declarative pipeline already states where every column comes from, so tracing
 an output field back to its source field is a graph walk, available before a run
 rather than reconstructed from a query plan afterwards. It needs neither Spark
-nor an execution, so it gates a pull request the way `validate` does. A run adds
-`--lineage-dir` to emit START and COMPLETE/FAIL events built from the manifest —
-files rather than an HTTP push, because a run should not fail when a lineage
-collector is down.
+nor an execution, so it gates a pull request the way `validate` does. A run publishes START and
+COMPLETE/FAIL events built from the manifest, to `--lineage-dir`, to
+`--lineage-graphql URL`, or both.
+
+Two kinds of duplication are handled deliberately:
+
+- **When.** With `--lineage-state FILE` (and the default
+  `--lineage-when new-version`) a run publishes only when the lineage graph
+  *changed* — the first production run, and every run after a modification.
+  The judgement is a fingerprint of the graph, not of the document: editing a
+  description or dragging a canvas node moves no edge and wakes no consumer.
+- **What.** The GraphQL emitter sends normalised **edges** with deterministic
+  IDs — `hash(job, source field, target field, dependency, transformation)` — so
+  a re-send is an upsert rather than a duplicate. A join key reaching an output
+  from two inputs is two edges, correctly, however often it is sent. Changing a
+  transform is a *different* edge, because overwriting one with the other would
+  lose exactly the change anyone would want to see.
+
+The token comes from `ETL_ENGINE_LINEAGE_TOKEN`, never a flag: a credential on a
+command line lands in shell history and process listings. Delivery failure is
+reported and never fatal — a collector being down is not a data problem.
 
 Layout:
 

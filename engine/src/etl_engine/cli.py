@@ -33,6 +33,7 @@ from etl_engine.interpreter.plan import build_plan
 from etl_engine.interpreter.render import render_plan_json, render_plan_text
 from etl_engine.models import parse_pipeline
 from etl_engine.parameters import ParameterError, parse_parameters
+from etl_engine.lineage_sinks import DEFAULT_MUTATION as DEFAULT_LINEAGE_MUTATION
 from etl_engine.validation.schema import structural_errors
 from etl_engine.validation.semantic import validate_semantics
 
@@ -41,6 +42,10 @@ EXIT_INVALID = 1
 EXIT_USAGE = 2
 
 DEFAULT_REGISTRY = Path(__file__).resolve().parents[3] / "schemas/transform-registry.json"
+
+#: Bearer token for a lineage endpoint. From the environment, never a flag: a
+#: credential on a command line lands in shell history and process listings.
+LINEAGE_TOKEN_VARIABLE = "ETL_ENGINE_LINEAGE_TOKEN"
 
 
 def _read_json(path: Path, stream: TextIO) -> Mapping[str, Any]:
@@ -209,22 +214,25 @@ def command_lineage(arguments, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
-def _emit_lineage(directory: str, events: Sequence[Mapping[str, Any]]) -> None:
-    """Write lineage events as one JSON document per event.
+def _lineage_emitters(arguments, err: TextIO):
+    """Whatever destinations were configured, in the order they were given."""
+    from etl_engine.lineage_sinks import FileLineageEmitter, GraphQLLineageEmitter
 
-    Files rather than an HTTP push: an engine that blocked a run on a lineage
-    endpoint being up would make lineage collection an availability risk for the
-    pipeline. A collector tails the directory.
-    """
-    target = Path(directory)
-    target.mkdir(parents=True, exist_ok=True)
-    for index, event in enumerate(events):
-        name = "{}_{}_{}.json".format(
-            event.get("run", {}).get("runId", "job"), index, event.get("eventType", "JOB")
-        )
-        (target / name).write_text(
-            json.dumps(event, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
+    emitters = []
+    if getattr(arguments, "lineage_dir", None):
+        emitters.append(FileLineageEmitter(Path(arguments.lineage_dir)))
+    if getattr(arguments, "lineage_graphql", None):
+        import os
+
+        emitters.append(GraphQLLineageEmitter(
+            arguments.lineage_graphql,
+            token=os.environ.get(LINEAGE_TOKEN_VARIABLE),
+            mutation=(
+                Path(arguments.lineage_mutation).read_text(encoding="utf-8")
+                if getattr(arguments, "lineage_mutation", None) else DEFAULT_LINEAGE_MUTATION
+            ),
+        ))
+    return emitters
 
 
 def _load_document(arguments, err: TextIO):
@@ -347,13 +355,13 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
         )
     except PipelineValidationError as failure:
         manifest = recorder.failed(failure, _partial(pipeline, progress))
-        _run_lineage(arguments, pipeline, manifest)
+        _run_lineage(arguments, pipeline, manifest, err)
         _report(failure.errors, arguments.as_json, err, "run errors")
         _print_run_id(manifest, arguments.as_json, err)
         return EXIT_INVALID
     except Exception as failure:  # noqa: BLE001 - recorded, then reported as exit 1
         manifest = recorder.failed(failure, _partial(pipeline, progress))
-        _run_lineage(arguments, pipeline, manifest)
+        _run_lineage(arguments, pipeline, manifest, err)
         print("run failed: {}".format(manifest["error"]["message"]), file=err)
         _print_run_id(manifest, arguments.as_json, err)
         return EXIT_INVALID
@@ -361,7 +369,7 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
         spark.stop()
 
     manifest = recorder.succeeded(execution)
-    _run_lineage(arguments, pipeline, manifest)
+    _run_lineage(arguments, pipeline, manifest, err)
     if arguments.as_json:
         print(json.dumps(manifest, indent=2, sort_keys=True), file=out)
     else:
@@ -371,23 +379,38 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
-def _run_lineage(arguments, pipeline, manifest: Mapping[str, Any]) -> None:
-    """Emit lineage for a finished run, if a destination was configured.
+def _run_lineage(arguments, pipeline, manifest: Mapping[str, Any], err: TextIO) -> None:
+    """Publish lineage for a finished run, if a destination was configured.
 
     Derived from the manifest so the lineage agrees with the record of what
     happened — including for a failed run, where knowing which targets were
     *not* written is the useful part.
+
+    By default only a *changed* pipeline publishes: the lineage of an unchanged
+    definition is the same graph every night, and republishing it makes a
+    consumer dedupe work the engine already knows how to avoid.
     """
-    directory = getattr(arguments, "lineage_dir", None)
-    if not directory:
+    emitters = _lineage_emitters(arguments, err)
+    if not emitters:
         return
+
     from etl_engine.lineage import LineageContext, events_for_manifest
+    from etl_engine.lineage_sinks import FileLineageState, publish
 
     context = LineageContext(
         namespace=getattr(arguments, "namespace", "etl-engine"),
         repository=getattr(arguments, "repository", None),
     )
-    _emit_lineage(directory, events_for_manifest(pipeline, manifest, context))
+    events = events_for_manifest(pipeline, manifest, context)
+    state = (
+        FileLineageState(Path(arguments.lineage_state))
+        if getattr(arguments, "lineage_state", None) else None
+    )
+    result = publish(events, emitters, state, getattr(arguments, "lineage_when", "new-version"))
+
+    if not result.emitted:
+        # Never fatal: a collector being down is not a data problem.
+        print("lineage not published ({})".format(result.reason), file=err)
 
 
 def _conf_overrides(entries: Sequence[str], err: TextIO) -> Mapping[str, str]:
@@ -469,6 +492,18 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--catalogs-file", help="catalog definitions wired into the session")
     run.add_argument("--manifest-dir", help="directory to write run manifests to")
     run.add_argument("--lineage-dir", help="directory to write OpenLineage events to")
+    run.add_argument("--lineage-graphql", metavar="URL", help="GraphQL endpoint to upsert edges into")
+    run.add_argument("--lineage-mutation", help="file holding the GraphQL mutation to use")
+    run.add_argument(
+        "--lineage-state",
+        help="file recording the last published lineage per job; enables new-version emission",
+    )
+    run.add_argument(
+        "--lineage-when",
+        choices=["new-version", "always"],
+        default="new-version",
+        help="publish only when the lineage graph changed (default), or on every run",
+    )
     run.add_argument("--namespace", default="etl-engine", help="OpenLineage job namespace")
     run.add_argument("--repository", help="repository URL for the source-code facet")
     run.add_argument("--master", default="local[*]", help="Spark master (default local[*])")
