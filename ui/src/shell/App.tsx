@@ -126,7 +126,13 @@ export const App = () => {
 
         <div className={`content${screen === 'pipelines' ? ' flush' : ''}`}>
           {screen === 'overview' && <OverviewScreen pipelines={pipelines} offline={offline} />}
-          {screen === 'pipelines' && <PipelinesScreen pipelines={pipelines} offline={offline} />}
+          {screen === 'pipelines' && (
+            <PipelinesScreen
+              pipelines={pipelines}
+              offline={offline}
+              onReload={() => setReloads((count) => count + 1)}
+            />
+          )}
           {screen === 'connections' && <ConnectionsScreen offline={offline} />}
           {screen === 'runs' && <RunsScreen offline={offline} />}
           {screen === 'settings' && (

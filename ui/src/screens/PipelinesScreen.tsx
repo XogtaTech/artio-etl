@@ -16,12 +16,17 @@ import { savePipeline, type PipelineSummary, type SaveOutcome } from '../api/cli
 import { CheckIcon, AlertIcon, DownloadIcon } from '../shell/icons'
 import './screens.css'
 
+/** A draft lives only in the browser until the API gives it a path. */
+const DRAFT_PREFIX = 'draft:'
+
 interface PipelinesScreenProps {
   pipelines: PipelineSummary[]
   offline: boolean
+  /** Re-read the list from the API, after a save creates or moves a file. */
+  onReload: () => void
 }
 
-export const PipelinesScreen = ({ pipelines, offline }: PipelinesScreenProps) => {
+export const PipelinesScreen = ({ pipelines, offline, onReload }: PipelinesScreenProps) => {
   const [drafts, setDrafts] = useState<PipelineSummary[]>([])
   const [selectedPath, setSelectedPath] = useState('')
 
@@ -33,7 +38,7 @@ export const PipelinesScreen = ({ pipelines, offline }: PipelinesScreenProps) =>
   const startDraft = () => {
     const name = `new_pipeline${drafts.length ? `_${drafts.length + 1}` : ''}`
     const draft: PipelineSummary = {
-      path: `draft:${name}`,
+      path: `${DRAFT_PREFIX}${name}`,
       name,
       description: 'Unsaved draft',
       commitSha: 'local',
@@ -49,8 +54,10 @@ export const PipelinesScreen = ({ pipelines, offline }: PipelinesScreenProps) =>
         <div className="empty-diamond" />
         <h3>No pipelines</h3>
         <p>
-          Pipelines are JSON documents in the runtime repository. The control-plane API lists them;
-          until it is running, the two shipped examples are loaded from <code>examples/</code>.
+          Pipelines are JSON documents in the runtime repository.{' '}
+          {offline
+            ? 'The control-plane API is not answering, so nothing can be listed or saved yet.'
+            : 'The control-plane API lists them; a new one is committed on save.'}
         </p>
         <button className="button primary" onClick={startDraft}>
           New pipeline
@@ -59,14 +66,22 @@ export const PipelinesScreen = ({ pipelines, offline }: PipelinesScreenProps) =>
     )
   }
 
+  // A saved draft stops being a draft: it now has a path in the repository, so
+  // the next save is an update rather than a second create.
+  const adopt = (path: string) => {
+    setDrafts((current) => current.filter((draft) => draft.path !== active.path))
+    setSelectedPath(path)
+    onReload()
+  }
+
   return (
     <Editor
       key={active.path}
       summary={active}
       pipelines={all}
-      offline={offline}
       onPick={setSelectedPath}
       onNew={startDraft}
+      onSaved={adopt}
     />
   )
 }
@@ -74,12 +89,12 @@ export const PipelinesScreen = ({ pipelines, offline }: PipelinesScreenProps) =>
 interface EditorProps {
   summary: PipelineSummary
   pipelines: PipelineSummary[]
-  offline: boolean
   onPick: (path: string) => void
   onNew: () => void
+  onSaved: (path: string) => void
 }
 
-const Editor = ({ summary, pipelines, offline, onPick, onNew }: EditorProps) => {
+const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => {
   const { state, dispatch, problems } = useEditor(summary.document, summary.commitSha)
   const [tab, setTab] = useState<'canvas' | 'json'>('canvas')
   const [sourceKind, setSourceKind] = useState<SourceKind>('jdbc')
@@ -97,14 +112,21 @@ const Editor = ({ summary, pipelines, offline, onPick, onNew }: EditorProps) => 
   const [saving, setSaving] = useState(false)
   const [saveOutcome, setSaveOutcome] = useState<SaveOutcome | null>(null)
 
+  const isDraft = summary.path.startsWith(DRAFT_PREFIX)
+  // A draft has no path in the repository yet; it takes one from its name, and
+  // an empty base SHA is how the API is told this is a create.
+  const savePath = isDraft ? `${state.document.pipeline.name}.pipeline.json` : summary.path
+  const baseCommitSha = isDraft ? '' : state.baseCommitSha
+
   const save = async () => {
     setSaving(true)
-    const outcome = await savePipeline(summary.path, state.document, state.baseCommitSha)
+    const outcome = await savePipeline(savePath, state.document, baseCommitSha)
     setSaving(false)
     setSaveOutcome(outcome)
     if (outcome.kind === 'saved') {
       // Reload at the new SHA so the next save is not itself stale.
       dispatch({ type: 'load', document: state.document, commitSha: outcome.commitSha })
+      if (isDraft) onSaved(outcome.path)
     }
   }
 
@@ -197,15 +219,20 @@ const Editor = ({ summary, pipelines, offline, onPick, onNew }: EditorProps) => 
           </button>
           <button
             className="button primary"
-            disabled={offline || problems.length > 0 || !state.dirty || saving}
+            // Not disabled when the API looked absent at page load: that state
+            // is a snapshot, and a button that is dead because of a stale check
+            // gives an author nothing to act on. Pressing it says what happened.
+            disabled={problems.length > 0 || (!state.dirty && !isDraft) || saving}
             title={
-              offline
-                ? 'Saving commits through the control-plane API, which is not running'
-                : 'Commit this document to the pipeline repository'
+              problems.length > 0
+                ? 'Fix the validation problems first; the API would refuse this document'
+                : isDraft
+                  ? `Commit as ${savePath}`
+                  : 'Commit this document to the pipeline repository'
             }
             onClick={save}
           >
-            {saving ? 'Saving…' : 'Save'}
+            {saving ? 'Saving…' : isDraft ? 'Save as new' : 'Save'}
           </button>
         </div>
       </div>
@@ -257,7 +284,12 @@ const SaveBanner = ({ outcome, onDismiss }: { outcome: SaveOutcome; onDismiss: (
             Refused at the {outcome.stage} stage: {outcome.errors[0]?.code} {outcome.errors[0]?.path}
           </>
         )}
-        {outcome.kind === 'unavailable' && <>{outcome.detail}</>}
+        {outcome.kind === 'unavailable' && (
+          <>
+            {outcome.detail} Start it with <code>etl-control-plane</code>, then press Save again —
+            nothing was lost.
+          </>
+        )}
       </span>
       <button className="row-remove" onClick={onDismiss} title="Dismiss">
         ×

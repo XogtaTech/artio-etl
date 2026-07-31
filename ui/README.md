@@ -42,6 +42,19 @@ Saving sends the SHA the document was loaded at. If someone else committed
 first the API answers `409` and the editor says so, naming the current SHA:
 nothing is overwritten, and the edit is re-based by re-opening the pipeline.
 
+**New** creates a draft that lives only in the browser. Saving it takes its path
+from the pipeline's name (`<name>.pipeline.json`) and an empty base SHA, which
+is how the API is told this is a create rather than an update; the draft then
+becomes an ordinary pipeline and the list re-reads.
+
+Save is not disabled when the API looked absent at page load — that reading is a
+snapshot, and a button dead from a stale check gives an author nothing to act
+on. Pressing it attempts the save and says what happened.
+
+The control-plane API compiles the schema at startup, so restart it after a
+contract change; otherwise it will refuse a document the editor considers
+valid.
+
 ## How it hangs together
 
 - **The document is the state.** The canvas, the inspector and the JSON tab are
