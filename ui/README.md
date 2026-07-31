@@ -46,6 +46,12 @@ working system with no data.
 - **Canvas positions live in `pipeline.design`**, which the engine preserves and
   ignores. Nodes without a saved position are laid out by dependency depth, so a
   hand-edited JSON opens as a readable graph instead of a pile at the origin.
-- **The transform picker only offers what it can configure.** Functions with
-  required arguments render as a read-only call until the argument editor lands
-  (blueprint row 29) — offering them would produce documents the engine rejects.
+- **Transform arguments are typed forms built from the registry.** An enum
+  becomes a select, a numeric bound becomes min/max, a `literal-or-column`
+  argument gets a kind toggle, and a variadic tail can be extended. The owning
+  column is the implicit first argument and is shown in the call preview but
+  never stored as one. Raw SQL is not accepted anywhere: a tagged
+  literal/column pair is the only argument shape the contract has.
+- **Argument checks match the engine's**, from the same registry — arity, kind,
+  JSON type, enum, minimum/maximum, pattern — with the same error codes and JSON
+  Pointers, so a problem reads the same in the editor and in CI.

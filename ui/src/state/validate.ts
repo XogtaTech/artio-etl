@@ -20,6 +20,7 @@ import {
   outputColumns,
   type PipelineDocument,
 } from './pipeline'
+import { transformProblems } from './registry'
 
 export interface Problem {
   code: string
@@ -70,6 +71,22 @@ const semantic = (document: PipelineDocument): Problem[] => {
         })
       }
       outputs.add(name)
+    })
+
+    // Registry membership and argument constraints, checked with the same
+    // registry the engine executes from.
+    ;(block.columns ?? []).forEach((column, position) => {
+      if (!column.transform) return
+      transformProblems(column.transform).forEach((problem) => {
+        problems.push({
+          code: problem.code,
+          path:
+            problem.argument >= 0
+              ? `/pipeline/blocks/${index}/columns/${position}/transform/args/${problem.argument}`
+              : `/pipeline/blocks/${index}/columns/${position}/transform/fn`,
+          message: `Column '${column.name}': ${problem.message}`,
+        })
+      })
     })
   })
 

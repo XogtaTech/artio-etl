@@ -451,8 +451,95 @@ def _check_transforms(
                 _check_transform_arguments(column.transform, function, path, errors)
 
 
+def _json_type(value: object) -> str:
+    """The JSON-facing type of a literal, as the registry names them."""
+    if value is None:
+        return "null"
+    # bool before int: in Python a bool *is* an int, and `true` must not pass
+    # as an integer argument.
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    return "string"
+
+
+def _check_argument_value(
+    argument, specification: Mapping[str, object], path: str, errors: ErrorAccumulator
+) -> None:
+    """Type and constraint checks for one literal argument.
+
+    A column reference carries no value to check — whether it resolves is a
+    resolution-stage question, answered against a real dataframe.
+    """
+    if str(argument.kind) != "literal":
+        return
+
+    name = specification["name"]
+    types = list(specification.get("types", ()))
+    actual = _json_type(argument.value)
+    # An integer satisfies a `number` argument; the reverse does not hold,
+    # because rounding a supplied 1.5 to 1 would change what was authored.
+    if types and actual not in types and not (actual == "integer" and "number" in types):
+        errors.add(
+            ErrorCode.TRANSFORM_ARGUMENT_TYPE,
+            path,
+            "Argument {!r} must be {}, not {}.".format(name, " or ".join(types), actual),
+            expected=types,
+            supplied=actual,
+        )
+        return
+
+    allowed = specification.get("enum")
+    if allowed is not None and argument.value not in allowed:
+        errors.add(
+            ErrorCode.TRANSFORM_ARGUMENT_VALUE,
+            path,
+            "Argument {!r} must be one of {}.".format(name, ", ".join(map(str, allowed))),
+            allowed=list(allowed),
+            supplied=argument.value,
+        )
+
+    minimum = specification.get("minimum")
+    if minimum is not None and isinstance(argument.value, (int, float)) and argument.value < minimum:
+        errors.add(
+            ErrorCode.TRANSFORM_ARGUMENT_VALUE,
+            path,
+            "Argument {!r} must be at least {}.".format(name, minimum),
+            minimum=minimum,
+            supplied=argument.value,
+        )
+
+    maximum = specification.get("maximum")
+    if maximum is not None and isinstance(argument.value, (int, float)) and argument.value > maximum:
+        errors.add(
+            ErrorCode.TRANSFORM_ARGUMENT_VALUE,
+            path,
+            "Argument {!r} must be at most {}.".format(name, maximum),
+            maximum=maximum,
+            supplied=argument.value,
+        )
+
+    pattern = specification.get("pattern")
+    if pattern is not None and isinstance(argument.value, str) and not re.search(pattern, argument.value):
+        errors.add(
+            ErrorCode.TRANSFORM_ARGUMENT_VALUE,
+            path,
+            "Argument {!r} does not match {}.".format(name, pattern),
+            pattern=pattern,
+        )
+
+
 def _check_transform_arguments(transform, function, path: str, errors: ErrorAccumulator) -> None:
-    """Arity and kind checks, which only a curated signature makes possible."""
+    """Arity, kind and value checks, which only a curated signature makes possible.
+
+    The editor runs the same rules from the same registry while an author types
+    (ui/src/state/registry.ts). Checking arity and kind but not the value would
+    leave the two disagreeing about the same document, which is the one thing a
+    shared contract exists to prevent.
+    """
     declared = list(function.get("arguments", ()))
     variadic = bool(declared) and declared[-1].get("variadic", False)
     required = [argument for argument in declared if argument["required"]]
@@ -474,17 +561,18 @@ def _check_transform_arguments(transform, function, path: str, errors: ErrorAccu
         specification = declared[min(index, len(declared) - 1)] if declared else None
         if specification is None:
             continue
+        argument_path = "{}/args/{}".format(path.rsplit("/", 1)[0], index)
         allowed = specification["kind"]
-        if allowed == "literal-or-column":
-            continue
-        if str(argument.kind) != allowed:
+        if allowed != "literal-or-column" and str(argument.kind) != allowed:
             errors.add(
                 ErrorCode.TRANSFORM_ARGUMENT_KIND,
-                "{}/args/{}".format(path.rsplit("/", 1)[0], index),
+                argument_path,
                 "Argument {!r} must be a {}.".format(specification["name"], allowed),
                 expected=allowed,
                 supplied=str(argument.kind),
             )
+            continue
+        _check_argument_value(argument, specification, argument_path, errors)
 
 
 def _check_runtime_parameters(

@@ -1,0 +1,211 @@
+/**
+ * The transform registry, read by the editor exactly as the engine reads it.
+ *
+ * `schemas/transform-registry.json` is imported, not copied, so the picker
+ * offers precisely what the engine can execute (ADR 0002). Curated entries
+ * carry typed `arguments` and drive both the argument form and the checks
+ * below; custom entries carry a signature only, so their arguments are entered
+ * as tagged literal/column values and go unchecked per-argument — the same
+ * bargain the engine makes.
+ *
+ * The checks mirror `validation/semantic._check_transforms`: same codes, same
+ * conditions. An author should see a problem while editing, not in CI.
+ */
+
+import registry from '@schemas/transform-registry.json'
+import type { JsonValue, Transform, TransformArg } from './pipeline'
+
+export type ArgumentKind = 'literal' | 'column' | 'literal-or-column'
+export type JsonType = 'string' | 'integer' | 'number' | 'boolean' | 'null'
+
+export interface ArgumentSpec {
+  name: string
+  kind: ArgumentKind
+  types: JsonType[]
+  required: boolean
+  variadic?: boolean
+  enum?: JsonValue[]
+  minimum?: number
+  maximum?: number
+  pattern?: string
+  default?: JsonValue
+}
+
+export interface TransformFunction {
+  name: string
+  group: string
+  description: string
+  returnType: string
+  inputTypes: string[]
+  enabled: boolean
+  curated?: boolean
+  signature?: string
+  disabledReason?: string
+  arguments?: ArgumentSpec[]
+}
+
+export const FUNCTIONS: TransformFunction[] = (
+  registry as { functions: TransformFunction[] }
+).functions.filter((entry) => entry.enabled)
+
+export const BY_NAME = new Map(FUNCTIONS.map((entry) => [entry.name, entry]))
+
+export const isCurated = (entry: TransformFunction): boolean => entry.curated !== false
+
+/** Grouped for the picker: curated groups first, the custom tier last. */
+export const GROUPED: Array<[string, TransformFunction[]]> = (() => {
+  const groups = new Map<string, TransformFunction[]>()
+  FUNCTIONS.forEach((entry) => {
+    const list = groups.get(entry.group) ?? []
+    list.push(entry)
+    groups.set(entry.group, list)
+  })
+  return [...groups.entries()]
+    .map(([group, entries]) => [group, entries.sort((a, b) => a.name.localeCompare(b.name))] as [string, TransformFunction[]])
+    .sort(([a], [b]) => (a === 'custom' ? 1 : b === 'custom' ? -1 : a.localeCompare(b)))
+})()
+
+/** The spec that governs argument `index`, honouring a variadic tail. */
+export const specFor = (
+  entry: TransformFunction | undefined,
+  index: number,
+): ArgumentSpec | undefined => {
+  const declared = entry?.arguments ?? []
+  if (declared.length === 0) return undefined
+  if (index < declared.length) return declared[index]
+  const last = declared[declared.length - 1]
+  return last.variadic ? last : undefined
+}
+
+const defaultValue = (spec: ArgumentSpec): JsonValue => {
+  if (spec.default !== undefined) return spec.default
+  if (spec.enum && spec.enum.length > 0) return spec.enum[0]
+  const type = spec.types[0]
+  if (type === 'integer' || type === 'number') return spec.minimum ?? 0
+  if (type === 'boolean') return false
+  if (type === 'null') return null
+  return ''
+}
+
+/** Arguments a function needs to be well-formed the moment it is chosen. */
+export const defaultArguments = (entry: TransformFunction): TransformArg[] =>
+  (entry.arguments ?? [])
+    .filter((spec) => spec.required)
+    .map((spec) => ({
+      kind: spec.kind === 'column' ? 'column' : 'literal',
+      value: spec.kind === 'column' ? '' : defaultValue(spec),
+    }))
+
+export const describeCall = (transform: Transform): string => {
+  const values = (transform.args ?? []).map((argument) =>
+    argument.kind === 'column' ? String(argument.value) : JSON.stringify(argument.value),
+  )
+  return `${transform.fn}(${values.join(', ')})`
+}
+
+export interface TransformProblem {
+  code: string
+  message: string
+  /** Index into `args`, or -1 when the problem is about the call itself. */
+  argument: number
+}
+
+const typeOf = (value: JsonValue): JsonType => {
+  if (value === null) return 'null'
+  if (typeof value === 'boolean') return 'boolean'
+  if (typeof value === 'number') return Number.isInteger(value) ? 'integer' : 'number'
+  return 'string'
+}
+
+const valueProblems = (spec: ArgumentSpec, argument: TransformArg, index: number): TransformProblem[] => {
+  if (argument.kind === 'column') return []
+  const problems: TransformProblem[] = []
+  const actual = typeOf(argument.value)
+  // An integer satisfies a `number` argument; the reverse does not hold.
+  const accepted = spec.types.includes(actual) || (actual === 'integer' && spec.types.includes('number'))
+
+  if (!accepted) {
+    problems.push({
+      code: 'TRANSFORM_ARGUMENT_TYPE',
+      message: `Argument '${spec.name}' must be ${spec.types.join(' or ')}, not ${actual}.`,
+      argument: index,
+    })
+    return problems
+  }
+  if (spec.enum && !spec.enum.some((option) => option === argument.value)) {
+    problems.push({
+      code: 'TRANSFORM_ARGUMENT_VALUE',
+      message: `Argument '${spec.name}' must be one of ${spec.enum.map(String).join(', ')}.`,
+      argument: index,
+    })
+  }
+  if (typeof argument.value === 'number') {
+    if (spec.minimum !== undefined && argument.value < spec.minimum) {
+      problems.push({
+        code: 'TRANSFORM_ARGUMENT_VALUE',
+        message: `Argument '${spec.name}' must be at least ${spec.minimum}.`,
+        argument: index,
+      })
+    }
+    if (spec.maximum !== undefined && argument.value > spec.maximum) {
+      problems.push({
+        code: 'TRANSFORM_ARGUMENT_VALUE',
+        message: `Argument '${spec.name}' must be at most ${spec.maximum}.`,
+        argument: index,
+      })
+    }
+  }
+  if (spec.pattern && typeof argument.value === 'string' && !new RegExp(spec.pattern).test(argument.value)) {
+    problems.push({
+      code: 'TRANSFORM_ARGUMENT_VALUE',
+      message: `Argument '${spec.name}' does not match ${spec.pattern}.`,
+      argument: index,
+    })
+  }
+  return problems
+}
+
+/** Every reason this call would be rejected. Mirrors the engine's checks. */
+export const transformProblems = (transform: Transform): TransformProblem[] => {
+  const entry = BY_NAME.get(transform.fn)
+  if (!entry) {
+    return [
+      {
+        code: 'UNKNOWN_TRANSFORM',
+        message: `Transform '${transform.fn}' is not in the registry.`,
+        argument: -1,
+      },
+    ]
+  }
+  if (!isCurated(entry)) return [] // No signature to check against (ADR 0002).
+
+  const declared = entry.arguments ?? []
+  const variadic = declared.length > 0 && declared[declared.length - 1].variadic === true
+  const required = declared.filter((spec) => spec.required).length
+  const supplied = transform.args ?? []
+
+  if (supplied.length < required || (!variadic && supplied.length > declared.length)) {
+    return [
+      {
+        code: 'TRANSFORM_ARGUMENT_COUNT',
+        message: `Transform '${entry.name}' takes ${declared.length} argument(s) but ${supplied.length} were supplied.`,
+        argument: -1,
+      },
+    ]
+  }
+
+  return supplied.flatMap((argument, index) => {
+    const spec = specFor(entry, index)
+    if (!spec) return []
+    if (spec.kind !== 'literal-or-column' && argument.kind !== spec.kind) {
+      return [
+        {
+          code: 'TRANSFORM_ARGUMENT_KIND',
+          message: `Argument '${spec.name}' must be a ${spec.kind}.`,
+          argument: index,
+        },
+      ]
+    }
+    return valueProblems(spec, argument, index)
+  })
+}

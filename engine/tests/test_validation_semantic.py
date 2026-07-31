@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from etl_engine.errors import ErrorCode
-from etl_engine.models import parse_pipeline
-from etl_engine.validation.semantic import validate_semantics
+from etl_engine.errors import ErrorAccumulator, ErrorCode, Stage
+from etl_engine.models import ArgumentKind, TransformArgument, parse_pipeline
+from etl_engine.validation.semantic import _check_argument_value, validate_semantics
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = sorted((REPOSITORY_ROOT / "examples").glob("*.pipeline.json"))
@@ -381,3 +381,81 @@ def test_resolved_columns_are_reported() -> None:
     assert result.columns["df_cust_acct"] == (
         "cust_id", "email", "updated_dt", "acct_type", "acct_status",
     )
+
+
+def test_transform_argument_type_is_checked() -> None:
+    # The editor rejects this while an author types; the engine must agree.
+    document = load()
+    document["pipeline"]["blocks"][0]["columns"][1]["transform"] = {
+        "fn": "substring",
+        "args": [{"kind": "literal", "value": "one"}, {"kind": "literal", "value": 3}],
+    }
+
+    assert ErrorCode.TRANSFORM_ARGUMENT_TYPE in codes(document, registry=REGISTRY)
+
+
+def test_transform_argument_below_minimum_is_rejected() -> None:
+    document = load()
+    document["pipeline"]["blocks"][0]["columns"][1]["transform"] = {
+        "fn": "substring",
+        "args": [{"kind": "literal", "value": 0}, {"kind": "literal", "value": 3}],
+    }
+
+    errors = [
+        error for error in report(document, registry=REGISTRY).errors
+        if error.code is ErrorCode.TRANSFORM_ARGUMENT_VALUE
+    ]
+
+    assert errors[0].path == "/pipeline/blocks/0/columns/1/transform/args/0"
+    assert errors[0].details["minimum"] == 1
+
+
+def test_a_boolean_is_not_an_integer_argument() -> None:
+    # bool is an int in Python; accepting it would turn `true` into 1.
+    document = load()
+    document["pipeline"]["blocks"][0]["columns"][1]["transform"] = {
+        "fn": "substring",
+        "args": [{"kind": "literal", "value": True}, {"kind": "literal", "value": 3}],
+    }
+
+    assert ErrorCode.TRANSFORM_ARGUMENT_TYPE in codes(document, registry=REGISTRY)
+
+
+def test_an_integer_satisfies_a_number_argument() -> None:
+    specification = {"name": "scale", "kind": "literal", "types": ["number"], "required": True}
+    errors = ErrorAccumulator(Stage.SEMANTIC)
+
+    _check_argument_value(TransformArgument(ArgumentKind.LITERAL, 2), specification, "/x", errors)
+
+    assert not errors
+
+
+def test_a_column_argument_carries_no_value_to_check() -> None:
+    # Whether it resolves is a resolution-stage question, against a dataframe.
+    specification = {"name": "other", "kind": "literal-or-column", "types": ["string"], "required": True}
+    errors = ErrorAccumulator(Stage.SEMANTIC)
+
+    _check_argument_value(TransformArgument(ArgumentKind.COLUMN, "some_column"), specification, "/x", errors)
+
+    assert not errors
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("UTC", None),
+    ("nowhere", ErrorCode.TRANSFORM_ARGUMENT_VALUE),
+])
+def test_enum_constraint_is_enforced(value, expected) -> None:
+    specification = {
+        "name": "zone", "kind": "literal", "types": ["string"], "required": True,
+        "enum": ["UTC", "America/New_York"],
+    }
+    errors = ErrorAccumulator(Stage.SEMANTIC)
+
+    _check_argument_value(TransformArgument(ArgumentKind.LITERAL, value), specification, "/x", errors)
+
+    assert (errors.sorted_errors()[0].code if errors else None) == expected
+
+
+def test_valid_example_transforms_still_pass() -> None:
+    assert ErrorCode.TRANSFORM_ARGUMENT_VALUE not in codes(load(), registry=REGISTRY)
+    assert ErrorCode.TRANSFORM_ARGUMENT_TYPE not in codes(load("orders_cdc_load"), registry=REGISTRY)

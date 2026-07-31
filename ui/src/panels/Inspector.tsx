@@ -16,8 +16,9 @@
  */
 
 import { useMemo, useState } from 'react'
-import registry from '@schemas/transform-registry.json'
 import './panels.css'
+import { TransformEditor } from './TransformEditor'
+import { describeCall } from '../state/registry'
 import {
   findBlock,
   findJoin,
@@ -37,32 +38,6 @@ import {
 import { referencesTo, type EditorAction } from '../state/editor'
 import type { Problem } from '../state/validate'
 import { AlertIcon } from '../shell/icons'
-
-interface RegistryFunction {
-  name: string
-  group: string
-  description: string
-  signature?: string
-  curated?: boolean
-  arguments?: Array<{ name: string; required?: boolean }>
-}
-
-const functions = (registry as { functions: RegistryFunction[] }).functions
-
-/** Functions this panel can apply without an argument editor. */
-const argumentFreeByGroup = (() => {
-  const groups = new Map<string, RegistryFunction[]>()
-  functions
-    .filter((entry) => (entry.arguments ?? []).every((argument) => !argument.required))
-    .forEach((entry) => {
-      const list = groups.get(entry.group) ?? []
-      list.push(entry)
-      groups.set(entry.group, list)
-    })
-  return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))
-})()
-
-const byName = new Map(functions.map((entry) => [entry.name, entry]))
 
 const FILE_FORMATS: FileFormat[] = ['parquet', 'orc', 'avro', 'csv', 'fixed', 'ebcdic']
 const JOIN_TYPES = ['inner', 'left', 'right', 'full', 'cross', 'semi', 'anti'] as const
@@ -431,6 +406,7 @@ interface ColumnsSectionProps {
 
 const ColumnsSection = ({ block, dispatch }: ColumnsSectionProps) => {
   const columns = block.columns ?? []
+  const [editing, setEditing] = useState<number | null>(null)
 
   const update = (index: number, patch: Partial<Column>) =>
     dispatch({ type: 'setColumn', block: block.name, index, column: { ...columns[index], ...patch } })
@@ -496,13 +472,26 @@ const ColumnsSection = ({ block, dispatch }: ColumnsSectionProps) => {
                   />
                 </td>
                 <td>
-                  <TransformPicker column={column} onChange={(patch) => update(index, patch)} />
+                  <button
+                    className={`transform-button${column.transform ? ' set' : ''}${
+                      editing === index ? ' open' : ''
+                    }`}
+                    onClick={() => setEditing(editing === index ? null : index)}
+                    title={
+                      column.transform ? describeCall(column.transform) : 'Apply a transform'
+                    }
+                  >
+                    {column.transform ? describeCall(column.transform) : '+ transform'}
+                  </button>
                 </td>
                 <td>
                   <button
                     className="row-remove"
                     title="Remove column"
-                    onClick={() => dispatch({ type: 'removeColumn', block: block.name, index })}
+                    onClick={() => {
+                      setEditing(null)
+                      dispatch({ type: 'removeColumn', block: block.name, index })
+                    }}
                   >
                     ×
                   </button>
@@ -511,6 +500,14 @@ const ColumnsSection = ({ block, dispatch }: ColumnsSectionProps) => {
             ))}
           </tbody>
         </table>
+      )}
+
+      {editing !== null && columns[editing] && (
+        <TransformEditor
+          column={columns[editing]}
+          onChange={(patch) => update(editing, patch)}
+          onClose={() => setEditing(null)}
+        />
       )}
 
       <button
@@ -525,48 +522,6 @@ const ColumnsSection = ({ block, dispatch }: ColumnsSectionProps) => {
         they are entered here.
       </p>
     </div>
-  )
-}
-
-const TransformPicker = ({
-  column,
-  onChange,
-}: {
-  column: Column
-  onChange: (patch: Partial<Column>) => void
-}) => {
-  const current = column.transform?.fn
-  const known = current ? byName.get(current) : undefined
-  const takesArguments = (known?.arguments ?? []).some((argument) => argument.required)
-
-  if (takesArguments) {
-    // Editing typed arguments is still to come; showing the call is honest, and
-    // the picker never offers to replace it with something it cannot configure.
-    return (
-      <span className="chip violet" title={known?.description}>
-        {current}(…)
-      </span>
-    )
-  }
-
-  return (
-    <select
-      value={current ?? ''}
-      onChange={(event) =>
-        onChange({ transform: event.target.value ? { fn: event.target.value } : undefined })
-      }
-    >
-      <option value="">none</option>
-      {argumentFreeByGroup.map(([group, entries]) => (
-        <optgroup label={group} key={group}>
-          {entries.map((entry) => (
-            <option value={entry.name} key={entry.name} title={entry.description}>
-              {entry.name}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-    </select>
   )
 }
 
