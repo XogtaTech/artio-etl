@@ -236,6 +236,9 @@ The semantic validator owns these invariants:
 - placeholders reference declared parameters;
 - required runtime parameters are present and no undeclared values are used;
 - target keys and tracked columns are valid against the resolved dataframe;
+- a `when` guard names a declared parameter or an existing dataframe, compares
+  against a literal that parameter's declared type could hold, and — on a block
+  or join — does not count its own rows;
 - source mode, file layout, target mode, and target format combinations are
   supported;
 - no field contains inline credentials.
@@ -468,6 +471,24 @@ upstream. See [ADR 0003](adr/0003-cache-release-follows-materialization.md).
 Caching is lazy by default. Writers and downstream actions materialize it. Dry
 run may call a zero-row action to force analyzer resolution.
 
+### 7.3a Guards
+
+A `when` guard is resolved at the earliest point that can answer it, and where
+it resolved is recorded in the plan (ADR 0006):
+
+- a `parameter` guard is answered by the planner when values are supplied; the
+  node is marked `skipped` with its reason and left out of every consumer count;
+- a `rowCount` guard is answered by the executor; the node is marked
+  `conditional` and its counted dataframe is an ordinary dependency edge, so it
+  participates in ordering, cycle detection and consumer counting;
+- skipping propagates to every consumer and to targets, and a skipped run
+  succeeds.
+
+Two ledger rules follow from §7.3 and are easy to get wrong in opposite
+directions. A node skipped at **run** time must be retired, so it passes one
+consumption to each input exactly as a completed write does; a node the
+**planner** skipped must not be, because it contributed no edges to the counts.
+
 ### 7.4 Stable plan output
 
 Plan JSON is a public debugging and golden-test artifact. Emit sorted object
@@ -477,7 +498,12 @@ keys, declaration-stable arrays, no timestamps, and no credentials. Include:
 - commit SHA;
 - ordered nodes with dependencies and cache reason;
 - targets in declaration order;
+- for guarded entries only, the guard, whether it is skipped, why, and whether
+  it is still conditional — absent keys keep an unguarded plan byte-identical;
 - warnings.
+
+Guard literals come from the document and may be printed; a supplied parameter
+value may not.
 
 ## 8. Execution algorithm
 

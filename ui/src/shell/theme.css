@@ -178,6 +178,19 @@ button {
 .chip.violet { background: var(--violet-50); color: var(--violet-600); }
 .chip.gray { background: rgba(128, 138, 157, 0.14); color: var(--text-muted); }
 
+/* A condition is not a warning and not a success — it is "this may not run",
+   so it borrows the dashed vocabulary of the node rather than a status colour
+   that would rank it against quality and load badges. */
+.chip.conditional {
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px dashed var(--border-strong);
+  font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 input[type='text'],
 input[type='number'],
 select,

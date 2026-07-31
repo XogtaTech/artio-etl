@@ -54,12 +54,40 @@ export interface FileSource {
 
 export type Source = DatabaseSource | FileSource
 
+export type GuardKind = 'parameter' | 'rowCount'
+export type GuardOperator =
+  | 'equals'
+  | 'notEquals'
+  | 'in'
+  | 'notIn'
+  | 'greaterThan'
+  | 'greaterOrEqual'
+  | 'lessThan'
+  | 'lessOrEqual'
+
+/**
+ * One comparison deciding whether a node runs at all (ADR 0006).
+ *
+ * `parameter` is answered before the run starts, so the engine's plan already
+ * shows which branch executes; `rowCount` is a fact about data and is answered
+ * mid-run. The distinction is visible in the editor because it is the whole
+ * difference between a decision an author can preview and one they cannot.
+ */
+export interface Guard {
+  kind: GuardKind
+  parameter?: string
+  dataframe?: string
+  operator: GuardOperator
+  value: string | number | boolean | Array<string | number | boolean>
+}
+
 export interface Block {
   name: string
   source: Source
   columns?: Column[]
   cache?: boolean
   quality?: Quality
+  when?: Guard
 }
 
 export interface Join {
@@ -69,6 +97,7 @@ export interface Join {
   type: JoinType
   using?: string[]
   filters?: string[]
+  when?: Guard
 }
 
 export interface Load {
@@ -126,6 +155,7 @@ export interface Target {
   table: string
   load: Load
   quality?: Quality
+  when?: Guard
 }
 
 export interface Parameter {
@@ -150,8 +180,8 @@ export interface PipelineBody {
 }
 
 export interface PipelineDocument {
-  /** 1.1 once anything uses `quality`; the engine reads both. */
-  version: '1.0' | '1.1'
+  /** 1.1 once anything uses `quality`, 1.2 once anything uses `when`. */
+  version: '1.0' | '1.1' | '1.2'
   pipeline: PipelineBody
 }
 
@@ -223,12 +253,52 @@ export const ruleNames = (quality?: Quality): string[] => [
  * Quality arrived in 1.1, so a document only claims it when it uses one — a
  * pipeline that never declares a rule stays readable by a 1.0 engine.
  */
-export const requiredVersion = (document: PipelineDocument): '1.0' | '1.1' => {
+export const requiredVersion = (document: PipelineDocument): '1.0' | '1.1' | '1.2' => {
   const body = document.pipeline
+  const usesGuards =
+    body.blocks.some((block) => block.when) ||
+    (body.joins ?? []).some((join) => join.when) ||
+    body.targets.some((target) => target.when)
+  if (usesGuards) return '1.2'
   const usesQuality =
     body.blocks.some((block) => block.quality) || body.targets.some((target) => target.quality)
   return usesQuality ? '1.1' : '1.0'
 }
+
+/** Operators taking a list rather than one value. */
+export const MEMBERSHIP_OPERATORS: GuardOperator[] = ['in', 'notIn']
+
+/** Operators a `rowCount` guard may use: a count has an order, not a set. */
+export const ROW_COUNT_OPERATORS: GuardOperator[] = [
+  'equals',
+  'notEquals',
+  'greaterThan',
+  'greaterOrEqual',
+  'lessThan',
+  'lessOrEqual',
+]
+
+export const GUARD_OPERATOR_LABELS: Record<GuardOperator, string> = {
+  equals: 'is',
+  notEquals: 'is not',
+  in: 'is one of',
+  notIn: 'is not one of',
+  greaterThan: 'is more than',
+  greaterOrEqual: 'is at least',
+  lessThan: 'is less than',
+  lessOrEqual: 'is at most',
+}
+
+/** `only if load_mode is "full"` — the guard as a sentence, for the canvas. */
+export const describeGuard = (guard: Guard): string => {
+  const subject = guard.kind === 'parameter' ? guard.parameter : `rows in ${guard.dataframe}`
+  const value = Array.isArray(guard.value) ? guard.value.join(', ') : String(guard.value)
+  return `${subject} ${GUARD_OPERATOR_LABELS[guard.operator]} ${value}`
+}
+
+/** The guard on any dataframe, wherever it is declared. */
+export const guardOf = (document: PipelineDocument, name: string): Guard | undefined =>
+  findBlock(document, name)?.when ?? findJoin(document, name)?.when
 
 /** A short, credential-free description of where a block reads from. */
 export const describeSource = (source: Source): string => {

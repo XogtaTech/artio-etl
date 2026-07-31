@@ -51,6 +51,28 @@
   box-shadow: 0 0 0 3px var(--blue-50), var(--shadow-md);
 }
 
+/* A guarded node may not run. Drawing it identically to an unconditional one
+   would make the canvas claim something the document does not (ADR 0006). */
+.node.conditional {
+  border-style: dashed;
+}
+
+.node.conditional .node-accent {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--blue-600) 0 8px,
+    transparent 8px 14px
+  );
+}
+
+.node.join.conditional .node-accent {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--violet-600) 0 8px,
+    transparent 8px 14px
+  );
+}
+
 .node-accent {
   height: 3px;
   background: var(--blue-600);

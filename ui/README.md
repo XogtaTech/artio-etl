@@ -92,6 +92,17 @@ valid.
 - **The document claims the version it needs.** Quality arrived in schema 1.1,
   so adding a rule moves the document to 1.1 and removing the last one moves it
   back — a pipeline that declares no rules stays readable by a 1.0 engine.
+- **A condition is authored, not written as an expression.** `when` holds one
+  comparison (ADR 0006), so the editor can check it against the parameter's
+  declared type while it is being typed — a guard comparing a `bigint` to
+  `"yesterday"` does not fail at run time, it silently skips a branch and the
+  pipeline "works" while writing nothing. The panel distinguishes the two kinds
+  by what they cost an author: a run parameter is known before the run, so the
+  engine's plan shows which branch executes; a row count is only known mid-run.
+- **A conditional node is drawn as conditional.** Dashed border, dashed accent
+  and a chip reading `runs only if …` or `writes only if …`, because a canvas
+  that draws a branch that may not run identically to one that always does is
+  telling the author something untrue.
 - **Argument checks match the engine's**, from the same registry — arity, kind,
   JSON type, enum, minimum/maximum, pattern — with the same error codes and JSON
   Pointers, so a problem reads the same in the editor and in CI.

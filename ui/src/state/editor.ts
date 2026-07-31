@@ -28,6 +28,7 @@ import {
   type Load,
   type LoadMode,
   type PipelineDocument,
+  type Guard,
   type Quality,
   type Source,
   type SourceKind,
@@ -37,6 +38,9 @@ import { validateDocument, type Problem } from './validate'
 
 /** Quality attaches to a block (what was read) or a target (what is written). */
 export type QualityOwner = { kind: 'block' | 'target'; index: number }
+
+/** A guard can hang off a join too, so it needs its own owner type. */
+export type GuardOwner = { kind: 'block' | 'join' | 'target'; index: number }
 
 export type EditorAction =
   | { type: 'load'; document: PipelineDocument; commitSha: string }
@@ -58,6 +62,7 @@ export type EditorAction =
   | { type: 'setLoadMode'; index: number; mode: LoadMode }
   | { type: 'setLoad'; index: number; load: Partial<Load> }
   | { type: 'setQuality'; owner: QualityOwner; quality: Quality | undefined }
+  | { type: 'setGuard'; owner: GuardOwner; guard: Guard | undefined }
   | { type: 'setName'; name: string }
   | { type: 'setDescription'; description: string }
 
@@ -371,6 +376,25 @@ export const editorReducer = (state: EditorState, action: EditorAction): EditorS
       }
     }
 
+    case 'setGuard': {
+      const { owner } = action
+      const patch = <T extends { when?: Guard }>(items: T[]): T[] =>
+        items.map((item, index) => (index === owner.index ? withGuard(item, action.guard) : item))
+      const patched =
+        owner.kind === 'block'
+          ? { blocks: patch(pipeline.blocks) }
+          : owner.kind === 'join'
+            ? { joins: patch(pipeline.joins ?? []) }
+            : { targets: patch(pipeline.targets) }
+      const next = withPipeline(state, patched)
+      // `when` arrived in 1.2, and the document claims the version it needs —
+      // removing the last guard takes it back down.
+      return {
+        ...next,
+        document: { ...next.document, version: requiredVersion(next.document) },
+      }
+    }
+
     case 'setName':
       return withPipeline(state, { name: action.name })
 
@@ -404,6 +428,29 @@ export const useEditor = (initial: PipelineDocument, commitSha = 'local') => {
 
   return { state, dispatch, problems, load }
 }
+
+/** Attach or remove a guard without leaving an empty key behind. */
+const withGuard = <T extends { when?: Guard }>(owner: T, guard: Guard | undefined): T => {
+  if (!guard) {
+    const { when: _removed, ...rest } = owner
+    return rest as T
+  }
+  return { ...owner, when: guard }
+}
+
+/**
+ * A new guard, valid the moment it exists.
+ *
+ * It defaults to `rowCount > 0` on the dataframe in hand — the "don't write an
+ * empty batch" case — because that needs no other declaration to be correct. A
+ * parameter guard would open pointing at a parameter that may not exist.
+ */
+export const newGuard = (dataframe: string): Guard => ({
+  kind: 'rowCount',
+  dataframe,
+  operator: 'greaterThan',
+  value: 0,
+})
 
 /** Attach or remove a quality block without leaving an empty key behind. */
 const withQuality = <T extends { quality?: Quality }>(owner: T, quality: Quality | undefined): T => {

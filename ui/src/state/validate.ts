@@ -21,6 +21,7 @@ import {
   producedColumns,
   requiredVersion,
   ruleNames,
+  type Guard,
   type PipelineDocument,
   type Quality,
 } from './pipeline'
@@ -136,7 +137,116 @@ const semantic = (document: PipelineDocument): Problem[] => {
 
   problems.push(...cycles(document))
   problems.push(...quality(document))
+  problems.push(...guards(document))
   return problems
+}
+
+/**
+ * `when` guards, checked the way the engine's semantic stage checks them.
+ *
+ * A guard is the field whose mistakes hide: a comparison against a value the
+ * parameter can never hold does not fail, it silently skips a branch, and the
+ * pipeline "works" while quietly writing nothing (ADR 0006). Catching it here
+ * is the difference between a red squiggle and an empty table.
+ */
+const guards = (document: PipelineDocument): Problem[] => {
+  const problems: Problem[] = []
+  const declared = new Map(
+    (document.pipeline.parameters ?? []).map((parameter) => [parameter.name, parameter.type]),
+  )
+  const names = new Set(dataframeNames(document))
+
+  const check = (guard: Guard | undefined, path: string, owner: string | null) => {
+    if (!guard) return
+    if (guard.kind === 'rowCount') {
+      if (!guard.dataframe || !names.has(guard.dataframe)) {
+        problems.push({
+          code: 'GUARD_REFERENCE_NOT_FOUND',
+          path,
+          message: `Guard references unknown dataframe '${guard.dataframe ?? ''}'.`,
+        })
+        return
+      }
+      // A target may count the dataframe it writes; a block or join cannot
+      // count itself, because it would have to exist before it runs.
+      if (owner !== null && guard.dataframe === owner) {
+        problems.push({
+          code: 'GUARD_SELF_REFERENCE',
+          path,
+          message: `Guard on '${owner}' counts its own rows, which cannot be known before it runs.`,
+        })
+      }
+      return
+    }
+
+    const type = guard.parameter ? declared.get(guard.parameter) : undefined
+    if (!type) {
+      problems.push({
+        code: 'GUARD_PARAMETER_NOT_FOUND',
+        path,
+        message: `Guard references undeclared parameter '${guard.parameter ?? ''}'.`,
+      })
+      return
+    }
+
+    const message = guardValueProblem(guard, type)
+    if (message) {
+      problems.push({ code: 'GUARD_VALUE_TYPE_MISMATCH', path, message })
+    }
+  }
+
+  document.pipeline.blocks.forEach((block, index) =>
+    check(block.when, `/pipeline/blocks/${index}/when`, block.name),
+  )
+  ;(document.pipeline.joins ?? []).forEach((join, index) =>
+    check(join.when, `/pipeline/joins/${index}/when`, join.name),
+  )
+  document.pipeline.targets.forEach((target, index) =>
+    check(target.when, `/pipeline/targets/${index}/when`, null),
+  )
+
+  return problems
+}
+
+/** Whether a guard's literal is something its parameter's type could hold. */
+const guardValueProblem = (guard: Guard, type: string): string | null => {
+  if (ORDERED_OPERATORS.includes(guard.operator) && type === 'boolean') {
+    return `Operator '${guard.operator}' needs an ordering, and 'boolean' has none — use 'is' or 'is not'.`
+  }
+  const literals = Array.isArray(guard.value) ? guard.value : [guard.value]
+  if (literals.length === 0) return 'A membership guard needs at least one value.'
+  for (const literal of literals) {
+    if (!literalFits(literal, type)) {
+      return `Value '${String(literal)}' is not a valid ${type}, so parameter '${guard.parameter}' could never equal it.`
+    }
+  }
+  return null
+}
+
+const ORDERED_OPERATORS = ['greaterThan', 'greaterOrEqual', 'lessThan', 'lessOrEqual']
+
+/**
+ * Mirrors the engine's coercion: a literal is accepted if a supplied value of
+ * that type could have been written the same way. A looser rule here would let
+ * the editor pass a guard the engine rejects.
+ */
+const literalFits = (literal: string | number | boolean, type: string): boolean => {
+  const text = String(literal)
+  switch (type) {
+    case 'boolean':
+      return typeof literal === 'boolean'
+    case 'int':
+    case 'bigint':
+      return typeof literal !== 'boolean' && /^-?\d+$/.test(text.trim())
+    case 'decimal':
+      return typeof literal !== 'boolean' && !Number.isNaN(Number(text.trim())) && text.trim() !== ''
+    case 'date':
+      return /^\d{4}-\d{2}-\d{2}$/.test(text.trim())
+    case 'timestamp':
+      return !Number.isNaN(Date.parse(text.trim()))
+    default:
+      return typeof literal === 'string'
+  }
 }
 
 /**
@@ -205,9 +315,20 @@ const quality = (document: PipelineDocument): Problem[] => {
 
 /** Report one concrete cycle rather than the whole unresolved set. */
 const cycles = (document: PipelineDocument): Problem[] => {
+  // A guard's row count is a real dependency — the counted dataframe has to
+  // exist first — so a guard can close a cycle just as a join can. A guard
+  // naming its own node is left out: `guards` already reports that, and two
+  // codes for one mistake would make an author fix it twice.
+  const guardEdge = (guard: Guard | undefined, owner: string): string[] =>
+    guard?.kind === 'rowCount' && guard.dataframe && guard.dataframe !== owner
+      ? [guard.dataframe]
+      : []
+
   const edges = new Map<string, string[]>()
-  document.pipeline.blocks.forEach((block) => edges.set(block.name, []))
-  ;(document.pipeline.joins ?? []).forEach((join) => edges.set(join.name, [join.left, join.right]))
+  document.pipeline.blocks.forEach((block) => edges.set(block.name, guardEdge(block.when, block.name)))
+  ;(document.pipeline.joins ?? []).forEach((join) =>
+    edges.set(join.name, [join.left, join.right, ...guardEdge(join.when, join.name)]),
+  )
 
   const state = new Map<string, number>()
   const trail: string[] = []

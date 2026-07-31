@@ -12,3 +12,15 @@
 Structural rules enforced here include the mandatory `version` field, named connection references, transform argument shapes, and load-mode shapes. Cross-document and graph rules — unique dataframe names, resolved references, registry membership, cycle detection, and credential-pattern rejection — are enforced by the shared semantic validators described in `docs/IMPLEMENTATION_BLUEPRINT.md`.
 
 Schema changes require a version bump and must keep the engine able to read older versions.
+
+A document claims the lowest version its contents need, so adding a feature to
+the contract does not invalidate every pipeline that ignores it:
+
+| version | needed by |
+|---|---|
+| `1.0` | everything else |
+| `1.1` | `quality` — data quality rules and their dead-letter table (ADR 0005) |
+| `1.2` | `when` — conditional execution guards (ADR 0006) |
+
+The editor computes this from the document rather than pinning a constant, so
+removing the last guard takes a document back to 1.1 or 1.0.

@@ -9,9 +9,11 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { TargetIcon } from '../shell/icons'
 import {
+  describeGuard,
   describeSource,
   ruleCount,
   type Block,
+  type Guard,
   type Join,
   type Target,
 } from '../state/pipeline'
@@ -37,6 +39,27 @@ const TargetBadges = ({ targets }: { targets: Target[] }) => (
   </>
 )
 
+/**
+ * A guard on this node, or on anything that writes it.
+ *
+ * Shown on the node rather than only in the inspector because "this might not
+ * run" changes how the whole graph reads, and a canvas that draws a
+ * conditional branch identically to an unconditional one is telling the author
+ * something untrue (ADR 0006).
+ */
+const GuardBadge = ({ guard, targets }: { guard?: Guard; targets: Target[] }) => {
+  const written = targets.filter((target) => target.when)
+  if (!guard && written.length === 0) return null
+  // The node's own guard decides whether it runs at all, so it wins the label.
+  const shown = guard ?? written[0].when!
+  const scope = guard ? 'runs only if' : 'writes only if'
+  return (
+    <span className="chip conditional" title={`${scope} ${describeGuard(shown)}`}>
+      {scope} {describeGuard(shown)}
+    </span>
+  )
+}
+
 /** Rules on the dataframe itself or on anything that writes it. */
 const QualityBadge = ({ quality, targets }: { quality?: Block['quality']; targets: Target[] }) => {
   const rules = ruleCount(quality) + targets.reduce((total, target) => total + ruleCount(target.quality), 0)
@@ -53,8 +76,10 @@ export const BlockNode = ({ data, selected }: NodeProps) => {
   const kept = (block.columns ?? []).filter((column) => column.keep).length
   const transformed = (block.columns ?? []).filter((column) => column.transform).length
 
+  const conditional = Boolean(block.when) || targets.some((target) => target.when)
+
   return (
-    <div className={`node${selected ? ' selected' : ''}`}>
+    <div className={`node${selected ? ' selected' : ''}${conditional ? ' conditional' : ''}`}>
       <div className="node-accent" />
       <div className="node-body">
         <div className="node-top">
@@ -79,6 +104,7 @@ export const BlockNode = ({ data, selected }: NodeProps) => {
           {block.cache && <span className="chip amber">cached</span>}
           <QualityBadge quality={block.quality} targets={targets} />
           <TargetBadges targets={targets} />
+          <GuardBadge guard={block.when} targets={targets} />
         </div>
       </div>
       <Handle type="source" position={Position.Right} />
@@ -91,8 +117,10 @@ export const JoinNode = ({ data, selected }: NodeProps) => {
   const { join, targets } = data as JoinNodeData
   const keys = (join.using ?? []).join(', ')
 
+  const conditional = Boolean(join.when) || targets.some((target) => target.when)
+
   return (
-    <div className={`node join${selected ? ' selected' : ''}`}>
+    <div className={`node join${selected ? ' selected' : ''}${conditional ? ' conditional' : ''}`}>
       <div className="node-accent" />
       <div className="node-body">
         <div className="node-top">
@@ -111,13 +139,14 @@ export const JoinNode = ({ data, selected }: NodeProps) => {
             </span>
           </div>
         </div>
-        {(targets.length > 0 || (join.filters ?? []).length > 0) && (
+        {(targets.length > 0 || (join.filters ?? []).length > 0 || join.when) && (
           <div className="node-foot">
             {(join.filters ?? []).length > 0 && (
               <span className="chip gray">{(join.filters ?? []).length} filter</span>
             )}
             <QualityBadge targets={targets} />
             <TargetBadges targets={targets} />
+            <GuardBadge guard={join.when} targets={targets} />
           </div>
         )}
       </div>

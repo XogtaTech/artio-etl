@@ -17,10 +17,12 @@
 
 import { useMemo, useState } from 'react'
 import './panels.css'
+import { GuardEditor } from './GuardEditor'
 import { QualityEditor } from './QualityEditor'
 import { TransformEditor } from './TransformEditor'
 import { describeCall } from '../state/registry'
 import {
+  dataframeNames,
   findBlock,
   findJoin,
   isFileSource,
@@ -126,6 +128,25 @@ export const Inspector = ({ document, selected, problems, dispatch }: InspectorP
 
       <div className="inspector-body">
         {block && <SourceSection block={block} dispatch={dispatch} />}
+        {block && (
+          <GuardEditor
+            guard={block.when}
+            owner={`Block '${block.name}'`}
+            parameters={document.pipeline.parameters ?? []}
+            // A block cannot count its own rows: it would have to exist first.
+            dataframes={dataframeNames(document).filter((name) => name !== block.name)}
+            defaultDataframe={
+              dataframeNames(document).find((name) => name !== block.name) ?? block.name
+            }
+            onChange={(guard) =>
+              dispatch({
+                type: 'setGuard',
+                owner: { kind: 'block', index: document.pipeline.blocks.indexOf(block) },
+                guard,
+              })
+            }
+          />
+        )}
         {block && <ColumnsSection block={block} dispatch={dispatch} />}
         {block && (
           <QualityEditor
@@ -143,6 +164,22 @@ export const Inspector = ({ document, selected, problems, dispatch }: InspectorP
           />
         )}
         {join && <JoinSection join={join} document={document} dispatch={dispatch} />}
+        {join && (
+          <GuardEditor
+            guard={join.when}
+            owner={`Join '${join.name}'`}
+            parameters={document.pipeline.parameters ?? []}
+            dataframes={dataframeNames(document).filter((name) => name !== join.name)}
+            defaultDataframe={join.left}
+            onChange={(guard) =>
+              dispatch({
+                type: 'setGuard',
+                owner: { kind: 'join', index: (document.pipeline.joins ?? []).indexOf(join) },
+                guard,
+              })
+            }
+          />
+        )}
         <TargetsSection
           document={document}
           name={selected}
@@ -675,6 +712,15 @@ const TargetsSection = ({ document, name, targets, dispatch, columns }: TargetsS
       return (
         <div key={index}>
           <TargetEditor target={target} index={index} dispatch={dispatch} />
+          <GuardEditor
+            guard={target.when}
+            owner={`This write to '${target.table}'`}
+            parameters={document.pipeline.parameters ?? []}
+            // A target may count the dataframe it writes — that is the point.
+            dataframes={dataframeNames(document)}
+            defaultDataframe={target.block}
+            onChange={(guard) => dispatch({ type: 'setGuard', owner: { kind: 'target', index }, guard })}
+          />
           <QualityEditor
             quality={target.quality}
             columns={columns}
