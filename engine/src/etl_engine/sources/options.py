@@ -138,9 +138,47 @@ def option_errors(source, path: str = "") -> Tuple[ValidationError, ...]:
     return tuple(errors)
 
 
+#: Options that only mean anything for variable-length records. A record
+#: descriptor word exists in V and VB framing and nowhere else, so setting one
+#: against fixed-length records describes something that is not there.
+RDW_OPTIONS = frozenset({"is_rdw_big_endian", "rdw_adjustment"})
+
+#: Record formats that carry a record descriptor word.
+VARIABLE_RECORD_FORMATS = frozenset({"V", "VB"})
+
+
+def combination_errors(source, path: str = "") -> Tuple[ValidationError, ...]:
+    """Options that are individually allowed but contradict each other.
+
+    Cobrix rejects these itself — `pedantic` is on — but as
+    "Redundant or unrecognized option(s)", which sends an author looking for a
+    typo in a name that is spelled correctly. Reporting it here says what is
+    actually wrong, and says it during validation rather than at the read.
+    """
+    options = dict(getattr(source, "options", {}) or {})
+    if not options:
+        return ()
+
+    record_format = str(options.get("record_format", "")).upper()
+    errors = []
+    for key in sorted(RDW_OPTIONS & set(options)):
+        if record_format not in VARIABLE_RECORD_FORMATS:
+            errors.append(ValidationError(
+                ErrorCode.UNSUPPORTED_READER_OPTION,
+                path + pointer("options", key),
+                "Option {!r} describes a record descriptor word, which only "
+                "exists when record_format is V or VB; this block reads {!r}.".format(
+                    key, record_format or "F"
+                ),
+                {"option": key, "recordFormat": record_format or "F"},
+            ))
+    return tuple(errors)
+
+
 def block_option_errors(block, index: int) -> Tuple[ValidationError, ...]:
     """Option errors for one block, pointed at its position in the document."""
-    return option_errors(block.source, pointer("pipeline", "blocks", index, "source"))
+    path = pointer("pipeline", "blocks", index, "source")
+    return option_errors(block.source, path) + combination_errors(block.source, path)
 
 
 def render_options(source) -> Dict[str, str]:

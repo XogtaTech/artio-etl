@@ -36,7 +36,7 @@ from etl_engine.parameters import TypedValue
 from etl_engine.sources.base import ArtifactMap
 from etl_engine.sources.connections import Connection, ConnectionResolver
 from etl_engine.sources.files import resolve_location
-from etl_engine.sources.options import option_errors, render_options
+from etl_engine.sources.options import combination_errors, option_errors, render_options
 
 COBOL_FORMAT = "cobol"
 
@@ -50,6 +50,18 @@ DEFAULT_ENCODING = {FileFormat.EBCDIC: "ebcdic", FileFormat.FIXED: "ascii"}
 #: differs by version, and a run's record framing must not depend on that.
 DEFAULT_RECORD_FORMAT = "F"
 
+#: Record formats carrying a record descriptor word.
+VARIABLE_RECORD_FORMATS = frozenset({"V", "VB"})
+
+#: z/OS is big-endian, so an RDW written by a mainframe and transferred without
+#: conversion is big-endian. Cobrix defaults the other way, and reading a
+#: variable-length file with the wrong endianness does not fail — it misreads
+#: each length and silently returns the wrong number of records. Measured
+#: against a two-record file, Cobrix's default returned one row. Silent row loss
+#: is the worst outcome available, so the engine states the convention and lets
+#: an author override it for a byte-swapped transfer.
+DEFAULT_RDW_BIG_ENDIAN = "true"
+
 
 def build_read_options(
     source: FileSource,
@@ -57,7 +69,7 @@ def build_read_options(
     path: str = "",
 ) -> Dict[str, str]:
     """The options Cobrix receives, decided before Spark is involved."""
-    errors = list(option_errors(source, path))
+    errors = list(option_errors(source, path)) + list(combination_errors(source, path))
     if errors:
         raise SemanticValidationError(errors)
 
@@ -73,6 +85,11 @@ def build_read_options(
     # The audited per-format options (sources/options.py) are Cobrix's own
     # names, so an allowed option overrides the default directly.
     options.update(render_options(source))
+
+    # Only for variable-length framing: with fixed-length records the option is
+    # meaningless, and `pedantic` rejects it as redundant.
+    if str(options["record_format"]).upper() in VARIABLE_RECORD_FORMATS:
+        options.setdefault("is_rdw_big_endian", DEFAULT_RDW_BIG_ENDIAN)
     return options
 
 

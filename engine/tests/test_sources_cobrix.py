@@ -290,3 +290,81 @@ def test_a_misspelled_option_fails_rather_than_being_ignored(cobrix_spark, tmp_p
 
     with pytest.raises(RuntimeExecutionError):
         reader.read(spec, {"layouts/accounts.cpy": COPYBOOK.encode()})
+
+
+# --- variable-length records ------------------------------------------------
+
+def test_rdw_endianness_is_stated_for_variable_length_records() -> None:
+    # Cobrix's default reads a mainframe RDW as little-endian, which does not
+    # fail — it misreads each length and returns the wrong number of records.
+    options = build_read_options(block(options={"record_format": "V"}).source, COPYBOOK)
+
+    assert options["is_rdw_big_endian"] == "true"
+
+
+def test_an_author_can_override_the_endianness() -> None:
+    # A byte-swapped transfer is a real case; the convention is a default, not
+    # a rule.
+    options = build_read_options(
+        block(options={"record_format": "V", "is_rdw_big_endian": "false"}).source, COPYBOOK
+    )
+
+    assert options["is_rdw_big_endian"] == "false"
+
+
+def test_fixed_length_records_carry_no_rdw_option() -> None:
+    # There is no record descriptor word in F framing, and `pedantic` rejects
+    # the option as redundant.
+    assert "is_rdw_big_endian" not in build_read_options(block().source, COPYBOOK)
+
+
+@pytest.mark.parametrize("option", ["is_rdw_big_endian", "rdw_adjustment"])
+def test_an_rdw_option_without_variable_framing_is_refused(option) -> None:
+    # Cobrix reports this as "Redundant or unrecognized option(s)", which sends
+    # an author looking for a typo in a correctly spelled name.
+    with pytest.raises(SemanticValidationError) as failure:
+        build_read_options(block(options={option: "true"}).source, COPYBOOK)
+
+    error = failure.value.errors[0]
+    assert error.code is ErrorCode.UNSUPPORTED_READER_OPTION
+    assert "record_format is V or VB" in error.message
+
+
+def test_the_semantic_validator_reports_the_same_combination() -> None:
+    from etl_engine.sources.options import block_option_errors
+
+    spec = block(options={"rdw_adjustment": "0"})
+
+    errors = block_option_errors(spec, 2)
+
+    assert errors[0].path == "/pipeline/blocks/2/source/options/rdw_adjustment"
+
+
+def write_variable_length(directory, records) -> str:
+    """Records prefixed by a 4-byte RDW: payload length, big endian, as z/OS writes it."""
+    import struct
+
+    payload = b"".join(
+        struct.pack(">HH", len(record), 0) + record
+        for record in (
+            (str(identifier).zfill(4) + name.ljust(10)).encode("cp037")
+            for identifier, name in records
+        )
+    )
+    (directory / "data.dat").write_bytes(payload)
+    return str(directory)
+
+
+def test_a_variable_length_file_reads_every_record(cobrix_spark, tmp_path) -> None:
+    # The regression this default exists for: with Cobrix's own endianness this
+    # file reads as one row instead of two, and reports no error.
+    root = write_variable_length(tmp_path, [(1, "ADA"), (2, "BO")])
+    reader = CobrixSourceReader(
+        cobrix_spark, MappingConnectionResolver({"mainframe": Connection("mainframe", root)})
+    )
+
+    frame = reader.read(block(path="", options={"record_format": "V"}), {"layouts/accounts.cpy": COPYBOOK.encode()})
+
+    assert sorted((row["CUST_ID"], row["CUST_NAME"].strip()) for row in frame.collect()) == [
+        ("0001", "ADA"), ("0002", "BO"),
+    ]
