@@ -15,7 +15,7 @@ import json
 import sys
 from typing import Optional, Sequence
 
-from control_plane.app import Settings, create_app
+from control_plane.app import Settings, build_services, create_app
 from control_plane.routers import all_routers
 
 
@@ -31,7 +31,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     arguments = build_parser().parse_args(argv)
-    app = create_app(Settings.from_environment(), all_routers())
+    settings = Settings.from_environment()
+    app = create_app(settings, all_routers(build_services(settings)))
 
     if arguments.openapi:
         json.dump(app.openapi(), sys.stdout, indent=2, sort_keys=True)

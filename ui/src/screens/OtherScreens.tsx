@@ -7,8 +7,14 @@
  * real.
  */
 
-import { useMemo } from 'react'
-import type { PipelineSummary } from '../api/client'
+import { useEffect, useMemo, useState } from 'react'
+import {
+  listConnections,
+  listRuns,
+  type Connection,
+  type PipelineSummary,
+  type RunManifest,
+} from '../api/client'
 import { dataframeNames } from '../state/pipeline'
 import { validateDocument } from '../state/validate'
 import { AlertIcon, CheckIcon } from '../shell/icons'
@@ -119,24 +125,134 @@ export const OverviewScreen = ({
   )
 }
 
-export const ConnectionsScreen = ({ offline }: { offline: boolean }) => (
-  <>
-    {offline && <OfflineBanner what="Connections" />}
-    <Empty
-      title="No connections"
-      body="Named connections hold the URLs and vault-backed credentials a pipeline refers to by name. A pipeline never describes a connection, which is why the repository holds no secrets."
-    />
-  </>
+export const ConnectionsScreen = ({ offline }: { offline: boolean }) => {
+  const [connections, setConnections] = useState<Connection[]>([])
+  const [live, setLive] = useState(!offline)
+
+  useEffect(() => {
+    listConnections().then((result) => {
+      setConnections(result.connections)
+      setLive(result.status === 'live')
+    })
+  }, [])
+
+  if (!live) return <><OfflineBanner what="Connections" /><ConnectionsEmpty /></>
+  if (connections.length === 0) return <ConnectionsEmpty />
+
+  return (
+    <div className="card list-card">
+      <table className="grid">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Kind</th>
+            <th>Target</th>
+            <th>Credentials</th>
+          </tr>
+        </thead>
+        <tbody>
+          {connections.map((connection) => (
+            <tr key={connection.name}>
+              <td>
+                <span className="mono">{connection.name}</span>
+                {connection.description && <div className="description">{connection.description}</div>}
+              </td>
+              <td>
+                <span className="chip gray">{connection.kind}</span>
+              </td>
+              {/* Redacted server-side: userinfo and query are never returned. */}
+              <td className="mono" style={{ color: 'var(--text-muted)' }}>
+                {connection.target}
+              </td>
+              <td>
+                {connection.hasCredentials ? (
+                  <span className="chip green" title={connection.propertyNames.join(', ')}>
+                    {connection.propertyNames.length} stored
+                  </span>
+                ) : (
+                  <span className="chip amber">none</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+const ConnectionsEmpty = () => (
+  <Empty
+    title="No connections"
+    body="Named connections hold the URLs and vault-backed credentials a pipeline refers to by name. A pipeline never describes a connection, which is why the repository holds no secrets."
+  />
 )
 
-export const RunsScreen = ({ offline }: { offline: boolean }) => (
-  <>
-    {offline && <OfflineBanner what="Runs" />}
-    <Empty
-      title="No runs recorded"
-      body="The engine emits a run manifest per run — stages, durations, rows written, and a stable error code when one fails. The API ingests them and serves them here."
-    />
-  </>
+export const RunsScreen = ({ offline }: { offline: boolean }) => {
+  const [runs, setRuns] = useState<RunManifest[]>([])
+  const [live, setLive] = useState(!offline)
+
+  useEffect(() => {
+    listRuns().then((result) => {
+      setRuns(result.runs)
+      setLive(result.status === 'live')
+    })
+  }, [])
+
+  if (!live) return <><OfflineBanner what="Runs" /><RunsEmpty /></>
+  if (runs.length === 0) return <RunsEmpty />
+
+  return (
+    <div className="card list-card">
+      <table className="grid">
+        <thead>
+          <tr>
+            <th>Run</th>
+            <th>Pipeline</th>
+            <th>Started</th>
+            <th>Stages</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {runs.map((run) => (
+            <tr key={run.runId}>
+              <td className="mono" style={{ fontSize: 11 }}>
+                {run.runId.slice(0, 18)}…
+              </td>
+              <td>
+                <span className="mono">{run.pipeline.name}</span>
+                <div className="description mono" style={{ fontSize: 10.5 }}>
+                  {run.pipeline.commitSha.slice(0, 10)}
+                </div>
+              </td>
+              <td style={{ color: 'var(--text-muted)' }}>{run.startedAt.replace('T', ' ').replace('Z', '')}</td>
+              <td style={{ color: 'var(--text-muted)' }}>
+                {(run.stages ?? []).length}
+                {run.error && <div className="description">{run.error.code}</div>}
+              </td>
+              <td>
+                <span className={`chip ${statusTone(run.status)}`}>
+                  {run.status === 'succeeded' ? <CheckIcon /> : run.status === 'failed' ? <AlertIcon /> : null}
+                  {run.status}
+                </span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+const statusTone = (status: RunManifest['status']): string =>
+  status === 'succeeded' ? 'green' : status === 'failed' ? 'red' : status === 'running' ? 'amber' : 'gray'
+
+const RunsEmpty = () => (
+  <Empty
+    title="No runs recorded"
+    body="The engine emits a run manifest per run — stages, durations, rows written, and a stable error code when one fails. The API ingests them and serves them here."
+  />
 )
 
 export const SettingsScreen = ({

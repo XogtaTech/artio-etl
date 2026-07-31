@@ -12,7 +12,7 @@ import { Canvas } from '../canvas/Canvas'
 import { Inspector } from '../panels/Inspector'
 import { emptyDocument, serialize, useEditor } from '../state/editor'
 import { dataframeNames, type PipelineDocument, type SourceKind } from '../state/pipeline'
-import type { PipelineSummary } from '../api/client'
+import { savePipeline, type PipelineSummary, type SaveOutcome } from '../api/client'
 import { CheckIcon, AlertIcon, DownloadIcon } from '../shell/icons'
 import './screens.css'
 
@@ -93,6 +93,20 @@ const Editor = ({ summary, pipelines, offline, onPick, onNew }: EditorProps) => 
       dataframes: dataframeNames(state.document).length,
     }
   }, [state.document])
+
+  const [saving, setSaving] = useState(false)
+  const [saveOutcome, setSaveOutcome] = useState<SaveOutcome | null>(null)
+
+  const save = async () => {
+    setSaving(true)
+    const outcome = await savePipeline(summary.path, state.document, state.baseCommitSha)
+    setSaving(false)
+    setSaveOutcome(outcome)
+    if (outcome.kind === 'saved') {
+      // Reload at the new SHA so the next save is not itself stale.
+      dispatch({ type: 'load', document: state.document, commitSha: outcome.commitSha })
+    }
+  }
 
   const download = () => {
     const blob = new Blob([serialize(state.document)], { type: 'application/json' })
@@ -183,17 +197,20 @@ const Editor = ({ summary, pipelines, offline, onPick, onNew }: EditorProps) => 
           </button>
           <button
             className="button primary"
-            disabled={offline || problems.length > 0 || !state.dirty}
+            disabled={offline || problems.length > 0 || !state.dirty || saving}
             title={
               offline
                 ? 'Saving commits through the control-plane API, which is not running'
                 : 'Commit this document to the pipeline repository'
             }
+            onClick={save}
           >
-            Save
+            {saving ? 'Saving…' : 'Save'}
           </button>
         </div>
       </div>
+
+      {saveOutcome && <SaveBanner outcome={saveOutcome} onDismiss={() => setSaveOutcome(null)} />}
 
       <div className="editor-body">
         <div className="editor-main">
@@ -215,6 +232,36 @@ const Editor = ({ summary, pipelines, offline, onPick, onNew }: EditorProps) => 
           dispatch={dispatch}
         />
       </div>
+    </div>
+  )
+}
+
+const SaveBanner = ({ outcome, onDismiss }: { outcome: SaveOutcome; onDismiss: () => void }) => {
+  const tone =
+    outcome.kind === 'saved' ? 'save-banner ok' : outcome.kind === 'conflict' ? 'save-banner warn' : 'save-banner bad'
+
+  return (
+    <div className={tone}>
+      <span>
+        {outcome.kind === 'saved' && <>Committed as {outcome.commitSha.slice(0, 10)}.</>}
+        {/* A conflict is not an error to retry blindly: someone else's edit is
+            in the repository, and this one has to be re-based on it. */}
+        {outcome.kind === 'conflict' && (
+          <>
+            {outcome.detail} Re-open it to load {outcome.currentCommitSha.slice(0, 10)} before saving
+            again — nothing was overwritten.
+          </>
+        )}
+        {outcome.kind === 'invalid' && (
+          <>
+            Refused at the {outcome.stage} stage: {outcome.errors[0]?.code} {outcome.errors[0]?.path}
+          </>
+        )}
+        {outcome.kind === 'unavailable' && <>{outcome.detail}</>}
+      </span>
+      <button className="row-remove" onClick={onDismiss} title="Dismiss">
+        ×
+      </button>
     </div>
   )
 }

@@ -26,9 +26,21 @@ npm run build      # typecheck, then production bundle
 
 `/v1` is proxied to `http://127.0.0.1:8000` (the control-plane API), so the
 browser stays same-origin and no CORS configuration is needed in development.
+Start it alongside for live pipelines, connections, runs and **Save**:
+
+```sh
+PYTHONPATH=services/api/src:engine/src \
+CONTROL_PLANE_ENGINE_TOKEN=dev-engine-token \
+  .venv/bin/python -m control_plane.main --port 8000
+```
+
 When the API is not running the editor loads the two pipelines in `examples/`
 and shows an explicit **offline** state — a missing backend must not look like a
 working system with no data.
+
+Saving sends the SHA the document was loaded at. If someone else committed
+first the API answers `409` and the editor says so, naming the current SHA:
+nothing is overwritten, and the edit is re-based by re-opening the pipeline.
 
 ## How it hangs together
 

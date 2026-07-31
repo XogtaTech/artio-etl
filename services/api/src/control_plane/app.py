@@ -49,6 +49,12 @@ class Settings:
     bitbucket_repository: Optional[str] = None
     #: Set by tests and local development; never in a deployment.
     docs_enabled: bool = True
+    #: Directory of pipeline documents the in-memory repository is seeded from.
+    #: A deployment points the repository at Bitbucket instead.
+    pipelines_directory: Optional[str] = None
+    #: Shared secret the engine presents when posting a run manifest. Ingestion
+    #: is refused while it is unset.
+    engine_token: Optional[str] = None
 
     @staticmethod
     def from_environment(environ: Optional[Dict[str, str]] = None) -> "Settings":
@@ -61,7 +67,31 @@ class Settings:
             bitbucket_workspace=environ.get("BITBUCKET_WORKSPACE"),
             bitbucket_repository=environ.get("BITBUCKET_REPOSITORY"),
             docs_enabled=environ.get("CONTROL_PLANE_DOCS", "1") != "0",
+            pipelines_directory=environ.get("CONTROL_PLANE_PIPELINES"),
+            engine_token=environ.get("CONTROL_PLANE_ENGINE_TOKEN"),
         )
+
+
+def build_services(settings: Settings):
+    """Assemble the stores the routers depend on.
+
+    Development runs against the pipelines directory and in-memory stores; a
+    deployment substitutes a Bitbucket repository and a vault-backed secret
+    store without a router changing.
+    """
+    from pathlib import Path
+
+    from control_plane.stores import InMemoryPipelineRepository, Services
+
+    directory = settings.pipelines_directory or str(
+        Path(__file__).resolve().parents[4] / "examples"
+    )
+    repository = (
+        InMemoryPipelineRepository.from_directory(Path(directory))
+        if Path(directory).is_dir()
+        else InMemoryPipelineRepository()
+    )
+    return Services(pipelines=repository, engine_token=settings.engine_token)
 
 
 def health_router() -> APIRouter:

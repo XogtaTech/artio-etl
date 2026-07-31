@@ -180,3 +180,17 @@
   font-size: 12px;
   color: var(--text-muted);
 }
+
+.save-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 16px;
+  font-size: 12.5px;
+  border-bottom: 1px solid var(--border);
+}
+
+.save-banner.ok { background: var(--green-50); color: var(--green-600); }
+.save-banner.warn { background: var(--amber-50); color: var(--amber-600); }
+.save-banner.bad { background: var(--red-50); color: var(--red-600); }
