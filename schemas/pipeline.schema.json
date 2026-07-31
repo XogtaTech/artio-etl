@@ -11,8 +11,8 @@
   "properties": {
     "version": {
       "type": "string",
-      "pattern": "^1\\.[01]$",
-      "description": "1.0, or 1.1 for documents using `quality`. The engine reads both."
+      "pattern": "^1\\.[012]$",
+      "description": "1.0; 1.1 for documents using `quality`; 1.2 for documents using `when`. The engine reads all three."
     },
     "pipeline": {
       "type": "object",
@@ -148,6 +148,164 @@
       },
       "additionalProperties": false
     },
+    "guard": {
+      "description": "Conditional execution (ADR 0006). Discriminated on kind, because *when* a guard can be resolved is part of its meaning: a parameter guard resolves in the planner, before Spark starts; a rowCount guard is a fact about data and resolves only at run time.",
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "parameter",
+            "rowCount"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "parameter"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/guardParameter"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "rowCount"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/guardRowCount"
+          }
+        }
+      ]
+    },
+    "guardScalar": {
+      "description": "A guard compares against a literal, never an expression. Null is absent because a declared parameter always has a value.",
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ]
+    },
+    "guardParameter": {
+      "type": "object",
+      "required": [
+        "kind",
+        "parameter",
+        "operator",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "const": "parameter"
+        },
+        "parameter": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "Must name a parameter this pipeline declares; the semantic stage also checks the comparison against its declared type."
+        },
+        "operator": {
+          "enum": [
+            "equals",
+            "notEquals",
+            "in",
+            "notIn",
+            "greaterThan",
+            "greaterOrEqual",
+            "lessThan",
+            "lessOrEqual"
+          ]
+        },
+        "value": {}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "description": "Membership operators take a list; every other operator takes one scalar.",
+          "if": {
+            "properties": {
+              "operator": {
+                "enum": [
+                  "in",
+                  "notIn"
+                ]
+              }
+            },
+            "required": [
+              "operator"
+            ]
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/guardScalar"
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/guardScalar"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "guardRowCount": {
+      "description": "Compares another dataframe's row count. This costs one Spark action: the counted dataframe becomes a consumer, so the planner caches it and the count is paid once.",
+      "type": "object",
+      "required": [
+        "kind",
+        "dataframe",
+        "operator",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "const": "rowCount"
+        },
+        "dataframe": {
+          "$ref": "#/$defs/dfName"
+        },
+        "operator": {
+          "enum": [
+            "equals",
+            "notEquals",
+            "greaterThan",
+            "greaterOrEqual",
+            "lessThan",
+            "lessOrEqual"
+          ]
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
     "connectionRef": {
       "type": "string",
       "minLength": 1,
@@ -201,6 +359,10 @@
         },
         "quality": {
           "$ref": "#/$defs/quality"
+        },
+        "when": {
+          "$ref": "#/$defs/guard",
+          "description": "Read this source only when the guard holds. Anything reading this dataframe is skipped with it."
         }
       },
       "allOf": [
@@ -681,6 +843,10 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "when": {
+          "$ref": "#/$defs/guard",
+          "description": "Perform this join only when the guard holds."
         }
       },
       "allOf": [
@@ -770,6 +936,10 @@
         },
         "quality": {
           "$ref": "#/$defs/quality"
+        },
+        "when": {
+          "$ref": "#/$defs/guard",
+          "description": "Write only when the guard holds. `{\"kind\":\"rowCount\",\"dataframe\":<this target's block>,\"operator\":\"greaterThan\",\"value\":0}` is the \"don't write an empty batch\" case."
         }
       },
       "additionalProperties": false

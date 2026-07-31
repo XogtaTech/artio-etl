@@ -130,8 +130,20 @@ def command_plan(arguments, out: TextIO, err: TextIO) -> int:
         return EXIT_INVALID
     pipeline, warnings = result
 
+    # With values, guards resolve here and the plan shows the branch this run
+    # would take; without them a guarded node is reported as conditional
+    # (ADR 0006). Both are useful, so neither is required.
+    parameters = None
+    if getattr(arguments, "parameters_file", None):
+        supplied = _read_json(Path(arguments.parameters_file), err)
+        try:
+            parameters = parse_parameters(pipeline.parameters, supplied)
+        except ParameterError as failure:
+            _report(failure.errors, arguments.as_json, err, "parameter errors")
+            return EXIT_INVALID
+
     try:
-        plan = build_plan(pipeline)
+        plan = build_plan(pipeline, parameters)
     except PipelineValidationError as failure:
         _report(failure.errors, arguments.as_json, err, "plan errors")
         return EXIT_INVALID
@@ -180,7 +192,10 @@ def command_dry_run(arguments, out: TextIO, err: TextIO) -> int:
     else:
         print("{} dry-run succeeded".format(report.pipeline_name), file=out)
         for stage in report.execution.stages:
-            print("  {} ({})".format(stage.name, stage.kind), file=out)
+            # A skipped stage printed like a completed one would report a guard
+            # decision as work that happened (ADR 0006).
+            note = " SKIPPED: {}".format(stage.skip_reason) if stage.skip_reason else ""
+            print("  {} ({}){}".format(stage.name, stage.kind, note), file=out)
     return EXIT_OK
 
 
@@ -336,7 +351,9 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     # Stages are collected as they settle, so a failed run's manifest still
     # shows how far it got.
     progress: List[Any] = []
-    plan = build_plan(pipeline)
+    # Parameter guards resolve now, so a skipped branch is never allocated for,
+    # never read, and never appears in this run's lineage (ADR 0006).
+    plan = build_plan(pipeline, parameters)
 
     # Sizing happens before the session exists, because executor settings
     # cannot be changed once a JVM is running. Explicit --conf always wins: an

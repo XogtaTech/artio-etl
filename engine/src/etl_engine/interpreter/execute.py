@@ -30,9 +30,17 @@ from etl_engine.errors import (
     ValidationError,
     pointer,
 )
-from etl_engine.interpreter.plan import BLOCK, JOIN, ExecutionPlan
+from etl_engine.guards import (
+    compare,
+    dependency_reason,
+    evaluate,
+    skip_reason as guard_skip_reason,
+)
+from etl_engine.interpreter.plan import BLOCK, JOIN, ExecutionPlan, guard_edge
 from etl_engine.models import (
     BlockSpec,
+    GuardKind,
+    GuardSpec,
     JoinSpec,
     JoinType,
     PipelineDefinition,
@@ -58,6 +66,8 @@ LEFT_ONLY_JOINS = frozenset({JoinType.SEMI, JoinType.ANTI})
 
 SUCCEEDED = "succeeded"
 FAILED = "failed"
+#: A guard ruled this stage out. Not a failure: the run goes on and succeeds.
+SKIPPED = "skipped"
 
 
 class SourceReader(Protocol):
@@ -91,6 +101,8 @@ class StageResult:
     duration_seconds: float
     rows_written: Optional[int] = None
     cached: bool = False
+    #: Why a guard ruled this stage out, in the guard's own terms.
+    skip_reason: Optional[str] = None
 
     def to_dict(self) -> dict:
         result = {
@@ -102,6 +114,8 @@ class StageResult:
         }
         if self.rows_written is not None:
             result["rowsWritten"] = self.rows_written
+        if self.skip_reason is not None:
+            result["skipReason"] = self.skip_reason
         return result
 
 
@@ -118,6 +132,10 @@ class ExecutionResult:
             if candidate.name == name:
                 return candidate
         raise KeyError(name)
+
+    def skipped(self) -> Tuple[str, ...]:
+        """Stages a guard ruled out, in the order they were reached."""
+        return tuple(stage.name for stage in self.stages if stage.status == SKIPPED)
 
     def to_dict(self) -> dict:
         record = {
@@ -176,6 +194,20 @@ class CacheLedger:
         for dependency in self._dependencies.get(name, ()):
             self.finish(dependency)
 
+    def skip(self, name: str) -> None:
+        """Retire a node that will not run.
+
+        A skipped node consumes nothing, so retiring it now passes one
+        consumption to each of its inputs exactly as a completed write does —
+        which is what lets a skipped branch release its inputs instead of
+        pinning them in executor memory for the rest of the run (ADR 0003).
+
+        Only for nodes skipped at *run* time. A node the planner already ruled
+        out contributed no edges to the consumer counts, so retiring it here
+        would decrement inputs that were never counted for it.
+        """
+        self._retire(name)
+
     def release(self, name: str) -> None:
         frame = self._cached.pop(name, None)
         if frame is None:
@@ -214,6 +246,7 @@ def execute_plan(
     on_stage: Optional[Callable[[StageResult], None]] = None,
     quality: Optional[Any] = None,
     run_id: Optional[str] = None,
+    resolve_data_guards: bool = True,
 ) -> ExecutionResult:
     """Run every node in plan order, then every target in declaration order.
 
@@ -221,16 +254,24 @@ def execute_plan(
     A failed run raises, so its stages would otherwise be lost with the return
     value — and a manifest that says only "it failed" makes an operator start
     the investigation from nothing.
+
+    `resolve_data_guards` is what a dry run turns off. A `rowCount` guard
+    evaluated against fixtures would answer a question about the fixtures and
+    report it as a fact about production, so a dry run leaves both arms open
+    and analyses each (ADR 0006).
     """
     artifacts = artifacts or {}
     parameters = dict(parameters or {})
     blocks = {block.name: (index, block) for index, block in enumerate(pipeline.blocks)}
     joins = {join.name: (index, join) for index, join in enumerate(pipeline.joins)}
+    declared_types = {parameter.name: parameter.type for parameter in pipeline.parameters}
 
     ledger = CacheLedger(plan)
     frames: Dict[str, Any] = {}
     stages: List[StageResult] = []
     reports: List[Any] = []
+    #: Name -> why it was skipped, for both plan-time and run-time decisions.
+    skipped: Dict[str, str] = {}
     current: Optional[Tuple[str, str, float]] = None
 
     def settle(name: str, kind: str, status: str, started: float, **extra) -> None:
@@ -242,10 +283,53 @@ def execute_plan(
         if on_stage is not None:
             on_stage(stage)
 
+    def guard_verdict(
+        guard: Optional[GuardSpec], dependencies: Sequence[str]
+    ) -> Optional[str]:
+        """Why this stage should be skipped, or None to run it.
+
+        Upstream first: a guard cannot be answered about a dataframe that was
+        never produced, and "its input was skipped" is the reason an operator
+        needs to read anyway.
+        """
+        for edge in dependencies:
+            if edge in skipped:
+                return dependency_reason(edge)
+        if guard is None:
+            return None
+        if guard.kind is GuardKind.ROW_COUNT:
+            if not resolve_data_guards:
+                return None
+            count = frames[guard.dataframe].count()
+            met = compare(count, guard.operator, guard.value)
+            return None if met else guard_skip_reason(guard)
+        # A parameter guard the planner did not resolve, because the plan was
+        # built without values. `guards.evaluate` is the same call the planner
+        # makes, so the answer cannot differ.
+        met = evaluate(guard, parameters, declared_types)
+        return None if met else guard_skip_reason(guard)
+
     try:
         for node in plan.nodes:
             started = clock()
             current = (node.name, node.kind, started)
+
+            if node.skipped:
+                # Decided by the planner, which also left this node out of every
+                # consumer count — so the ledger must not be told about it.
+                skipped[node.name] = node.skip_reason or "guard not met"
+                settle(node.name, node.kind, SKIPPED, started, skip_reason=skipped[node.name])
+                current = None
+                continue
+
+            reason = guard_verdict(node.guard, node.dependencies)
+            if reason is not None:
+                skipped[node.name] = reason
+                ledger.skip(node.name)
+                settle(node.name, node.kind, SKIPPED, started, skip_reason=reason)
+                current = None
+                continue
+
             if node.kind == BLOCK:
                 index, block = blocks[node.name]
                 frame = _execute_block(block, index, reader, registry, artifacts)
@@ -272,22 +356,47 @@ def execute_plan(
             started = clock()
             name = "{} -> {}".format(target.block, target.table)
             current = (name, "target", started)
-            frame = _require_frame(frames, target.block, index)
-            if target.quality is not None:
-                frame = _enforce_quality(
-                    frame, target.quality, target.block, quality, writer, run_id, index, reports,
+            planned = plan.targets[index]
+
+            if planned.skipped:
+                # As with nodes: the planner already excluded this target from
+                # the consumer counts, so the ledger hears nothing about it.
+                settle(
+                    name, "target", SKIPPED, started,
+                    skip_reason=planned.skip_reason or "guard not met",
                 )
-            result = _write(writer, frame, target, index)
-            settle(
-                name, "target", SUCCEEDED, started,
-                # A quality gate has already counted the rows as part of its
-                # own aggregation, so prefer that over nothing when the writer
-                # could not say.
-                rows_written=result.rows_written or _counted_rows(reports, target.block),
+                current = None
+                continue
+
+            edge = guard_edge(target.when)
+            reason = guard_verdict(
+                target.when, (target.block,) + ((edge,) if edge else ())
             )
+            if reason is None:
+                frame = _require_frame(frames, target.block, index)
+                if target.quality is not None:
+                    frame = _enforce_quality(
+                        frame, target.quality, target.block, quality, writer, run_id, index,
+                        reports,
+                    )
+                result = _write(writer, frame, target, index)
+                settle(
+                    name, "target", SUCCEEDED, started,
+                    # A quality gate has already counted the rows as part of its
+                    # own aggregation, so prefer that over nothing when the
+                    # writer could not say.
+                    rows_written=result.rows_written or _counted_rows(reports, target.block),
+                )
+            else:
+                settle(name, "target", SKIPPED, started, skip_reason=reason)
             current = None
-            # A completed write is the materialization event that lets the
-            # ledger release this target's input and cascade upstream.
+
+            # Both consumptions the planner counted for this target are settled
+            # here whether or not the write happened: a guard's count is an
+            # action that has already run, and a write that will never happen
+            # must not keep its input cached to the end of the run.
+            if edge is not None:
+                ledger.finish(edge)
             ledger.finish(target.block)
     except Exception:
         if current is not None:

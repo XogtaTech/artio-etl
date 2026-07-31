@@ -343,7 +343,7 @@ def dry_run(
     if report.errors:
         raise ResolutionError(report.errors)
 
-    plan = build_plan(pipeline)
+    plan = build_plan(pipeline, parameters)
     reader = FixtureSourceReader(spark, fixtures)
     writer = AnalysisTargetWriter(force_analysis=force_analysis)
 
@@ -355,6 +355,10 @@ def dry_run(
         registry,
         artifacts=LocalArtifactProvider(fixtures),
         parameters=parameters,
+        # A rowCount guard answered against fixtures would report a fact about
+        # the fixtures as a fact about production. Both arms stay open and both
+        # get analysed (ADR 0006).
+        resolve_data_guards=False,
     )
     return DryRunReport(
         pipeline_name=pipeline.name,

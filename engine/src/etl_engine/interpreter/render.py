@@ -48,6 +48,7 @@ def plan_document(
                 "consumerCount": node.consumer_count,
                 "cache": node.cache,
                 "cacheReason": node.cache_reason,
+                **_guard_fields(node),
             }
             for node in plan.nodes
         ],
@@ -58,11 +59,49 @@ def plan_document(
                 "catalog": target.catalog,
                 "table": target.table,
                 "mode": target.mode,
+                **_guard_fields(target),
             }
             for target in plan.targets
         ],
         "warnings": [warning.to_dict() for warning in warnings],
     }
+
+
+def _guard_fields(entry: Any) -> Dict[str, Any]:
+    """Guard state, emitted only for guarded entries.
+
+    Absent keys keep an unguarded pipeline's plan byte-identical to what it
+    rendered before guards existed, so adding the feature does not rewrite every
+    golden file in the repository.
+
+    The literal shown is the one written in the pipeline document, never a
+    supplied parameter value — the plan is printed into CI logs.
+    """
+    # Skipped without a guard of its own means an input was ruled out, which the
+    # plan has to show or the node looks like it will run.
+    if entry.guard is None and not entry.skipped and not entry.conditional:
+        return {}
+    fields: Dict[str, Any] = {
+        "skipped": entry.skipped,
+        "skipReason": entry.skip_reason,
+        # True when the guard is still open: a rowCount guard, or a parameter
+        # guard on a plan built without values. The executor settles it.
+        "conditional": entry.conditional,
+    }
+    if entry.guard is not None:
+        fields["guard"] = entry.guard.describe()
+    return fields
+
+
+def _guard_note(entry: Any) -> str:
+    """One suffix saying whether this line will run, and why."""
+    if entry.skipped:
+        return " [SKIPPED: {}]".format(entry.skip_reason or "guard not met")
+    if entry.conditional and entry.guard is not None:
+        return " [conditional: {}]".format(entry.guard.describe())
+    if entry.guard is not None:
+        return " [guard met: {}]".format(entry.guard.describe())
+    return ""
 
 
 def render_plan_json(
@@ -99,16 +138,18 @@ def render_plan_text(
         inputs = ", ".join(node.dependencies) if node.dependencies else "-"
         cache = " [cached: {}]".format(node.cache_reason) if node.cache else ""
         lines.append(
-            "  {}. {} ({}) <- {} | consumers: {}{}".format(
-                position, node.name, node.kind, inputs, node.consumer_count, cache
+            "  {}. {} ({}) <- {} | consumers: {}{}{}".format(
+                position, node.name, node.kind, inputs, node.consumer_count, cache,
+                _guard_note(node),
             )
         )
 
     lines.extend(["", "targets:"])
     for target in plan.targets:
         lines.append(
-            "  {} -> {}.{} ({}, {})".format(
-                target.block, target.catalog, target.table, target.format, target.mode
+            "  {} -> {}.{} ({}, {}){}".format(
+                target.block, target.catalog, target.table, target.format, target.mode,
+                _guard_note(target),
             )
         )
 

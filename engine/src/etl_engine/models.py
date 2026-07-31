@@ -17,6 +17,7 @@ Two properties matter beyond convenience:
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
@@ -90,6 +91,31 @@ class RuleKind(StrEnum):
     BETWEEN = "between"
     MATCHES = "matches"
     MAX_LENGTH = "maxLength"
+
+
+class GuardKind(StrEnum):
+    """What a `when` guard interrogates — and therefore when it can be answered.
+
+    `PARAMETER` is known before the run starts, so the planner resolves it and
+    the plan already shows which branch executes. `ROW_COUNT` is a fact about
+    data, so it cannot be settled until the counted dataframe exists. Keeping
+    them as separate tags is the point: an author reading a plan can see whether
+    a decision has been made or is still open (ADR 0006).
+    """
+
+    PARAMETER = "parameter"
+    ROW_COUNT = "rowCount"
+
+
+class GuardOperator(StrEnum):
+    EQUALS = "equals"
+    NOT_EQUALS = "notEquals"
+    IN = "in"
+    NOT_IN = "notIn"
+    GREATER_THAN = "greaterThan"
+    GREATER_OR_EQUAL = "greaterOrEqual"
+    LESS_THAN = "lessThan"
+    LESS_OR_EQUAL = "lessOrEqual"
 
 
 class FailureAction(StrEnum):
@@ -303,12 +329,64 @@ def parse_source(document: Mapping[str, JsonValue]):
 
 
 @dataclass(frozen=True, slots=True)
+class GuardSpec:
+    """One comparison deciding whether a node runs at all (ADR 0006).
+
+    Deliberately not an expression language. The planner must stay free of
+    Spark, so a parameter guard has to be answerable in Python; and a
+    hand-rolled expression evaluator would be both a new dialect to document and
+    a new place for injection. A comparison also type-checks against the
+    parameter's declared type at validation time rather than at 3am.
+    """
+
+    kind: GuardKind
+    operator: GuardOperator
+    value: JsonValue
+    #: Set for `PARAMETER` guards; the parameter this pipeline declares.
+    parameter: Optional[str] = None
+    #: Set for `ROW_COUNT` guards; the dataframe whose rows are counted.
+    dataframe: Optional[str] = None
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "GuardSpec":
+        return GuardSpec(
+            kind=GuardKind(document["kind"]),
+            operator=GuardOperator(document["operator"]),
+            value=_freeze(document["value"]),
+            parameter=document.get("parameter"),
+            dataframe=document.get("dataframe"),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {"kind": str(self.kind)}
+        if self.parameter is not None:
+            result["parameter"] = self.parameter
+        if self.dataframe is not None:
+            result["dataframe"] = self.dataframe
+        result["operator"] = str(self.operator)
+        result["value"] = _thaw(self.value)
+        return result
+
+    @property
+    def subject(self) -> str:
+        """What is being compared, for messages and plan output."""
+        if self.kind is GuardKind.PARAMETER:
+            return "parameter {!r}".format(self.parameter)
+        return "row count of {!r}".format(self.dataframe)
+
+    def describe(self) -> str:
+        """`parameter 'load_mode' equals 'full'` — one readable clause."""
+        return "{} {} {}".format(self.subject, str(self.operator), json.dumps(_thaw(self.value)))
+
+
+@dataclass(frozen=True, slots=True)
 class BlockSpec:
     name: str
     source: Any
     columns: Tuple[ColumnSpec, ...] = ()
     cache: Optional[bool] = None
     quality: Optional["QualitySpec"] = None
+    when: Optional[GuardSpec] = None
 
     @staticmethod
     def parse(document: Mapping[str, JsonValue]) -> "BlockSpec":
@@ -318,6 +396,7 @@ class BlockSpec:
             columns=tuple(ColumnSpec.parse(item) for item in document.get("columns", ())),
             cache=document.get("cache"),
             quality=QualitySpec.parse(document["quality"]) if "quality" in document else None,
+            when=GuardSpec.parse(document["when"]) if "when" in document else None,
         )
 
     def to_dict(self) -> dict:
@@ -328,6 +407,8 @@ class BlockSpec:
             result["cache"] = self.cache
         if self.quality is not None:
             result["quality"] = self.quality.to_dict()
+        if self.when is not None:
+            result["when"] = self.when.to_dict()
         return result
 
 
@@ -339,6 +420,7 @@ class JoinSpec:
     type: JoinType
     using: Tuple[str, ...] = ()
     filters: Tuple[str, ...] = ()
+    when: Optional[GuardSpec] = None
 
     @staticmethod
     def parse(document: Mapping[str, JsonValue]) -> "JoinSpec":
@@ -349,6 +431,7 @@ class JoinSpec:
             type=JoinType(document["type"]),
             using=tuple(document.get("using", ())),
             filters=tuple(document.get("filters", ())),
+            when=GuardSpec.parse(document["when"]) if "when" in document else None,
         )
 
     def to_dict(self) -> dict:
@@ -362,6 +445,8 @@ class JoinSpec:
             result["using"] = list(self.using)
         if self.filters:
             result["filters"] = list(self.filters)
+        if self.when is not None:
+            result["when"] = self.when.to_dict()
         return result
 
 
@@ -559,6 +644,7 @@ class TargetSpec:
     table: str
     load: LoadSpec
     quality: Optional[QualitySpec] = None
+    when: Optional[GuardSpec] = None
 
     @staticmethod
     def parse(document: Mapping[str, JsonValue]) -> "TargetSpec":
@@ -569,6 +655,7 @@ class TargetSpec:
             table=document["table"],
             load=LoadSpec.parse(document["load"]),
             quality=QualitySpec.parse(document["quality"]) if "quality" in document else None,
+            when=GuardSpec.parse(document["when"]) if "when" in document else None,
         )
 
     def to_dict(self) -> dict:
@@ -581,6 +668,8 @@ class TargetSpec:
         }
         if self.quality is not None:
             result["quality"] = self.quality.to_dict()
+        if self.when is not None:
+            result["when"] = self.when.to_dict()
         return result
 
 

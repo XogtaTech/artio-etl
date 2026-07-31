@@ -22,12 +22,15 @@ from etl_engine.models import (
     DatabaseSource,
     FileFormat,
     FileSource,
+    GuardKind,
+    GuardSpec,
     JoinSpec,
     JoinType,
     LoadMode,
     PipelineDefinition,
     TargetFormat,
 )
+from etl_engine.guards import coerce_operand
 from etl_engine.sources.options import block_option_errors
 from etl_engine.sources.sql import read_only_errors
 
@@ -62,6 +65,7 @@ def validate_semantics(
     _check_parameter_names(pipeline, errors)
     producers = _check_unique_dataframe_names(pipeline, errors)
     _check_references(pipeline, producers, errors)
+    _check_guards(pipeline, producers, errors)
     order = _check_acyclic(pipeline, producers, errors)
     columns = _resolve_columns(pipeline, order, errors)
     _check_join_keys(pipeline, columns, errors)
@@ -160,9 +164,15 @@ def _check_acyclic(
     A join that consumes itself, directly or through other joins, would never
     become computable; detecting it here keeps the planner total.
     """
-    inputs: Dict[str, Tuple[str, ...]] = {block.name: () for block in pipeline.blocks}
+    # A guard's row count is a real dependency: the counted dataframe has to
+    # exist first, so a guard can close a cycle just as a join can.
+    inputs: Dict[str, Tuple[str, ...]] = {
+        block.name: _guard_inputs(block.when, block.name) for block in pipeline.blocks
+    }
     for join in pipeline.joins:
-        inputs.setdefault(join.name, (join.left, join.right))
+        inputs.setdefault(
+            join.name, (join.left, join.right) + _guard_inputs(join.when, join.name)
+        )
 
     order: List[str] = []
     state: Dict[str, int] = {}
@@ -190,6 +200,82 @@ def _check_acyclic(
     for name in inputs:
         visit(name, ())
     return order
+
+
+def _guard_inputs(guard: Optional[GuardSpec], owner: str) -> Tuple[str, ...]:
+    """The dataframe a guard counts, as a dependency edge.
+
+    A guard naming its own node is dropped rather than returned as a self-edge.
+    `_check_guards` has already reported it as `GUARD_SELF_REFERENCE`, and
+    reporting the same mistake again as a cycle would force every consumer of
+    these errors to recognise two codes for one defect.
+    """
+    if guard is not None and guard.kind is GuardKind.ROW_COUNT and guard.dataframe:
+        return () if guard.dataframe == owner else (guard.dataframe,)
+    return ()
+
+
+def _check_guards(
+    pipeline: PipelineDefinition, producers: Mapping[str, str], errors: ErrorAccumulator
+) -> None:
+    """Check every `when` guard: what it names, and what it compares (ADR 0006).
+
+    Reported here rather than left to the run because a guard is exactly the
+    field whose mistakes hide: a comparison against a value the parameter can
+    never hold does not fail, it silently skips a branch, and the pipeline
+    "works" while quietly writing nothing.
+    """
+    declared_types = {parameter.name: parameter.type for parameter in pipeline.parameters}
+
+    owners = (
+        [("blocks", index, block.name, block.when) for index, block in enumerate(pipeline.blocks)]
+        + [("joins", index, join.name, join.when) for index, join in enumerate(pipeline.joins)]
+        # A target may count its own dataframe: "write only if there are rows"
+        # is the whole point, so it has no owning node to collide with.
+        + [("targets", index, None, target.when) for index, target in enumerate(pipeline.targets)]
+    )
+
+    for section, index, owner, guard in owners:
+        if guard is None:
+            continue
+        path = pointer("pipeline", section, index, "when")
+        if guard.kind is GuardKind.ROW_COUNT:
+            if guard.dataframe not in producers:
+                errors.add(
+                    ErrorCode.GUARD_REFERENCE_NOT_FOUND,
+                    path,
+                    "Guard references unknown dataframe {!r}.".format(guard.dataframe),
+                    reference=guard.dataframe,
+                )
+            elif owner is not None and guard.dataframe == owner:
+                errors.add(
+                    ErrorCode.GUARD_SELF_REFERENCE,
+                    path,
+                    "Guard on {!r} counts its own rows, which cannot be known "
+                    "before it runs.".format(owner),
+                    reference=guard.dataframe,
+                )
+            continue
+
+        if guard.parameter not in declared_types:
+            errors.add(
+                ErrorCode.GUARD_PARAMETER_NOT_FOUND,
+                path,
+                "Guard references undeclared parameter {!r}.".format(guard.parameter),
+                name=guard.parameter,
+            )
+            continue
+
+        declared_type = declared_types[guard.parameter]
+        _, message = coerce_operand(guard, declared_type, guard.parameter)
+        if message is not None:
+            errors.add(
+                ErrorCode.GUARD_VALUE_TYPE_MISMATCH,
+                path,
+                message,
+                name=guard.parameter,
+                expected=declared_type,
+            )
 
 
 def _block_columns(block: BlockSpec, index: int, errors: ErrorAccumulator) -> Optional[Tuple[str, ...]]:

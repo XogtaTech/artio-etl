@@ -72,7 +72,7 @@ def parse_parameters(
             continue
         try:
             parsed[parameter.name] = TypedValue(
-                parameter.type, _coerce(parameter.type, supplied[parameter.name], parameter.name)
+                parameter.type, coerce_to_type(parameter.type, supplied[parameter.name], parameter.name)
             )
         except ValueError as failure:
             errors.add(
@@ -97,7 +97,14 @@ def parse_parameters(
     return parsed
 
 
-def _coerce(declared_type: str, value: Any, name: str) -> Any:
+def coerce_to_type(declared_type: str, value: Any, name: str) -> Any:
+    """Parse one JSON value as a declared type, raising `ValueError` on refusal.
+
+    Public because guards compare literals against a parameter's declared type
+    and must accept exactly what a supplied value would have been (ADR 0006);
+    a second, looser parser would let a guard match a value the run could never
+    have been given.
+    """
     if declared_type not in SUPPORTED_TYPES:
         raise ValueError("Parameter {!r} declares unsupported type {!r}.".format(name, declared_type))
 

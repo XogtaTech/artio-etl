@@ -352,10 +352,23 @@ def _inputs(pipeline: PipelineDefinition, context: LineageContext) -> List[dict]
     return inputs
 
 
-def _outputs(pipeline: PipelineDefinition, context: LineageContext) -> List[dict]:
+def _outputs(
+    pipeline: PipelineDefinition,
+    context: LineageContext,
+    skipped: Sequence[int] = (),
+) -> List[dict]:
+    """Output datasets, minus any a guard ruled out.
+
+    `skipped` holds target indices that did not run. A run event that claimed an
+    edge into a table nothing was written to would put a false relationship into
+    a catalog everyone downstream trusts — worse than an absent edge, because
+    nobody goes looking for a lineage entry that is already there (ADR 0006).
+    """
     origins, influences = column_origins(pipeline, context.connections)
     outputs = []
-    for target in pipeline.targets:
+    for index, target in enumerate(pipeline.targets):
+        if index in set(skipped):
+            continue
         dataset = dataset_for_target(target)
         fields = origins.get(target.block, {})
         facets: Dict[str, Any] = {
@@ -396,8 +409,13 @@ def run_event(
     context: Optional[LineageContext] = None,
     error: Optional[str] = None,
     event_time: Optional[str] = None,
+    skipped_targets: Sequence[int] = (),
 ) -> dict:
-    """A run's lineage: the same graph, attached to one execution."""
+    """A run's lineage: the same graph, attached to one execution.
+
+    `skipped_targets` names the targets a guard ruled out, which this run
+    therefore did not write.
+    """
     context = context or LineageContext()
     facets: Dict[str, Any] = {}
     if error:
@@ -411,7 +429,7 @@ def run_event(
         "run": {"runId": run_id, "facets": facets},
         "job": _job(pipeline, context),
         "inputs": _inputs(pipeline, context),
-        "outputs": _outputs(pipeline, context),
+        "outputs": _outputs(pipeline, context, skipped_targets),
     }
 
 
@@ -442,6 +460,17 @@ def events_for_manifest(
     status = manifest.get("status")
     terminal = {"succeeded": "COMPLETE", "failed": "FAIL", "cancelled": "ABORT"}
 
+    # One record per declared target, in declaration order, so position is the
+    # link back to the definition.
+    skipped = tuple(
+        index
+        for index, record in enumerate(manifest.get("targets") or ())
+        if record.get("status") == "skipped"
+    )
+
+    # START claims the whole graph: at that point nothing has been ruled out
+    # that the planner did not already know, and a guard may still skip a target
+    # later. The terminal event carries what actually happened.
     events = [
         run_event(pipeline, run_id, "START", context, event_time=manifest.get("startedAt"))
     ]
@@ -455,6 +484,7 @@ def events_for_manifest(
                 context,
                 error=error,
                 event_time=manifest.get("finishedAt"),
+                skipped_targets=skipped,
             )
         )
     return events
