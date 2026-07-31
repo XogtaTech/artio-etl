@@ -1,17 +1,20 @@
-"""`validate` and `plan` commands (blueprint row 14).
+"""The engine's commands (blueprint rows 14, 21 and 24).
 
-These are the CI gate for pipeline pull requests, so exit codes are part of the
-contract, not an afterthought:
+* `validate` and `plan` — the CI gate for pipeline pull requests. Neither needs
+  Spark or network access, which is what lets them run on every push.
+* `dry-run` — analysis against a fixture bundle. Needs Spark; writes nothing.
+* `run` — the full lifecycle: fetch, validate, plan, execute, manifest.
 
-* **0** — the pipeline is valid; warnings may still have been printed.
-* **1** — the pipeline is invalid. Every error found is reported, not just the
-  first, because a gate that reveals one problem per push wastes a round trip.
+Exit codes are part of the contract, not an afterthought:
+
+* **0** — the pipeline is valid, or the run succeeded; warnings may still have
+  been printed.
+* **1** — the pipeline is invalid, or the run failed. Every error found is
+  reported, not just the first, because a gate that reveals one problem per push
+  wastes a round trip.
 * **2** — the command could not run at all: a missing file, unreadable JSON on
   the command line, bad usage. Distinguishing this from 1 lets CI tell "your
   pipeline is wrong" apart from "the check is broken".
-
-Neither command needs Spark or network access, which is what allows them to run
-on every pull request.
 """
 
 from __future__ import annotations
@@ -174,6 +177,143 @@ def command_dry_run(arguments, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
+def _load_document(arguments, err: TextIO):
+    """Read the pipeline document, from a file or from Bitbucket at a ref.
+
+    Returns `(document, commit_sha)`. A local file has no commit, and the
+    manifest records `local` rather than inventing one — a run against a working
+    copy must not look like a run against a commit.
+    """
+    if getattr(arguments, "file", None):
+        return _read_json(Path(arguments.file), err), "local"
+
+    from etl_engine.fetcher.bitbucket import HttpError, layout_refs
+    from etl_engine.fetcher.http import fetcher_from_environment
+
+    try:
+        fetcher = fetcher_from_environment()
+        commit_sha = fetcher.resolve_commit(arguments.ref)
+        document = parse_json_strict(
+            fetcher.read_file(commit_sha, arguments.pipeline), arguments.pipeline
+        )
+        # Layout artifacts are read at the same SHA (§6.1 step 5).
+        arguments.artifacts = {
+            ref: fetcher.read_file(commit_sha, ref) for ref in layout_refs(document)
+        }
+    except HttpError as failure:
+        print("fetch failed: {}".format(failure), file=err)
+        raise SystemExit(EXIT_USAGE)
+    return document, commit_sha
+
+
+def command_run(arguments, out: TextIO, err: TextIO) -> int:
+    """Fetch, validate, plan, execute, and emit a manifest.
+
+    Composition happens here and nowhere else: readers, the writer, the manifest
+    sink and the Spark session are assembled, handed to the executor, and torn
+    down. The executor itself knows only the ports.
+    """
+    from etl_engine.dry_run import build_local_session
+    from etl_engine.interpreter.execute import execute_plan
+    from etl_engine.manifest import FileManifestSink, RunContext, RunRecorder
+    from etl_engine.sources import build_source_registry, parse_connections
+    from etl_engine.sources.connections import MappingConnectionResolver
+    from etl_engine.targets.append import AppendTargetWriter
+
+    document, commit_sha = _load_document(arguments, err)
+    artifacts = getattr(arguments, "artifacts", {})
+
+    structural = structural_errors(document)
+    if structural:
+        _report(structural, arguments.as_json, err, "structural errors")
+        return EXIT_INVALID
+
+    pipeline = parse_pipeline(document)
+    registry_path = Path(arguments.registry) if arguments.registry else DEFAULT_REGISTRY
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+
+    supplied = _read_json(Path(arguments.parameters_file), err) if arguments.parameters_file else {}
+    try:
+        parameters = parse_parameters(pipeline.parameters, supplied)
+    except ParameterError as failure:
+        _report(failure.errors, arguments.as_json, err, "parameter errors")
+        return EXIT_INVALID
+
+    report = validate_semantics(pipeline, registry=registry, runtime_parameters=supplied)
+    if not report.ok:
+        _report(report.errors, arguments.as_json, err, "semantic errors")
+        return EXIT_INVALID
+
+    connections = MappingConnectionResolver(
+        parse_connections(_read_json(Path(arguments.connections_file), err))
+        if arguments.connections_file else {}
+    )
+    sink = FileManifestSink(Path(arguments.manifest_dir)) if arguments.manifest_dir else None
+    recorder = RunRecorder(
+        RunContext(
+            pipeline_name=pipeline.name,
+            commit_sha=commit_sha,
+            path=getattr(arguments, "pipeline", None) or arguments.file,
+            ref=getattr(arguments, "ref", None),
+        ),
+        pipeline,
+        sink=sink,
+        parameters=parameters,
+    )
+    recorder.start()
+
+    # Stages are collected as they settle, so a failed run's manifest still
+    # shows how far it got.
+    progress: List[Any] = []
+    spark = build_local_session(arguments.master)
+    try:
+        execution = execute_plan(
+            build_plan(pipeline),
+            pipeline,
+            build_source_registry(spark, connections, parameters),
+            AppendTargetWriter(spark, create_missing=arguments.create_missing_tables),
+            registry,
+            artifacts=artifacts,
+            parameters=parameters,
+            on_stage=progress.append,
+        )
+    except PipelineValidationError as failure:
+        manifest = recorder.failed(failure, _partial(pipeline, progress))
+        _report(failure.errors, arguments.as_json, err, "run errors")
+        _print_run_id(manifest, arguments.as_json, err)
+        return EXIT_INVALID
+    except Exception as failure:  # noqa: BLE001 - recorded, then reported as exit 1
+        manifest = recorder.failed(failure, _partial(pipeline, progress))
+        print("run failed: {}".format(manifest["error"]["message"]), file=err)
+        _print_run_id(manifest, arguments.as_json, err)
+        return EXIT_INVALID
+    finally:
+        spark.stop()
+
+    manifest = recorder.succeeded(execution)
+    if arguments.as_json:
+        print(json.dumps(manifest, indent=2, sort_keys=True), file=out)
+    else:
+        print("{} run {} succeeded".format(pipeline.name, manifest["runId"]), file=out)
+        for stage in execution.stages:
+            print("  {} ({})".format(stage.name, stage.kind), file=out)
+    return EXIT_OK
+
+
+def _partial(pipeline, stages: Sequence[Any]):
+    """The stages a failed run completed, shaped like a normal result."""
+    from etl_engine.interpreter.execute import ExecutionResult
+
+    return ExecutionResult(pipeline_name=pipeline.name, status="failed", stages=tuple(stages))
+
+
+def _print_run_id(manifest: Mapping[str, Any], as_json: bool, err: TextIO) -> None:
+    if as_json:
+        print(json.dumps(manifest, indent=2, sort_keys=True), file=err)
+    else:
+        print("run {} failed".format(manifest["runId"]), file=err)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="etl-engine", description="Validate and plan pipelines")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -197,6 +337,23 @@ def build_parser() -> argparse.ArgumentParser:
     dry.add_argument("--fixtures", required=True, help="fixture bundle directory")
     dry.add_argument("--parameters-file", help="runtime parameter values as a JSON object")
     dry.add_argument("--master", default="local[*]", help="Spark master (default local[*])")
+
+    run = commands.add_parser("run", help="Fetch, validate, plan, execute and emit a manifest")
+    source = run.add_mutually_exclusive_group(required=True)
+    source.add_argument("--file", help="pipeline JSON to read from disk")
+    source.add_argument("--pipeline", help="pipeline path in the Bitbucket repository")
+    run.add_argument("--ref", default="main", help="git ref to resolve to a commit (default main)")
+    run.add_argument("--registry", help="transform registry (defaults to the repository copy)")
+    run.add_argument("--json", action="store_true", dest="as_json")
+    run.add_argument("--parameters-file", help="runtime parameter values as a JSON object")
+    run.add_argument("--connections-file", help="connection definitions; mount as a secret")
+    run.add_argument("--manifest-dir", help="directory to write run manifests to")
+    run.add_argument("--master", default="local[*]", help="Spark master (default local[*])")
+    run.add_argument(
+        "--create-missing-tables",
+        action="store_true",
+        help="create a target table that does not exist (development only)",
+    )
     return parser
 
 
@@ -214,6 +371,7 @@ def main(
         "validate": command_validate,
         "plan": command_plan,
         "dry-run": command_dry_run,
+        "run": command_run,
     }
     try:
         return handlers[arguments.command](arguments, out, err)

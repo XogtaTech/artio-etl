@@ -61,9 +61,34 @@ JAVA_HOME=... PYTHONPATH=engine/src .venv/bin/python -m etl_engine.registry.gene
 
 `test_golden_registry_is_reproducible` fails if the committed registry is stale.
 
+## Commands
+
+```sh
+etl-engine validate --file pipelines/customer.json
+etl-engine plan     --file pipelines/customer.json --json
+etl-engine dry-run  --file pipelines/customer.json --fixtures fixtures/customer
+etl-engine run      --pipeline pipelines/customer.json --ref main \
+                    --parameters-file /run/raaga/parameters.json \
+                    --connections-file /run/secrets/connections.json \
+                    --manifest-dir /var/run/etl-engine/manifests
+```
+
+`validate` and `plan` need neither Spark nor network access, which is what lets
+them run on every pull request. `run` takes either `--file` (a working copy;
+the manifest records `local` as the commit) or `--pipeline` + `--ref`, which
+resolves the ref to a SHA once and reads everything at that SHA.
+
+Connections are supplied as a JSON document — `{"connections": {"<name>": {"url":
+..., "driver": ..., "properties": {...}}}}` — and belong in a mounted secret.
+A pipeline names a connection and never describes one, which is why the
+repository holds no credentials.
+
+SCD2 and CDC targets are refused by the writer until rows 30 and 31 land;
+`append` and `overwrite` run today.
+
 Layout:
 
-- `src/etl_engine/` — package root; `main.py` is the entrypoint (`python -m etl_engine.main --pipeline <name> --ref <git-ref>`)
+- `src/etl_engine/` — package root; `main.py` is the entrypoint (`python -m etl_engine.main <command>`)
   - `fetcher/` — Bitbucket fetch + schema validation
   - `interpreter/` — JSON → execution plan (DAG building, cache detection)
   - `sources/` — JDBC/ODBC readers, file readers, Cobrix/EBCDIC

@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xogtatech.com/schemas/run-manifest.schema.json",
+  "title": "Run manifest",
+  "description": "The record of one pipeline run, emitted by the engine and served by the control-plane API. See docs/IMPLEMENTATION_BLUEPRINT.md §12.",
+  "type": "object",
+  "required": ["manifestVersion", "runId", "pipeline", "mode", "status", "startedAt"],
+  "properties": {
+    "manifestVersion": { "type": "string", "pattern": "^1\\.0$" },
+    "runId": {
+      "$ref": "#/$defs/sortableId",
+      "description": "UUIDv7 or ULID: sortable by creation time, so runs page without a secondary sort"
+    },
+    "pipeline": { "$ref": "#/$defs/pipelineRef" },
+    "mode": { "enum": ["run", "dry-run"] },
+    "status": { "enum": ["running", "succeeded", "failed", "cancelled"] },
+    "startedAt": { "$ref": "#/$defs/timestamp" },
+    "finishedAt": {
+      "oneOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }],
+      "description": "Null while the run is still in progress"
+    },
+    "parameters": {
+      "type": "object",
+      "description": "Recorded only for non-sensitive parameters; v1 pipeline parameters are non-secret by policy.",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+      "additionalProperties": { "type": ["string", "number", "boolean", "null"] }
+    },
+    "stages": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/stage" }
+    },
+    "targets": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/target" }
+    },
+    "error": {
+      "oneOf": [{ "$ref": "#/$defs/error" }, { "type": "null" }]
+    }
+  },
+  "allOf": [
+    {
+      "description": "A finished run has an end time; a running one does not.",
+      "if": {
+        "properties": { "status": { "enum": ["succeeded", "failed", "cancelled"] } },
+        "required": ["status"]
+      },
+      "then": {
+        "required": ["finishedAt"],
+        "properties": { "finishedAt": { "$ref": "#/$defs/timestamp" } }
+      }
+    },
+    {
+      "description": "A failed run explains itself; nothing else carries an error.",
+      "if": { "properties": { "status": { "const": "failed" } }, "required": ["status"] },
+      "then": { "required": ["error"], "properties": { "error": { "$ref": "#/$defs/error" } } },
+      "else": { "properties": { "error": { "type": "null" } } }
+    }
+  ],
+  "additionalProperties": false,
+
+  "$defs": {
+    "sortableId": {
+      "type": "string",
+      "pattern": "^([0-9A-HJKMNP-TV-Z]{26}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+    },
+
+    "timestamp": {
+      "type": "string",
+      "description": "ISO 8601 with an explicit UTC offset",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+    },
+
+    "pipelineRef": {
+      "type": "object",
+      "required": ["name", "commitSha"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "commitSha": {
+          "description": "The commit the pipeline was read at; a run is pinned to a SHA, never a moving ref. `local` marks a run against a working copy, which must not be mistaken for a reproducible one.",
+          "oneOf": [
+            { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+            { "const": "local" }
+          ]
+        },
+        "path": { "type": "string", "minLength": 1 },
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The ref that was requested, recorded for humans; the SHA is what ran"
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "stage": {
+      "type": "object",
+      "required": ["name", "kind", "status", "durationSeconds"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["block", "join", "target"] },
+        "status": { "enum": ["succeeded", "failed", "skipped"] },
+        "durationSeconds": { "type": "number", "minimum": 0 },
+        "cached": { "type": "boolean" },
+        "rowsWritten": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Present only when a writer reports it; counting rows is not done for its own sake because it can force an extra Spark action"
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "target": {
+      "type": "object",
+      "required": ["block", "table", "mode", "status"],
+      "properties": {
+        "block": { "type": "string", "pattern": "^df_[a-z0-9_]*$" },
+        "table": { "type": "string", "minLength": 1 },
+        "catalog": { "type": "string", "minLength": 1 },
+        "format": { "enum": ["iceberg", "delta"] },
+        "mode": { "enum": ["append", "overwrite", "scd2", "cdc"] },
+        "status": { "enum": ["succeeded", "failed", "skipped"] },
+        "rowsWritten": { "type": "integer", "minimum": 0 },
+        "watermark": {
+          "type": ["string", "number", "null"],
+          "description": "Greatest applied CDC sequence for this target, when the mode maintains one"
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "error": {
+      "type": "object",
+      "required": ["code", "stage", "message", "retryable"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "stage": {
+          "enum": ["parse", "structural", "semantic", "registry", "resolution", "runtime"]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Sanitised for display; stack traces stay in engine logs, not in the manifest API"
+        },
+        "path": { "type": "string" },
+        "retryable": { "type": "boolean" },
+        "details": { "type": "object" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

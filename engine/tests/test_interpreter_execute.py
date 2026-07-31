@@ -534,3 +534,38 @@ def test_a_declared_column_missing_from_the_source_is_reported(spark, parquet_pi
         execute_against_spark(spark, document, root)
 
     assert failure.value.errors[0].code is ErrorCode.COLUMN_NOT_FOUND
+
+
+# --- stage reporting --------------------------------------------------------
+
+def test_stages_are_reported_as_they_settle() -> None:
+    seen = []
+    document = load()
+    pipeline = parse_pipeline(without_columns(document))
+
+    execute_plan(
+        build_plan(pipeline), pipeline, FakeReader(frames_for(document)), FakeWriter(),
+        REGISTRY, on_stage=seen.append,
+    )
+
+    assert [stage.name for stage in seen][:3] == ["df_customers", "df_accounts", "df_cust_acct"]
+
+
+def test_the_failing_stage_is_reported_before_the_error_propagates() -> None:
+    # A failed run raises, so its stages would be lost with the return value —
+    # and a manifest that says only "it failed" starts the investigation at zero.
+    seen = []
+    document = load()
+    pipeline = parse_pipeline(without_columns(document))
+    writer = FakeWriter(fail_on=document["pipeline"]["targets"][0]["table"])
+
+    with pytest.raises(RuntimeExecutionError):
+        execute_plan(
+            build_plan(pipeline), pipeline, FakeReader(frames_for(document)), writer,
+            REGISTRY, on_stage=seen.append,
+        )
+
+    assert [(stage.name, stage.status) for stage in seen][-1] == (
+        "df_cust_acct -> gold.customer_dim", "failed",
+    )
+    assert [stage.status for stage in seen[:-1]] == ["succeeded"] * 3

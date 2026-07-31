@@ -12,7 +12,7 @@ its options is a routine way for a password to reach a log.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Mapping, Optional, Protocol
+from typing import Any, Dict, Mapping, Optional, Protocol
 
 from etl_engine.errors import (
     ErrorCode,
@@ -48,6 +48,31 @@ class Connection:
 class ConnectionResolver(Protocol):
     def resolve(self, name: str) -> Connection:
         ...
+
+
+def parse_connections(document: Mapping[str, Any]) -> Dict[str, Connection]:
+    """Read a connections document into resolved connections.
+
+    The shape mirrors what the control-plane API will serve (blueprint §13):
+
+        {"connections": {"oracle_crm": {"url": ..., "driver": ..., "properties": {...}}}}
+
+    The file carries credentials, so it belongs in a mounted secret — never in
+    the pipeline repository, which is exactly why a pipeline names a connection
+    instead of describing one.
+    """
+    entries = document.get("connections", document)
+    connections: Dict[str, Connection] = {}
+    for name, entry in entries.items():
+        connections[name] = Connection(
+            name=name,
+            url=entry.get("url", ""),
+            driver=entry.get("driver"),
+            properties={
+                key: str(value) for key, value in (entry.get("properties") or {}).items()
+            },
+        )
+    return connections
 
 
 class MappingConnectionResolver:

@@ -206,8 +206,15 @@ def execute_plan(
     artifacts: Optional[ArtifactMap] = None,
     parameters: Optional[Mapping[str, TypedValue]] = None,
     clock: Callable[[], float] = time.monotonic,
+    on_stage: Optional[Callable[[StageResult], None]] = None,
 ) -> ExecutionResult:
-    """Run every node in plan order, then every target in declaration order."""
+    """Run every node in plan order, then every target in declaration order.
+
+    `on_stage` is called as each stage settles, including the one that fails.
+    A failed run raises, so its stages would otherwise be lost with the return
+    value — and a manifest that says only "it failed" makes an operator start
+    the investigation from nothing.
+    """
     artifacts = artifacts or {}
     parameters = dict(parameters or {})
     blocks = {block.name: (index, block) for index, block in enumerate(pipeline.blocks)}
@@ -216,10 +223,21 @@ def execute_plan(
     ledger = CacheLedger(plan)
     frames: Dict[str, Any] = {}
     stages: List[StageResult] = []
+    current: Optional[Tuple[str, str, float]] = None
+
+    def settle(name: str, kind: str, status: str, started: float, **extra) -> None:
+        stage = StageResult(
+            name=name, kind=kind, status=status,
+            duration_seconds=clock() - started, **extra,
+        )
+        stages.append(stage)
+        if on_stage is not None:
+            on_stage(stage)
 
     try:
         for node in plan.nodes:
             started = clock()
+            current = (node.name, node.kind, started)
             if node.kind == BLOCK:
                 index, block = blocks[node.name]
                 frame = _execute_block(block, index, reader, registry, artifacts)
@@ -233,29 +251,23 @@ def execute_plan(
                 frame = _cache(frame)
                 ledger.hold(node.name, frame)
             frames[node.name] = frame
-            stages.append(StageResult(
-                name=node.name,
-                kind=node.kind,
-                status=SUCCEEDED,
-                duration_seconds=clock() - started,
-                cached=node.cache,
-            ))
+            settle(node.name, node.kind, SUCCEEDED, started, cached=node.cache)
+            current = None
 
         for index, target in enumerate(pipeline.targets):
             started = clock()
+            name = "{} -> {}".format(target.block, target.table)
+            current = (name, "target", started)
             frame = _require_frame(frames, target.block, index)
             result = _write(writer, frame, target, index)
-            stages.append(StageResult(
-                name="{} -> {}".format(target.block, target.table),
-                kind="target",
-                status=SUCCEEDED,
-                duration_seconds=clock() - started,
-                rows_written=result.rows_written,
-            ))
+            settle(name, "target", SUCCEEDED, started, rows_written=result.rows_written)
+            current = None
             # A completed write is the materialization event that lets the
             # ledger release this target's input and cascade upstream.
             ledger.finish(target.block)
     except Exception:
+        if current is not None:
+            settle(current[0], current[1], FAILED, current[2])
         ledger.release_all()
         raise
 
