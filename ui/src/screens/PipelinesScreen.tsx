@@ -10,8 +10,8 @@
 import { useMemo, useState } from 'react'
 import { Canvas } from '../canvas/Canvas'
 import { Inspector } from '../panels/Inspector'
-import { serialize, useEditor } from '../state/editor'
-import { dataframeNames, type PipelineDocument } from '../state/pipeline'
+import { emptyDocument, serialize, useEditor } from '../state/editor'
+import { dataframeNames, type PipelineDocument, type SourceKind } from '../state/pipeline'
 import type { PipelineSummary } from '../api/client'
 import { CheckIcon, AlertIcon, DownloadIcon } from '../shell/icons'
 import './screens.css'
@@ -22,8 +22,26 @@ interface PipelinesScreenProps {
 }
 
 export const PipelinesScreen = ({ pipelines, offline }: PipelinesScreenProps) => {
-  const [selectedPath, setSelectedPath] = useState(pipelines[0]?.path ?? '')
-  const active = pipelines.find((pipeline) => pipeline.path === selectedPath) ?? pipelines[0]
+  const [drafts, setDrafts] = useState<PipelineSummary[]>([])
+  const [selectedPath, setSelectedPath] = useState('')
+
+  const all = useMemo(() => [...pipelines, ...drafts], [pipelines, drafts])
+  const active = all.find((pipeline) => pipeline.path === selectedPath) ?? all[0]
+
+  // A draft exists only in the browser until the control-plane API commits it,
+  // so it is kept beside the fetched list rather than pretending to be one.
+  const startDraft = () => {
+    const name = `new_pipeline${drafts.length ? `_${drafts.length + 1}` : ''}`
+    const draft: PipelineSummary = {
+      path: `draft:${name}`,
+      name,
+      description: 'Unsaved draft',
+      commitSha: 'local',
+      document: emptyDocument(name),
+    }
+    setDrafts((current) => [...current, draft])
+    setSelectedPath(draft.path)
+  }
 
   if (!active) {
     return (
@@ -34,6 +52,9 @@ export const PipelinesScreen = ({ pipelines, offline }: PipelinesScreenProps) =>
           Pipelines are JSON documents in the runtime repository. The control-plane API lists them;
           until it is running, the two shipped examples are loaded from <code>examples/</code>.
         </p>
+        <button className="button primary" onClick={startDraft}>
+          New pipeline
+        </button>
       </div>
     )
   }
@@ -42,9 +63,10 @@ export const PipelinesScreen = ({ pipelines, offline }: PipelinesScreenProps) =>
     <Editor
       key={active.path}
       summary={active}
-      pipelines={pipelines}
+      pipelines={all}
       offline={offline}
       onPick={setSelectedPath}
+      onNew={startDraft}
     />
   )
 }
@@ -54,11 +76,13 @@ interface EditorProps {
   pipelines: PipelineSummary[]
   offline: boolean
   onPick: (path: string) => void
+  onNew: () => void
 }
 
-const Editor = ({ summary, pipelines, offline, onPick }: EditorProps) => {
+const Editor = ({ summary, pipelines, offline, onPick, onNew }: EditorProps) => {
   const { state, dispatch, problems } = useEditor(summary.document, summary.commitSha)
   const [tab, setTab] = useState<'canvas' | 'json'>('canvas')
+  const [sourceKind, setSourceKind] = useState<SourceKind>('jdbc')
 
   const counts = useMemo(() => {
     const body = state.document.pipeline
@@ -87,7 +111,7 @@ const Editor = ({ summary, pipelines, offline, onPick }: EditorProps) => {
           <select
             value={summary.path}
             onChange={(event) => onPick(event.target.value)}
-            style={{ width: 260 }}
+            style={{ width: 200 }}
           >
             {pipelines.map((pipeline) => (
               <option value={pipeline.path} key={pipeline.path}>
@@ -95,6 +119,43 @@ const Editor = ({ summary, pipelines, offline, onPick }: EditorProps) => {
               </option>
             ))}
           </select>
+
+          <button className="button" onClick={onNew} title="Start an empty pipeline">
+            New
+          </button>
+
+          <div className="split-button">
+            <button
+              className="button"
+              onClick={() => dispatch({ type: 'addBlock', kind: sourceKind })}
+              title={`Add a ${sourceKind} source block`}
+            >
+              + Add source
+            </button>
+            <select
+              value={sourceKind}
+              onChange={(event) => setSourceKind(event.target.value as SourceKind)}
+              aria-label="Source kind"
+            >
+              <option value="jdbc">jdbc</option>
+              <option value="odbc">odbc</option>
+              <option value="file">file</option>
+            </select>
+          </div>
+
+          <button
+            className="button"
+            disabled={counts.dataframes < 2}
+            title={
+              counts.dataframes < 2
+                ? 'A join needs two dataframes'
+                : 'Join the two most recent dataframes'
+            }
+            onClick={() => dispatch({ type: 'addJoin' })}
+          >
+            + Add join
+          </button>
+
           <span className="chip gray">{counts.dataframes} dataframes</span>
           <span className="chip gray">{counts.joins} joins</span>
           <span className="chip gray">{counts.targets} targets</span>

@@ -1,32 +1,40 @@
 /**
- * Detail panel for the selected canvas element.
+ * Detail panel for the selected canvas element — and where a dataframe is
+ * actually configured.
  *
- * The panel edits the document directly through dispatched actions — there is
- * no local draft copy to reconcile, so what the canvas shows and what would be
- * saved cannot disagree.
+ * The panel edits the document directly through dispatched actions; there is no
+ * local draft to reconcile, so what the canvas shows and what would be saved
+ * cannot disagree. Every control writes a value the schema accepts, or the
+ * validation pill says why immediately.
  *
  * The transform picker is fed by `schemas/transform-registry.json`, the same
  * file the engine validates against (ADR 0002: curated entries carry typed
  * arguments, custom ones carry a signature). Only functions whose arguments are
- * all optional can be chosen here, because an argument editor is row 29 — and
- * offering a function this panel cannot supply arguments for would produce a
+ * all optional can be chosen here, because an argument editor is still to come —
+ * and offering a function this panel cannot supply arguments for would produce a
  * document the engine must reject.
  */
 
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import registry from '@schemas/transform-registry.json'
 import './panels.css'
 import {
-  describeSource,
   findBlock,
   findJoin,
   isFileSource,
   outputColumns,
   targetsOf,
+  type Block,
   type Column,
+  type FileFormat,
+  type Join,
+  type Load,
+  type LoadMode,
   type PipelineDocument,
+  type Source,
+  type Target,
 } from '../state/pipeline'
-import type { EditorAction } from '../state/editor'
+import { referencesTo, type EditorAction } from '../state/editor'
 import type { Problem } from '../state/validate'
 import { AlertIcon } from '../shell/icons'
 
@@ -56,6 +64,16 @@ const argumentFreeByGroup = (() => {
 
 const byName = new Map(functions.map((entry) => [entry.name, entry]))
 
+const FILE_FORMATS: FileFormat[] = ['parquet', 'orc', 'avro', 'csv', 'fixed', 'ebcdic']
+const JOIN_TYPES = ['inner', 'left', 'right', 'full', 'cross', 'semi', 'anti'] as const
+const LOAD_MODES: LoadMode[] = ['append', 'overwrite', 'scd2', 'cdc']
+
+const list = (value: string): string[] =>
+  value
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+
 interface InspectorProps {
   document: PipelineDocument
   selected: string | null
@@ -69,25 +87,24 @@ export const Inspector = ({ document, selected, problems, dispatch }: InspectorP
   const targets = selected ? targetsOf(document, selected) : []
 
   const scopedProblems = useMemo(
-    () =>
-      selected
-        ? problems.filter((problem) => problem.message.includes(`'${selected}'`))
-        : problems,
+    () => (selected ? problems.filter((problem) => problem.message.includes(`'${selected}'`)) : problems),
     [problems, selected],
   )
 
-  if (!selected) {
+  if (!selected || (!block && !join)) {
     return (
       <aside className="inspector">
         <div className="inspector-head">
-          <div className="label">Inspector</div>
-          <div className="inspector-title">Nothing selected</div>
+          <div className="label">Pipeline</div>
+          <div className="inspector-title">{document.pipeline.name}</div>
         </div>
         <div className="inspector-body">
+          <PipelineSection document={document} dispatch={dispatch} />
           <div className="panel-section">
-            <p className="hint">
-              Select a block or a join on the canvas to see its source, columns and target
-              configuration. Dragging a node stores its position in{' '}
+            <h4>Editing</h4>
+            <p className="hint" style={{ marginTop: 0 }}>
+              Select a block or a join on the canvas to configure it, or use <b>Add source</b> and{' '}
+              <b>Add join</b> in the toolbar to create one. Dragging a node stores its position in{' '}
               <code className="mono">pipeline.design</code>, which the engine preserves and ignores.
             </p>
           </div>
@@ -97,12 +114,17 @@ export const Inspector = ({ document, selected, problems, dispatch }: InspectorP
     )
   }
 
+  const references = referencesTo(document, selected)
+
   return (
     <aside className="inspector">
       <div className="inspector-head">
         <div className="label">{block ? 'Source block' : 'Join'}</div>
-        <div className="inspector-title">
-          {selected}
+        <NameField
+          name={selected}
+          onRename={(to) => dispatch({ type: 'renameNode', from: selected, to })}
+        />
+        <div className="inspector-head-row">
           {block && <span className="chip">{block.source.kind}</span>}
           {join && <span className="chip violet">{join.type}</span>}
           {targets.map((target) => (
@@ -110,24 +132,101 @@ export const Inspector = ({ document, selected, problems, dispatch }: InspectorP
               {target.load.mode}
             </span>
           ))}
+          <button
+            className="button danger small"
+            disabled={references.length > 0}
+            title={
+              references.length > 0
+                ? `Still read by ${references.join(', ')}`
+                : 'Remove this dataframe'
+            }
+            onClick={() => dispatch({ type: 'removeNode', name: selected })}
+          >
+            Delete
+          </button>
         </div>
       </div>
 
       <div className="inspector-body">
-        {block && <SourceSection block={block} />}
+        {block && <SourceSection block={block} dispatch={dispatch} />}
         {block && <ColumnsSection block={block} dispatch={dispatch} />}
         {join && <JoinSection join={join} document={document} dispatch={dispatch} />}
-        {targets.map((target) => (
-          <TargetSection
-            key={`${target.catalog}.${target.table}`}
-            target={target}
-            index={document.pipeline.targets.indexOf(target)}
-            dispatch={dispatch}
-          />
-        ))}
+        <TargetsSection document={document} name={selected} targets={targets} dispatch={dispatch} />
         {scopedProblems.length > 0 && <ProblemsSection problems={scopedProblems} />}
       </div>
     </aside>
+  )
+}
+
+const NameField = ({ name, onRename }: { name: string; onRename: (to: string) => void }) => {
+  const [draft, setDraft] = useState(name)
+  const valid = /^[a-z][a-z0-9_]*$/.test(draft)
+
+  // Committed on blur or Enter: renaming on every keystroke would rewrite every
+  // reference in the document for each character typed.
+  const commit = () => {
+    if (valid && draft !== name) onRename(draft)
+    else if (!valid) setDraft(name)
+  }
+
+  return (
+    <input
+      className={`name-input mono${valid ? '' : ' invalid'}`}
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur()
+        if (event.key === 'Escape') setDraft(name)
+      }}
+      spellCheck={false}
+      aria-label="Dataframe name"
+    />
+  )
+}
+
+const PipelineSection = ({
+  document,
+  dispatch,
+}: {
+  document: PipelineDocument
+  dispatch: (action: EditorAction) => void
+}) => {
+  const body = document.pipeline
+  return (
+    <div className="panel-section">
+      <h4>Definition</h4>
+      <div className="field-row">
+        <label>Name</label>
+        <input
+          type="text"
+          className="mono"
+          value={body.name}
+          onChange={(event) => dispatch({ type: 'setName', name: event.target.value })}
+        />
+      </div>
+      <div className="field-row tall">
+        <label>Description</label>
+        <textarea
+          rows={2}
+          value={body.description ?? ''}
+          onChange={(event) => dispatch({ type: 'setDescription', description: event.target.value })}
+        />
+      </div>
+      {(body.parameters ?? []).length > 0 && (
+        <div className="field-row">
+          <label>Parameters</label>
+          <span className="field-value">
+            {(body.parameters ?? []).map((parameter) => `${parameter.name}: ${parameter.type}`).join(', ')}
+          </span>
+        </div>
+      )}
+      <p className="hint">
+        Run parameters are supplied at launch and referenced as{' '}
+        <code className="mono">${'{name}'}</code> in source SQL, paths and join filters — never
+        pasted in as text.
+      </p>
+    </div>
   )
 }
 
@@ -151,142 +250,280 @@ const ProblemsSection = ({ problems }: { problems: Problem[] }) => (
   </div>
 )
 
-const SourceSection = ({ block }: { block: NonNullable<ReturnType<typeof findBlock>> }) => {
+interface SourceSectionProps {
+  block: Block
+  dispatch: (action: EditorAction) => void
+}
+
+const SourceSection = ({ block, dispatch }: SourceSectionProps) => {
   const source = block.source
+  const set = (next: Source) => dispatch({ type: 'setSource', block: block.name, source: next })
+
+  const switchKind = (kind: Source['kind']) => {
+    if (kind === source.kind) return
+    // Each source variant forbids the other's fields, so this builds a fresh
+    // source rather than patching across the discriminator.
+    set(
+      kind === 'file'
+        ? { kind: 'file', connection: source.connection, format: 'parquet', path: 'landing/data' }
+        : { kind, connection: source.connection, mode: 'table', table: 'schema.table' },
+    )
+  }
+
   return (
     <div className="panel-section">
       <h4>Source</h4>
+
+      <div className="field-row">
+        <label>Kind</label>
+        <select value={source.kind} onChange={(event) => switchKind(event.target.value as Source['kind'])}>
+          <option value="jdbc">jdbc</option>
+          <option value="odbc">odbc</option>
+          <option value="file">file</option>
+        </select>
+      </div>
+
       <div className="field-row">
         <label>Connection</label>
-        <span className="field-value">{source.connection}</span>
+        <input
+          type="text"
+          value={source.connection}
+          onChange={(event) => set({ ...source, connection: event.target.value })}
+        />
       </div>
+
       {isFileSource(source) ? (
         <>
           <div className="field-row">
             <label>Format</label>
-            <span className="field-value">{source.format}</span>
+            <select
+              value={source.format}
+              onChange={(event) => {
+                const format = event.target.value as FileFormat
+                // Mainframe formats are read through a layout; self-describing
+                // ones reject a layout ref outright.
+                const layout =
+                  format === 'ebcdic'
+                    ? { kind: 'copybook' as const, ref: 'layouts/record.cpy' }
+                    : format === 'fixed'
+                      ? { kind: 'file-layout' as const, ref: 'layouts/record.json' }
+                      : undefined
+                set({ ...source, format, layout })
+              }}
+            >
+              {FILE_FORMATS.map((format) => (
+                <option value={format} key={format}>
+                  {format}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="field-row">
             <label>Path</label>
-            <span className="field-value">{source.path}</span>
+            <input
+              type="text"
+              value={source.path}
+              onChange={(event) => set({ ...source, path: event.target.value })}
+            />
           </div>
           {source.layout && (
             <div className="field-row">
-              <label>Layout</label>
-              <span className="field-value">
-                {source.layout.kind}
-                {source.layout.ref ? ` · ${source.layout.ref}` : ''}
-              </span>
+              <label>Layout ref</label>
+              <input
+                type="text"
+                value={source.layout.ref ?? ''}
+                onChange={(event) =>
+                  set({ ...source, layout: { ...source.layout!, ref: event.target.value } })
+                }
+              />
             </div>
+          )}
+          {source.format === 'csv' && (block.columns ?? []).length === 0 && (
+            <p className="hint warn">
+              CSV has no reliable self-describing schema, so a deterministic run needs explicit
+              columns — add them below.
+            </p>
           )}
         </>
       ) : (
         <>
           <div className="field-row">
             <label>Mode</label>
-            <span className="field-value">{source.mode}</span>
+            <select
+              value={source.mode}
+              onChange={(event) => {
+                const mode = event.target.value as 'table' | 'sql'
+                set(
+                  mode === 'sql'
+                    ? {
+                        kind: source.kind,
+                        connection: source.connection,
+                        mode,
+                        sql: source.sql ?? 'SELECT * FROM schema.table',
+                        options: source.options,
+                      }
+                    : {
+                        kind: source.kind,
+                        connection: source.connection,
+                        mode,
+                        table: source.table ?? 'schema.table',
+                        options: source.options,
+                      },
+                )
+              }}
+            >
+              <option value="table">table</option>
+              <option value="sql">sql</option>
+            </select>
           </div>
-          <div className="field-row">
-            <label>{source.mode === 'sql' ? 'Query' : 'Table'}</label>
-            <span className="field-value">{source.sql ?? source.table}</span>
-          </div>
+          {source.mode === 'sql' ? (
+            <div className="field-row tall">
+              <label>Query</label>
+              <textarea
+                rows={4}
+                className="mono"
+                value={source.sql ?? ''}
+                onChange={(event) => set({ ...source, sql: event.target.value })}
+              />
+            </div>
+          ) : (
+            <div className="field-row">
+              <label>Table</label>
+              <input
+                type="text"
+                value={source.table ?? ''}
+                onChange={(event) => set({ ...source, table: event.target.value })}
+              />
+            </div>
+          )}
         </>
       )}
-      {source.options && Object.keys(source.options).length > 0 && (
-        <div className="field-row">
-          <label>Options</label>
-          <span className="field-value">
-            {Object.entries(source.options)
-              .map(([key, value]) => `${key}=${String(value)}`)
-              .join(', ')}
+
+      <div className="field-row">
+        <label>Cache</label>
+        <label className="inline-check">
+          <input
+            className="check"
+            type="checkbox"
+            checked={block.cache === true}
+            onChange={(event) =>
+              dispatch({ type: 'setCache', block: block.name, cache: event.target.checked })
+            }
+          />
+          <span className="hint" style={{ margin: 0 }}>
+            force; anything read more than once is cached anyway
           </span>
-        </div>
-      )}
-      <p className="hint" style={{ marginTop: 12 }}>
-        {describeSource(source)} — credentials live in the connection registry, never in the
-        pipeline JSON.
+        </label>
+      </div>
+
+      <p className="hint">
+        Credentials live in the connection registry, never in the pipeline JSON — a block names a
+        connection and nothing more.
       </p>
     </div>
   )
 }
 
 interface ColumnsSectionProps {
-  block: NonNullable<ReturnType<typeof findBlock>>
+  block: Block
   dispatch: (action: EditorAction) => void
 }
 
 const ColumnsSection = ({ block, dispatch }: ColumnsSectionProps) => {
   const columns = block.columns ?? []
 
-  const update = (index: number, patch: Partial<Column>) => {
-    dispatch({
-      type: 'setColumn',
-      block: block.name,
-      index,
-      column: { ...columns[index], ...patch },
-    })
-  }
-
-  if (columns.length === 0) {
-    return (
-      <div className="panel-section">
-        <h4>Columns</h4>
-        <p className="hint">
-          No columns declared. The schema is discovered at read time; declare columns to project,
-          rename or transform them.
-        </p>
-      </div>
-    )
-  }
+  const update = (index: number, patch: Partial<Column>) =>
+    dispatch({ type: 'setColumn', block: block.name, index, column: { ...columns[index], ...patch } })
 
   return (
     <div className="panel-section">
-      <h4>Columns · {outputColumns(block).length} kept of {columns.length}</h4>
-      <table className="columns-table">
-        <thead>
-          <tr>
-            <th style={{ width: 26 }}>Keep</th>
-            <th>Column</th>
-            <th>Alias</th>
-            <th style={{ width: 108 }}>Transform</th>
-          </tr>
-        </thead>
-        <tbody>
-          {columns.map((column, index) => (
-            <tr key={column.name} className={column.keep ? '' : 'dropped'}>
-              <td>
-                <input
-                  className="check"
-                  type="checkbox"
-                  checked={column.keep}
-                  onChange={(event) => update(index, { keep: event.target.checked })}
-                  aria-label={`Keep ${column.name}`}
-                />
-              </td>
-              <td className="name">
-                {column.name}
-                <div className="type" style={{ fontSize: 10.5 }}>
-                  {column.type}
-                </div>
-              </td>
-              <td>
-                <input
-                  className="alias-input"
-                  type="text"
-                  value={column.alias ?? ''}
-                  placeholder="—"
-                  onChange={(event) =>
-                    update(index, { alias: event.target.value || undefined })
-                  }
-                />
-              </td>
-              <td>
-                <TransformPicker column={column} onChange={(patch) => update(index, patch)} />
-              </td>
+      <h4>
+        Columns · {outputColumns(block).length} kept of {columns.length}
+      </h4>
+
+      {columns.length === 0 ? (
+        <p className="hint">
+          No columns declared. The schema is then discovered at read time and every column flows
+          through — declare columns to project, rename or transform them.
+        </p>
+      ) : (
+        <table className="columns-table">
+          <thead>
+            <tr>
+              <th style={{ width: 24 }} />
+              <th>Column</th>
+              <th style={{ width: 74 }}>Type</th>
+              <th style={{ width: 74 }}>Alias</th>
+              <th style={{ width: 96 }}>Transform</th>
+              <th style={{ width: 20 }} />
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {columns.map((column, index) => (
+              <tr key={index} className={column.keep ? '' : 'dropped'}>
+                <td>
+                  <input
+                    className="check"
+                    type="checkbox"
+                    checked={column.keep}
+                    onChange={(event) => update(index, { keep: event.target.checked })}
+                    aria-label={`Keep ${column.name}`}
+                  />
+                </td>
+                <td>
+                  <input
+                    className="alias-input"
+                    type="text"
+                    value={column.name}
+                    onChange={(event) => update(index, { name: event.target.value })}
+                  />
+                </td>
+                <td>
+                  <input
+                    className="alias-input"
+                    type="text"
+                    value={column.type}
+                    onChange={(event) => update(index, { type: event.target.value })}
+                  />
+                </td>
+                <td>
+                  <input
+                    className="alias-input"
+                    type="text"
+                    value={column.alias ?? ''}
+                    placeholder="—"
+                    onChange={(event) => update(index, { alias: event.target.value || undefined })}
+                  />
+                </td>
+                <td>
+                  <TransformPicker column={column} onChange={(patch) => update(index, patch)} />
+                </td>
+                <td>
+                  <button
+                    className="row-remove"
+                    title="Remove column"
+                    onClick={() => dispatch({ type: 'removeColumn', block: block.name, index })}
+                  >
+                    ×
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <button
+        className="button small"
+        style={{ marginTop: 10 }}
+        onClick={() => dispatch({ type: 'addColumn', block: block.name })}
+      >
+        + Add column
+      </button>
+      <p className="hint">
+        Names and types come from schema discovery once the control-plane API is running; until then
+        they are entered here.
+      </p>
     </div>
   )
 }
@@ -303,8 +540,8 @@ const TransformPicker = ({
   const takesArguments = (known?.arguments ?? []).some((argument) => argument.required)
 
   if (takesArguments) {
-    // Editing typed arguments is row 29; showing the call is honest, and the
-    // picker never offers to replace it with something it cannot configure.
+    // Editing typed arguments is still to come; showing the call is honest, and
+    // the picker never offers to replace it with something it cannot configure.
     return (
       <span className="chip violet" title={known?.description}>
         {current}(…)
@@ -316,9 +553,7 @@ const TransformPicker = ({
     <select
       value={current ?? ''}
       onChange={(event) =>
-        onChange({
-          transform: event.target.value ? { fn: event.target.value } : undefined,
-        })
+        onChange({ transform: event.target.value ? { fn: event.target.value } : undefined })
       }
     >
       <option value="">none</option>
@@ -336,141 +571,306 @@ const TransformPicker = ({
 }
 
 interface JoinSectionProps {
-  join: NonNullable<ReturnType<typeof findJoin>>
+  join: Join
   document: PipelineDocument
   dispatch: (action: EditorAction) => void
 }
 
 const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
-  const left = findBlock(document, join.left)
-  const right = findBlock(document, join.right)
-  const candidateKeys = [
-    ...new Set([...(left ? outputColumns(left) : []), ...(right ? outputColumns(right) : [])]),
-  ]
+  const names = [
+    ...document.pipeline.blocks.map((block) => block.name),
+    ...(document.pipeline.joins ?? []).map((candidate) => candidate.name),
+  ].filter((name) => name !== join.name)
+
+  const set = (patch: Partial<Join>) => dispatch({ type: 'setJoin', name: join.name, join: patch })
+
+  const columnsOf = (name: string): string[] => {
+    const block = findBlock(document, name)
+    return block ? outputColumns(block) : []
+  }
+  const shared = columnsOf(join.left).filter((column) => columnsOf(join.right).includes(column))
 
   return (
     <div className="panel-section">
       <h4>Join</h4>
+
       <div className="field-row">
         <label>Type</label>
         <select
           value={join.type}
-          onChange={(event) =>
-            dispatch({
-              type: 'setJoin',
-              name: join.name,
-              join: {
-                type: event.target.value as typeof join.type,
-                // A cross join takes no keys; dropping them here keeps the
-                // document valid rather than letting the validator complain.
-                using: event.target.value === 'cross' ? undefined : join.using,
-              },
-            })
-          }
+          onChange={(event) => {
+            const type = event.target.value as Join['type']
+            // A cross join takes no keys; dropping them keeps the document
+            // valid instead of letting the validator complain about a choice
+            // the editor just made.
+            set({ type, using: type === 'cross' ? undefined : (join.using ?? shared.slice(0, 1)) })
+          }}
         >
-          {['inner', 'left', 'right', 'full', 'cross', 'semi', 'anti'].map((type) => (
+          {JOIN_TYPES.map((type) => (
             <option value={type} key={type}>
               {type}
             </option>
           ))}
         </select>
       </div>
+
       <div className="field-row">
         <label>Left</label>
-        <span className="field-value">{join.left}</span>
+        <select value={join.left} onChange={(event) => set({ left: event.target.value })}>
+          {names.map((name) => (
+            <option value={name} key={name}>
+              {name}
+            </option>
+          ))}
+        </select>
       </div>
+
       <div className="field-row">
         <label>Right</label>
-        <span className="field-value">{join.right}</span>
+        <select value={join.right} onChange={(event) => set({ right: event.target.value })}>
+          {names.map((name) => (
+            <option value={name} key={name}>
+              {name}
+            </option>
+          ))}
+        </select>
       </div>
-      <div className="field-row">
-        <label>Using</label>
-        <span className="field-value">{(join.using ?? []).join(', ') || '—'}</span>
-      </div>
-      {(join.filters ?? []).length > 0 && (
+
+      {join.type !== 'cross' && (
         <div className="field-row">
-          <label>Filters</label>
-          <span className="field-value">{(join.filters ?? []).join(' AND ')}</span>
+          <label>Using</label>
+          <input
+            type="text"
+            className="mono"
+            value={(join.using ?? []).join(', ')}
+            placeholder="cust_id"
+            onChange={(event) => set({ using: list(event.target.value) })}
+          />
         </div>
       )}
-      {join.type !== 'cross' && candidateKeys.length > 0 && (
-        <p className="hint" style={{ marginTop: 10 }}>
-          Keys available on both inputs: {candidateKeys.join(', ')}. Post-join filters run after the
-          join; source-side filtering belongs in the source query.
-        </p>
+
+      <div className="field-row tall">
+        <label>Filters</label>
+        <textarea
+          rows={2}
+          className="mono"
+          placeholder="acct_status = 'A'"
+          value={(join.filters ?? []).join('\n')}
+          onChange={(event) =>
+            set({ filters: event.target.value.split('\n').map((line) => line.trim()).filter(Boolean) })
+          }
+        />
+      </div>
+
+      {join.type !== 'cross' && shared.length > 0 && (
+        <p className="hint">Available on both inputs: {shared.join(', ')}.</p>
       )}
+      <p className="hint">
+        Filters run <b>after</b> the join; source-side filtering belongs in the source query.
+      </p>
     </div>
   )
 }
 
-const TargetSection = ({
+interface TargetsSectionProps {
+  document: PipelineDocument
+  name: string
+  targets: Target[]
+  dispatch: (action: EditorAction) => void
+}
+
+const TargetsSection = ({ document, name, targets, dispatch }: TargetsSectionProps) => (
+  <div className="panel-section">
+    <h4>Target loads · {targets.length}</h4>
+
+    {targets.length === 0 && (
+      <p className="hint">
+        This dataframe is not written anywhere. Any named dataframe can be a target, not just the
+        last one in a chain.
+      </p>
+    )}
+
+    {targets.map((target) => {
+      const index = document.pipeline.targets.indexOf(target)
+      return <TargetEditor key={index} target={target} index={index} dispatch={dispatch} />
+    })}
+
+    <button
+      className="button small"
+      style={{ marginTop: 10 }}
+      onClick={() => dispatch({ type: 'addTarget', block: name })}
+    >
+      + Add target load
+    </button>
+  </div>
+)
+
+const TargetEditor = ({
   target,
   index,
   dispatch,
 }: {
-  target: PipelineDocument['pipeline']['targets'][number]
+  target: Target
   index: number
   dispatch: (action: EditorAction) => void
-}) => (
-  <div className="panel-section">
-    <h4>Target load</h4>
-    <div className="field-row">
-      <label>Mode</label>
-      <span className="field-value">{target.load.mode}</span>
+}) => {
+  const load = target.load
+  const setLoad = (patch: Partial<Load>) => dispatch({ type: 'setLoad', index, load: patch })
+
+  return (
+    <div className="target-card">
+      <div className="target-card-head">
+        <span className="chip green">{load.mode}</span>
+        <button
+          className="row-remove"
+          title="Remove target"
+          onClick={() => dispatch({ type: 'removeTarget', index })}
+        >
+          ×
+        </button>
+      </div>
+
+      <div className="field-row">
+        <label>Mode</label>
+        <select
+          value={load.mode}
+          onChange={(event) =>
+            dispatch({ type: 'setLoadMode', index, mode: event.target.value as LoadMode })
+          }
+        >
+          {LOAD_MODES.map((mode) => (
+            <option value={mode} key={mode}>
+              {mode}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="field-row">
+        <label>Format</label>
+        <select
+          value={target.format}
+          onChange={(event) =>
+            dispatch({
+              type: 'setTarget',
+              index,
+              target: { format: event.target.value as 'iceberg' | 'delta' },
+            })
+          }
+        >
+          <option value="iceberg">iceberg</option>
+          <option value="delta">delta</option>
+        </select>
+      </div>
+
+      <div className="field-row">
+        <label>Catalog</label>
+        <input
+          type="text"
+          value={target.catalog}
+          onChange={(event) => dispatch({ type: 'setTarget', index, target: { catalog: event.target.value } })}
+        />
+      </div>
+
+      <div className="field-row">
+        <label>Table</label>
+        <input
+          type="text"
+          className="mono"
+          value={target.table}
+          onChange={(event) => dispatch({ type: 'setTarget', index, target: { table: event.target.value } })}
+        />
+      </div>
+
+      {load.mode === 'scd2' && (
+        <>
+          <div className="field-row">
+            <label>Keys</label>
+            <input
+              type="text"
+              className="mono"
+              value={(load.keys ?? []).join(', ')}
+              onChange={(event) => setLoad({ keys: list(event.target.value) })}
+            />
+          </div>
+          <div className="field-row">
+            <label>Tracked</label>
+            <input
+              type="text"
+              className="mono"
+              value={(load.trackedColumns ?? []).join(', ')}
+              onChange={(event) => setLoad({ trackedColumns: list(event.target.value) })}
+            />
+          </div>
+          <div className="field-row">
+            <label>Effective from</label>
+            <input
+              type="text"
+              className="mono"
+              value={load.effectiveFrom ?? ''}
+              onChange={(event) => setLoad({ effectiveFrom: event.target.value })}
+            />
+          </div>
+          <p className="hint">Keys and tracked columns must be disjoint, and both name input columns.</p>
+        </>
+      )}
+
+      {load.mode === 'cdc' && (
+        <>
+          <div className="field-row">
+            <label>Keys</label>
+            <input
+              type="text"
+              className="mono"
+              value={(load.keys ?? []).join(', ')}
+              onChange={(event) => setLoad({ keys: list(event.target.value) })}
+            />
+          </div>
+          <div className="field-row">
+            <label>Operation</label>
+            <input
+              type="text"
+              className="mono"
+              value={load.operationColumn ?? ''}
+              onChange={(event) => setLoad({ operationColumn: event.target.value })}
+            />
+          </div>
+          <div className="field-row">
+            <label>Sequence</label>
+            <input
+              type="text"
+              className="mono"
+              value={load.sequenceColumn ?? ''}
+              onChange={(event) => setLoad({ sequenceColumn: event.target.value })}
+            />
+          </div>
+          {(['insert', 'update', 'delete'] as const).map((group) => (
+            <div className="field-row" key={group}>
+              <label>{group}</label>
+              <input
+                type="text"
+                className="mono"
+                value={(load.operations?.[group] ?? []).join(', ')}
+                onChange={(event) =>
+                  setLoad({
+                    operations: { ...(load.operations ?? {}), [group]: list(event.target.value) },
+                  })
+                }
+              />
+            </div>
+          ))}
+          {target.format === 'delta' && (
+            <p className="hint warn">
+              Delta CDC accepts inserts only in v1 — update and delete operations are rejected by the
+              engine.
+            </p>
+          )}
+        </>
+      )}
+
+      {load.mode === 'overwrite' && (
+        <p className="hint">Whole-table overwrite; dynamic partition overwrite is a future addition.</p>
+      )}
     </div>
-    <div className="field-row">
-      <label>Destination</label>
-      <span className="field-value">
-        {target.catalog}.{target.table}
-      </span>
-    </div>
-    <div className="field-row">
-      <label>Format</label>
-      <select
-        value={target.format}
-        onChange={(event) =>
-          dispatch({
-            type: 'setTarget',
-            index,
-            target: { format: event.target.value as 'iceberg' | 'delta' },
-          })
-        }
-      >
-        <option value="iceberg">iceberg</option>
-        <option value="delta">delta</option>
-      </select>
-    </div>
-    {target.load.keys && (
-      <div className="field-row">
-        <label>Keys</label>
-        <span className="field-value">{target.load.keys.join(', ')}</span>
-      </div>
-    )}
-    {target.load.trackedColumns && (
-      <div className="field-row">
-        <label>Tracked</label>
-        <span className="field-value">{target.load.trackedColumns.join(', ')}</span>
-      </div>
-    )}
-    {target.load.effectiveFrom && (
-      <div className="field-row">
-        <label>Effective</label>
-        <span className="field-value">{target.load.effectiveFrom}</span>
-      </div>
-    )}
-    {target.load.operationColumn && (
-      <div className="field-row">
-        <label>Operation</label>
-        <span className="field-value">
-          {target.load.operationColumn} · seq {target.load.sequenceColumn}
-        </span>
-      </div>
-    )}
-    {target.format === 'delta' && target.load.mode === 'cdc' && (
-      <p className="hint" style={{ marginTop: 10, color: 'var(--amber-600)' }}>
-        Delta CDC accepts inserts only in v1 — update and delete operations are rejected by the
-        engine.
-      </p>
-    )}
-  </div>
-)
+  )
+}

@@ -6,15 +6,29 @@
  * must be kept in step. `dirty` tracks whether the document has diverged from
  * the commit it was loaded at; a save sends `baseCommitSha` so the API can
  * refuse a stale write (§13) instead of silently overwriting a concurrent edit.
+ *
+ * Creation actions produce documents that satisfy the schema on arrival — a new
+ * block carries a placeholder connection and table rather than empty strings,
+ * and switching a load mode rebuilds the variant's own fields. The alternative,
+ * creating something structurally invalid and relying on the author to fix it,
+ * turns the validation pill into noise the moment you add anything.
  */
 
 import { useCallback, useMemo, useReducer } from 'react'
 import {
+  dataframeNames,
+  findBlock,
+  outputColumns,
+  type Block,
   type Column,
   type Design,
   type EditorState,
   type Join,
+  type Load,
+  type LoadMode,
   type PipelineDocument,
+  type Source,
+  type SourceKind,
   type Target,
 } from './pipeline'
 import { validateDocument, type Problem } from './validate'
@@ -23,18 +37,145 @@ export type EditorAction =
   | { type: 'load'; document: PipelineDocument; commitSha: string }
   | { type: 'select'; name: string | null }
   | { type: 'moveNode'; name: string; x: number; y: number }
-  | { type: 'setViewport'; viewport: { x: number; y: number; zoom: number } }
+  | { type: 'addBlock'; kind: SourceKind }
+  | { type: 'addJoin' }
+  | { type: 'renameNode'; from: string; to: string }
+  | { type: 'removeNode'; name: string }
+  | { type: 'setSource'; block: string; source: Source }
+  | { type: 'setCache'; block: string; cache: boolean }
   | { type: 'setColumn'; block: string; index: number; column: Column }
+  | { type: 'addColumn'; block: string }
+  | { type: 'removeColumn'; block: string; index: number }
   | { type: 'setJoin'; name: string; join: Partial<Join> }
+  | { type: 'addTarget'; block: string }
+  | { type: 'removeTarget'; index: number }
   | { type: 'setTarget'; index: number; target: Partial<Target> }
+  | { type: 'setLoadMode'; index: number; mode: LoadMode }
+  | { type: 'setLoad'; index: number; load: Partial<Load> }
+  | { type: 'setName'; name: string }
   | { type: 'setDescription'; description: string }
+
+const withPipeline = (
+  state: EditorState,
+  pipeline: Partial<PipelineDocument['pipeline']>,
+  selected?: string | null,
+): EditorState => ({
+  ...state,
+  document: { ...state.document, pipeline: { ...state.document.pipeline, ...pipeline } },
+  selectedNodeName: selected === undefined ? state.selectedNodeName : selected,
+  dirty: true,
+})
 
 const withDesign = (document: PipelineDocument, design: Design): PipelineDocument => ({
   ...document,
   pipeline: { ...document.pipeline, design: { ...document.pipeline.design, ...design } },
 })
 
+/** A name that is free, so a second `df_source` never collides with the first. */
+const uniqueName = (document: PipelineDocument, stem: string): string => {
+  const taken = new Set(dataframeNames(document))
+  if (!taken.has(stem)) return stem
+  for (let suffix = 2; ; suffix += 1) {
+    const candidate = `${stem}_${suffix}`
+    if (!taken.has(candidate)) return candidate
+  }
+}
+
+/** Schema-valid placeholders: an author edits them, the validator stays quiet. */
+export const newSource = (kind: SourceKind): Source =>
+  kind === 'file'
+    ? { kind: 'file', connection: 'new_connection', format: 'parquet', path: 'landing/data' }
+    : { kind, connection: 'new_connection', mode: 'table', table: 'schema.table' }
+
+const newBlock = (document: PipelineDocument, kind: SourceKind): Block => ({
+  name: uniqueName(document, kind === 'file' ? 'df_file' : 'df_source'),
+  source: newSource(kind),
+  columns: [],
+})
+
+/**
+ * Default load for a mode, filled from the dataframe's own columns where the
+ * variant demands them. Each mode's `$def` forbids the others' fields, so this
+ * builds a whole load rather than patching the previous one.
+ */
+export const defaultLoad = (mode: LoadMode, columns: string[]): Load => {
+  const [first, second] = columns
+  switch (mode) {
+    case 'append':
+      return { mode: 'append' }
+    case 'overwrite':
+      return { mode: 'overwrite', strategy: 'table' }
+    case 'scd2':
+      return {
+        mode: 'scd2',
+        keys: [first ?? 'id'],
+        trackedColumns: [second ?? 'value'],
+        effectiveFrom: columns.find((name) => /(_dt|_ts|date|time)$/i.test(name)) ?? first ?? 'updated_dt',
+      }
+    case 'cdc':
+      return {
+        mode: 'cdc',
+        keys: [first ?? 'id'],
+        operationColumn: columns.find((name) => /^_?op/i.test(name)) ?? '_op',
+        sequenceColumn: columns.find((name) => /seq/i.test(name)) ?? '_sequence',
+        operations: { insert: ['I'], update: ['U'], delete: ['D'] },
+        deleteMode: 'hard',
+      }
+  }
+}
+
+const columnsOf = (document: PipelineDocument, name: string): string[] => {
+  const block = findBlock(document, name)
+  if (block) return outputColumns(block)
+  const join = (document.pipeline.joins ?? []).find((candidate) => candidate.name === name)
+  if (!join) return []
+  const left = findBlock(document, join.left)
+  const right = findBlock(document, join.right)
+  return [...new Set([...(left ? outputColumns(left) : []), ...(right ? outputColumns(right) : [])])]
+}
+
+/** Everything that names a dataframe, so a rename cannot leave a dangling ref. */
+const renameReferences = (
+  pipeline: PipelineDocument['pipeline'],
+  from: string,
+  to: string,
+): PipelineDocument['pipeline'] => {
+  const design = pipeline.design?.nodes
+  const nodes = design
+    ? Object.fromEntries(
+        Object.entries(design).map(([name, position]) => [name === from ? to : name, position]),
+      )
+    : undefined
+
+  return {
+    ...pipeline,
+    blocks: pipeline.blocks.map((block) => (block.name === from ? { ...block, name: to } : block)),
+    joins: (pipeline.joins ?? []).map((join) => ({
+      ...join,
+      name: join.name === from ? to : join.name,
+      left: join.left === from ? to : join.left,
+      right: join.right === from ? to : join.right,
+    })),
+    targets: pipeline.targets.map((target) =>
+      target.block === from ? { ...target, block: to } : target,
+    ),
+    design: nodes ? { ...pipeline.design, nodes } : pipeline.design,
+  }
+}
+
+/** What would break if this dataframe disappeared. */
+export const referencesTo = (document: PipelineDocument, name: string): string[] => [
+  ...(document.pipeline.joins ?? [])
+    .filter((join) => join.name !== name && (join.left === name || join.right === name))
+    .map((join) => `join ${join.name}`),
+  ...document.pipeline.targets
+    .filter((target) => target.block === name)
+    .map((target) => `target ${target.table}`),
+]
+
 export const editorReducer = (state: EditorState, action: EditorAction): EditorState => {
+  const pipeline = state.document.pipeline
+
   switch (action.type) {
     case 'load':
       return {
@@ -50,63 +191,165 @@ export const editorReducer = (state: EditorState, action: EditorAction): EditorS
       return { ...state, selectedNodeName: action.name }
 
     case 'moveNode': {
-      const nodes = { ...(state.document.pipeline.design?.nodes ?? {}) }
+      const nodes = { ...(pipeline.design?.nodes ?? {}) }
       nodes[action.name] = { x: Math.round(action.x), y: Math.round(action.y) }
       return { ...state, document: withDesign(state.document, { nodes }), dirty: true }
     }
 
-    case 'setViewport':
-      return {
-        ...state,
-        document: withDesign(state.document, { viewport: action.viewport }),
-        dirty: true,
-      }
+    case 'addBlock': {
+      const block = newBlock(state.document, action.kind)
+      return withPipeline(state, { blocks: [...pipeline.blocks, block] }, block.name)
+    }
 
-    case 'setColumn': {
-      const blocks = state.document.pipeline.blocks.map((block) => {
-        if (block.name !== action.block) return block
-        const columns = [...(block.columns ?? [])]
-        columns[action.index] = action.column
-        return { ...block, columns }
+    case 'addJoin': {
+      const names = dataframeNames(state.document)
+      if (names.length < 2) return state
+      const [left, right] = names.slice(-2)
+      const shared = columnsOf(state.document, left).filter((column) =>
+        columnsOf(state.document, right).includes(column),
+      )
+      const join: Join = {
+        name: uniqueName(state.document, 'df_join'),
+        left,
+        right,
+        type: 'inner',
+        // A keyed join needs at least one key to satisfy the schema; the first
+        // shared column is the one an author almost always wants.
+        using: [shared[0] ?? columnsOf(state.document, left)[0] ?? 'id'],
+      }
+      return withPipeline(state, { joins: [...(pipeline.joins ?? []), join] }, join.name)
+    }
+
+    case 'renameNode': {
+      if (action.to === action.from) return state
+      if (dataframeNames(state.document).includes(action.to)) return state
+      return withPipeline(
+        state,
+        renameReferences(pipeline, action.from, action.to),
+        state.selectedNodeName === action.from ? action.to : state.selectedNodeName,
+      )
+    }
+
+    case 'removeNode': {
+      // Removing something another node reads would leave a dangling
+      // reference; the panel refuses before offering the action, and this is
+      // the backstop.
+      if (referencesTo(state.document, action.name).length > 0) return state
+      const nodes = { ...(pipeline.design?.nodes ?? {}) }
+      delete nodes[action.name]
+      return withPipeline(
+        state,
+        {
+          blocks: pipeline.blocks.filter((block) => block.name !== action.name),
+          joins: (pipeline.joins ?? []).filter((join) => join.name !== action.name),
+          design: { ...pipeline.design, nodes },
+        },
+        null,
+      )
+    }
+
+    case 'setSource':
+      return withPipeline(state, {
+        blocks: pipeline.blocks.map((block) =>
+          block.name === action.block ? { ...block, source: action.source } : block,
+        ),
       })
-      return {
-        ...state,
-        document: { ...state.document, pipeline: { ...state.document.pipeline, blocks } },
-        dirty: true,
+
+    case 'setCache':
+      return withPipeline(state, {
+        blocks: pipeline.blocks.map((block) =>
+          block.name === action.block
+            ? { ...block, cache: action.cache ? true : undefined }
+            : block,
+        ),
+      })
+
+    case 'setColumn':
+      return withPipeline(state, {
+        blocks: pipeline.blocks.map((block) => {
+          if (block.name !== action.block) return block
+          const columns = [...(block.columns ?? [])]
+          columns[action.index] = action.column
+          return { ...block, columns }
+        }),
+      })
+
+    case 'addColumn':
+      return withPipeline(state, {
+        blocks: pipeline.blocks.map((block) => {
+          if (block.name !== action.block) return block
+          const columns = [...(block.columns ?? [])]
+          const stem = 'column'
+          const taken = new Set(columns.map((column) => column.name))
+          let name = stem
+          for (let suffix = 2; taken.has(name); suffix += 1) name = `${stem}_${suffix}`
+          columns.push({ name, type: 'string', keep: true })
+          return { ...block, columns }
+        }),
+      })
+
+    case 'removeColumn':
+      return withPipeline(state, {
+        blocks: pipeline.blocks.map((block) => {
+          if (block.name !== action.block) return block
+          const columns = (block.columns ?? []).filter((_, index) => index !== action.index)
+          return { ...block, columns }
+        }),
+      })
+
+    case 'setJoin':
+      return withPipeline(state, {
+        joins: (pipeline.joins ?? []).map((join) =>
+          join.name === action.name ? { ...join, ...action.join } : join,
+        ),
+      })
+
+    case 'addTarget': {
+      const target: Target = {
+        block: action.block,
+        format: 'iceberg',
+        catalog: 'catalog',
+        table: `gold.${action.block.replace(/^df_/, '')}`,
+        load: { mode: 'append' },
       }
+      return withPipeline(state, { targets: [...pipeline.targets, target] })
     }
 
-    case 'setJoin': {
-      const joins = (state.document.pipeline.joins ?? []).map((join) =>
-        join.name === action.name ? { ...join, ...action.join } : join,
-      )
-      return {
-        ...state,
-        document: { ...state.document, pipeline: { ...state.document.pipeline, joins } },
-        dirty: true,
-      }
-    }
+    case 'removeTarget':
+      return withPipeline(state, {
+        targets: pipeline.targets.filter((_, index) => index !== action.index),
+      })
 
-    case 'setTarget': {
-      const targets = state.document.pipeline.targets.map((target, index) =>
-        index === action.index ? { ...target, ...action.target } : target,
-      )
-      return {
-        ...state,
-        document: { ...state.document, pipeline: { ...state.document.pipeline, targets } },
-        dirty: true,
-      }
-    }
+    case 'setTarget':
+      return withPipeline(state, {
+        targets: pipeline.targets.map((target, index) =>
+          index === action.index ? { ...target, ...action.target } : target,
+        ),
+      })
+
+    case 'setLoadMode':
+      return withPipeline(state, {
+        targets: pipeline.targets.map((target, index) =>
+          index === action.index
+            ? { ...target, load: defaultLoad(action.mode, columnsOf(state.document, target.block)) }
+            : target,
+        ),
+      })
+
+    case 'setLoad':
+      return withPipeline(state, {
+        targets: pipeline.targets.map((target, index) =>
+          index === action.index ? { ...target, load: { ...target.load, ...action.load } } : target,
+        ),
+      })
+
+    case 'setName':
+      return withPipeline(state, { name: action.name })
 
     case 'setDescription':
-      return {
-        ...state,
-        document: {
-          ...state.document,
-          pipeline: { ...state.document.pipeline, description: action.description },
-        },
-        dirty: true,
-      }
+      return withPipeline(state, {
+        description: action.description || undefined,
+      })
 
     default:
       return state
@@ -126,7 +369,8 @@ export const useEditor = (initial: PipelineDocument, commitSha = 'local') => {
   const problems: Problem[] = useMemo(() => validateDocument(state.document), [state.document])
 
   const load = useCallback(
-    (document: PipelineDocument, sha = 'local') => dispatch({ type: 'load', document, commitSha: sha }),
+    (document: PipelineDocument, sha = 'local') =>
+      dispatch({ type: 'load', document, commitSha: sha }),
     [],
   )
 
@@ -136,3 +380,9 @@ export const useEditor = (initial: PipelineDocument, commitSha = 'local') => {
 /** Serialize for save or download: stable key order, no ephemeral state. */
 export const serialize = (document: PipelineDocument): string =>
   `${JSON.stringify(document, null, 2)}\n`
+
+/** A blank document. Invalid until it has a block and a target — as it should be. */
+export const emptyDocument = (name: string): PipelineDocument => ({
+  version: '1.0',
+  pipeline: { name, blocks: [], targets: [] },
+})

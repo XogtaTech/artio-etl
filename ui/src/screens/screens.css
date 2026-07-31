@@ -160,3 +160,23 @@
   margin-top: 3px;
   max-width: 60ch;
 }
+
+.split-button {
+  display: flex;
+  align-items: stretch;
+}
+
+.split-button .button {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.split-button select {
+  width: auto;
+  border-left: none;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  padding: 6px 6px 6px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
