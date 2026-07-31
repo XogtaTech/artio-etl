@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
 from etl_engine.errors import (
     ErrorCode,
@@ -278,7 +278,13 @@ def execute_plan(
                     frame, target.quality, target.block, quality, writer, run_id, index, reports,
                 )
             result = _write(writer, frame, target, index)
-            settle(name, "target", SUCCEEDED, started, rows_written=result.rows_written)
+            settle(
+                name, "target", SUCCEEDED, started,
+                # A quality gate has already counted the rows as part of its
+                # own aggregation, so prefer that over nothing when the writer
+                # could not say.
+                rows_written=result.rows_written or _counted_rows(reports, target.block),
+            )
             current = None
             # A completed write is the materialization event that lets the
             # ledger release this target's input and cascade upstream.
@@ -296,6 +302,14 @@ def execute_plan(
         stages=tuple(stages),
         quality=tuple(reports),
     )
+
+
+def _counted_rows(reports: Sequence[Any], dataframe: str) -> Optional[int]:
+    """Rows a quality gate already counted for this dataframe, if one ran."""
+    for report in reports:
+        if getattr(report, "dataframe", None) == dataframe and report.results:
+            return report.results[0].total_rows
+    return None
 
 
 def _enforce_quality(

@@ -530,7 +530,9 @@ class Scd2TargetWriter:
             applied = self._commit(statement, target, index)
 
         return WriteResult(
-            rows_written=None,
+            # Present when the strategy already knew the number; a merge does
+            # not, and inventing one would cost the extra pass §12 avoids.
+            rows_written=applied.pop("rowsWritten", None),
             details={"table": table, "mode": "scd2", "strategy": self._strategy, **applied},
         )
 

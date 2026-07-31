@@ -441,3 +441,52 @@ def test_replace_reads_back_before_overwriting(spark, warehouse, tmp_path) -> No
 
     assert replacement.mode in {"atomic", "staged"}
     assert spark.table(table).count() == 1
+
+
+# --- what the run can report ------------------------------------------------
+
+def test_a_rewrite_reports_the_rows_it_wrote(spark, warehouse, tmp_path) -> None:
+    # The staged frame has just been read back, and parquet carries row counts
+    # in its footers, so this costs nothing like the extra pass §12 avoids.
+    seed(spark, "{}.dim".format(warehouse), DIMENSION_SCHEMA, [
+        (1, "ada@example.com", "SAVINGS", "2026-07-01", None, True),
+        (2, "bo@example.com", "CHECKING", "2026-07-01", None, True),
+    ])
+    incoming = spark.createDataFrame(
+        [(1, "ada.new@example.com", "SAVINGS", "2026-07-31")], INCOMING_SCHEMA
+    )
+
+    result = writer(spark, tmp_path).write(incoming, scd2_target(warehouse))
+
+    # Two current rows plus the one just closed.
+    assert result.rows_written == 3
+    assert result.rows_written == spark.table("{}.dim".format(warehouse)).count()
+
+
+def test_a_cdc_rewrite_reports_what_it_applied(spark, warehouse, tmp_path) -> None:
+    seed(spark, "{}.orders".format(warehouse), ORDERS_SCHEMA, [(1, "NA")])
+    events = spark.createDataFrame([(2, "EU", "I", 5), (1, "APAC", "U", 6)], EVENTS_SCHEMA)
+
+    result = cdc_writer(spark, tmp_path).write(events, cdc_target(warehouse))
+
+    assert result.rows_written == 2  # one insert, one update
+
+
+def test_a_merge_reports_nothing_rather_than_guessing(spark, tmp_path) -> None:
+    # MERGE INTO gives no count back, and inventing one would cost the extra
+    # pass the manifest contract exists to avoid.
+    from etl_engine.targets.scd2 import MERGE, Scd2TargetWriter
+
+    class SilentSpark:
+        def sql(self, statement):
+            return None
+
+        def table(self, name):
+            raise RuntimeError("no table")
+
+    frame = spark.createDataFrame(
+        [(1, "ada@example.com", "SAVINGS", "2026-07-31")], INCOMING_SCHEMA
+    )
+    result = Scd2TargetWriter(SilentSpark(), strategy=MERGE).write(frame, scd2_target("db"))
+
+    assert result.rows_written is None

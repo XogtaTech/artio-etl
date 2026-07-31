@@ -530,3 +530,17 @@ def test_rules_without_an_evaluator_refuse_to_run(spark, tmp_path) -> None:
 
     with pytest.raises(ResolutionError, match="no evaluator was configured"):
         execute_plan(build_plan(pipeline), pipeline, reader, RecordingWriter(), {"functions": []})
+
+
+def test_a_quality_gate_supplies_the_row_count_a_writer_could_not(spark, tmp_path) -> None:
+    # The gate's aggregation has already counted the rows, so the manifest can
+    # report them without the extra pass §12 avoids — which is what lets the
+    # allocator size the next run from measured data.
+    result, _ = run_pipeline(spark, tmp_path, {
+        "deadLetter": DLQ_DOCUMENT,
+        "onFailure": "warn",
+        "columns": [{"column": "cust_id", "kind": "notNull"}],
+    })
+
+    target_stage = next(stage for stage in result.stages if stage.kind == "target")
+    assert target_stage.rows_written == len(ROWS)
