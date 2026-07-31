@@ -14,9 +14,9 @@
  */
 
 import { useMemo } from 'react'
+import { FunctionCombobox } from './FunctionCombobox'
 import {
   BY_NAME,
-  GROUPED,
   defaultArguments,
   isCurated,
   specFor,
@@ -88,18 +88,14 @@ export const TransformEditor = ({ column, onChange, onClose }: TransformEditorPr
 
       <div className="field-row">
         <label>Function</label>
-        <select value={transform?.fn ?? ''} onChange={(event) => pick(event.target.value)}>
-          <option value="">none</option>
-          {GROUPED.map(([group, entries]) => (
-            <optgroup label={group} key={group}>
-              {entries.map((option) => (
-                <option value={option.name} key={option.name}>
-                  {option.name}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
+        <FunctionCombobox
+          value={transform?.fn}
+          onPick={pick}
+          onClear={() => setTransform(undefined)}
+          // A column with no transform is here to get one; typing should work
+          // immediately rather than after a click.
+          autoFocus={!transform}
+        />
       </div>
 
       {entry && (

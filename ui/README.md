@@ -58,6 +58,11 @@ nothing is overwritten, and the edit is re-based by re-opening the pipeline.
 - **Canvas positions live in `pipeline.design`**, which the engine preserves and
   ignores. Nodes without a saved position are laid out by dependency depth, so a
   hand-edited JSON opens as a readable graph instead of a pile at the origin.
+- **The function picker is a type-ahead, not a list.** 410 functions cannot be
+  navigated in a grouped select — you would have to know the group and the name
+  before you could look either up. Matches rank by exact name, then prefix, then
+  substring, then description, with curated signatures ahead of custom-tier
+  entries; ↑/↓/Enter work throughout.
 - **Transform arguments are typed forms built from the registry.** An enum
   becomes a select, a numeric bound becomes min/max, a `literal-or-column`
   argument gets a kind toggle, and a variadic tail can be extended. The owning
