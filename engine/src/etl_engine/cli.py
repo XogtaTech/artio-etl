@@ -213,11 +213,11 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     sink and the Spark session are assembled, handed to the executor, and torn
     down. The executor itself knows only the ports.
     """
-    from etl_engine.dry_run import build_local_session
     from etl_engine.interpreter.execute import execute_plan
     from etl_engine.manifest import FileManifestSink, RunContext, RunRecorder
     from etl_engine.sources import build_source_registry, parse_connections
     from etl_engine.sources.connections import MappingConnectionResolver
+    from etl_engine.session import build_session, load_catalogs
     from etl_engine.targets import build_target_writer
     from etl_engine.targets.cdc import FileWatermarkStore
 
@@ -266,7 +266,13 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     # Stages are collected as they settle, so a failed run's manifest still
     # shows how far it got.
     progress: List[Any] = []
-    spark = build_local_session(arguments.master)
+    # Catalogs and jars are applied at session build: a jar cannot join a
+    # running JVM, and a catalog configured late would not exist at write time.
+    spark = build_session(
+        master=arguments.master,
+        application="etl-engine-run",
+        catalogs=load_catalogs(getattr(arguments, "catalogs_file", None)),
+    )
     try:
         execution = execute_plan(
             build_plan(pipeline),
@@ -357,6 +363,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--json", action="store_true", dest="as_json")
     run.add_argument("--parameters-file", help="runtime parameter values as a JSON object")
     run.add_argument("--connections-file", help="connection definitions; mount as a secret")
+    run.add_argument("--catalogs-file", help="catalog definitions wired into the session")
     run.add_argument("--manifest-dir", help="directory to write run manifests to")
     run.add_argument("--master", default="local[*]", help="Spark master (default local[*])")
     run.add_argument(

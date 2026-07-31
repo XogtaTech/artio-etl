@@ -102,8 +102,10 @@ def test_source_registry_covers_every_reader() -> None:
 
     registry = build_source_registry(object(), MappingConnectionResolver({}))
 
+    # Mainframe formats included: Cobrix reads what Spark has no reader for.
     assert registry.supported == (
-        "file/avro", "file/csv", "file/orc", "file/parquet", "jdbc", "odbc",
+        "file/avro", "file/csv", "file/ebcdic", "file/fixed", "file/orc", "file/parquet",
+        "jdbc", "odbc",
     )
 
 

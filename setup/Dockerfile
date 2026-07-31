@@ -1,0 +1,72 @@
+# Runtime image for the engine and the control plane (blueprint row 32).
+#
+# One image runs both: they share the contracts in schemas/ and the engine
+# package, and splitting them would mean keeping two copies of the same
+# validators in step. The entrypoint chooses which to start.
+#
+# Jars are resolved at build time into the image's Ivy cache, so a container
+# start does not depend on Maven Central being reachable — a run that fails
+# because a repository was down is not a pipeline problem, and should not look
+# like one.
+
+FROM eclipse-temurin:21-jdk-noble
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 python3-pip python3-venv curl \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/etl-engine
+
+# Dependencies first: they change far less often than the source, so an edit to
+# a validator does not re-download Spark.
+RUN python3 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+RUN pip install --quiet --upgrade pip \
+ && pip install --quiet \
+      "pyspark==4.2.*" "jsonschema>=4" "requests>=2" \
+      "fastapi>=0.115" "uvicorn>=0.30" "pydantic>=2"
+
+COPY schemas/ ./schemas/
+COPY examples/ ./examples/
+COPY engine/ ./engine/
+COPY services/api/ ./services/api/
+COPY setup/ ./setup/
+
+ENV PYTHONPATH=/opt/etl-engine/engine/src:/opt/etl-engine/services/api/src \
+    PYSPARK_PYTHON=/opt/venv/bin/python \
+    PYSPARK_DRIVER_PYTHON=/opt/venv/bin/python \
+    JAVA_HOME=/opt/java/openjdk
+
+# Cobrix reads the mainframe formats Spark has no reader for. Pre-resolving it
+# also proves at build time that the coordinate matches the installed Spark,
+# rather than at the first EBCDIC read in production.
+ARG COBRIX_PACKAGE=za.co.absa.cobrix:spark-cobol_2.13:2.9.9
+ARG ICEBERG_PACKAGE=
+ENV ETL_ENGINE_PACKAGES="${COBRIX_PACKAGE}${ICEBERG_PACKAGE:+,${ICEBERG_PACKAGE}}"
+RUN python3 - <<'PY'
+import os
+from pyspark.sql import SparkSession
+packages = os.environ.get("ETL_ENGINE_PACKAGES", "")
+session = (
+    SparkSession.builder.master("local[1]")
+    .appName("resolve-packages")
+    .config("spark.jars.packages", packages)
+    .config("spark.ui.enabled", "false")
+    .getOrCreate()
+)
+print("resolved:", packages)
+session.stop()
+PY
+
+RUN python3 setup/doctor.py
+
+COPY setup/entrypoint.sh /usr/local/bin/entrypoint
+RUN chmod +x /usr/local/bin/entrypoint
+
+EXPOSE 8000
+ENTRYPOINT ["/usr/local/bin/entrypoint"]
+CMD ["api"]

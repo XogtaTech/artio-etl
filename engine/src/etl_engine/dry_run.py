@@ -295,25 +295,16 @@ class MemoryManifestSink:
         return self.manifests[-1] if self.manifests else None
 
 
-def build_local_session(master: str = "local[*]") -> Any:
+def build_local_session(master: str = "local[*]", catalogs: Optional[Mapping[str, str]] = None) -> Any:
     """A local Spark session for a dry run.
 
-    `configure_environment` finds a JDK and pins the worker interpreter, so a
-    dry run works from a plain checkout without the operator having to know why
-    Spark could not start.
+    Delegates to the shared builder so a dry run starts the same way a real run
+    does — same JDK discovery, same worker interpreter, same jars. A dry run
+    that ran on a differently-assembled session would prove less than it claims.
     """
-    from etl_engine.spark_env import configure_environment
+    from etl_engine.session import build_session
 
-    configure_environment()
-    from pyspark.sql import SparkSession
-
-    return (
-        SparkSession.builder.master(master)
-        .appName("etl-engine-dry-run")
-        .config("spark.ui.enabled", "false")
-        .config("spark.sql.session.timeZone", "UTC")
-        .getOrCreate()
-    )
+    return build_session(master=master, application="etl-engine-dry-run", catalogs=catalogs)
 
 
 @dataclass(frozen=True, slots=True)
