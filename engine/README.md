@@ -114,6 +114,17 @@ Two kinds of duplication are handled deliberately:
   transform is a *different* edge, because overwriting one with the other would
   lose exactly the change anyone would want to see.
 
+Collectors that speak OpenLineage take the events unmodified — the integration
+is a URL, not a translation layer:
+
+```sh
+--lineage-url http://marquez:5000/api/v1/lineage
+--lineage-url http://datahub-gms:8080/openapi/openlineage/api/v1/lineage
+```
+
+`--lineage-graphql` is for a house graph store instead, where the mutation name
+is whatever that store calls it.
+
 The token comes from `ETL_ENGINE_LINEAGE_TOKEN`, never a flag: a credential on a
 command line lands in shell history and process listings. Delivery failure is
 reported and never fatal — a collector being down is not a data problem.

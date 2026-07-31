@@ -272,6 +272,60 @@ class FileLineageEmitter:
         return len(events)
 
 
+#: Where the OpenLineage-native collectors listen. Both accept the events this
+#: engine already emits, so neither needs a translation layer.
+MARQUEZ_PATH = "/api/v1/lineage"
+DATAHUB_PATH = "/openapi/openlineage/api/v1/lineage"
+
+
+class HttpLineageEmitter:
+    """Posts OpenLineage events to a collector that speaks the standard.
+
+    Marquez is the reference implementation and DataHub exposes an equivalent
+    endpoint, so one emitter serves both: the payload is the event itself,
+    unmodified. That is the advantage of emitting a standard rather than a
+    house format — the integration is a URL.
+
+    One event per request, because both accept a single event per POST and a
+    batch that half-succeeded would be harder to reason about than a retry.
+    """
+
+    def __init__(
+        self,
+        endpoint: str,
+        token: Optional[str] = None,
+        transport: Optional["Transport"] = None,
+    ) -> None:
+        self._endpoint = endpoint
+        self._token = token
+        self._transport = transport or _urllib_transport
+        self.sent: List[Mapping[str, Any]] = []
+
+    def emit(self, events: Sequence[Mapping[str, Any]]) -> int:
+        headers = {"Content-Type": "application/json"}
+        if self._token:
+            headers["Authorization"] = "Bearer {}".format(self._token)
+
+        for event in events:
+            # A collector that tracks runs needs the run: a JobEvent carries
+            # none, and Marquez in particular is built around run state.
+            if "run" not in event:
+                raise LineageDeliveryError(
+                    "{} takes run events; a static extract has no run to attach to".format(
+                        self._endpoint
+                    )
+                )
+            status, body = self._transport(
+                self._endpoint, json.dumps(event, sort_keys=True).encode("utf-8"), headers
+            )
+            self.sent.append(event)
+            if status >= 400:
+                raise LineageDeliveryError(
+                    "{} returned {}: {}".format(self._endpoint, status, body[:200].decode("utf-8", "replace"))
+                )
+        return len(events)
+
+
 DEFAULT_MUTATION = """
 mutation UpsertLineage($job: String!, $runId: String, $edges: [LineageEdgeInput!]!) {
   upsertLineageEdges(job: $job, runId: $runId, edges: $edges) {
@@ -294,6 +348,11 @@ def _urllib_transport(url: str, payload: bytes, headers: Mapping[str, str]) -> T
 
 class GraphQLLineageEmitter:
     """Pushes lineage to a GraphQL endpoint as deduplicated edges.
+
+    For a collector that speaks OpenLineage — Marquez, DataHub — prefer
+    `HttpLineageEmitter`: it sends the standard event and needs no agreement
+    about mutation names. This one is for a house graph store, where the
+    mutation is whatever that store calls it.
 
     Edges rather than raw events, because a graph store's job is nodes and
     edges: sending it an OpenLineage document makes every consumer re-derive the

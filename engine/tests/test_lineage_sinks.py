@@ -357,3 +357,83 @@ def test_the_context_namespace_scopes_the_state() -> None:
     publish([production], [FileLineageEmitter(Path("/tmp/unused"))], state, ON_CHANGE)
 
     assert not state.seen("staging.customer_dim_load", fingerprint(staging))
+
+
+# --- openlineage collectors -------------------------------------------------
+
+def run_event_for(document=None):
+    return run_event(
+        parse_pipeline(document or load()), "01924f1e-6d7b-7c3a-9f21-000000000001", "COMPLETE"
+    )
+
+
+def test_the_event_reaches_a_collector_unmodified() -> None:
+    # The advantage of emitting a standard: the integration is a URL, not a
+    # translation layer.
+    from etl_engine.lineage_sinks import HttpLineageEmitter
+
+    transport = FakeTransport(body={})
+    emitter = HttpLineageEmitter("http://marquez:5000/api/v1/lineage", transport=transport)
+    event = run_event_for()
+
+    emitter.emit([event])
+
+    url, body, _ = transport.calls[0]
+    assert url == "http://marquez:5000/api/v1/lineage"
+    assert body == json.loads(json.dumps(event, sort_keys=True))
+
+
+def test_the_same_emitter_serves_datahub() -> None:
+    from etl_engine.lineage_sinks import DATAHUB_PATH, MARQUEZ_PATH, HttpLineageEmitter
+
+    transport = FakeTransport(body={})
+    emitter = HttpLineageEmitter(
+        "http://datahub-gms:8080" + DATAHUB_PATH, transport=transport
+    )
+
+    emitter.emit([run_event_for()])
+
+    assert transport.calls[0][0].endswith(DATAHUB_PATH)
+    assert MARQUEZ_PATH != DATAHUB_PATH
+
+
+def test_a_static_extract_is_refused_rather_than_half_accepted() -> None:
+    # A run-tracking collector needs the run; a JobEvent has none, and posting
+    # it would either 400 or land as something nobody asked for.
+    from etl_engine.lineage_sinks import HttpLineageEmitter, LineageDeliveryError
+
+    emitter = HttpLineageEmitter("http://marquez:5000/api/v1/lineage", transport=FakeTransport())
+
+    with pytest.raises(LineageDeliveryError, match="no run to attach to"):
+        emitter.emit([event()])
+
+
+def test_a_rejected_event_reports_what_the_collector_said() -> None:
+    from etl_engine.lineage_sinks import HttpLineageEmitter, LineageDeliveryError
+
+    transport = FakeTransport(status=422, body={"message": "run is required"})
+    emitter = HttpLineageEmitter("http://marquez:5000/api/v1/lineage", transport=transport)
+
+    with pytest.raises(LineageDeliveryError, match="422"):
+        emitter.emit([run_event_for()])
+
+
+def test_a_token_is_sent_when_the_collector_needs_one() -> None:
+    from etl_engine.lineage_sinks import HttpLineageEmitter
+
+    transport = FakeTransport(body={})
+    emitter = HttpLineageEmitter("http://gms/openapi", token="secret", transport=transport)
+
+    emitter.emit([run_event_for()])
+
+    assert transport.calls[0][2]["Authorization"] == "Bearer secret"
+
+
+def test_a_collector_being_down_never_fails_the_run() -> None:
+    from etl_engine.lineage_sinks import HttpLineageEmitter
+
+    emitter = HttpLineageEmitter("http://marquez:5000/api/v1/lineage", transport=FakeTransport(status=503))
+
+    result = publish([run_event_for()], [emitter], MemoryLineageState(), ON_CHANGE)
+
+    assert not result.emitted and "503" in result.reason

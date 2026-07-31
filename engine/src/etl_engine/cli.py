@@ -216,11 +216,23 @@ def command_lineage(arguments, out: TextIO, err: TextIO) -> int:
 
 def _lineage_emitters(arguments, err: TextIO):
     """Whatever destinations were configured, in the order they were given."""
-    from etl_engine.lineage_sinks import FileLineageEmitter, GraphQLLineageEmitter
+    from etl_engine.lineage_sinks import (
+        FileLineageEmitter,
+        GraphQLLineageEmitter,
+        HttpLineageEmitter,
+    )
 
     emitters = []
     if getattr(arguments, "lineage_dir", None):
         emitters.append(FileLineageEmitter(Path(arguments.lineage_dir)))
+    if getattr(arguments, "lineage_url", None):
+        import os
+
+        # Marquez and DataHub both accept the events unmodified; the
+        # integration is the URL.
+        emitters.append(HttpLineageEmitter(
+            arguments.lineage_url, token=os.environ.get(LINEAGE_TOKEN_VARIABLE)
+        ))
     if getattr(arguments, "lineage_graphql", None):
         import os
 
@@ -545,6 +557,14 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--catalogs-file", help="catalog definitions wired into the session")
     run.add_argument("--manifest-dir", help="directory to write run manifests to")
     run.add_argument("--lineage-dir", help="directory to write OpenLineage events to")
+    run.add_argument(
+        "--lineage-url",
+        metavar="URL",
+        help=(
+            "OpenLineage collector, e.g. http://marquez:5000/api/v1/lineage or "
+            "http://datahub-gms:8080/openapi/openlineage/api/v1/lineage"
+        ),
+    )
     run.add_argument("--lineage-graphql", metavar="URL", help="GraphQL endpoint to upsert edges into")
     run.add_argument("--lineage-mutation", help="file holding the GraphQL mutation to use")
     run.add_argument(
