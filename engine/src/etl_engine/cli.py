@@ -272,6 +272,7 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
         master=arguments.master,
         application="etl-engine-run",
         catalogs=load_catalogs(getattr(arguments, "catalogs_file", None)),
+        configuration=_conf_overrides(getattr(arguments, "conf", None) or [], err),
     )
     try:
         execution = execute_plan(
@@ -281,6 +282,7 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
             build_target_writer(
                 spark,
                 create_missing=arguments.create_missing_tables,
+                merge_strategy=arguments.merge_strategy,
                 # CDC watermarks live beside the manifests: both are run state
                 # the engine owns and the control plane reads.
                 watermarks=(
@@ -314,6 +316,22 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
         for stage in execution.stages:
             print("  {} ({})".format(stage.name, stage.kind), file=out)
     return EXIT_OK
+
+
+def _conf_overrides(entries: Sequence[str], err: TextIO) -> Mapping[str, str]:
+    """Parse repeated `--conf key=value` into Spark settings.
+
+    An escape hatch for the settings a deployment needs and the pipeline has no
+    business knowing — a local Hive metastore, executor sizing, an S3 endpoint.
+    """
+    overrides = {}
+    for entry in entries:
+        key, separator, value = entry.partition("=")
+        if not separator or not key.strip():
+            print("--conf expects key=value, got {!r}".format(entry), file=err)
+            raise SystemExit(EXIT_USAGE)
+        overrides[key.strip()] = value
+    return overrides
 
 
 def _partial(pipeline, stages: Sequence[Any]):
@@ -370,6 +388,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--create-missing-tables",
         action="store_true",
         help="create a target table that does not exist (development only)",
+    )
+    run.add_argument(
+        "--conf",
+        action="append",
+        metavar="KEY=VALUE",
+        help="Spark configuration entry; repeatable",
+    )
+    run.add_argument(
+        "--merge-strategy",
+        choices=["merge", "rewrite"],
+        default="merge",
+        help=(
+            "how SCD2 and CDC apply a batch: merge (atomic, needs row-level writes) "
+            "or rewrite (portable, replaces the whole table)"
+        ),
     )
     return parser
 

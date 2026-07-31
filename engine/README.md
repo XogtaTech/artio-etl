@@ -83,8 +83,13 @@ Connections are supplied as a JSON document — `{"connections": {"<name>": {"ur
 A pipeline names a connection and never describes one, which is why the
 repository holds no credentials.
 
-SCD2 and CDC targets are refused by the writer until rows 30 and 31 land;
-`append` and `overwrite` run today.
+SCD2 and CDC apply their batch one of two ways (ADR 0004), chosen with
+`--merge-strategy`: `merge` issues one `MERGE INTO` — atomic, scales with the
+batch, and needs a format with row-level writes — while `rewrite` computes the
+table's new state and replaces it, which runs on any format Spark can write and
+scales with the table. `--conf KEY=VALUE` passes Spark settings a deployment
+needs and a pipeline has no business knowing (a local Hive metastore, executor
+sizing, an S3 endpoint).
 
 Layout:
 

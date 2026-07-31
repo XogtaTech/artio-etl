@@ -68,15 +68,47 @@ already have applied. Three rules make that safe:
 Delta accepts inserts only in v1, and SCD2 requires Iceberg — both refused with a
 typed error rather than applied through a path nothing has proven.
 
+## Two merge strategies (ADR 0004)
+
+`MERGE INTO` needs a format with row-level writes. A plain Spark table rejects
+it outright:
+
+```text
+[UNSUPPORTED_FEATURE.TABLE_OPERATION] Table `spark_catalog`.`gold`.`dim`
+does not support MERGE INTO TABLE.
+```
+
+So SCD2 and CDC each ship two ways of applying the same decisions, chosen with
+`--merge-strategy`:
+
+| | `merge` (default) | `rewrite` |
+|---|---|---|
+| Statement | one `MERGE INTO` | compute new state, replace table |
+| Cost scales with | the batch | the **table** |
+| Atomic | yes, one commit | on Iceberg/Delta yes; on a plain table it truncates and writes |
+| Requires | row-level writes (Iceberg) | anything Spark can write |
+| Concurrency | row-level conflict, retryable | last writer replaces |
+
+The choice is never inferred. Detecting the target's capability and falling back
+would turn an atomic write into a non-atomic one with nobody deciding to — and
+`rewrite` reports which kind of replacement it performed rather than claiming
+atomicity it may not have.
+
+A rewrite materialises to a staging location first, because Spark refuses to
+overwrite a table it is still reading (`UNSUPPORTED_OVERWRITE.TABLE`).
+
 ## Testing boundary
 
 The decisions — classification, preconditions, dedup, watermark arithmetic, the
-merge SQL, conflict retry — are pure functions and are covered exhaustively
-against blueprint §16's matrices without a catalog.
+merge SQL, conflict retry — are pure functions covered exhaustively against
+blueprint §16's matrices.
 
-What that cannot show is the commit: that a close and an insert land together,
-or that a delete removes a row. Those tests exist
+The *outcomes* are covered too, through the rewrite strategy against real tables
+(`test_targets_rewrite.py`): a changed key closed and re-versioned, an unchanged
+batch leaving history alone, CDC insert/update/delete, replay idempotence. Those
+rules are strategy-independent, so what they prove holds for `merge` as well.
+
+What remains unproven is the `merge` **commit** itself. Those tests exist
 (`test_targets_registry.py`) and need an Iceberg runtime built for the installed
-Spark — set `ETL_ENGINE_ICEBERG_PACKAGE` to the matching Maven coordinate. They
-skip when it is unset, which today is always: no Iceberg release targets Spark
-4.2 yet.
+Spark — set `ETL_ENGINE_ICEBERG_PACKAGE` to the matching coordinate. They skip
+when it is unset, which today is always: no Iceberg release targets Spark 4.2.

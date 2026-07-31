@@ -154,7 +154,7 @@ pass "connections never return their credentials"
 # --- 5. a real run -----------------------------------------------------------
 
 step "run"
-"$PYTHON" - "$WORK" 2>>"$WORK/spark.log" <<'PY' || fail "could not stage the run fixture"
+(cd "$WORK" && "$PYTHON" - "$WORK" 2>>"$WORK/spark.log" <<'STAGE') || fail "could not stage the run fixture"
 import json, os, sys
 from etl_engine.spark_env import configure_environment
 
@@ -162,14 +162,33 @@ work = sys.argv[1]
 configure_environment()
 from pyspark.sql import SparkSession
 
-session = SparkSession.builder.master("local[1]").config("spark.ui.enabled", "false").getOrCreate()
+# A Hive-backed dimension gives the run a real target to merge into. The
+# rewrite strategy works on it; MERGE INTO would need a format with row-level
+# writes (ADR 0004), which is exactly the portability this proves.
+session = (
+    SparkSession.builder.master("local[1]")
+    .config("spark.ui.enabled", "false")
+    .config("spark.sql.warehouse.dir", os.path.join(work, "warehouse"))
+    .enableHiveSupport()
+    .getOrCreate()
+)
 session.sparkContext.setLogLevel("ERROR")
+session.sql("CREATE DATABASE IF NOT EXISTS gold")
 session.createDataFrame(
-    [(1, "ada@example.com"), (2, "bo@example.com")], "cust_id bigint, email string"
+    [(1, "ADA@EXAMPLE.COM", "2026-07-01", None, True), (2, "BO@EXAMPLE.COM", "2026-07-01", None, True)],
+    "cust_id bigint, email string, updated_dt string, effective_to string, is_current boolean",
+).write.mode("overwrite").format("parquet").saveAsTable("gold.customer_dim")
+
+session.createDataFrame(
+    [(1, "ada.new@example.com", "2026-07-31"), (2, "bo@example.com", "2026-07-31")],
+    "cust_id bigint, email string, updated_dt string",
 ).write.mode("overwrite").parquet(os.path.join(work, "data", "customers"))
 session.stop()
 
-json.dump({"connections": {"lake": {"url": os.path.join(work, "data")}}}, open(os.path.join(work, "connections.json"), "w"))
+json.dump(
+    {"connections": {"lake": {"url": os.path.join(work, "data")}}},
+    open(os.path.join(work, "connections.json"), "w"),
+)
 json.dump({
     "version": "1.0",
     "pipeline": {
@@ -180,47 +199,78 @@ json.dump({
             "columns": [
                 {"name": "cust_id", "type": "bigint", "keep": True},
                 {"name": "email", "type": "string", "keep": True, "transform": {"fn": "upper"}},
+                {"name": "updated_dt", "type": "string", "keep": True},
             ],
         }],
         "targets": [{
             "block": "df_customers", "format": "iceberg", "catalog": "spark_catalog",
-            "table": "default.e2e_customers", "load": {"mode": "append"},
+            "table": "gold.customer_dim",
+            "load": {
+                "mode": "scd2", "keys": ["cust_id"], "trackedColumns": ["email"],
+                "effectiveFrom": "updated_dt",
+            },
         }],
     },
 }, open(os.path.join(work, "pipeline.json"), "w"))
-PY
+STAGE
 
-set +e
-"$PYTHON" -m etl_engine.main run \
+(cd "$WORK" && "$PYTHON" -m etl_engine.main run \
   --file "$WORK/pipeline.json" \
   --connections-file "$WORK/connections.json" \
   --manifest-dir "$WORK/manifests" \
-  --master 'local[1]' > "$WORK/run.log" 2>&1
-run_status=$?
-set -e
+  --master 'local[1]' \
+  --merge-strategy rewrite \
+  --conf spark.sql.catalogImplementation=hive \
+  --conf "spark.sql.warehouse.dir=$WORK/warehouse" > "$WORK/run.log" 2>&1) \
+  || fail "the run failed (see $WORK/run.log)"
 
-"$PYTHON" - "$WORK/manifests" "$ROOT/schemas/run-manifest.schema.json" "$run_status" <<'PY' || fail "the run manifest is wrong"
+"$PYTHON" - "$WORK/manifests" "$ROOT/schemas/run-manifest.schema.json" <<'MANIFEST' || fail "the run manifest is wrong"
 import glob, json, sys
 from jsonschema import Draft202012Validator
 
 manifests = glob.glob(sys.argv[1] + "/*.json")
 assert len(manifests) == 1, manifests
 manifest = json.load(open(manifests[0]))
-schema = json.load(open(sys.argv[2]))
-errors = list(Draft202012Validator(schema).iter_errors(manifest))
+errors = list(Draft202012Validator(json.load(open(sys.argv[2]))).iter_errors(manifest))
 assert not errors, errors[0].message
+assert manifest["status"] == "succeeded", manifest
+assert [(stage["name"], stage["status"]) for stage in manifest["stages"]] == [
+    ("df_customers", "succeeded"),
+    ("df_customers -> gold.customer_dim", "succeeded"),
+], manifest["stages"]
+MANIFEST
+pass "the run reads, transforms, writes, and records a schema-valid manifest"
 
-stages = [(stage["name"], stage["status"]) for stage in manifest["stages"]]
-assert stages[0] == ("df_customers", "succeeded"), stages
-# Whether the write lands depends on the catalog this environment provides. A
-# failure is acceptable here; an unrecorded one is not.
-if int(sys.argv[3]) != 0:
-    assert manifest["status"] == "failed" and manifest["error"]["code"], manifest
-    print("   run failed at the write, recorded as", manifest["error"]["code"])
-else:
-    assert manifest["status"] == "succeeded", manifest
-PY
-pass "the run reads, transforms, and records a schema-valid manifest"
+# The dimension itself: the changed key closed and re-versioned, the unchanged
+# one left alone. This is the assertion a green exit code cannot make.
+(cd "$WORK" && "$PYTHON" - "$WORK" 2>>"$WORK/spark.log" <<'DIMENSION') || fail "the dimension is not what SCD2 should have produced"
+import os, sys
+from etl_engine.spark_env import configure_environment
+
+work = sys.argv[1]
+configure_environment()
+from pyspark.sql import SparkSession
+
+session = (
+    SparkSession.builder.master("local[1]")
+    .config("spark.ui.enabled", "false")
+    .config("spark.sql.warehouse.dir", os.path.join(work, "warehouse"))
+    .enableHiveSupport()
+    .getOrCreate()
+)
+session.sparkContext.setLogLevel("ERROR")
+rows = {
+    (row.cust_id, row.email): (row.effective_to, row.is_current)
+    for row in session.table("gold.customer_dim").collect()
+}
+session.stop()
+
+assert rows[(1, "ADA@EXAMPLE.COM")] == ("2026-07-31", False), rows      # closed
+assert rows[(1, "ADA.NEW@EXAMPLE.COM")] == (None, True), rows           # new version
+assert rows[(2, "BO@EXAMPLE.COM")] == (None, True), rows                # untouched
+assert len(rows) == 3, rows
+DIMENSION
+pass "SCD2 closed the changed key, versioned it, and left the rest alone"
 
 # --- 6. manifest ingestion ---------------------------------------------------
 

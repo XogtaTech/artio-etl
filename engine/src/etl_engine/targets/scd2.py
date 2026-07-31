@@ -42,6 +42,21 @@ INSERT = "insert"
 UNCHANGED = "unchanged"
 CLOSE_AND_INSERT = "close_and_insert"
 
+#: How the batch is applied (ADR 0004). `merge` rewrites affected files and
+#: commits atomically but needs a format with row-level writes; `rewrite`
+#: replaces the whole table and runs anywhere Spark can write.
+MERGE = "merge"
+REWRITE = "rewrite"
+STRATEGIES = (MERGE, REWRITE)
+
+
+def require_strategy(strategy: str) -> str:
+    if strategy not in STRATEGIES:
+        raise ValueError(
+            "unknown merge strategy {!r}; expected one of {}".format(strategy, ", ".join(STRATEGIES))
+        )
+    return strategy
+
 #: Defaults for the target metadata columns when the load does not name them.
 DEFAULT_EFFECTIVE_TO = "effective_to"
 DEFAULT_CURRENT_FLAG = "is_current"
@@ -370,10 +385,80 @@ def is_commit_conflict(failure: BaseException) -> bool:
     return any(marker in text for marker in CONFLICT_MARKERS)
 
 
+# --- rewrite strategy -------------------------------------------------------
+
+
+def rewrite_frame(target: Any, incoming: Any, columns: Scd2Columns) -> Any:
+    """The table's complete new state, computed in Spark (ADR 0004).
+
+    Same rules as the merge, expressed as dataframe operations so they run on a
+    format with no row-level writes: history untouched, current rows for changed
+    keys closed, everything else left alone, new versions appended.
+
+    Returned in the target's column order — `insertInto` matches by position,
+    and a silently reordered column would land in the wrong field.
+    """
+    from pyspark.sql import functions as F  # noqa: N812
+
+    keys = list(columns.keys)
+    flag = columns.current_flag
+
+    current = target.filter(F.col(flag) == True)  # noqa: E712
+    history = target.filter((F.col(flag) != True) | F.col(flag).isNull())  # noqa: E712
+
+    # A key changes when any tracked value differs, null-safely. `eqNullSafe`
+    # is what keeps an unchanged NULL from looking like a change.
+    matched = current.alias("t").join(incoming.alias("s"), keys, "inner")
+    differs = None
+    for name in columns.tracked:
+        condition = ~F.col("t.{}".format(name)).eqNullSafe(F.col("s.{}".format(name)))
+        differs = condition if differs is None else (differs | condition)
+    changed_keys = (
+        matched.filter(differs).select(*[F.col("t.{}".format(key)).alias(key) for key in keys]).distinct()
+        if differs is not None
+        else current.select(*keys).limit(0)
+    )
+
+    closed = (
+        current.join(changed_keys, keys, "inner")
+        .drop(columns.effective_to, flag)
+        .join(
+            incoming.select(*keys, F.col(columns.effective_from).alias("__closing_at")),
+            keys,
+            "inner",
+        )
+        .withColumn(columns.effective_to, F.col("__closing_at"))
+        .withColumn(flag, F.lit(False))
+        .drop("__closing_at")
+    )
+    untouched = current.join(changed_keys, keys, "left_anti")
+
+    # New versions: the changed keys, plus keys the target has never seen.
+    unseen = incoming.join(current.select(*keys), keys, "left_anti").select(*keys)
+    inserting = incoming.join(changed_keys.unionByName(unseen).distinct(), keys, "inner")
+    inserts = (
+        inserting.withColumn(columns.effective_to, F.lit(None).cast(_effective_type(incoming, columns)))
+        .withColumn(flag, F.lit(True))
+    )
+
+    ordered = target.columns
+    return (
+        history.select(*ordered)
+        .unionByName(untouched.select(*ordered))
+        .unionByName(closed.select(*ordered))
+        .unionByName(inserts.select(*ordered))
+    )
+
+
+def _effective_type(incoming: Any, columns: Scd2Columns) -> Any:
+    """`effective_to` carries the same type as `effective_from`."""
+    return incoming.schema[columns.effective_from].dataType
+
+
 # --- writer -----------------------------------------------------------------
 
 
-def check_supported(target: TargetSpec, index: int = 0) -> None:
+def check_supported(target: TargetSpec, index: int = 0, strategy: str = MERGE) -> None:
     errors = []
     path = pointer("pipeline", "targets", index)
     if target.load.mode is not LoadMode.SCD2:
@@ -383,35 +468,51 @@ def check_supported(target: TargetSpec, index: int = 0) -> None:
             "The SCD2 writer does not handle load mode {!r}.".format(str(target.load.mode)),
             {"mode": str(target.load.mode)},
         ))
-    if target.format is not TargetFormat.ICEBERG:
-        # Close-and-insert needs a format whose merge commits atomically; v1
-        # supports that on Iceberg only (docs/SPEC.md, engine/targets README).
+    if strategy == MERGE and target.format is not TargetFormat.ICEBERG:
+        # `MERGE INTO` needs a format with row-level writes; Delta's is not
+        # proven here, and a plain table rejects the statement outright. The
+        # rewrite strategy has no such requirement (ADR 0004).
         errors.append(ValidationError(
             ErrorCode.UNSUPPORTED_TARGET_COMBINATION,
             path + pointer("format"),
-            "SCD2 requires an Iceberg target in v1; {!r} is not supported.".format(
+            "SCD2 by merge requires an Iceberg target; {!r} needs --merge-strategy rewrite.".format(
                 str(target.format)
             ),
-            {"format": str(target.format)},
+            {"format": str(target.format), "strategy": strategy},
         ))
     if errors:
         raise SemanticValidationError(errors)
 
 
 class Scd2TargetWriter:
-    """Applies an SCD2 batch through one atomic merge.
+    """Applies an SCD2 batch, by merge or by rewrite (ADR 0004).
 
-    Preconditions are checked against the input and the target *before* the
-    merge runs, so a batch that cannot be applied correctly leaves the table
+    Preconditions are checked against the input and the target *before* either
+    strategy runs, so a batch that cannot be applied correctly leaves the table
     exactly as it was.
+
+    `merge` issues one `MERGE INTO`: it rewrites only the affected files and
+    commits atomically, and needs a format with row-level writes. `rewrite`
+    computes the table's new state and replaces the table, which works on any
+    format Spark can write and costs a full rewrite. The choice is the caller's
+    and is never inferred — falling back would turn an atomic write into a
+    non-atomic one with nobody deciding to.
     """
 
-    def __init__(self, spark: Any, sample_limit: int = SAMPLE_LIMIT) -> None:
+    def __init__(
+        self,
+        spark: Any,
+        sample_limit: int = SAMPLE_LIMIT,
+        strategy: str = MERGE,
+        staging_root: Optional[str] = None,
+    ) -> None:
         self._spark = spark
         self._sample_limit = sample_limit
+        self._strategy = require_strategy(strategy)
+        self._staging_root = staging_root
 
     def write(self, dataframe: Any, target: TargetSpec, index: int = 0) -> WriteResult:
-        check_supported(target, index)
+        check_supported(target, index, strategy=self._strategy)
         columns = resolve_columns(target.load)
         table = qualified_name(target, index)
 
@@ -419,12 +520,44 @@ class Scd2TargetWriter:
         self._verify_input(dataframe, columns, index)
         self._verify_target(table, columns, index)
 
-        staged = self._stage(dataframe, columns)
-        statement = merge_statement(
-            table, staged, columns, self._insert_columns(dataframe, columns)
+        if self._strategy == REWRITE:
+            applied = self._rewrite(dataframe, columns, table, target, index)
+        else:
+            staged = self._stage(dataframe, columns)
+            statement = merge_statement(
+                table, staged, columns, self._insert_columns(dataframe, columns)
+            )
+            applied = self._commit(statement, target, index)
+
+        return WriteResult(
+            rows_written=None,
+            details={"table": table, "mode": "scd2", "strategy": self._strategy, **applied},
         )
-        applied = self._commit(statement, target, index)
-        return WriteResult(rows_written=None, details={"table": table, "mode": "scd2", **applied})
+
+    def _rewrite(
+        self, dataframe: Any, columns: Scd2Columns, table: str, target: TargetSpec, index: int
+    ) -> Dict[str, Any]:
+        from etl_engine.targets.replace import replace_table
+
+        try:
+            existing = self._spark.table(table)
+        except Exception as failure:  # noqa: BLE001 - re-raised as a typed error
+            raise RuntimeExecutionError([
+                ValidationError(
+                    ErrorCode.TARGET_WRITE_FAILED,
+                    pointer("pipeline", "targets", index, "table"),
+                    "Target {} could not be read for a rewrite: {}".format(
+                        table, str(failure).splitlines()[0][:300]
+                    ),
+                    {"table": target.table, "strategy": REWRITE},
+                )
+            ]) from failure
+
+        state = rewrite_frame(existing, dataframe, columns)
+        replacement = replace_table(
+            self._spark, table, state, self._staging_root, run_token=str(index)
+        )
+        return {"attempts": 1, **replacement.to_dict()}
 
     # -- checks ---------------------------------------------------------------
 

@@ -57,8 +57,15 @@ def build_target_writer(
     spark: Any,
     create_missing: bool = False,
     watermarks: Any = None,
+    merge_strategy: str = "merge",
+    staging_root: Optional[str] = None,
 ) -> TargetWriterRegistry:
-    """Register every writer the engine implements today."""
+    """Register every writer the engine implements today.
+
+    `merge_strategy` selects how SCD2 and CDC apply their batch (ADR 0004):
+    `merge` needs a format with row-level writes and commits atomically;
+    `rewrite` replaces the whole table and runs anywhere Spark can write.
+    """
     from etl_engine.targets.append import AppendTargetWriter
     from etl_engine.targets.cdc import CdcTargetWriter
     from etl_engine.targets.scd2 import Scd2TargetWriter
@@ -67,8 +74,14 @@ def build_target_writer(
     registry = TargetWriterRegistry()
     registry.register(LoadMode.APPEND, append)
     registry.register(LoadMode.OVERWRITE, append)
-    registry.register(LoadMode.SCD2, Scd2TargetWriter(spark))
-    registry.register(LoadMode.CDC, CdcTargetWriter(spark, watermarks))
+    registry.register(
+        LoadMode.SCD2,
+        Scd2TargetWriter(spark, strategy=merge_strategy, staging_root=staging_root),
+    )
+    registry.register(
+        LoadMode.CDC,
+        CdcTargetWriter(spark, watermarks, strategy=merge_strategy, staging_root=staging_root),
+    )
     return registry
 
 

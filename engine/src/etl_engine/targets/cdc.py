@@ -37,10 +37,13 @@ from etl_engine.models import LoadMode, LoadSpec, TargetFormat, TargetSpec
 from etl_engine.targets.append import qualified_name
 from etl_engine.targets.scd2 import (
     MAX_COMMIT_RETRIES,
+    MERGE,
+    REWRITE,
     SAMPLE_LIMIT,
     is_commit_conflict,
     key_of,
     quote,
+    require_strategy,
 )
 
 INSERT = "insert"
@@ -343,6 +346,55 @@ class FileWatermarkStore:
 # --- SQL --------------------------------------------------------------------
 
 
+def payload_columns(available: Sequence[str], columns: CdcColumns) -> List[str]:
+    """The columns the target holds: everything except the change metadata.
+
+    The operation and sequence drive the decision; they are not part of the
+    dimension. §10 says an update touches non-metadata columns, and writing the
+    metadata would leave the target carrying a column whose meaning changes with
+    every event.
+    """
+    metadata = {columns.operation, columns.sequence}
+    return [name for name in available if name not in metadata]
+
+
+def rewrite_frame(target: Any, staged: Any, decided: "CdcPlan", columns: CdcColumns) -> Any:
+    """The table's complete new state, computed in Spark (ADR 0004).
+
+    Deleted and updated keys are removed from what is kept, then the winning
+    events are added back — which is the same per-key decision the merge makes,
+    expressed as a set operation.
+    """
+    from pyspark.sql import functions as F  # noqa: N812
+
+    keys = list(columns.keys)
+    ordered = target.columns
+
+    def key_frame(rows) -> Any:
+        if not rows:
+            return target.select(*keys).limit(0)
+        identities = [tuple(row[name] for name in keys) for row in rows]
+        return staged.sparkSession.createDataFrame(identities, target.select(*keys).schema)
+
+    replaced = key_frame(list(decided.updates) + list(decided.deletes))
+    kept = target.join(replaced, keys, "left_anti")
+
+    written_keys = [tuple(row[name] for name in keys) for row in list(decided.updates) + list(decided.inserts)]
+    if not written_keys:
+        return kept.select(*ordered)
+
+    condition = None
+    for identity in written_keys:
+        match = None
+        for name, value in zip(keys, identity):
+            part = F.col(name).eqNullSafe(F.lit(value))
+            match = part if match is None else (match & part)
+        condition = match if condition is None else (condition | match)
+
+    applied = staged.filter(condition).select(*ordered)
+    return kept.select(*ordered).unionByName(applied)
+
+
 def merge_statement(table: str, source: str, columns: CdcColumns, insert_columns: Sequence[str]) -> str:
     """One merge that inserts, updates and deletes by category.
 
@@ -409,11 +461,24 @@ def check_supported(target: TargetSpec, index: int = 0) -> None:
 
 
 class CdcTargetWriter:
-    """Applies a change batch, then records the watermark it reached."""
+    """Applies a change batch, then records the watermark it reached.
 
-    def __init__(self, spark: Any, watermarks: Optional[WatermarkStore] = None) -> None:
+    Either strategy applies the same per-key decisions (ADR 0004): `merge`
+    issues one `MERGE INTO` against a format with row-level writes, `rewrite`
+    replaces the table with its computed new state and runs anywhere.
+    """
+
+    def __init__(
+        self,
+        spark: Any,
+        watermarks: Optional[WatermarkStore] = None,
+        strategy: str = MERGE,
+        staging_root: Optional[str] = None,
+    ) -> None:
         self._spark = spark
         self._watermarks = watermarks or MemoryWatermarkStore()
+        self._strategy = require_strategy(strategy)
+        self._staging_root = staging_root
 
     def write(self, dataframe: Any, target: TargetSpec, index: int = 0) -> WriteResult:
         check_supported(target, index)
@@ -431,11 +496,9 @@ class CdcTargetWriter:
         if problems:
             raise ResolutionError(problems)
 
+        applied: Dict[str, Any] = {}
         if decided.watermark_candidates:
-            statement = merge_statement(
-                table, self._stage(dataframe, decided, columns), columns, list(dataframe.columns)
-            )
-            self._commit(statement, target, index)
+            applied = self._apply(dataframe, decided, columns, table, target, index)
 
         # After the commit, never before: a watermark ahead of the table would
         # skip events that were never applied.
@@ -443,8 +506,42 @@ class CdcTargetWriter:
 
         return WriteResult(
             rows_written=len(decided.inserts) + len(decided.updates),
-            details={"table": table, "mode": "cdc", **decided.to_dict()},
+            details={
+                "table": table,
+                "mode": "cdc",
+                "strategy": self._strategy,
+                **decided.to_dict(),
+                **applied,
+            },
         )
+
+    def _apply(
+        self,
+        dataframe: Any,
+        decided: CdcPlan,
+        columns: CdcColumns,
+        table: str,
+        target: TargetSpec,
+        index: int,
+    ) -> Dict[str, Any]:
+        # Only payload columns reach the target; the operation and sequence
+        # decided what to do and are not part of its schema.
+        written = payload_columns(dataframe.columns, columns)
+        staged_view = self._stage(dataframe, decided, columns)
+
+        if self._strategy == MERGE:
+            self._commit(merge_statement(table, staged_view, columns, written), target, index)
+            return {}
+
+        from etl_engine.targets.replace import replace_table
+
+        existing = self._spark.table(table)
+        staged = self._spark.table(staged_view).select(*existing.columns)
+        state = rewrite_frame(existing, staged, decided, columns)
+        replacement = replace_table(
+            self._spark, table, state, self._staging_root, run_token=str(index)
+        )
+        return replacement.to_dict()
 
     def _verify_schema(self, dataframe: Any, columns: CdcColumns, index: int) -> None:
         available = set(dataframe.columns)
