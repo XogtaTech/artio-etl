@@ -71,7 +71,9 @@ etl-engine lineage  --file pipelines/customer.json --connections-file connection
 etl-engine run      --pipeline pipelines/customer.json --ref main \
                     --parameters-file /run/raaga/parameters.json \
                     --connections-file /run/secrets/connections.json \
-                    --manifest-dir /var/run/etl-engine/manifests
+                    --manifest-dir /var/run/etl-engine/manifests \
+                    --raaga-context /run/raaga/context.json \
+                    --evidence-out /var/run/etl-engine/handoff/evidence.json
 ```
 
 `validate` and `plan` need neither Spark nor network access, which is what lets
@@ -83,6 +85,50 @@ Connections are supplied as a JSON document — `{"connections": {"<name>": {"ur
 ..., "driver": ..., "properties": {...}}}}` — and belong in a mounted secret.
 A pipeline names a connection and never describes one, which is why the
 repository holds no credentials.
+
+## Manual Raaga scheduling and governance
+
+Register `etl-engine run` manually as a Raaga shell or container job. Raaga is
+the only scheduler: it owns the schedule, dependencies, retry policy, execution
+identity, and parameters, while the engine performs exactly one run and exits.
+No automatic job registration is required. Mount a non-secret execution context
+alongside parameters:
+
+```json
+{
+  "tenant_id": "xogta",
+  "project_id": "finance",
+  "dataset_id": "gold.customer_dim",
+  "correlation_id": "019-run-correlation",
+  "causation_id": "019-dispatch-message",
+  "trace_id": "trace-01",
+  "environment_id": "onprem-prod",
+  "identity_audit_handle": "sha256:identity-audit-record",
+  "component_version": "0.1.0",
+  "definition_version": "git:abc123",
+  "retention_class": "audit-7y",
+  "classification": "INTERNAL"
+}
+```
+
+`--raaga-context` writes a transport-neutral bundle on both success and failure.
+It contains an API-ready run-manifest artifact, a successful dataset version, a
+`TRANSFORM` evidence event, and OpenLineage 2.0.2 `START` plus
+`COMPLETE`/`FAIL` RunEvents. If `--evidence-out` is omitted, the bundle is
+written as `<runId>.raaga-evidence.json` in `--manifest-dir` (or the working
+directory). Context files must not contain endpoint credentials or source
+secrets.
+
+A trusted-side handoff registers `artifacts`, `dataset_versions`, and
+`evidence_events` with the corresponding Raaga project governance APIs, then
+posts each `openlineage_events` item to
+`/projects/{project_id}/governance/openlineage`. This file boundary supports an
+isolated execution zone that cannot expose source endpoints or call cloud APIs.
+
+For an OCDS-governed dataset, register its OCDS publication profile and mapping
+artifacts in Raaga before scheduling the job. The engine records transformation
+and lineage evidence; it does not claim that arbitrary target rows form a valid
+OCDS release or record package.
 
 SCD2 and CDC apply their batch one of two ways (ADR 0004), chosen with
 `--merge-strategy`: `merge` issues one `MERGE INTO` — atomic, scales with the

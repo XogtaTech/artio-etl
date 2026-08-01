@@ -306,6 +306,11 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     from etl_engine.targets import build_target_writer
     from etl_engine.targets.cdc import FileWatermarkStore
 
+    raaga_context = _load_raaga_context(arguments, err)
+    if getattr(arguments, "evidence_out", None) and raaga_context is None:
+        print("--evidence-out requires --raaga-context", file=err)
+        return EXIT_USAGE
+
     document, commit_sha = _load_document(arguments, err)
     artifacts = getattr(arguments, "artifacts", {})
 
@@ -330,10 +335,11 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
         _report(report.errors, arguments.as_json, err, "semantic errors")
         return EXIT_INVALID
 
-    connections = MappingConnectionResolver(
+    resolved_connections = (
         parse_connections(_read_json(Path(arguments.connections_file), err))
         if arguments.connections_file else {}
     )
+    connections = MappingConnectionResolver(resolved_connections)
     sink = FileManifestSink(Path(arguments.manifest_dir)) if arguments.manifest_dir else None
     recorder = RunRecorder(
         RunContext(
@@ -395,13 +401,19 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
         )
     except PipelineValidationError as failure:
         manifest = recorder.failed(failure, _partial(pipeline, progress))
-        _run_lineage(arguments, pipeline, manifest, err)
+        _run_lineage(arguments, pipeline, manifest, err, resolved_connections)
+        _write_raaga_evidence(
+            arguments, raaga_context, pipeline, manifest, resolved_connections, err
+        )
         _report(failure.errors, arguments.as_json, err, "run errors")
         _print_run_id(manifest, arguments.as_json, err)
         return EXIT_INVALID
     except Exception as failure:  # noqa: BLE001 - recorded, then reported as exit 1
         manifest = recorder.failed(failure, _partial(pipeline, progress))
-        _run_lineage(arguments, pipeline, manifest, err)
+        _run_lineage(arguments, pipeline, manifest, err, resolved_connections)
+        _write_raaga_evidence(
+            arguments, raaga_context, pipeline, manifest, resolved_connections, err
+        )
         print("run failed: {}".format(manifest["error"]["message"]), file=err)
         _print_run_id(manifest, arguments.as_json, err)
         return EXIT_INVALID
@@ -409,7 +421,11 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
         spark.stop()
 
     manifest = recorder.succeeded(execution)
-    _run_lineage(arguments, pipeline, manifest, err)
+    _run_lineage(arguments, pipeline, manifest, err, resolved_connections)
+    if not _write_raaga_evidence(
+        arguments, raaga_context, pipeline, manifest, resolved_connections, err
+    ):
+        return EXIT_INVALID
     if arguments.as_json:
         print(json.dumps(manifest, indent=2, sort_keys=True), file=out)
     else:
@@ -419,7 +435,13 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
-def _run_lineage(arguments, pipeline, manifest: Mapping[str, Any], err: TextIO) -> None:
+def _run_lineage(
+    arguments,
+    pipeline,
+    manifest: Mapping[str, Any],
+    err: TextIO,
+    connections: Optional[Mapping[str, Any]] = None,
+) -> None:
     """Publish lineage for a finished run, if a destination was configured.
 
     Derived from the manifest so the lineage agrees with the record of what
@@ -440,6 +462,7 @@ def _run_lineage(arguments, pipeline, manifest: Mapping[str, Any], err: TextIO) 
     context = LineageContext(
         namespace=getattr(arguments, "namespace", "etl-engine"),
         repository=getattr(arguments, "repository", None),
+        connections=connections or {},
     )
     events = events_for_manifest(pipeline, manifest, context)
     state = (
@@ -451,6 +474,63 @@ def _run_lineage(arguments, pipeline, manifest: Mapping[str, Any], err: TextIO) 
     if not result.emitted:
         # Never fatal: a collector being down is not a data problem.
         print("lineage not published ({})".format(result.reason), file=err)
+
+
+def _load_raaga_context(arguments, err: TextIO):
+    path = getattr(arguments, "raaga_context", None)
+    if not path:
+        return None
+
+    from etl_engine.governance import load_context
+
+    try:
+        return load_context(Path(path))
+    except ValueError as failure:
+        print(str(failure), file=err)
+        raise SystemExit(EXIT_USAGE)
+
+
+def _write_raaga_evidence(
+    arguments,
+    context,
+    pipeline,
+    manifest: Mapping[str, Any],
+    connections: Mapping[str, Any],
+    err: TextIO,
+) -> bool:
+    if context is None:
+        return True
+
+    from etl_engine.governance import write_evidence
+    from etl_engine.lineage import LineageContext
+
+    output = getattr(arguments, "evidence_out", None)
+    if output:
+        evidence_path = Path(output)
+    else:
+        directory = Path(arguments.manifest_dir) if arguments.manifest_dir else Path.cwd()
+        evidence_path = directory / "{}.raaga-evidence.json".format(manifest["runId"])
+
+    manifest_path = (
+        Path(arguments.manifest_dir) / "{}.json".format(manifest["runId"])
+        if arguments.manifest_dir else None
+    )
+    try:
+        write_evidence(
+            evidence_path,
+            context,
+            pipeline,
+            manifest,
+            LineageContext(
+                repository=getattr(arguments, "repository", None),
+                connections=connections,
+            ),
+            manifest_path=manifest_path,
+        )
+    except (OSError, ValueError) as failure:
+        print("Raaga evidence not written: {}".format(failure), file=err)
+        return False
+    return True
 
 
 def _allocate(arguments, plan, pipeline, err: TextIO):
@@ -573,6 +653,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--connections-file", help="connection definitions; mount as a secret")
     run.add_argument("--catalogs-file", help="catalog definitions wired into the session")
     run.add_argument("--manifest-dir", help="directory to write run manifests to")
+    run.add_argument("--raaga-context", help="non-secret Raaga execution context JSON")
+    run.add_argument(
+        "--evidence-out",
+        help="Raaga evidence bundle path (default: <runId>.raaga-evidence.json)",
+    )
     run.add_argument("--lineage-dir", help="directory to write OpenLineage events to")
     run.add_argument(
         "--lineage-url",

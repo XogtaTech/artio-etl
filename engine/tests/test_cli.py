@@ -219,6 +219,15 @@ def test_missing_required_argument_is_a_usage_error() -> None:
     assert failure.value.code == EXIT_USAGE
 
 
+def test_evidence_output_requires_raaga_context(tmp_path: Path) -> None:
+    code, _, err = run(
+        "run", "--file", str(EXAMPLE), "--evidence-out", str(tmp_path / "evidence.json")
+    )
+
+    assert code == EXIT_USAGE
+    assert "--evidence-out requires --raaga-context" in err
+
+
 # --- dry-run ----------------------------------------------------------------
 
 FIXTURES = REPOSITORY_ROOT / "examples/fixtures/customer_dim_load"
