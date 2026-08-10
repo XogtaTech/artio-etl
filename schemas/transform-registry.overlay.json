@@ -318,5 +318,42 @@
       ],
       "inputTypes": ["any"]
     }
+  },
+  "aggregates": {
+    "count": {
+      "description": "Counts the rows in each group where the column is not null.",
+      "returnType": "integer",
+      "inputTypes": ["any"]
+    },
+    "sum": {
+      "description": "Adds the column across each group. Decimal input sums exactly; floating-point input inherits floating-point addition.",
+      "returnType": "number",
+      "inputTypes": ["integer", "number"]
+    },
+    "avg": {
+      "description": "Mean of the column across each group, ignoring nulls.",
+      "returnType": "number",
+      "inputTypes": ["integer", "number"]
+    },
+    "min": {
+      "description": "Smallest value of the column in each group.",
+      "returnType": "any",
+      "inputTypes": ["any"]
+    },
+    "max": {
+      "description": "Largest value of the column in each group.",
+      "returnType": "any",
+      "inputTypes": ["any"]
+    },
+    "stddev": {
+      "description": "Sample standard deviation of the column across each group.",
+      "returnType": "number",
+      "inputTypes": ["integer", "number"]
+    },
+    "variance": {
+      "description": "Sample variance of the column across each group.",
+      "returnType": "number",
+      "inputTypes": ["integer", "number"]
+    }
   }
 }

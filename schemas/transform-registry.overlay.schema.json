@@ -12,12 +12,35 @@
       "description": "Keyed by Spark's canonical SQL name.",
       "propertyNames": { "type": "string", "pattern": "^[a-z_][a-z0-9_]*$" },
       "additionalProperties": { "$ref": "#/$defs/curatedFunction" }
+    },
+    "aggregates": {
+      "type": "object",
+      "description": "The aggregate allowlist, keyed by Spark's canonical SQL name. Separate from `functions` because the two are reached from different places in a pipeline and must not be interchangeable (ADR 0002, ADR 0008).",
+      "propertyNames": { "type": "string", "pattern": "^[a-z_][a-z0-9_]*$" },
+      "additionalProperties": { "$ref": "#/$defs/curatedAggregate" }
     }
   },
   "additionalProperties": false,
 
   "$defs": {
     "jsonType": { "enum": ["string", "integer", "number", "boolean", "null"] },
+
+    "curatedAggregate": {
+      "type": "object",
+      "description": "An aggregate exposed to authors. It takes its owning column and nothing else, so there is no argument metadata to review.",
+      "required": ["description", "returnType", "inputTypes"],
+      "properties": {
+        "description": { "type": "string", "minLength": 1 },
+        "returnType": { "type": "string", "minLength": 1 },
+        "inputTypes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      },
+      "additionalProperties": false
+    },
 
     "curatedFunction": {
       "type": "object",

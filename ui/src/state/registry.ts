@@ -13,7 +13,28 @@
  */
 
 import registry from '@schemas/transform-registry.json'
-import type { JsonValue, Transform, TransformArg } from './pipeline'
+import type { Aggregate, JsonValue, Transform, TransformArg } from './pipeline'
+
+/**
+ * The aggregate vocabulary is a *separate* list from `functions`, and the
+ * picker keeps them apart for the same reason the registry does: an aggregate
+ * in a block's column transform has no group to reduce, and a transform in a
+ * join's aggregates has nothing to do (ADR 0002, ADR 0008).
+ */
+export interface AggregateFunction {
+  name: string
+  description: string
+  returnType: string
+  inputTypes: string[]
+  enabled: boolean
+  disabledReason?: string
+}
+
+export const AGGREGATES: AggregateFunction[] = (
+  (registry as { aggregates?: AggregateFunction[] }).aggregates ?? []
+).filter((entry) => entry.enabled)
+
+export const AGGREGATE_BY_NAME = new Map(AGGREGATES.map((entry) => [entry.name, entry]))
 
 export type ArgumentKind = 'literal' | 'column' | 'literal-or-column'
 export type JsonType = 'string' | 'integer' | 'number' | 'boolean' | 'null'
@@ -108,6 +129,35 @@ export interface TransformProblem {
   message: string
   /** Index into `args`, or -1 when the problem is about the call itself. */
   argument: number
+}
+
+export interface AggregateProblem {
+  code: string
+  message: string
+}
+
+/**
+ * Why one aggregate would be rejected. Mirrors
+ * `validation/semantic._check_aggregate_names`: same codes, same conditions,
+ * including the message that distinguishes a transform from an unknown name.
+ */
+export const aggregateProblems = (aggregate: Aggregate): AggregateProblem[] => {
+  const entry = AGGREGATE_BY_NAME.get(aggregate.fn)
+  if (entry) return []
+  if (BY_NAME.has(aggregate.fn)) {
+    return [
+      {
+        code: 'UNKNOWN_AGGREGATE',
+        message: `'${aggregate.fn}' is a transform, not an aggregate; it has no group to reduce. Apply it in a block's column transform instead.`,
+      },
+    ]
+  }
+  return [
+    {
+      code: 'UNKNOWN_AGGREGATE',
+      message: `Aggregate '${aggregate.fn}' is not in the registry.`,
+    },
+  ]
 }
 
 const typeOf = (value: JsonValue): JsonType => {

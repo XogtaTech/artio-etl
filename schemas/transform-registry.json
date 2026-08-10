@@ -5150,5 +5150,74 @@
       ],
       "enabled": true
     }
+  ],
+  "aggregates": [
+    {
+      "name": "avg",
+      "description": "Mean of the column across each group, ignoring nulls.",
+      "returnType": "number",
+      "inputTypes": [
+        "integer",
+        "number"
+      ],
+      "enabled": true
+    },
+    {
+      "name": "count",
+      "description": "Counts the rows in each group where the column is not null.",
+      "returnType": "integer",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true
+    },
+    {
+      "name": "max",
+      "description": "Largest value of the column in each group.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true
+    },
+    {
+      "name": "min",
+      "description": "Smallest value of the column in each group.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true
+    },
+    {
+      "name": "stddev",
+      "description": "Sample standard deviation of the column across each group.",
+      "returnType": "number",
+      "inputTypes": [
+        "integer",
+        "number"
+      ],
+      "enabled": true
+    },
+    {
+      "name": "sum",
+      "description": "Adds the column across each group. Decimal input sums exactly; floating-point input inherits floating-point addition.",
+      "returnType": "number",
+      "inputTypes": [
+        "integer",
+        "number"
+      ],
+      "enabled": true
+    },
+    {
+      "name": "variance",
+      "description": "Sample variance of the column across each group.",
+      "returnType": "number",
+      "inputTypes": [
+        "integer",
+        "number"
+      ],
+      "enabled": true
+    }
   ]
 }

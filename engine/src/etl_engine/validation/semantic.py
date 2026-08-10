@@ -318,16 +318,16 @@ def _resolve_columns(
         left = columns.get(join.left)
         if join.is_passthrough:
             # A passthrough changes which rows survive, not which columns exist.
-            columns[name] = None if left is None else tuple(left)
+            columns[name] = _grouped(join, index, None if left is None else tuple(left), errors)
             continue
         right = columns.get(join.right)
         if left is None or right is None:
             # An input with an undeclared schema makes the output unknowable
             # until read; downstream key checks are skipped rather than guessed.
-            columns[name] = None
+            columns[name] = _grouped(join, index, None, errors)
             continue
         if join.type in LEFT_ONLY_JOINS:
-            columns[name] = tuple(left)
+            columns[name] = _grouped(join, index, tuple(left), errors)
             continue
         keys = set(join.using)
         shared = (set(left) & set(right)) - keys
@@ -340,8 +340,70 @@ def _resolve_columns(
                 ),
                 columns=sorted(shared),
             )
-        columns[name] = tuple(left) + tuple(column for column in right if column not in keys)
+        joined = tuple(left) + tuple(column for column in right if column not in keys)
+        columns[name] = _grouped(join, index, joined, errors)
     return columns
+
+
+def _grouped(
+    join: JoinSpec,
+    index: int,
+    produced: Optional[Tuple[str, ...]],
+    errors: ErrorAccumulator,
+) -> Optional[Tuple[str, ...]]:
+    """Narrow a node's output to its group keys and aggregates.
+
+    Grouping is the only derivation in the contract that *removes* columns, so
+    every downstream check — targets, quality rules, later joins — sees the
+    reduced list and reports a dropped column as missing rather than as a Spark
+    analysis failure at write time (ADR 0008).
+
+    The keys and aggregated columns are resolved against `produced`, the node's
+    output *before* grouping, which is the only point where those names are
+    still in scope.
+    """
+    if not join.is_aggregating:
+        return produced
+
+    path = pointer("pipeline", "joins", index)
+    if produced is not None:
+        available = set(produced)
+        for position, key in enumerate(join.group_by):
+            if key not in available:
+                errors.add(
+                    ErrorCode.COLUMN_NOT_FOUND,
+                    path + pointer("groupBy", position),
+                    "Group key {!r} is not produced by {!r}.".format(key, join.name),
+                    column=key,
+                    dataframe=join.name,
+                )
+        for position, aggregate in enumerate(join.aggregates):
+            if aggregate.column not in available:
+                errors.add(
+                    ErrorCode.COLUMN_NOT_FOUND,
+                    path + pointer("aggregates", position, "column"),
+                    "Aggregate {}({!r}) on {!r} names a column it does not produce.".format(
+                        aggregate.function, aggregate.column, join.name
+                    ),
+                    column=aggregate.column,
+                    dataframe=join.name,
+                )
+
+    output = join.grouped_output()
+    seen: Set[str] = set()
+    for position, candidate in enumerate(output):
+        if candidate in seen:
+            errors.add(
+                ErrorCode.DUPLICATE_OUTPUT_COLUMN,
+                path + pointer("aggregates", max(position - len(join.group_by), 0)),
+                "Grouping {!r} produces column {!r} more than once; alias one of them.".format(
+                    join.name, candidate
+                ),
+                column=candidate,
+                dataframe=join.name,
+            )
+        seen.add(candidate)
+    return output
 
 
 def _check_sources(pipeline: PipelineDefinition, errors: ErrorAccumulator) -> None:
@@ -626,6 +688,53 @@ def _check_transforms(
                 continue
             if function.get("curated", True):
                 _check_transform_arguments(column.transform, function, path, errors)
+    _check_aggregate_names(pipeline, registry, errors)
+
+
+def _check_aggregate_names(
+    pipeline: PipelineDefinition, registry: Mapping[str, object], errors: ErrorAccumulator
+) -> None:
+    """A join's aggregates come from the registry's `aggregates`, not `functions`.
+
+    The two vocabularies are separate lists (ADR 0002, ADR 0008). Naming a
+    transform here is the mistake this catches, and the message says so rather
+    than reporting an unknown name: `lower` is a real function, just not one
+    that reduces a group.
+    """
+    known = {entry["name"]: entry for entry in registry.get("aggregates", ())}
+    transforms = {function["name"] for function in registry.get("functions", ())}
+    for join_index, join in enumerate(pipeline.joins):
+        for position, aggregate in enumerate(join.aggregates):
+            path = pointer("pipeline", "joins", join_index, "aggregates", position, "fn")
+            entry = known.get(aggregate.function)
+            if entry is None:
+                if aggregate.function in transforms:
+                    errors.add(
+                        ErrorCode.UNKNOWN_AGGREGATE,
+                        path,
+                        "{!r} is a transform, not an aggregate; it has no group to reduce. "
+                        "Apply it in a block's column transform instead.".format(
+                            aggregate.function
+                        ),
+                        aggregate=aggregate.function,
+                    )
+                else:
+                    errors.add(
+                        ErrorCode.UNKNOWN_AGGREGATE,
+                        path,
+                        "Aggregate {!r} is not in the registry.".format(aggregate.function),
+                        aggregate=aggregate.function,
+                    )
+                continue
+            if not entry.get("enabled", True):
+                errors.add(
+                    ErrorCode.AGGREGATE_DISABLED,
+                    path,
+                    "Aggregate {!r} is disabled: {}.".format(
+                        aggregate.function, entry.get("disabledReason", "not permitted")
+                    ),
+                    aggregate=aggregate.function,
+                )
 
 
 def _json_type(value: object) -> str:

@@ -99,6 +99,13 @@ export interface Block {
   when?: Guard
 }
 
+export interface Aggregate {
+  /** A column the node produces *before* grouping. */
+  column: string
+  fn: string
+  alias?: string
+}
+
 export interface Join {
   name: string
   left: string
@@ -106,9 +113,35 @@ export interface Join {
   right?: string
   type: JoinType
   using?: string[]
+  /** Predicates over the ungrouped rows — SQL's WHERE (ADR 0008). */
   filters?: string[]
+  groupBy?: string[]
+  aggregates?: Aggregate[]
+  /** Predicates over the grouped rows — SQL's HAVING (ADR 0008). */
+  having?: string[]
   when?: Guard
 }
+
+/**
+ * The projected name of one aggregate: `alias ?? fn_column`.
+ *
+ * Mirrors `AggregateSpec.output_name` in the engine. The two must agree, or the
+ * canvas offers a column the engine will not produce.
+ */
+export const aggregateOutputName = (aggregate: Aggregate): string =>
+  aggregate.alias && aggregate.alias.length > 0
+    ? aggregate.alias
+    : `${aggregate.fn}_${aggregate.column}`
+
+/** Whether a derived dataframe reduces its rows. */
+export const isAggregating = (join: Join): boolean =>
+  (join.groupBy?.length ?? 0) > 0 || (join.aggregates?.length ?? 0) > 0
+
+/** Output columns after grouping: the keys, then the aggregates. */
+export const groupedOutput = (join: Join): string[] => [
+  ...(join.groupBy ?? []),
+  ...(join.aggregates ?? []).map(aggregateOutputName),
+]
 
 export interface Load {
   mode: LoadMode
@@ -190,8 +223,8 @@ export interface PipelineBody {
 }
 
 export interface PipelineDocument {
-  /** 1.1 for `quality`, 1.2 for `when`, 1.3 for a `passthrough` join. */
-  version: '1.0' | '1.1' | '1.2' | '1.3'
+  /** 1.1 `quality`, 1.2 `when`, 1.3 `passthrough`, 1.4 grouping (ADR 0008). */
+  version: '1.0' | '1.1' | '1.2' | '1.3' | '1.4'
   pipeline: PipelineBody
 }
 
@@ -258,6 +291,9 @@ export const producedColumns = (
 
   const join = findJoin(document, name)
   if (!join) return []
+  // Grouping is the one derivation that *narrows*: the output is the keys plus
+  // the aggregates, and nothing else survives (ADR 0008).
+  if (isAggregating(join)) return groupedOutput(join)
   const left = findBlock(document, join.left)
   const leftColumns = left ? outputColumns(left) : producedColumns(document, join.left, seen)
   // A semi or anti join contributes only its left input's columns; a
@@ -266,6 +302,20 @@ export const producedColumns = (
   const right = findBlock(document, join.right)
   const rightColumns = right ? outputColumns(right) : producedColumns(document, join.right, seen)
   return [...new Set([...leftColumns, ...rightColumns])]
+}
+
+/**
+ * The columns a derived dataframe has available *before* grouping.
+ *
+ * The group-key and aggregate pickers need this rather than `producedColumns`,
+ * which for a grouped node already answers with the reduced list.
+ */
+export const preGroupColumns = (document: PipelineDocument, name: string): string[] => {
+  const join = findJoin(document, name)
+  if (!join) return producedColumns(document, name)
+  const left = producedColumns(document, join.left)
+  if (join.right === undefined || join.type === 'semi' || join.type === 'anti') return left
+  return [...new Set([...left, ...producedColumns(document, join.right)])]
 }
 
 /** How many rules a quality block declares, for a canvas badge. */
@@ -286,8 +336,9 @@ export const ruleNames = (quality?: Quality): string[] => [
  */
 export const requiredVersion = (
   document: PipelineDocument,
-): '1.0' | '1.1' | '1.2' | '1.3' => {
+): '1.0' | '1.1' | '1.2' | '1.3' | '1.4' => {
   const body = document.pipeline
+  if ((body.joins ?? []).some(isAggregating)) return '1.4'
   if ((body.joins ?? []).some((join) => join.type === 'passthrough')) return '1.3'
   const usesGuards =
     body.blocks.some((block) => block.when) ||

@@ -25,6 +25,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Seque
 
 from etl_engine.errors import (
     ErrorCode,
+    RegistryValidationError,
     ResolutionError,
     RuntimeExecutionError,
     ValidationError,
@@ -48,6 +49,7 @@ from etl_engine.models import (
 )
 from etl_engine.parameters import TypedValue, render_sql
 from etl_engine.sources.base import ArtifactMap, verify_discovered_schema
+from etl_engine.transforms.aggregate import apply_grouping
 from etl_engine.transforms.apply import apply_block
 
 #: Spark's name for each join type. Semi and anti joins keep only left columns.
@@ -336,7 +338,7 @@ def execute_plan(
                 frame = _execute_block(block, index, reader, registry, artifacts)
             elif node.kind == JOIN:
                 index, join = joins[node.name]
-                frame = _execute_join(join, index, frames, parameters)
+                frame = _execute_join(join, index, frames, parameters, registry)
             else:  # pragma: no cover - the planner emits no other kind
                 raise ValueError("unknown plan node kind {!r}".format(node.kind))
 
@@ -498,6 +500,7 @@ def _execute_join(
     index: int,
     frames: Mapping[str, Any],
     parameters: Mapping[str, TypedValue],
+    registry: Mapping[str, Any],
 ) -> Any:
     left = _require_join_input(frames, join, index, "left")
     path = pointer("pipeline", "joins", index)
@@ -533,6 +536,35 @@ def _execute_join(
         except Exception as failure:  # noqa: BLE001 - re-raised as a typed error
             raise _analysis_error(
                 filter_path, "Join filter could not be analysed", failure,
+                {"join": join.name},
+            ) from failure
+
+    if not join.is_aggregating:
+        return frame
+
+    # `filters` ran above, against the ungrouped rows — WHERE. Grouping happens
+    # here, and `having` below sees only what survives it (ADR 0008).
+    try:
+        frame = apply_grouping(frame, join, registry, path)
+    except Exception as failure:  # noqa: BLE001 - typed errors pass through
+        if isinstance(failure, (ResolutionError, RegistryValidationError)):
+            raise
+        raise _analysis_error(
+            path, "Grouping on {!r} could not be analysed".format(join.name), failure,
+            {"join": join.name},
+        ) from failure
+
+    for position, condition in enumerate(join.having):
+        having_path = path + pointer("having", position)
+        rendered = render_sql(condition, parameters, having_path)
+        try:
+            frame = frame.filter(rendered)
+        except Exception as failure:  # noqa: BLE001 - re-raised as a typed error
+            # A predicate naming a column that grouping dropped lands here. The
+            # semantic stage catches it first; this covers a hand-edited document
+            # that never went through it.
+            raise _analysis_error(
+                having_path, "Join having could not be analysed", failure,
                 {"join": join.name},
             ) from failure
     return frame

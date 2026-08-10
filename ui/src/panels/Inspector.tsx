@@ -20,15 +20,20 @@ import './panels.css'
 import { GuardEditor } from './GuardEditor'
 import { QualityEditor } from './QualityEditor'
 import { TransformEditor } from './TransformEditor'
-import { describeCall } from '../state/registry'
+import { AGGREGATES, aggregateProblems, describeCall } from '../state/registry'
 import {
+  aggregateOutputName,
   dataframeNames,
   findBlock,
   findJoin,
+  groupedOutput,
+  isAggregating,
   isFileSource,
   outputColumns,
+  preGroupColumns,
   producedColumns,
   targetsOf,
+  type Aggregate,
   type Block,
   type Column,
   type FileFormat,
@@ -603,6 +608,7 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
   // reports its columns.
   const columnsOf = (name: string): string[] => producedColumns(document, name)
   const isPassthrough = join.type === 'passthrough'
+  const grouping = isAggregating(join)
   const sharedWith = (right: string): string[] =>
     columnsOf(join.left).filter((column) => columnsOf(right).includes(column))
   const shared = join.right ? sharedWith(join.right) : []
@@ -718,8 +724,170 @@ const JoinSection = ({ join, document, dispatch }: JoinSectionProps) => {
         ) : (
           <>Filters run <b>after</b> the join; source-side filtering belongs in the source query.</>
         )}
+        {grouping && <> They run <b>before</b> grouping — use <b>Having</b> for the rest.</>}
       </p>
+
+      <GroupBySection join={join} document={document} set={set} />
     </div>
+  )
+}
+
+interface GroupBySectionProps {
+  join: Join
+  document: PipelineDocument
+  set: (patch: Partial<Join>) => void
+}
+
+/**
+ * Grouping on a derived dataframe (ADR 0008).
+ *
+ * The keys and the aggregated columns are picked from the node's *pre-grouping*
+ * columns, because those are the only names in scope at that point; everything
+ * downstream sees the narrowed list instead. Aggregates come from the registry's
+ * `aggregates`, which is a different list from the transform picker's — offering
+ * `lower` here would offer something the engine will reject.
+ */
+const GroupBySection = ({ join, document, set }: GroupBySectionProps) => {
+  const grouping = isAggregating(join)
+  const available = preGroupColumns(document, join.name)
+  const aggregates = join.aggregates ?? []
+
+  const setAggregate = (index: number, patch: Partial<Aggregate>) =>
+    set({ aggregates: aggregates.map((item, at) => (at === index ? { ...item, ...patch } : item)) })
+
+  if (!grouping) {
+    return (
+      <div className="field-row">
+        <label>Grouping</label>
+        <button
+          type="button"
+          className="ghost"
+          onClick={() =>
+            // Switched straight into a valid shape: the contract requires keys
+            // and aggregates together, so adding one adds both.
+            set({
+              groupBy: [available[0] ?? 'column'],
+              aggregates: [{ column: available[1] ?? available[0] ?? 'column', fn: 'count' }],
+            })
+          }
+        >
+          Group and aggregate
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <div className="field-row">
+        <label>Group by</label>
+        <input
+          type="text"
+          className="mono"
+          value={(join.groupBy ?? []).join(', ')}
+          placeholder="region"
+          onChange={(event) => set({ groupBy: list(event.target.value) })}
+        />
+      </div>
+
+      {aggregates.map((aggregate, index) => {
+        const problems = aggregateProblems(aggregate)
+        return (
+          <div className="field-row" key={index}>
+            <label>{index === 0 ? 'Aggregates' : ''}</label>
+            <div className="inline">
+              <select
+                value={aggregate.fn}
+                onChange={(event) => setAggregate(index, { fn: event.target.value })}
+              >
+                {AGGREGATES.map((entry) => (
+                  <option value={entry.name} key={entry.name} title={entry.description}>
+                    {entry.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={aggregate.column}
+                onChange={(event) => setAggregate(index, { column: event.target.value })}
+              >
+                {available.map((column) => (
+                  <option value={column} key={column}>
+                    {column}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                className="mono"
+                value={aggregate.alias ?? ''}
+                placeholder={aggregateOutputName({ ...aggregate, alias: undefined })}
+                onChange={(event) =>
+                  setAggregate(index, { alias: event.target.value.trim() || undefined })
+                }
+              />
+              <button
+                type="button"
+                className="ghost"
+                title="Remove this aggregate"
+                onClick={() => {
+                  const remaining = aggregates.filter((_, at) => at !== index)
+                  // The last aggregate leaving takes the grouping with it: keys
+                  // with nothing to aggregate is not a shape the contract has.
+                  set(
+                    remaining.length > 0
+                      ? { aggregates: remaining }
+                      : { aggregates: undefined, groupBy: undefined, having: undefined },
+                  )
+                }}
+              >
+                ×
+              </button>
+            </div>
+            {problems.map((problem) => (
+              <p className="hint error" key={problem.code}>
+                {problem.message}
+              </p>
+            ))}
+          </div>
+        )
+      })}
+
+      <div className="field-row">
+        <label />
+        <button
+          type="button"
+          className="ghost"
+          onClick={() =>
+            set({
+              aggregates: [...aggregates, { column: available[0] ?? 'column', fn: 'count' }],
+            })
+          }
+        >
+          Add aggregate
+        </button>
+      </div>
+
+      <div className="field-row tall">
+        <label>Having</label>
+        <textarea
+          rows={2}
+          className="mono"
+          placeholder="sum_amount > 1000"
+          value={(join.having ?? []).join('\n')}
+          onChange={(event) =>
+            set({
+              having: event.target.value.split('\n').map((line) => line.trim()).filter(Boolean),
+            })
+          }
+        />
+      </div>
+
+      <p className="hint">
+        This dataframe now produces <span className="mono">{groupedOutput(join).join(', ')}</span> —
+        grouping drops every other column. <b>Having</b> filters the grouped rows and may name
+        those output columns; <b>Filters</b> above still run on the rows going in.
+      </p>
+    </>
   )
 }
 

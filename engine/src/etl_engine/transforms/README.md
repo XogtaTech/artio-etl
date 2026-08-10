@@ -22,3 +22,20 @@ The owning column is the implicit first argument (blueprint §3.3); declared
 produce one name twice fails before the select rather than leaving Spark with
 two identically named columns.
 
+## Grouping (`aggregate.py`)
+
+The same shape, one level up: a derived dataframe's `groupBy` and `aggregates`
+become `groupBy(...).agg(...)`, dispatched through `F.call_function` with the
+owning column as its only argument.
+
+It reads a **different allowlist** — the registry's `aggregates` array, not its
+`functions`. ADR 0002 kept aggregates out of the transform path because an
+aggregate in a column transform has no grouping to reduce over; ADR 0008 keeps
+that true in both directions, so no transform is reachable from a join's
+`aggregates` and no aggregate is reachable from here. Naming one where the other
+belongs is a validation error that says which mistake was made.
+
+Order inside a derived node is join or passthrough, `filters`, grouping,
+`having`. `filters` therefore keeps its pre-grouping meaning, and adding
+`groupBy` to a working node never moves when its existing predicates run.
+

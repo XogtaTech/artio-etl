@@ -196,7 +196,58 @@ def build_registry(
         "version": "1.0",
         "sparkVersion": short_version(spark_version),
         "functions": functions,
+        "aggregates": build_aggregates(discovered, overlay),
     }
+
+
+def build_aggregates(
+    discovered: Mapping[str, CatalogFunction],
+    overlay: Mapping[str, Any],
+) -> List[Dict[str, Any]]:
+    """The aggregate tier, from the overlay's `aggregates` allowlist.
+
+    Two checks that the function tier does not need. A name must exist in the
+    catalog, as for functions — but it must *also* be one Spark classifies as an
+    aggregate, because a transform smuggled in here would be dispatched over a
+    grouped frame where it has no reduction to perform, and Spark's error for
+    that names the column rather than the mistake.
+    """
+    curated: Mapping[str, Any] = overlay.get("aggregates") or {}
+
+    missing = sorted(set(curated) - set(discovered))
+    if missing:
+        raise RegistryGenerationError(
+            "overlay names {} aggregate(s) absent from the Spark catalog: {}".format(
+                len(missing), ", ".join(missing)
+            )
+        )
+
+    not_aggregates = sorted(name for name in curated if name not in AGGREGATE_NAMES)
+    if not_aggregates:
+        raise RegistryGenerationError(
+            "overlay lists {} name(s) under `aggregates` that Spark does not "
+            "aggregate: {}".format(len(not_aggregates), ", ".join(not_aggregates))
+        )
+
+    aggregates: List[Dict[str, Any]] = []
+    for name in sorted(curated):
+        signature = curated[name]
+        entry: Dict[str, Any] = {
+            "name": name,
+            "description": normalise(signature["description"]),
+            "returnType": signature["returnType"],
+            "inputTypes": list(signature["inputTypes"]),
+            "enabled": True,
+        }
+        # `disabled_reason` reports "aggregate" for every name here, which is the
+        # point of this tier rather than a defect. Only the other classes — unsafe,
+        # credential-bearing, generator — can disable an entry.
+        reason = disabled_reason(discovered[name])
+        if reason is not None and reason != "aggregate":
+            entry["enabled"] = False
+            entry["disabledReason"] = reason
+        aggregates.append(entry)
+    return aggregates
 
 
 def split_usage(description: str) -> Optional[tuple]:

@@ -1,0 +1,108 @@
+{
+  "version": "1.4",
+  "pipeline": {
+    "name": "revenue_by_region_rollup",
+    "description": "Settled orders joined to regions, rolled up per region — the grouping shape from ADR 0008",
+    "parameters": [
+      {
+        "name": "as_of",
+        "type": "date",
+        "description": "Supplied by Raaga job additional metadata"
+      }
+    ],
+    "blocks": [
+      {
+        "name": "df_orders",
+        "source": {
+          "kind": "jdbc",
+          "connection": "oracle_crm",
+          "mode": "sql",
+          "sql": "SELECT * FROM sales.orders WHERE order_dt <= ${as_of}"
+        },
+        "columns": [
+          {
+            "name": "order_id",
+            "type": "bigint",
+            "keep": true
+          },
+          {
+            "name": "region_id",
+            "type": "int",
+            "keep": true
+          },
+          {
+            "name": "amount",
+            "type": "decimal(18,2)",
+            "keep": true
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "keep": true
+          }
+        ]
+      },
+      {
+        "name": "df_regions",
+        "source": {
+          "kind": "file",
+          "connection": "lake",
+          "format": "parquet",
+          "path": "reference/regions"
+        },
+        "columns": [
+          {
+            "name": "region_id",
+            "type": "int",
+            "keep": true
+          },
+          {
+            "name": "region",
+            "type": "string",
+            "keep": true
+          }
+        ]
+      }
+    ],
+    "joins": [
+      {
+        "name": "df_by_region",
+        "left": "df_orders",
+        "right": "df_regions",
+        "type": "inner",
+        "using": ["region_id"],
+        "filters": ["status = 'settled'"],
+        "groupBy": ["region"],
+        "aggregates": [
+          {
+            "column": "amount",
+            "fn": "sum"
+          },
+          {
+            "column": "order_id",
+            "fn": "count",
+            "alias": "orders"
+          },
+          {
+            "column": "amount",
+            "fn": "max",
+            "alias": "largest_order"
+          }
+        ],
+        "having": ["orders > 10"]
+      }
+    ],
+    "targets": [
+      {
+        "block": "df_by_region",
+        "format": "iceberg",
+        "catalog": "lake",
+        "table": "gold.revenue_by_region",
+        "load": {
+          "mode": "overwrite",
+          "strategy": "table"
+        }
+      }
+    ]
+  }
+}

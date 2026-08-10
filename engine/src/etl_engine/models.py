@@ -422,6 +422,45 @@ class BlockSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class AggregateSpec:
+    """One aggregation over the rows of a group.
+
+    The owning column is the implicit and only argument, mirroring how a block
+    transform owns its column (blueprint §3.3). There are therefore no `args`
+    here: an aggregate that needed a second argument — `percentile`, `corr` —
+    is outside this model rather than half-expressed by it (ADR 0008).
+    """
+
+    column: str
+    function: str
+    alias: Optional[str] = None
+
+    @property
+    def output_name(self) -> str:
+        """The projected name: `alias ?? fn_column`.
+
+        Spark's own default would be `sum(amount)`, which is legal as a column
+        name but awkward everywhere downstream — a target's column list, a
+        quality rule, a `having` predicate. `sum_amount` is an identifier.
+        """
+        return self.alias or "{}_{}".format(self.function, self.column)
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "AggregateSpec":
+        return AggregateSpec(
+            column=document["column"],
+            function=document["fn"],
+            alias=document.get("alias"),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {"column": self.column, "fn": self.function}
+        if self.alias is not None:
+            result["alias"] = self.alias
+        return result
+
+
+@dataclass(frozen=True, slots=True)
 class JoinSpec:
     name: str
     left: str
@@ -429,7 +468,14 @@ class JoinSpec:
     #: Absent for a `passthrough`, which reads one input. Others have two.
     right: Optional[str] = None
     using: Tuple[str, ...] = ()
+    #: Predicates over the derived rows, applied *before* grouping — SQL's
+    #: `WHERE`. `having` is the post-grouping half (ADR 0008).
     filters: Tuple[str, ...] = ()
+    group_by: Tuple[str, ...] = ()
+    aggregates: Tuple["AggregateSpec", ...] = ()
+    #: Predicates over the grouped rows, applied *after* aggregation — SQL's
+    #: `HAVING`. These may name group keys and aggregate output names.
+    having: Tuple[str, ...] = ()
     when: Optional[GuardSpec] = None
 
     @staticmethod
@@ -441,12 +487,37 @@ class JoinSpec:
             type=JoinType(document["type"]),
             using=tuple(document.get("using", ())),
             filters=tuple(document.get("filters", ())),
+            group_by=tuple(document.get("groupBy", ())),
+            aggregates=tuple(
+                AggregateSpec.parse(item) for item in document.get("aggregates", ())
+            ),
+            having=tuple(document.get("having", ())),
             when=GuardSpec.parse(document["when"]) if "when" in document else None,
         )
 
     @property
     def is_passthrough(self) -> bool:
         return self.type is JoinType.PASSTHROUGH
+
+    @property
+    def is_aggregating(self) -> bool:
+        """Whether this node reduces its rows.
+
+        The contract keeps `groupBy` and `aggregates` together, so either field
+        answers this; asking here means the rest of the engine never has to pick
+        which one to trust.
+        """
+        return bool(self.group_by) or bool(self.aggregates)
+
+    def grouped_output(self) -> Tuple[str, ...]:
+        """Output columns after grouping: the keys, then the aggregates.
+
+        Grouping is the one derivation that *narrows* what a node produces, so
+        this deliberately does not begin from the input columns.
+        """
+        return tuple(self.group_by) + tuple(
+            aggregate.output_name for aggregate in self.aggregates
+        )
 
     @property
     def inputs(self) -> Tuple[str, ...]:
@@ -470,6 +541,12 @@ class JoinSpec:
             result["using"] = list(self.using)
         if self.filters:
             result["filters"] = list(self.filters)
+        if self.group_by:
+            result["groupBy"] = list(self.group_by)
+        if self.aggregates:
+            result["aggregates"] = [item.to_dict() for item in self.aggregates]
+        if self.having:
+            result["having"] = list(self.having)
         if self.when is not None:
             result["when"] = self.when.to_dict()
         return result

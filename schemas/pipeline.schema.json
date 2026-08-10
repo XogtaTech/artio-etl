@@ -11,8 +11,8 @@
   "properties": {
     "version": {
       "type": "string",
-      "pattern": "^1\\.[0-3]$",
-      "description": "1.0; 1.1 for `quality`; 1.2 for `when`; 1.3 for a `passthrough` join. The engine reads all of them."
+      "pattern": "^1\\.[0-4]$",
+      "description": "1.0; 1.1 for `quality`; 1.2 for `when`; 1.3 for a `passthrough` join; 1.4 for `groupBy`/`aggregates` on a join. The engine reads all of them."
     },
     "pipeline": {
       "type": "object",
@@ -800,6 +800,32 @@
         }
       ]
     },
+    "aggregate": {
+      "description": "One aggregation over the rows of a group. The owning column is the implicit and only argument, mirroring how a block transform owns its column (blueprint §3.3).",
+      "type": "object",
+      "required": [
+        "column",
+        "fn"
+      ],
+      "properties": {
+        "column": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A column present on this node's output before grouping."
+        },
+        "fn": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Registered aggregate name — see the `aggregates` array in transform-registry.json. The transform registry's `functions` are not reachable here, and vice versa."
+        },
+        "alias": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Output name. Defaults to `fn_column`, and must be unique across the group keys and the other aggregates."
+        }
+      },
+      "additionalProperties": false
+    },
     "join": {
       "description": "Dataframes derived from other dataframes. A `passthrough` derives one from a single input; every other type derives one from two (ADR 0007).",
       "type": "object",
@@ -845,12 +871,53 @@
             "minLength": 1
           }
         },
+        "groupBy": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Group the derived rows by these columns. The node's output becomes exactly these columns plus one column per aggregate; everything else is dropped, as SQL grouping requires. Applied after `filters` (ADR 0008)."
+        },
+        "aggregates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/aggregate"
+          },
+          "minItems": 1,
+          "description": "One aggregation per output column, over the rows of each group."
+        },
+        "having": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "description": "Predicates over the grouped rows — SQL's HAVING. They may name group keys and aggregate output names, and nothing else, because nothing else survives grouping. `filters` remains the pre-grouping half (WHERE); the two are separate fields so that adding grouping to a node can never silently change when its existing predicates run (ADR 0008)."
+        },
         "when": {
           "$ref": "#/$defs/guard",
           "description": "Perform this join only when the guard holds."
         }
       },
       "allOf": [
+        {
+          "description": "Grouping and aggregation are one feature, not two independent fields. A `groupBy` with nothing to aggregate is a distinct wearing the wrong name, and aggregates with no keys silently collapse the frame to a single row. Both may earn their own contract later; neither should be reachable by leaving a field out (ADR 0008).",
+          "dependentRequired": {
+            "groupBy": [
+              "aggregates"
+            ],
+            "aggregates": [
+              "groupBy"
+            ],
+            "having": [
+              "groupBy"
+            ]
+          }
+        },
         {
           "description": "A passthrough reads one dataframe and passes through the rows its predicates admit. `right` and `using` are forbidden rather than ignored, so a document cannot carry a right-hand side that does nothing; `filters` is required, because a passthrough with no predicate is an alias with a misleading name.",
           "if": {

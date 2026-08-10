@@ -15,12 +15,58 @@
     "functions": {
       "type": "array",
       "items": { "$ref": "#/$defs/function" }
+    },
+    "aggregates": {
+      "type": "array",
+      "description": "The closed aggregate vocabulary, reachable only from a join's `aggregates`. Kept apart from `functions` because ADR 0002 excludes aggregates from the transform path entirely: an aggregate in a block's column transform has no grouping to reduce over, and it must stay unreachable from there.",
+      "items": { "$ref": "#/$defs/aggregate" }
     }
   },
   "additionalProperties": false,
 
   "$defs": {
     "jsonType": { "enum": ["string", "integer", "number", "boolean", "null"] },
+
+    "aggregate": {
+      "type": "object",
+      "description": "One aggregate the engine will dispatch through `F.call_function` over a grouped frame. The owning column is the implicit and only argument, so there is no argument metadata to carry.",
+      "required": ["name", "description", "returnType", "inputTypes", "enabled"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z_][a-z0-9_]*$",
+          "description": "Spark's canonical SQL name. It must be dispatchable by `F.call_function`, which rules out PySpark-only helpers such as `count_distinct`."
+        },
+        "description": { "type": "string", "minLength": 1 },
+        "returnType": { "type": "string", "minLength": 1 },
+        "inputTypes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Accepted types of the owning column"
+        },
+        "enabled": { "type": "boolean" },
+        "disabledReason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why a known aggregate is not exposed; required when enabled is false."
+        }
+      },
+      "allOf": [
+        {
+          "description": "A disabled aggregate states why, so the allowlist is reviewable.",
+          "if": { "properties": { "enabled": { "const": false } }, "required": ["enabled"] },
+          "then": { "required": ["disabledReason"] }
+        },
+        {
+          "description": "An enabled aggregate carries no disabled reason.",
+          "if": { "properties": { "enabled": { "const": true } }, "required": ["enabled"] },
+          "then": { "not": { "required": ["disabledReason"] } }
+        }
+      ],
+      "additionalProperties": false
+    },
 
     "function": {
       "type": "object",

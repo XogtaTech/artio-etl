@@ -189,6 +189,36 @@ def _join_origins(
                 origins.setdefault(name, []).extend(sources)
             elif name not in origins:
                 origins[name] = list(sources)
+
+    if join.is_aggregating:
+        return _grouped_origins(join, origins)
+    return origins
+
+
+def _grouped_origins(
+    join: JoinSpec,
+    produced: Mapping[str, List[FieldOrigin]],
+) -> Dict[str, List[FieldOrigin]]:
+    """Re-key a grouped node's origins onto the columns it actually outputs.
+
+    Without this the facet would claim `amount` is an output of a node that
+    emits `sum_amount`, and every column-level impact query would miss the
+    rename. A group key keeps its own origins; an aggregate's output carries the
+    origins of the column it reduced.
+    """
+    origins: Dict[str, List[FieldOrigin]] = {}
+    for key in join.group_by:
+        origins[key] = list(produced.get(key, ()))
+    for aggregate in join.aggregates:
+        origins.setdefault(aggregate.output_name, []).extend(
+            FieldOrigin(
+                origin.dataset,
+                origin.field,
+                origin.kind,
+                "{}({})".format(aggregate.function, aggregate.column),
+            )
+            for origin in produced.get(aggregate.column, ())
+        )
     return origins
 
 
@@ -225,6 +255,27 @@ def _join_influences(
             for origin in sources:
                 influences.append(
                     FieldOrigin(origin.dataset, origin.field, INDIRECT, "filter predicate")
+                )
+
+    # A group key decides which rows are combined into one, which is the same
+    # shape of dependency a join key has: it shaped every aggregate in the row
+    # without contributing a value to it.
+    for side in join.inputs:
+        for key in join.group_by:
+            for origin in upstream.get(side, {}).get(key, ()):
+                influences.append(
+                    FieldOrigin(origin.dataset, origin.field, INDIRECT, "group by {}".format(key))
+                )
+
+    # `having` decides which groups survive, so it reads the node's own output
+    # names — the only predicates in the contract that do.
+    if join.having:
+        for name, sources in upstream.get(join.name, {}).items():
+            if not any(_mentions(condition, name) for condition in join.having):
+                continue
+            for origin in sources:
+                influences.append(
+                    FieldOrigin(origin.dataset, origin.field, INDIRECT, "having predicate")
                 )
     return influences
 
