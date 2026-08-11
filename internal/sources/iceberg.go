@@ -1,0 +1,201 @@
+package sources
+
+// Reading a governed Iceberg table, by catalog and table name rather than by
+// path.
+//
+// Reading the directory instead would be wrong, not merely impolite: an
+// overwritten Iceberg table keeps its superseded data files so time travel
+// works, so a directory listing returns every generation at once. Going through
+// the catalog resolves the current snapshot and returns exactly the rows the
+// table holds now.
+//
+// It is also what connects the lineage graph. A pipeline that reads
+// `iceberg://lake/chain.step1_customers` produces an input dataset name equal to
+// the previous pipeline's output name, and that equality is the edge.
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+	icebergcat "github.com/apache/iceberg-go/catalog/hadoop"
+	icetable "github.com/apache/iceberg-go/table"
+
+	"github.com/xogtatech/etl-engine-go/internal/contract"
+	"github.com/xogtatech/etl-engine-go/internal/frame"
+)
+
+// Catalogs is the catalogs file: a catalog name to its kind and warehouse.
+type Catalogs map[string]CatalogDef
+
+// CatalogDef is one catalog entry.
+type CatalogDef struct {
+	Kind      string `json:"kind"`
+	Warehouse string `json:"warehouse"`
+}
+
+// readIceberg materialises a governed table through its catalog.
+func readIceberg(src contract.Source, cols []contract.Column, cats Catalogs) (*frame.Frame, Dataset, error) {
+	ds := Dataset{Namespace: "iceberg://" + src.Catalog, Name: src.Table}
+
+	def, ok := cats[src.Catalog]
+	if !ok {
+		return nil, ds, fmt.Errorf("CONNECTION_UNAVAILABLE: no catalog named %q", src.Catalog)
+	}
+	if def.Kind != "iceberg-hadoop" && def.Kind != "hadoop" {
+		return nil, ds, fmt.Errorf(
+			"UNSUPPORTED_CATALOG: %q is %q; this engine reads iceberg-hadoop catalogs", src.Catalog, def.Kind)
+	}
+
+	parts := strings.Split(src.Table, ".")
+	if len(parts) < 2 {
+		return nil, ds, fmt.Errorf(
+			"MALFORMED_TABLE: %q needs a namespace and a table name", src.Table)
+	}
+
+	ctx := context.Background()
+	cat, err := icebergcat.NewCatalog(src.Catalog, def.Warehouse, nil)
+	if err != nil {
+		return nil, ds, fmt.Errorf("CONNECTION_UNAVAILABLE: %v", err)
+	}
+
+	tbl, err := cat.LoadTable(ctx, icetable.Identifier(parts))
+	if err != nil {
+		// The usual cause is an upstream step that has not run yet, which is
+		// worth saying rather than leaving as a bare "not found".
+		return nil, ds, fmt.Errorf(
+			"CONNECTION_UNAVAILABLE: cannot load %s — has the upstream pipeline run? (%v)", src.Table, err)
+	}
+
+	schema, batches, err := tbl.Scan().ToArrowRecords(ctx)
+	if err != nil {
+		return nil, ds, fmt.Errorf("READ_FAILED: %v", err)
+	}
+
+	// The declared column type wins, exactly as it does for a JDBC read, so the
+	// two engines agree even where Arrow and the contract disagree.
+	declared := map[string]string{}
+	for _, c := range cols {
+		declared[strings.ToLower(c.Name)] = c.Type
+	}
+
+	fields := make([]frame.Field, len(schema.Fields()))
+	for i, f := range schema.Fields() {
+		k := kindFromArrow(f.Type)
+		if t, ok := declared[strings.ToLower(f.Name)]; ok {
+			k = frame.KindFromContract(t)
+		}
+		fields[i] = frame.Field{Name: f.Name, Kind: k}
+	}
+
+	out := frame.New(fields)
+	var scanErr error
+	batches(func(rec arrow.RecordBatch, err error) bool {
+		if err != nil {
+			scanErr = err
+			return false
+		}
+		n := int(rec.NumRows())
+		for r := 0; r < n; r++ {
+			row := make([]frame.Value, len(fields))
+			for c := range fields {
+				row[c] = valueFromArrow(rec.Column(c), r, fields[c].Kind)
+			}
+			if err := out.Append(row); err != nil {
+				scanErr = err
+				return false
+			}
+		}
+		return true
+	})
+	if scanErr != nil {
+		return nil, ds, fmt.Errorf("READ_FAILED: %v", scanErr)
+	}
+	return out, ds, nil
+}
+
+func kindFromArrow(t arrow.DataType) frame.Kind {
+	switch t.ID() {
+	case arrow.INT8, arrow.INT16, arrow.INT32, arrow.INT64,
+		arrow.UINT8, arrow.UINT16, arrow.UINT32, arrow.UINT64:
+		return frame.KindInt
+	case arrow.FLOAT16, arrow.FLOAT32, arrow.FLOAT64, arrow.DECIMAL128, arrow.DECIMAL256:
+		return frame.KindFloat
+	case arrow.BOOL:
+		return frame.KindBool
+	case arrow.DATE32, arrow.DATE64:
+		return frame.KindDate
+	case arrow.TIMESTAMP:
+		return frame.KindTimestamp
+	default:
+		return frame.KindString
+	}
+}
+
+// valueFromArrow reads one cell, preserving nulls.
+func valueFromArrow(col arrow.Array, i int, k frame.Kind) frame.Value {
+	if col.IsNull(i) {
+		return frame.NullOf(k)
+	}
+	switch a := col.(type) {
+	case *array.Int64:
+		return coerceInt(a.Value(i), k)
+	case *array.Int32:
+		return coerceInt(int64(a.Value(i)), k)
+	case *array.Float64:
+		return coerceFloat(a.Value(i), k)
+	case *array.Float32:
+		return coerceFloat(float64(a.Value(i)), k)
+	case *array.Boolean:
+		return frame.Bool(a.Value(i))
+	case *array.String:
+		if k == frame.KindString {
+			return frame.Str(a.Value(i))
+		}
+		return parseInto(a.Value(i), k)
+	case *array.LargeString:
+		return frame.Str(a.Value(i))
+	case *array.Date32:
+		return frame.Date(a.Value(i).ToTime().UTC())
+	case *array.Timestamp:
+		unit := arrow.Microsecond
+		if tt, ok := a.DataType().(*arrow.TimestampType); ok {
+			unit = tt.Unit
+		}
+		return frame.Time(a.Value(i).ToTime(unit).UTC())
+	case *array.Decimal128:
+		dt := a.DataType().(*arrow.Decimal128Type)
+		return frame.Float(a.Value(i).ToFloat64(dt.Scale))
+	case *array.Decimal256:
+		dt := a.DataType().(*arrow.Decimal256Type)
+		return frame.Float(a.Value(i).ToFloat64(dt.Scale))
+	}
+	return frame.Str(col.ValueStr(i))
+}
+
+func coerceInt(v int64, k frame.Kind) frame.Value {
+	switch k {
+	case frame.KindFloat:
+		return frame.Float(float64(v))
+	case frame.KindString:
+		return frame.Str(fmt.Sprint(v))
+	case frame.KindTimestamp:
+		return frame.Time(time.UnixMicro(v).UTC())
+	default:
+		return frame.Int(v)
+	}
+}
+
+func coerceFloat(v float64, k frame.Kind) frame.Value {
+	switch k {
+	case frame.KindInt:
+		return frame.Int(int64(v))
+	case frame.KindString:
+		return frame.Str(fmt.Sprint(v))
+	default:
+		return frame.Float(v)
+	}
+}

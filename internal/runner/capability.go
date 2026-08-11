@@ -27,7 +27,7 @@ import (
 var supportedLoadModes = map[string]bool{"overwrite": true, "append": true}
 
 // supportedSourceKinds are the sources it can read.
-var supportedSourceKinds = map[string]bool{"jdbc": true, "odbc": true}
+var supportedSourceKinds = map[string]bool{"jdbc": true, "odbc": true, "iceberg": true}
 
 // Unsupported is the list of contract features a document needs that this
 // engine does not implement.

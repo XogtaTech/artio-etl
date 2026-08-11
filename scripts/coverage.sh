@@ -22,7 +22,7 @@ for f in "$W"/*.pipeline.json; do
   ok=$((ok+1))
 
   if rjson=$("$ETLGO" run --file "$f" --connections-file "$W/connections.json" \
-             --warehouse "$OUT" --format parquet 2>&1); then
+             --catalogs-file "$W/catalogs.json" --warehouse "$OUT" --format parquet 2>&1); then
     rows=$(printf '%s' "$rjson" | python3 -c "
 import json,sys
 try:

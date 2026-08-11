@@ -53,6 +53,7 @@ type Failure struct {
 // Options configures a run.
 type Options struct {
 	Connections *contract.Connections
+	Catalogs    sources.Catalogs
 	Warehouse   string
 	Format      string
 	// DryRun resolves and computes everything but writes nothing.
@@ -80,7 +81,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 
 	// --- blocks -----------------------------------------------------------
 	for _, b := range doc.Pipeline.Blocks {
-		f, ds, err := sources.Read(b.Source, b.Columns, opts.Connections)
+		f, ds, err := sources.Read(b.Source, b.Columns, opts.Connections, opts.Catalogs)
 		if err != nil {
 			return fail(res, started, "READ_FAILED", "", err)
 		}

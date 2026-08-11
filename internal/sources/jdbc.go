@@ -31,10 +31,12 @@ type Dataset struct {
 }
 
 // Read materialises a block's source.
-func Read(src contract.Source, cols []contract.Column, conns *contract.Connections) (*frame.Frame, Dataset, error) {
+func Read(src contract.Source, cols []contract.Column, conns *contract.Connections, cats Catalogs) (*frame.Frame, Dataset, error) {
 	switch src.Kind {
 	case "jdbc", "odbc":
 		return readJDBC(src, cols, conns)
+	case "iceberg":
+		return readIceberg(src, cols, cats)
 	default:
 		return nil, Dataset{}, fmt.Errorf("UNSUPPORTED_SOURCE: %q is not implemented by the Go engine yet", src.Kind)
 	}

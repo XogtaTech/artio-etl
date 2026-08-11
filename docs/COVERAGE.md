@@ -4,7 +4,7 @@ Run against all 25 pipeline documents in `~/Desktop/xogtatech-e2e/live/work`,
 reading the live Postgres and MySQL fixtures. Regenerate with the script in
 `docs/CONFORMANCE.md`.
 
-**25 validate · 18 run · 7 refused.**
+**25 validate · 20 run · 5 refused.**
 
 The refusals are the important column. This engine implements part of the
 contract, and the part it does not implement is not inert — a `scd2` load mode
@@ -28,6 +28,7 @@ feature and its JSON pointer.
 | `orphan_orders` | 2 rows — the null-key and missing-customer orders |
 | `region_routing` | 5 rows |
 | `step1_ingest` | 5 rows |
+| `step2_enrich`, `step3_curate` | 5 / 4 rows — reading a **governed Iceberg table** the PySpark engine wrote |
 | `transform_string` | 5 rows — **14 transforms, values verified against PySpark** |
 | `transform_datetime`, `transform_value` | 5 rows each |
 
@@ -39,13 +40,20 @@ feature and its JSON pointer.
 | `orders_cdc` | load mode `cdc` | sequence ordering + a watermark; `pushparq upsert` already does the commit |
 | `quality_gate` | a `quality` gate | rule evaluation and a dead-letter destination |
 | `guarded_load` | a `when` guard | guard evaluation against run parameters |
-| `step2_enrich` | source kind `iceberg` | reading a governed table by catalog + table |
-| `step3_curate` | source kind `iceberg` | as above |
-| `step4_publish` | source kind `iceberg` | as above |
+| `step4_publish` | a `quality` gate | as above |
 
-Three of the seven are the same missing feature — an Iceberg *source*. That one
-unlocks the whole four-hop chain and is the highest-value next piece of work,
-because the write half already exists in `pushparq`.
+The Iceberg *source* has since been implemented, through `iceberg-go`'s hadoop
+catalog: the engine loads the table by catalog and name, resolves the current
+snapshot and reads its Arrow batches. That unlocked `step2_enrich` and
+`step3_curate` — two more hops of the chain — and left `step4_publish` blocked
+only by its quality gate.
+
+Reading the directory instead would have been wrong rather than merely impolite:
+an overwritten Iceberg table keeps its superseded data files for time travel, so
+a directory listing returns every generation at once.
+
+The five remaining refusals reduce to three missing features: MERGE semantics
+(`scd2`/`cdc`), `when` guards, and quality gates with dead-letter routing.
 
 ## Differential verification
 
