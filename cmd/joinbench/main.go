@@ -11,17 +11,28 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime"
 	"time"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 	"github.com/xogtatech/etl-engine-go/internal/joins"
 )
 
+// workerCountFor mirrors the join package's resolution so the benchmark reports
+// the number actually used, not the flag.
+func workerCountFor(requested int) int {
+	if requested > 0 {
+		return requested
+	}
+	return runtime.GOMAXPROCS(0)
+}
+
 func main() {
 	processStart := time.Now()
 	n := flag.Int("rows", 100000, "rows on the left side")
 	ratio := flag.Int("ratio", 5, "left rows per right row")
 	typ := flag.String("type", "inner", "join type")
+	workers := flag.Int("workers", 0, "join goroutines; 0 = GOMAXPROCS, 1 = serial")
 	flag.Parse()
 
 	right := *n / *ratio
@@ -61,6 +72,7 @@ func main() {
 		Type:      joins.Type(*typ),
 		LeftKeys:  []string{"key"},
 		RightKeys: []string{"key"},
+		Workers:   *workers,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -68,8 +80,8 @@ func main() {
 	}
 	joinTook := time.Since(joinStart)
 
-	fmt.Printf("rows_left=%d rows_right=%d out=%d build_ms=%d join_ms=%d total_ms=%d\n",
-		*n, right, res.Frame.NumRows(),
+	fmt.Printf("rows_left=%d rows_right=%d workers=%d out=%d build_ms=%d join_ms=%d total_ms=%d\n",
+		*n, right, workerCountFor(*workers), res.Frame.NumRows(),
 		buildTook.Milliseconds(), joinTook.Milliseconds(),
 		time.Since(processStart).Milliseconds())
 }

@@ -57,6 +57,9 @@ type Spec struct {
 	// Aliases renames an output column, applied after the join. It is how a
 	// cross join resolves a name both sides carry.
 	Aliases map[string]string
+	// Workers caps the partitioned join's goroutines. 0 means GOMAXPROCS; 1
+	// forces the serial path, which the tests use to prove the two agree.
+	Workers int
 }
 
 // Result is the joined frame.
@@ -117,6 +120,13 @@ func Execute(left, right *frame.Frame, spec Spec) (*Result, error) {
 	rIdx, err := resolveKeys(right, spec.RightKeys, "right")
 	if err != nil {
 		return nil, err
+	}
+
+	// Partition when there is enough work to pay for it and the join type is
+	// one the partitioned path implements.
+	if w := workerCount(spec.Workers); w > 1 &&
+		left.NumRows() >= parallelThreshold && canParallelise(spec.Type) {
+		return parallelJoin(left, right, lIdx, rIdx, spec, w)
 	}
 
 	switch spec.Type {

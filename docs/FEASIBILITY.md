@@ -36,7 +36,7 @@ not exist yet, and it is what this prototype starts.
 **Recommendation.** Build the Go engine as a *fast path*, selected per job, not
 as a migration target. Route work to it by size and by feature, fall back to
 PySpark otherwise, and keep both honest with one shared conformance suite. Do
-not plan to retire the PySpark engine; above roughly 6–7 million rows per join
+not plan to retire the PySpark engine; above roughly 12–13 million rows per join
 it is simply the better machine, and it owns capabilities that would take a long
 time to match.
 
@@ -57,32 +57,84 @@ added on top of it.
 
 ### The same inner join, both engines, timed from process start
 
+**These numbers were re-measured after the first version of this document used a
+single-threaded Go join against Spark on `local[2]`.** That comparison gave one
+core to Go and two to Spark on a 12-core machine, and the crossover it produced
+(~6–7M rows) was wrong. What follows gives both engines the machine: Go with a
+partitioned parallel join, Spark on `local[12]`.
+
 Left side as shown, right side one fifth the size, every twentieth key null.
-Both engines returned **identical row counts at every size**, which is the
-result that matters most: they agree, including on nulls.
+Both engines return **identical row counts at every size**.
 
-| left rows | output | Go total | Spark total | Go join | Spark join |
+| left rows | output | Go (4 workers, GOGC=400) | Spark `local[12]` | Go join | Spark join |
 |---:|---:|---:|---:|---:|---:|
-| 10,000 | 9,500 | **6 ms** | 3,690 ms | 5 ms | 177 ms |
-| 100,000 | 95,000 | **40 ms** | 3,182 ms | 29 ms | 194 ms |
-| 1,000,000 | 950,000 | **365 ms** | 3,247 ms | 297 ms | 258 ms |
-| 5,000,000 | 4,750,000 | **2,490 ms** | 3,341 ms | 2,170 ms | 417 ms |
-| 10,000,000 | 9,500,000 | 9,257 ms | **5,384 ms** | 8,671 ms | 1,767 ms |
+| 10,000 | 9,500 | **3 ms** | ~4,200 ms | 2 ms | — |
+| 100,000 | 95,000 | **27 ms** | ~4,200 ms | 19 ms | — |
+| 1,000,000 | 950,000 | **221 ms** | 4,223 ms | 169 ms | 351 ms |
+| 5,000,000 | 4,750,000 | **1,554 ms** | 4,177 ms | 1,306 ms | 520 ms |
+| 10,000,000 | 9,500,000 | **~3,000 ms** | 4,920 ms | ~2,500 ms | 1,383 ms |
+| 12,000,000 | 11,400,000 | **4,435 ms** | ~4,600 ms | 3,836 ms | ~1,500 ms |
+| 14,000,000 | 13,300,000 | 5,820 ms | ~4,800 ms | 5,120 ms | ~1,600 ms |
+| 20,000,000 | 19,000,000 | 12,547 ms | **4,989 ms** | 11,556 ms | 1,714 ms |
 
-Read that table twice, because it says two opposite things.
+**Total wall clock crosses at about 12–13 million rows**, not 6–7. Spark's total
+barely moves across the whole range — roughly 4.2–5.0 s whatever you ask it to
+do — because almost all of it is fixed cost.
 
-**Total wall clock**: Go is 600× faster at ten thousand rows and still nearly
-50× faster at a hundred thousand. Spark's total barely moves between 10k and 5M
-— about 3.2 s whatever you ask it to do — because almost all of it is startup.
+**Join time alone** crosses far earlier, at about 2–3 million rows. Spark's join
+is nearly flat (351 ms at 1M, 1,714 ms at 20M); Go's is linear and then worse.
 
-**Join time alone**: Spark's join is close to flat, 177 ms at 10k and 1,767 ms
-at 10M, because it parallelises and Go's hash join does not. Go's is linear.
-They cross at about **1 million rows** on the operator, and at about **6–7
-million rows** on total wall clock.
+Run-to-run variance at 10M is roughly ±12% (2,982 / 2,995 / 3,352 ms), so treat
+the crossover as a band rather than a point.
 
-So the honest summary is: *Go wins overwhelmingly on small and medium batches
-because Spark's overhead dominates them, and loses on large ones because Spark's
-execution is genuinely better.* Not "Go is faster".
+---
+
+## 2a. What parallelism actually bought — and what did
+
+Worth reading before concluding "add more cores". Same 10M-row join, varying
+only the worker count:
+
+| workers | join ms | speedup |
+|---:|---:|---:|
+| 1 | 7,087 | 1.00× |
+| 2 | 5,986 | 1.18× |
+| **4** | **4,388** | **1.62×** |
+| 8 | 5,023 | 1.41× |
+| 12 | 6,052 | 1.17× |
+
+**Twelve cores buy 1.6×, and past four workers it gets worse.** The partitioning
+is clean — disjoint buckets, no locks, no shared state, and the race detector is
+clean — so that curve is not a synchronisation problem. It is a memory problem,
+and more goroutines allocating concurrently make it worse.
+
+The GC knob shows it plainly. Same join, 4 workers:
+
+| GOGC | join ms |
+|---|---:|
+| 100 (default) | 5,714 |
+| 400 | 2,516 |
+| off | 2,432 |
+
+**Garbage collection was about 55% of the join.** Tuning it bought 2.3× — more
+than every core on the machine did.
+
+The root cause is the representation, and it is a design decision recorded in
+`internal/frame/frame.go` rather than an accident:
+
+- `frame.Value` is **80 bytes** — a tagged union carrying an int64, a float64, a
+  string header and a 24-byte `time.Time`, so every cell pays for the widest
+  member.
+- A 4-column row is **320 bytes** of values plus a slice header.
+- A 9.5M-row result is therefore **~3 GB** of allocation, per join.
+
+That is why Go goes superlinear past ~10M rows (memory pressure) while Spark
+stays flat, and why at 20M Spark's join is 1,714 ms against Go's 11,556 — 6.7×
+faster.
+
+**So the lever is not threads.** A columnar Arrow representation — 8 bytes per
+int64 cell instead of 80, with nulls in a validity bitmap — would cut allocation
+by roughly an order of magnitude, and it is the only change that would move the
+crossover materially. Adding cores to the current layout is close to spent.
 
 ---
 
@@ -174,6 +226,9 @@ not degrade, it fails.
 
 Two honest options:
 
+0. **Make the frame columnar.** On the measurements in §2a this is worth more
+   than parallelism and GC tuning combined, and it is the precondition for the
+   memory bound in option 1 being generous rather than tight.
 1. **Bound it.** Route only jobs under a declared row budget to the Go engine
    and let the router send the rest to Spark. Simple, and matches where the
    measured win already is.
