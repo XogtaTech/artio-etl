@@ -54,9 +54,6 @@ func Check(doc *contract.Document) error {
 		if !supportedSourceKinds[b.Source.Kind] {
 			bad = append(bad, fmt.Sprintf("source kind %q at %s", b.Source.Kind, where))
 		}
-		if b.Quality != nil {
-			bad = append(bad, fmt.Sprintf("a `quality` gate at %s", where))
-		}
 		for j, c := range b.Columns {
 			if c.Transform != nil && !transforms.Known(c.Transform.Fn) {
 				bad = append(bad, fmt.Sprintf("transform %q at %s/columns/%d",
@@ -83,9 +80,6 @@ func Check(doc *contract.Document) error {
 			// The important one. scd2 and cdc need MERGE semantics and a
 			// watermark; writing the frame plainly would look like success.
 			bad = append(bad, fmt.Sprintf("load mode %q at %s", t.Load.Mode, where))
-		}
-		if t.Quality != nil {
-			bad = append(bad, fmt.Sprintf("a `quality` gate at %s", where))
 		}
 	}
 

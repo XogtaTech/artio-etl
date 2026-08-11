@@ -17,6 +17,7 @@ package runner
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/xogtatech/etl-engine-go/internal/aggregate"
@@ -25,6 +26,7 @@ import (
 	"github.com/xogtatech/etl-engine-go/internal/guards"
 	"github.com/xogtatech/etl-engine-go/internal/joins"
 	"github.com/xogtatech/etl-engine-go/internal/predicate"
+	"github.com/xogtatech/etl-engine-go/internal/quality"
 	"github.com/xogtatech/etl-engine-go/internal/sources"
 	"github.com/xogtatech/etl-engine-go/internal/targets"
 	"github.com/xogtatech/etl-engine-go/internal/transforms"
@@ -32,16 +34,18 @@ import (
 
 // Result is everything a run produced.
 type Result struct {
-	Pipeline  string            `json:"pipeline"`
-	RunID     string            `json:"runId"`
-	StartedAt string            `json:"startedAt"`
-	Duration  string            `json:"durationMs"`
-	Status    string            `json:"status"`
-	Nodes     map[string]int    `json:"nodeRowCounts"`
-	Targets   []targets.Written `json:"targets"`
-	Skipped   []string          `json:"skipped,omitempty"`
-	Inputs    []string          `json:"inputs"`
-	Failure   *Failure          `json:"error,omitempty"`
+	Pipeline   string              `json:"pipeline"`
+	RunID      string              `json:"runId"`
+	StartedAt  string              `json:"startedAt"`
+	Duration   string              `json:"durationMs"`
+	Status     string              `json:"status"`
+	Nodes      map[string]int      `json:"nodeRowCounts"`
+	Targets    []targets.Written   `json:"targets"`
+	Skipped    []string            `json:"skipped,omitempty"`
+	DeadLetter []targets.Written   `json:"deadLetter,omitempty"`
+	Violations []quality.Violation `json:"qualityViolations,omitempty"`
+	Inputs     []string            `json:"inputs"`
+	Failure    *Failure            `json:"error,omitempty"`
 }
 
 // Failure carries the typed error a run ended with.
@@ -195,7 +199,42 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			})
 			continue
 		}
-		w, err := targets.Write(f, t.Table, t.Load.Mode, targets.Options{
+		toWrite := f
+		if t.Quality != nil {
+			q, err := quality.Apply(f, t.Quality, t.Block, res.RunID, started)
+			if err != nil {
+				return fail(res, started, "QUALITY_FAILED", "", err)
+			}
+			res.Violations = append(res.Violations, q.Violations...)
+
+			// The dead-letter is written first and always, whatever the policy.
+			// Even `fail` stops *after* the evidence has landed: a run that
+			// halts because a rule failed is exactly the run whose rejected
+			// rows someone needs to look at.
+			if q.Rejected.NumRows() > 0 {
+				dl, err := targets.Write(q.Rejected, t.Quality.DeadLetter.Table, "append",
+					targets.Options{Warehouse: opts.Warehouse, Format: opts.Format})
+				if err != nil {
+					return fail(res, started, "WRITE_FAILED", "", err)
+				}
+				res.DeadLetter = append(res.DeadLetter, *dl)
+			}
+
+			switch t.Quality.OnFailure {
+			case "warn":
+				// Write everything; the violations are recorded on the result.
+			case "fail", "":
+				if len(q.Violations) > 0 {
+					return fail(res, started, "QUALITY_VIOLATION", "",
+						fmt.Errorf("%s: rejected rows are in %s",
+							violationList(q.Violations), t.Quality.DeadLetter.Table))
+				}
+			default: // quarantine
+				toWrite = q.Passing
+			}
+		}
+
+		w, err := targets.Write(toWrite, t.Table, t.Load.Mode, targets.Options{
 			Warehouse: opts.Warehouse,
 			Format:    opts.Format,
 		})
@@ -207,6 +246,14 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 
 	res.Duration = fmt.Sprintf("%d", time.Since(started).Milliseconds())
 	return res, nil
+}
+
+func violationList(vs []quality.Violation) string {
+	parts := make([]string, len(vs))
+	for i, v := range vs {
+		parts[i] = v.String()
+	}
+	return strings.Join(parts, "; ")
 }
 
 func fail(res *Result, started time.Time, code, pointer string, err error) (*Result, error) {

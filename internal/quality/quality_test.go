@@ -1,0 +1,161 @@
+package quality
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xogtatech/etl-engine-go/internal/frame"
+)
+
+func customers() *frame.Frame {
+	f := frame.New([]frame.Field{
+		{Name: "cust_id", Kind: frame.KindInt},
+		{Name: "email", Kind: frame.KindString},
+		{Name: "region", Kind: frame.KindString},
+		{Name: "balance", Kind: frame.KindFloat},
+	})
+	f.Rows = [][]frame.Value{
+		{frame.Int(1), frame.Str("ada@example.com"), frame.Str("US"), frame.Float(1250)},
+		{frame.Int(2), frame.Str("bo@example.com"), frame.Str("US"), frame.Float(99)},
+		{frame.Int(3), frame.Str("cy@example.com"), frame.Str("EU"), frame.Float(42000.50)},
+		{frame.Int(4), frame.NullOf(frame.KindString), frame.Str("EU"), frame.Float(0)},
+		{frame.Int(5), frame.Str("eve@example.com"), frame.Str("APAC"), frame.Float(-17.25)},
+	}
+	return f
+}
+
+func apply(t *testing.T, spec *Spec) *Result {
+	t.Helper()
+	r, err := Apply(customers(), spec, "df_c", "run-1", time.Unix(0, 0).UTC())
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	return r
+}
+
+func TestNotNullRejectsOnlyTheNullRow(t *testing.T) {
+	r := apply(t, &Spec{Columns: []ColumnRule{{Column: "email", Kind: "notNull"}}})
+	if r.Passing.NumRows() != 4 {
+		t.Errorf("passing = %d, want 4", r.Passing.NumRows())
+	}
+	if r.Rejected.NumRows() != 1 {
+		t.Fatalf("rejected = %d, want 1", r.Rejected.NumRows())
+	}
+	if got := r.Rejected.Rows[0][r.Rejected.Index("cust_id")].I; got != 4 {
+		t.Errorf("rejected customer %d, want 4", got)
+	}
+}
+
+// The evidence is the point of a dead-letter table.
+func TestARejectedRowCarriesItsEvidence(t *testing.T) {
+	r := apply(t, &Spec{Columns: []ColumnRule{{Column: "email", Kind: "notNull"}}})
+	row := r.Rejected.Rows[0]
+	if got := row[r.Rejected.Index(FailuresColumn)].String(); got != "email_notNull" {
+		t.Errorf("%s = %q", FailuresColumn, got)
+	}
+	if got := row[r.Rejected.Index(FromColumn)].String(); got != "df_c" {
+		t.Errorf("%s = %q, want the source node", FromColumn, got)
+	}
+	if got := row[r.Rejected.Index(RunColumn)].String(); got != "run-1" {
+		t.Errorf("%s = %q", RunColumn, got)
+	}
+	if r.Rejected.Index(AtColumn) < 0 {
+		t.Errorf("a rejected row must carry %s", AtColumn)
+	}
+}
+
+// inSet must not become an implicit notNull: a null is not a set member, but it
+// is notNull's business, not inSet's.
+func TestInSetIgnoresNulls(t *testing.T) {
+	r := apply(t, &Spec{Columns: []ColumnRule{
+		{Column: "email", Kind: "inSet", Values: []any{"ada@example.com", "bo@example.com",
+			"cy@example.com", "eve@example.com"}},
+	}})
+	if r.Rejected.NumRows() != 0 {
+		t.Errorf("inSet rejected %d rows; the null should have been left to notNull",
+			r.Rejected.NumRows())
+	}
+}
+
+func TestARowBreakingTwoRulesRecordsBoth(t *testing.T) {
+	r := apply(t, &Spec{Columns: []ColumnRule{
+		{Column: "email", Kind: "notNull"},
+		{Column: "email", Kind: "maxLength", Length: 3},
+	}})
+	// Row 4 is null so it fails notNull; maxLength ignores nulls, so it should
+	// carry exactly one rule while the others carry maxLength.
+	for _, row := range r.Rejected.Rows {
+		id := row[r.Rejected.Index("cust_id")].I
+		got := row[r.Rejected.Index(FailuresColumn)].String()
+		if id == 4 && got != "email_notNull" {
+			t.Errorf("customer 4 evidence = %q", got)
+		}
+		if id != 4 && !strings.Contains(got, "email_maxLength") {
+			t.Errorf("customer %d evidence = %q", id, got)
+		}
+	}
+}
+
+func TestBetweenBoundsTheBalance(t *testing.T) {
+	min := 0.0
+	r := apply(t, &Spec{Columns: []ColumnRule{
+		{Column: "balance", Kind: "between", Minimum: &min},
+	}})
+	// Only customer 5's balance is negative.
+	if r.Rejected.NumRows() != 1 {
+		t.Fatalf("rejected = %d, want 1", r.Rejected.NumRows())
+	}
+	if got := r.Rejected.Rows[0][r.Rejected.Index("cust_id")].I; got != 5 {
+		t.Errorf("rejected customer %d, want 5", got)
+	}
+}
+
+// Every member of a duplicated group is rejected. Keeping the first would make
+// the outcome depend on row order.
+func TestUniqueRejectsEveryMemberOfADuplicate(t *testing.T) {
+	r := apply(t, &Spec{Columns: []ColumnRule{{Column: "region", Kind: "unique"}}})
+	if r.Rejected.NumRows() != 4 {
+		t.Errorf("rejected = %d, want 4 (two US and two EU)", r.Rejected.NumRows())
+	}
+	if r.Passing.NumRows() != 1 {
+		t.Errorf("passing = %d, want 1 (APAC)", r.Passing.NumRows())
+	}
+}
+
+func TestToleranceAdmitsAFailingFractionBelowIt(t *testing.T) {
+	// One row of five fails: 0.2. A tolerance of 0.25 admits it; the rows are
+	// still separated, but the rule is not a violation.
+	r := apply(t, &Spec{Columns: []ColumnRule{
+		{Column: "email", Kind: "notNull", Tolerance: 0.25},
+	}})
+	if len(r.Violations) != 0 {
+		t.Errorf("0.2 failing under a 0.25 tolerance should not be a violation: %v", r.Violations)
+	}
+	if r.Rejected.NumRows() != 1 {
+		t.Errorf("the row is still rejected: got %d", r.Rejected.NumRows())
+	}
+
+	strict := apply(t, &Spec{Columns: []ColumnRule{{Column: "email", Kind: "notNull"}}})
+	if len(strict.Violations) != 1 {
+		t.Errorf("a zero tolerance makes one bad row a violation: %v", strict.Violations)
+	}
+}
+
+func TestRowRuleIsAPredicateOverTheRow(t *testing.T) {
+	r := apply(t, &Spec{Rows: []RowRule{
+		{RuleName: "positive_balance", Expression: "balance > 0"},
+	}})
+	// Customer 4 has exactly zero and customer 5 is negative.
+	if r.Rejected.NumRows() != 2 {
+		t.Errorf("rejected = %d, want 2", r.Rejected.NumRows())
+	}
+}
+
+func TestAnUnknownColumnIsATypedError(t *testing.T) {
+	_, err := Apply(customers(), &Spec{Columns: []ColumnRule{{Column: "nope", Kind: "notNull"}}},
+		"df_c", "run-1", time.Now())
+	if err == nil {
+		t.Fatal("expected COLUMN_NOT_FOUND")
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/xogtatech/etl-engine-go/internal/guards"
+	"github.com/xogtatech/etl-engine-go/internal/quality"
 )
 
 // Error is a typed failure with a pointer into the document.
@@ -54,7 +55,7 @@ type Block struct {
 	Source  Source        `json:"source"`
 	Columns []Column      `json:"columns"`
 	When    *guards.Guard `json:"when,omitempty"`
-	Quality any           `json:"quality,omitempty"`
+	Quality *quality.Spec `json:"quality,omitempty"`
 }
 
 // Source names a connection and how to read it. Credentials never appear here —
@@ -160,7 +161,7 @@ type Target struct {
 	Path    string        `json:"path,omitempty"`
 	Load    Load          `json:"load"`
 	When    *guards.Guard `json:"when,omitempty"`
-	Quality any           `json:"quality,omitempty"`
+	Quality *quality.Spec `json:"quality,omitempty"`
 }
 
 // Load is the write mode.
