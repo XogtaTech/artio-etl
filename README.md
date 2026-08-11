@@ -35,9 +35,10 @@ same pipeline documents the PySpark engine runs:
 - **SQL null semantics**: a null key never matches, which is why an inner join
   drops the null-customer order and an anti join keeps it. Outer joins pad with
   typed nulls.
-- **Transforms**: string, math, datetime, hash and conditional groups, with null
-  propagation (`upper` of a null stays null) and tagged literal/column
-  arguments.
+- **Transforms**: **140 of the registry's 410 functions**, each verified against
+  Spark by a differential harness rather than against a reading of the docs —
+  string, math, datetime, hash, bitwise, conditional and the scalar casts, with
+  null propagation and tagged literal/column arguments. See `docs/PARITY.md`.
 - **Sources**: JDBC against Postgres and MySQL, with the projection pushed into
   the database.
 - **Targets**: landed CSV/JSONL files plus a run manifest.

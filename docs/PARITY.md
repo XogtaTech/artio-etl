@@ -1,0 +1,138 @@
+# Transform parity with the PySpark engine
+
+The registry declares **410 functions** (harvested from Spark 4.2's catalog) plus
+7 aggregates. This is the plan for matching them, and the reason the answer is
+not a single number.
+
+**Where it stands: 140 of 410 implemented, all differentially verified against
+Spark.** Up from 35.
+
+---
+
+## 1. "410 functions" is four different problems
+
+Counting them together produces a plan that is wrong for most of them. Sorted by
+*what the Go engine would have to acquire*:
+
+| tier | count | what it needs |
+|---|---:|---|
+| **done** | **140** | implemented and verified |
+| **A — mechanical** | 42 | a Go stdlib call + a conformance case |
+| **B — datetime dialect** | 65 | Spark's format/zone/interval semantics pinned by test |
+| **C — needs complex types** | 78 | arrays, maps, structs, variants in the frame first |
+| **D — not scalar** | 61 | a window/aggregate engine — the wrong layer entirely |
+| **E — not portable** | 24 | cluster runtime, or a domain we do not model |
+
+Regenerate with `python3 scripts/coverage_transforms.py`.
+
+**What the ceiling actually is:**
+
+- **247 of 410 (60%)** is reachable with the value model the engine has today —
+  the 140 done, plus A and B.
+- **325 of 410 (79%)** if arrays, maps and structs are added to the frame.
+- **85 (21%) will never belong here.** Tier D is `rank`, `lag`, `row_number`,
+  `percent_rank` and the sketch families — they are window and aggregate
+  functions, not transforms, and a transform layer that implemented them would
+  be lying about what it is. Tier E is `input_file_name`, `spark_partition_id`,
+  `current_path`, the geospatial `st_*` set and the ML `vector_*` set.
+
+So the honest target is **not "all 410"**. It is 247 with the current frame, and
+the question worth deciding is whether tier C's 78 justify adding nested types.
+
+---
+
+## 2. Why each function needs measuring, not reading
+
+This is the finding that governs the whole plan. Spark's conventions are not
+uniform, not documented in one place, and not guessable. All of these were run
+against Spark 4.2:
+
+| expression | Spark | the trap |
+|---|---|---|
+| `sqrt(-1)` | `NaN` | |
+| `acos(2)` | `NaN` | |
+| `ln(0)`, `ln(-1)` | **NULL** | *the same kind of domain error, a different answer* |
+| `log(10, 0)` | NULL | |
+| `cot(0)` | **Infinity** | a third answer again |
+| `pmod(-7, 3)` | `2` | floored, not Go's `-1` |
+| `pmod(7, 0)` | **raises** | ANSI mode; not null, not NaN |
+| `bround(2.5)` / `bround(3.5)` | `2` / `4` | banker's rounding |
+| `round(2.5)` | `3` | half away from zero — *the neighbouring function disagrees* |
+| `factorial(-1)`, `factorial(21)` | NULL | overflow is null, not a wrap |
+| `ascii('')` | `0` | not null |
+| `left('abc', -1)` | `''` | not an error |
+| `log(base, expr)` | — | the base comes **first** |
+| `sha2(expr, bits)` | — | the bit length is **required** |
+
+A function written from its description looks right and is wrong on the edge,
+and a row count never catches it. So the port is driven by a harness.
+
+---
+
+## 3. The harness
+
+```bash
+go build -o conformance ./cmd/conformance
+python3 scripts/gen_cases.py > cases.json
+./conformance cases.json > go_out.json
+python3 scripts/spark_eval.py cases.json ./conformance > spark_out.json
+python3 scripts/compare.py go_out.json spark_out.json
+```
+
+One case list drives both engines. The Go binary renders the SQL for each case,
+so there is exactly one place that decides what a case *means* and the two sides
+cannot drift apart in what they are being asked. Both answers are normalised the
+same way — NaN and Infinity get stable names, doubles are compared to 9
+significant figures — so a formatting difference is not reported as a semantic
+one.
+
+Cases are chosen for the edges, not the happy path: a domain error, a negative
+length, an empty string, a null. The happy path is where two implementations are
+most likely to already agree.
+
+**Current: 177 cases, 177 agree, 0 differ.**
+
+### What it caught on the first run
+
+Out of ~130 functions, four defects that review had not:
+
+1. `equal_null(NULL, NULL)` answered `false` — a literal `NULL` argument was not
+   recognised as null, only an absent column value was.
+2. `log(100, 10)` answered `2` — Spark spells it `log(base, expr)`, so the
+   answer is `0.5`. Symmetric, plausible, wrong.
+3. `sha2('abc')` — Spark requires the bit length; a one-argument version would
+   have accepted a document Spark rejects.
+4. `log(0, 10)` answered `-0` — dividing by `-Inf` produces negative zero, which
+   is neither NaN nor Inf and slipped past the guard.
+
+It also corrected an earlier mistake: `sqrt(-1)` had been implemented as null on
+the reasoning that "SQL returns null for a domain error". Spark returns NaN.
+
+---
+
+## 4. Suggested order
+
+1. **Finish tier A (42 left).** Same pattern, same harness. Roughly a day.
+2. **Tier B, datetime (65).** Slower per function — Spark's format strings,
+   `try_*` variants and interval types each need cases — but no new machinery.
+3. **Decide on tier C (78).** This is the real fork: adding arrays, maps and
+   structs to `frame.Value` is a change to the value model, and it interacts
+   with the columnar rewrite that the benchmark work already argues for
+   (`FEASIBILITY.md` §2a). Doing both at once is cheaper than doing them apart.
+4. **Never do D and E (85).** Route any pipeline declaring one to the PySpark
+   engine; the capability check in `internal/runner/capability.go` already
+   refuses unknown functions with a typed error, so this is already safe.
+
+## 5. What is not covered yet
+
+The harness compares scalar results for literal inputs. It does not yet cover:
+
+- **Column arguments** — only literals are exercised, though the engine supports
+  `{"kind": "column"}` arguments.
+- **Type coercion** — Spark's implicit casts between a declared column type and
+  a function's expected input are not compared.
+- **Decimal** — the Go frame holds `numeric` as float64, so anything depending
+  on exact decimal arithmetic will diverge and is out of scope until a decimal
+  type exists.
+- **The 7 aggregates** — covered by `internal/aggregate` and its own tests, not
+  by this harness.
