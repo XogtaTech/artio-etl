@@ -22,6 +22,7 @@ import (
 	"github.com/xogtatech/etl-engine-go/internal/aggregate"
 	"github.com/xogtatech/etl-engine-go/internal/contract"
 	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/etl-engine-go/internal/guards"
 	"github.com/xogtatech/etl-engine-go/internal/joins"
 	"github.com/xogtatech/etl-engine-go/internal/predicate"
 	"github.com/xogtatech/etl-engine-go/internal/sources"
@@ -38,6 +39,7 @@ type Result struct {
 	Status    string            `json:"status"`
 	Nodes     map[string]int    `json:"nodeRowCounts"`
 	Targets   []targets.Written `json:"targets"`
+	Skipped   []string          `json:"skipped,omitempty"`
 	Inputs    []string          `json:"inputs"`
 	Failure   *Failure          `json:"error,omitempty"`
 }
@@ -54,6 +56,7 @@ type Failure struct {
 type Options struct {
 	Connections *contract.Connections
 	Catalogs    sources.Catalogs
+	Params      guards.Params
 	Warehouse   string
 	Format      string
 	// DryRun resolves and computes everything but writes nothing.
@@ -81,6 +84,12 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 
 	// --- blocks -----------------------------------------------------------
 	for _, b := range doc.Pipeline.Blocks {
+		if on, err := guards.Evaluate(b.When, opts.Params, res.Nodes); err != nil {
+			return fail(res, started, "GUARD_FAILED", "", err)
+		} else if !on {
+			res.Skipped = append(res.Skipped, b.Name)
+			continue
+		}
 		f, ds, err := sources.Read(b.Source, b.Columns, opts.Connections, opts.Catalogs)
 		if err != nil {
 			return fail(res, started, "READ_FAILED", "", err)
@@ -97,6 +106,12 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 
 	// --- joins ------------------------------------------------------------
 	for _, j := range doc.Pipeline.Joins {
+		if on, err := guards.Evaluate(j.When, opts.Params, res.Nodes); err != nil {
+			return fail(res, started, "GUARD_FAILED", "", err)
+		} else if !on {
+			res.Skipped = append(res.Skipped, j.Name)
+			continue
+		}
 		left, ok := frames[j.Left]
 		if !ok {
 			return fail(res, started, "UNKNOWN_INPUT", "", fmt.Errorf("%q was not produced", j.Left))
@@ -162,6 +177,14 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 
 	// --- targets ----------------------------------------------------------
 	for _, t := range doc.Pipeline.Targets {
+		// A skipped target is absent from the output and from lineage. An edge
+		// into a table nothing was written to would be worse than no edge.
+		if on, err := guards.Evaluate(t.When, opts.Params, res.Nodes); err != nil {
+			return fail(res, started, "GUARD_FAILED", "", err)
+		} else if !on {
+			res.Skipped = append(res.Skipped, t.Table)
+			continue
+		}
 		f, ok := frames[t.Block]
 		if !ok {
 			return fail(res, started, "UNKNOWN_INPUT", "", fmt.Errorf("%q was not produced", t.Block))

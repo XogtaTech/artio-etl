@@ -54,9 +54,6 @@ func Check(doc *contract.Document) error {
 		if !supportedSourceKinds[b.Source.Kind] {
 			bad = append(bad, fmt.Sprintf("source kind %q at %s", b.Source.Kind, where))
 		}
-		if b.When != nil {
-			bad = append(bad, fmt.Sprintf("a `when` guard at %s", where))
-		}
 		if b.Quality != nil {
 			bad = append(bad, fmt.Sprintf("a `quality` gate at %s", where))
 		}
@@ -73,9 +70,6 @@ func Check(doc *contract.Document) error {
 		if !joins.Valid(joins.Type(j.Type)) {
 			bad = append(bad, fmt.Sprintf("join type %q at %s", j.Type, where))
 		}
-		if j.When != nil {
-			bad = append(bad, fmt.Sprintf("a `when` guard at %s", where))
-		}
 		for k, a := range j.Aggregates {
 			if !aggregate.Supported[a.Fn] {
 				bad = append(bad, fmt.Sprintf("aggregate %q at %s/aggregates/%d", a.Fn, where, k))
@@ -89,9 +83,6 @@ func Check(doc *contract.Document) error {
 			// The important one. scd2 and cdc need MERGE semantics and a
 			// watermark; writing the frame plainly would look like success.
 			bad = append(bad, fmt.Sprintf("load mode %q at %s", t.Load.Mode, where))
-		}
-		if t.When != nil {
-			bad = append(bad, fmt.Sprintf("a `when` guard at %s", where))
 		}
 		if t.Quality != nil {
 			bad = append(bad, fmt.Sprintf("a `quality` gate at %s", where))

@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/xogtatech/etl-engine-go/internal/guards"
 )
 
 // Error is a typed failure with a pointer into the document.
@@ -48,11 +50,11 @@ type Pipeline struct {
 
 // Block reads one source and projects columns from it.
 type Block struct {
-	Name    string   `json:"name"`
-	Source  Source   `json:"source"`
-	Columns []Column `json:"columns"`
-	When    any      `json:"when,omitempty"`
-	Quality any      `json:"quality,omitempty"`
+	Name    string        `json:"name"`
+	Source  Source        `json:"source"`
+	Columns []Column      `json:"columns"`
+	When    *guards.Guard `json:"when,omitempty"`
+	Quality any           `json:"quality,omitempty"`
 }
 
 // Source names a connection and how to read it. Credentials never appear here —
@@ -117,8 +119,8 @@ type Join struct {
 	// Having filters the grouped rows, so it reads the aggregates' output
 	// names rather than the input columns. `filters` is the WHERE that runs
 	// before grouping; this is the HAVING that runs after.
-	Having []string `json:"having,omitempty"`
-	When   any      `json:"when,omitempty"`
+	Having []string      `json:"having,omitempty"`
+	When   *guards.Guard `json:"when,omitempty"`
 }
 
 // Aggregate is one aggregation over the rows of a group. The owning column is
@@ -151,14 +153,14 @@ type Alias struct {
 
 // Target writes one block out.
 type Target struct {
-	Block   string `json:"block"`
-	Format  string `json:"format"`
-	Catalog string `json:"catalog,omitempty"`
-	Table   string `json:"table,omitempty"`
-	Path    string `json:"path,omitempty"`
-	Load    Load   `json:"load"`
-	When    any    `json:"when,omitempty"`
-	Quality any    `json:"quality,omitempty"`
+	Block   string        `json:"block"`
+	Format  string        `json:"format"`
+	Catalog string        `json:"catalog,omitempty"`
+	Table   string        `json:"table,omitempty"`
+	Path    string        `json:"path,omitempty"`
+	Load    Load          `json:"load"`
+	When    *guards.Guard `json:"when,omitempty"`
+	Quality any           `json:"quality,omitempty"`
 }
 
 // Load is the write mode.
