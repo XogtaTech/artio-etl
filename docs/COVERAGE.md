@@ -4,7 +4,7 @@ Run against all 25 pipeline documents in `~/Desktop/xogtatech-e2e/live/work`,
 reading the live Postgres and MySQL fixtures. Regenerate with the script in
 `docs/CONFORMANCE.md`.
 
-**25 validate · 20 run · 5 refused.**
+**25 validate · 23 run · 2 refused.**
 
 The refusals are the important column. This engine implements part of the
 contract, and the part it does not implement is not inert — a `scd2` load mode
@@ -38,22 +38,25 @@ feature and its JSON pointer.
 |---|---|---|
 | `customer_scd2` | load mode `scd2` | MERGE semantics, effective-from/to, tracked-column comparison |
 | `orders_cdc` | load mode `cdc` | sequence ordering + a watermark; `pushparq upsert` already does the commit |
-| `quality_gate` | a `quality` gate | rule evaluation and a dead-letter destination |
-| `guarded_load` | a `when` guard | guard evaluation against run parameters |
-| `step4_publish` | a `quality` gate | as above |
 
-The Iceberg *source* has since been implemented, through `iceberg-go`'s hadoop
-catalog: the engine loads the table by catalog and name, resolves the current
-snapshot and reads its Arrow batches. That unlocked `step2_enrich` and
-`step3_curate` — two more hops of the chain — and left `step4_publish` blocked
-only by its quality gate.
+Both remaining refusals are the same underlying gap: row-level MERGE. Everything
+else in the contract that these 25 documents exercise now runs.
 
-Reading the directory instead would have been wrong rather than merely impolite:
-an overwritten Iceberg table keeps its superseded data files for time travel, so
-a directory listing returns every generation at once.
+Three features were built during the night to get here:
 
-The five remaining refusals reduce to three missing features: MERGE semantics
-(`scd2`/`cdc`), `when` guards, and quality gates with dead-letter routing.
+- **Iceberg sources**, through `iceberg-go`'s hadoop catalog — loading the table
+  by catalog and name and resolving the current snapshot. Reading the directory
+  instead would have been wrong rather than merely impolite: an overwritten
+  Iceberg table keeps its superseded data files for time travel, so a listing
+  returns every generation at once. This unlocked `step2_enrich` and
+  `step3_curate`.
+- **`when` guards**, on blocks, joins and targets. A false guard skips the node;
+  a skipped target is absent from the output and from lineage.
+- **Quality gates** with a mandatory dead-letter destination. Verified on
+  `quality_gate`: 4 clean rows written, customer 4 rejected for a null email and
+  landed carrying `_dq_failures=email_notNull`. Run twice, the dead-letter holds
+  two rows while the target still holds four — rejected rows accumulate, the
+  target does not.
 
 ## Differential verification
 

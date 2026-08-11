@@ -41,8 +41,19 @@ same pipeline documents the PySpark engine runs:
 - **Sources**: JDBC against Postgres and MySQL, with the projection pushed into
   the database.
 - **Targets**: landed CSV/JSONL files plus a run manifest.
+- **Aggregation**: `groupBy`/`aggregates`/`having` (ADR 0008), verified
+  differentially against the PySpark engine.
+- **`when` guards** on blocks, joins and targets; a skipped target leaves no
+  lineage edge.
+- **Quality gates**: six column rule kinds, row predicates, tolerance, and a
+  dead-letter that appends.
+- **Iceberg sources**, read through the catalog rather than by path.
+- **Parquet output**, verified readable by Spark with nulls intact.
 - **CLI**: `validate`, `plan`, `lineage`, `run` — the same verbs as the PySpark
   engine.
+
+Against the 25 real pipeline documents in the e2e suite: **25 validate, 23 run**.
+The two that do not are `customer_scd2` and `orders_cdc`, both needing MERGE.
 
 ## What is deliberately not here
 
@@ -51,7 +62,6 @@ same pipeline documents the PySpark engine runs:
   lands files and a manifest; committing them is that tool's job.
 - **SCD2 and CDC.** They need MERGE semantics and a watermark. The design is
   sketched in `docs/FEASIBILITY.md`; nothing is half-implemented here.
-- **Quality gates and dead-letter.**
 - **Spill to disk.** Every frame is resident. Data larger than memory is the
   boundary of this design, not a tuning problem.
 
@@ -96,4 +106,7 @@ live databases.
 | `internal/predicate` | the small closed grammar a passthrough filter is written in |
 | `internal/sources` | JDBC reads, projection pushed down |
 | `internal/targets` | landed files |
-| `internal/runner` | eager execution of blocks, joins and targets |
+| `internal/aggregate` | grouping and the seven registered aggregates |
+| `internal/guards` | `when` conditions, and why an unresolvable one errors |
+| `internal/quality` | rules, tolerance, and the dead-letter's evidence columns |
+| `internal/runner` | eager execution, and the capability check that refuses what it cannot honour |
