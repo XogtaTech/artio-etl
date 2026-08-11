@@ -57,6 +57,14 @@ and carry on, not to exit. As it stands, every laptop sleep kills the agent and
 the outcome consumer, and runs then sit in `PENDING` until someone notices. I
 did not change this, because it is in `raaga`, not in tonight's scope.
 
+**It happened again while I worked.** Both processes died a second time at
+02:47 UTC, roughly nineteen minutes after I restarted them, with the identical
+error — this time `exceeded by 677880ms`. I restarted them again and the stack
+finished the night healthy, but this is a recurring failure mode rather than a
+one-off, and it will keep silently stalling scheduled runs. I would raise this
+from "worth fixing" to "fix first": three lines in `kafka_bus.poll` to treat a
+poll-interval eviction as a rejoin rather than a fatal error.
+
 Restarting: the pidfiles were stale, so `stack.sh` reported the components down
 but `kill $(cat pids/…)` did not free the ports. The real listeners had to be
 found with `lsof`. `stack.sh` is idempotent (`spawn` skips anything already
