@@ -1,0 +1,488 @@
+// Package transforms implements the curated function set a column may declare.
+//
+// Three rules hold for every function here, and they are the ones a plausible
+// implementation gets wrong:
+//
+//  1. Null propagates. `upper` of a null email is null, not the string "NONE"
+//     and not the empty string. Only the functions whose entire purpose is to
+//     observe a null — coalesce, and the conditionals — look inside one.
+//  2. The owning column is the implicit first argument. `substring` declared on
+//     `email` with args 1, 3 means substring(email, 1, 3). Declared arguments
+//     follow it, they do not replace it.
+//  3. Arguments are tagged, never raw SQL. A literal carries a value; a column
+//     argument names another column, which is resolved against the frame and
+//     validated even when it is not itself projected.
+package transforms
+
+import (
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/xogtatech/etl-engine-go/internal/frame"
+)
+
+// ArgKind distinguishes a literal from a reference to another column.
+type ArgKind string
+
+const (
+	ArgLiteral ArgKind = "literal"
+	ArgColumn  ArgKind = "column"
+)
+
+// Arg is one declared argument.
+type Arg struct {
+	Kind  ArgKind
+	Value any
+}
+
+// Call is a transform applied to an owning column.
+type Call struct {
+	Fn   string
+	Args []Arg
+}
+
+// resolved is an argument after the owning row has been supplied.
+type resolved struct {
+	val frame.Value
+	raw any // the literal, for functions that want a Go-native argument
+	lit bool
+}
+
+func (r resolved) asString() string {
+	if r.lit {
+		return fmt.Sprint(r.raw)
+	}
+	return r.val.String()
+}
+
+func (r resolved) asFloat() (float64, bool) {
+	if r.lit {
+		switch v := r.raw.(type) {
+		case float64:
+			return v, true
+		case int:
+			return float64(v), true
+		case int64:
+			return float64(v), true
+		case string:
+			var f float64
+			if _, err := fmt.Sscanf(v, "%g", &f); err == nil {
+				return f, true
+			}
+		}
+		return 0, false
+	}
+	return r.val.AsFloat()
+}
+
+func (r resolved) asInt() (int, bool) {
+	f, ok := r.asFloat()
+	return int(f), ok
+}
+
+func (r resolved) isNull() bool { return !r.lit && r.val.Null }
+
+// Fn is the signature every curated function implements. `owner` is the value of
+// the column the transform is declared on.
+type Fn func(owner frame.Value, args []resolved) (frame.Value, error)
+
+// Registry maps a function name to its implementation and result type.
+type entry struct {
+	fn   Fn
+	kind frame.Kind
+	// nullSafe marks the functions that look inside a null rather than
+	// propagating it.
+	nullSafe bool
+	group    string
+}
+
+var registry = map[string]entry{}
+
+func register(name, group string, kind frame.Kind, nullSafe bool, fn Fn) {
+	registry[name] = entry{fn: fn, kind: kind, nullSafe: nullSafe, group: group}
+}
+
+// Known reports whether a function name is in the registry.
+func Known(name string) bool { _, ok := registry[name]; return ok }
+
+// Names lists the registered functions.
+func Names() []string {
+	out := make([]string, 0, len(registry))
+	for k := range registry {
+		out = append(out, k)
+	}
+	return out
+}
+
+// ResultKind is the type a function produces.
+func ResultKind(name string) (frame.Kind, bool) {
+	e, ok := registry[name]
+	if !ok {
+		return frame.KindString, false
+	}
+	return e.kind, true
+}
+
+// Apply evaluates a call against one row.
+func Apply(call Call, owner frame.Value, row []frame.Value, index map[string]int) (frame.Value, error) {
+	e, ok := registry[call.Fn]
+	if !ok {
+		return frame.Value{}, fmt.Errorf("TRANSFORM_NOT_FOUND: %q is not a curated function", call.Fn)
+	}
+
+	args := make([]resolved, len(call.Args))
+	for i, a := range call.Args {
+		switch a.Kind {
+		case ArgColumn:
+			name := fmt.Sprint(a.Value)
+			j, ok := index[name]
+			if !ok {
+				// Validated even though it is not projected.
+				return frame.Value{}, fmt.Errorf(
+					"COLUMN_NOT_FOUND: argument %d of %s references unknown column %q",
+					i, call.Fn, name)
+			}
+			args[i] = resolved{val: row[j]}
+		default:
+			args[i] = resolved{raw: a.Value, lit: true}
+		}
+	}
+
+	// Rule 1: null in, null out — except for the functions built to inspect it.
+	if owner.Null && !e.nullSafe {
+		return frame.NullOf(e.kind), nil
+	}
+	return e.fn(owner, args)
+}
+
+func init() {
+	// ---- string ----------------------------------------------------------
+	register("upper", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		return frame.Str(strings.ToUpper(o.String())), nil
+	})
+	register("lower", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		return frame.Str(strings.ToLower(o.String())), nil
+	})
+	register("trim", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		return frame.Str(strings.TrimSpace(o.String())), nil
+	})
+	register("length", "string", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		// Character length, not bytes: `Éve Ådams` is 9 characters.
+		return frame.Int(int64(len([]rune(o.String())))), nil
+	})
+	register("concat", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		var b strings.Builder
+		b.WriteString(o.String())
+		for _, a := range args {
+			if a.isNull() {
+				// SQL concat with a null yields null.
+				return frame.NullOf(frame.KindString), nil
+			}
+			b.WriteString(a.asString())
+		}
+		return frame.Str(b.String()), nil
+	})
+	register("substring", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		if len(args) < 2 {
+			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: substring needs a start and a length")
+		}
+		start, ok1 := args[0].asInt()
+		length, ok2 := args[1].asInt()
+		if !ok1 || !ok2 {
+			return frame.Value{}, fmt.Errorf("ARGUMENT_TYPE: substring needs integer arguments")
+		}
+		r := []rune(o.String())
+		// SQL substring is 1-based.
+		if start < 1 {
+			start = 1
+		}
+		if start > len(r) {
+			return frame.Str(""), nil
+		}
+		end := start - 1 + length
+		if end > len(r) {
+			end = len(r)
+		}
+		return frame.Str(string(r[start-1 : end])), nil
+	})
+	register("replace", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		if len(args) < 2 {
+			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: replace needs a search and a replacement")
+		}
+		return frame.Str(strings.ReplaceAll(o.String(), args[0].asString(), args[1].asString())), nil
+	})
+
+	// ---- conditional -----------------------------------------------------
+	// coalesce and nullif exist to observe nulls, so they are null-safe.
+	register("coalesce", "conditional", frame.KindString, true, func(o frame.Value, args []resolved) (frame.Value, error) {
+		if !o.Null {
+			return o, nil
+		}
+		for _, a := range args {
+			if a.lit {
+				return frame.Str(a.asString()), nil
+			}
+			if !a.val.Null {
+				return a.val, nil
+			}
+		}
+		return frame.NullOf(o.Kind), nil
+	})
+	register("nullif", "conditional", frame.KindString, true, func(o frame.Value, args []resolved) (frame.Value, error) {
+		if o.Null || len(args) == 0 {
+			return o, nil
+		}
+		if o.String() == args[0].asString() {
+			return frame.NullOf(o.Kind), nil
+		}
+		return o, nil
+	})
+	register("greatest", "conditional", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		best, ok := o.AsFloat()
+		if !ok {
+			return frame.NullOf(frame.KindFloat), nil
+		}
+		for _, a := range args {
+			if f, ok := a.asFloat(); ok && f > best {
+				best = f
+			}
+		}
+		return frame.Float(best), nil
+	})
+	register("least", "conditional", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		best, ok := o.AsFloat()
+		if !ok {
+			return frame.NullOf(frame.KindFloat), nil
+		}
+		for _, a := range args {
+			if f, ok := a.asFloat(); ok && f < best {
+				best = f
+			}
+		}
+		return frame.Float(best), nil
+	})
+
+	// ---- math ------------------------------------------------------------
+	register("abs", "math", frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		f, ok := o.AsFloat()
+		if !ok {
+			return frame.NullOf(frame.KindFloat), nil
+		}
+		return frame.Float(math.Abs(f)), nil
+	})
+	register("round", "math", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		f, ok := o.AsFloat()
+		if !ok {
+			return frame.NullOf(frame.KindFloat), nil
+		}
+		scale := 0
+		if len(args) > 0 {
+			if s, ok := args[0].asInt(); ok {
+				scale = s
+			}
+		}
+		// Half-away-from-zero, which is what SQL round does with a negative
+		// balance: round(-17.25, 1) is -17.3, not -17.2.
+		p := math.Pow(10, float64(scale))
+		r := math.Round(math.Abs(f)*p) / p
+		if f < 0 {
+			r = -r
+		}
+		return frame.Float(r), nil
+	})
+	register("ceil", "math", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		f, ok := o.AsFloat()
+		if !ok {
+			return frame.NullOf(frame.KindInt), nil
+		}
+		return frame.Int(int64(math.Ceil(f))), nil
+	})
+	register("floor", "math", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		f, ok := o.AsFloat()
+		if !ok {
+			return frame.NullOf(frame.KindInt), nil
+		}
+		return frame.Int(int64(math.Floor(f))), nil
+	})
+
+	// ---- hash ------------------------------------------------------------
+	register("md5", "hash", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		sum := md5.Sum([]byte(o.String()))
+		return frame.Str(hex.EncodeToString(sum[:])), nil
+	})
+	register("sha2", "hash", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		sum := sha256.Sum256([]byte(o.String()))
+		return frame.Str(hex.EncodeToString(sum[:])), nil
+	})
+
+	// ---- datetime --------------------------------------------------------
+	// Every datetime function works in UTC. The engine pins the session so a
+	// run gives the same instants anywhere; doing otherwise here would make a
+	// result depend on the machine's zone.
+	register("year", "datetime", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		t, ok := asTime(o)
+		if !ok {
+			return frame.NullOf(frame.KindInt), nil
+		}
+		return frame.Int(int64(t.UTC().Year())), nil
+	})
+	register("month", "datetime", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		t, ok := asTime(o)
+		if !ok {
+			return frame.NullOf(frame.KindInt), nil
+		}
+		return frame.Int(int64(t.UTC().Month())), nil
+	})
+	register("dayofmonth", "datetime", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		t, ok := asTime(o)
+		if !ok {
+			return frame.NullOf(frame.KindInt), nil
+		}
+		return frame.Int(int64(t.UTC().Day())), nil
+	})
+	register("last_day", "datetime", frame.KindDate, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		t, ok := asTime(o)
+		if !ok {
+			return frame.NullOf(frame.KindDate), nil
+		}
+		u := t.UTC()
+		first := time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC)
+		return frame.Date(first.AddDate(0, 1, -1)), nil
+	})
+	register("date_add", "datetime", frame.KindDate, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		return shiftDays(o, args, 1)
+	})
+	register("date_sub", "datetime", frame.KindDate, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		return shiftDays(o, args, -1)
+	})
+	register("datediff", "datetime", frame.KindInt, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		if len(args) == 0 {
+			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: datediff needs a second date")
+		}
+		a, ok := asTime(o)
+		if !ok {
+			return frame.NullOf(frame.KindInt), nil
+		}
+		if args[0].isNull() {
+			return frame.NullOf(frame.KindInt), nil
+		}
+		var b time.Time
+		if args[0].lit {
+			p, err := parseTime(args[0].asString())
+			if err != nil {
+				return frame.Value{}, err
+			}
+			b = p
+		} else {
+			t, ok := asTime(args[0].val)
+			if !ok {
+				return frame.NullOf(frame.KindInt), nil
+			}
+			b = t
+		}
+		days := int64(a.UTC().Truncate(24*time.Hour).Sub(b.UTC().Truncate(24*time.Hour)).Hours() / 24)
+		return frame.Int(days), nil
+	})
+	register("date_format", "datetime", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		t, ok := asTime(o)
+		if !ok {
+			return frame.NullOf(frame.KindString), nil
+		}
+		layout := "2006-01-02"
+		if len(args) > 0 {
+			layout = sqlLayout(args[0].asString())
+		}
+		return frame.Str(t.UTC().Format(layout)), nil
+	})
+	register("trunc", "datetime", frame.KindDate, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		t, ok := asTime(o)
+		if !ok {
+			return frame.NullOf(frame.KindDate), nil
+		}
+		unit := "month"
+		if len(args) > 0 {
+			unit = strings.ToLower(args[0].asString())
+		}
+		u := t.UTC()
+		switch unit {
+		case "year", "yyyy", "yy":
+			return frame.Date(time.Date(u.Year(), 1, 1, 0, 0, 0, 0, time.UTC)), nil
+		default:
+			return frame.Date(time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC)), nil
+		}
+	})
+	register("to_date", "datetime", frame.KindDate, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		t, err := parseTime(o.String())
+		if err != nil {
+			return frame.NullOf(frame.KindDate), nil
+		}
+		u := t.UTC()
+		return frame.Date(time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)), nil
+	})
+	register("to_timestamp", "datetime", frame.KindTimestamp, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		t, err := parseTime(o.String())
+		if err != nil {
+			return frame.NullOf(frame.KindTimestamp), nil
+		}
+		return frame.Time(t.UTC()), nil
+	})
+}
+
+func shiftDays(o frame.Value, args []resolved, sign int) (frame.Value, error) {
+	t, ok := asTime(o)
+	if !ok {
+		return frame.NullOf(frame.KindDate), nil
+	}
+	if len(args) == 0 {
+		return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: needs a number of days")
+	}
+	n, ok := args[0].asInt()
+	if !ok {
+		return frame.Value{}, fmt.Errorf("ARGUMENT_TYPE: needs an integer number of days")
+	}
+	return frame.Date(t.UTC().AddDate(0, 0, sign*n)), nil
+}
+
+func asTime(v frame.Value) (time.Time, bool) {
+	if v.Null {
+		return time.Time{}, false
+	}
+	switch v.Kind {
+	case frame.KindDate, frame.KindTimestamp:
+		return v.T, true
+	case frame.KindString:
+		t, err := parseTime(v.S)
+		return t, err == nil
+	}
+	return time.Time{}, false
+}
+
+func parseTime(s string) (time.Time, error) {
+	s = strings.TrimSpace(s)
+	for _, layout := range []string{
+		time.RFC3339Nano, time.RFC3339,
+		"2006-01-02 15:04:05-07", "2006-01-02 15:04:05",
+		"2006-01-02T15:04:05", "2006-01-02",
+	} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UTC(), nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("UNPARSEABLE_DATE: %q", s)
+}
+
+// sqlLayout converts the common SQL date-format tokens to a Go layout. Only the
+// tokens the curated set advertises are supported; anything else passes through.
+func sqlLayout(pattern string) string {
+	r := strings.NewReplacer(
+		"yyyy", "2006", "yy", "06",
+		"MM", "01", "dd", "02",
+		"HH", "15", "mm", "04", "ss", "05",
+	)
+	return r.Replace(pattern)
+}

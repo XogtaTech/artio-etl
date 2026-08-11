@@ -1,0 +1,332 @@
+// Package contract parses the pipeline document.
+//
+// The document is the same JSON the PySpark engine consumes — the same file, not
+// a translation of it. That is the point of building a second engine against a
+// declarative contract rather than porting an implementation: the two engines
+// disagree only where their execution differs, never about what was asked for.
+//
+// Parsing is strict and produces typed errors carrying a JSON pointer to the
+// offending part of the document, so a bad pipeline fails here with a location
+// rather than deep inside an operator.
+package contract
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+)
+
+// Error is a typed failure with a pointer into the document.
+type Error struct {
+	Code    string
+	Pointer string
+	Message string
+}
+
+func (e *Error) Error() string {
+	return fmt.Sprintf("%s at %s: %s", e.Code, e.Pointer, e.Message)
+}
+
+func errAt(code, pointer, format string, a ...any) *Error {
+	return &Error{Code: code, Pointer: pointer, Message: fmt.Sprintf(format, a...)}
+}
+
+// Document is a whole pipeline file.
+type Document struct {
+	Version  string   `json:"version"`
+	Pipeline Pipeline `json:"pipeline"`
+}
+
+// Pipeline is the body: what to read, how to combine it, where to write it.
+type Pipeline struct {
+	Name    string   `json:"name"`
+	Blocks  []Block  `json:"blocks"`
+	Joins   []Join   `json:"joins"`
+	Targets []Target `json:"targets"`
+}
+
+// Block reads one source and projects columns from it.
+type Block struct {
+	Name    string   `json:"name"`
+	Source  Source   `json:"source"`
+	Columns []Column `json:"columns"`
+	When    any      `json:"when,omitempty"`
+}
+
+// Source names a connection and how to read it. Credentials never appear here —
+// the block names a connection, and the connections file holds the URL.
+type Source struct {
+	Kind       string `json:"kind"`
+	Connection string `json:"connection"`
+	Mode       string `json:"mode"`
+	Table      string `json:"table"`
+	Query      string `json:"query"`
+	Format     string `json:"format"`
+	Path       string `json:"path"`
+	Catalog    string `json:"catalog"`
+}
+
+// Column is a projected column, optionally transformed and renamed.
+type Column struct {
+	Name      string     `json:"name"`
+	Type      string     `json:"type"`
+	Keep      bool       `json:"keep"`
+	Alias     string     `json:"alias,omitempty"`
+	Transform *Transform `json:"transform,omitempty"`
+}
+
+// Output is the name this column has downstream.
+func (c Column) Output() string {
+	if c.Alias != "" {
+		return c.Alias
+	}
+	return c.Name
+}
+
+// Transform is a curated function call on the owning column.
+type Transform struct {
+	Fn   string `json:"fn"`
+	Args []Arg  `json:"args,omitempty"`
+}
+
+// Arg is a tagged argument: a literal value or a reference to another column.
+type Arg struct {
+	Kind  string `json:"kind"`
+	Value any    `json:"value"`
+}
+
+// Join combines two blocks, or filters one in the passthrough case.
+type Join struct {
+	Name    string   `json:"name"`
+	Left    string   `json:"left"`
+	Right   string   `json:"right,omitempty"`
+	Type    string   `json:"type"`
+	Using   []string `json:"using,omitempty"`
+	Filters []string `json:"filters,omitempty"`
+	Aliases []Alias  `json:"aliases,omitempty"`
+	When    any      `json:"when,omitempty"`
+}
+
+// Alias renames a column after a join, which is how a cross join resolves a
+// name both sides carry.
+type Alias struct {
+	Column string `json:"column"`
+	As     string `json:"as"`
+}
+
+// Target writes one block out.
+type Target struct {
+	Block   string `json:"block"`
+	Format  string `json:"format"`
+	Catalog string `json:"catalog,omitempty"`
+	Table   string `json:"table,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Load    Load   `json:"load"`
+	When    any    `json:"when,omitempty"`
+}
+
+// Load is the write mode.
+type Load struct {
+	Mode     string `json:"mode"`
+	Strategy string `json:"strategy,omitempty"`
+}
+
+// LoadDocument reads and validates a pipeline document from disk.
+func LoadDocument(path string) (*Document, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(raw)
+}
+
+// Parse validates a pipeline document held in memory.
+func Parse(raw []byte) (*Document, error) {
+	var doc Document
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	if err := dec.Decode(&doc); err != nil {
+		return nil, errAt("MALFORMED_DOCUMENT", "", "%v", err)
+	}
+	if err := doc.Validate(); err != nil {
+		return nil, err
+	}
+	return &doc, nil
+}
+
+// supportedVersions are the contract versions this engine reads. It deliberately
+// mirrors the PySpark engine's range: a document valid for one must be valid for
+// the other, or the two engines have silently forked.
+var supportedVersions = map[string]bool{
+	"1.0": true, "1.1": true, "1.2": true, "1.3": true, "1.4": true,
+}
+
+// Validate checks the document's structure, returning the first typed error.
+func (d *Document) Validate() error {
+	if !supportedVersions[d.Version] {
+		return errAt("UNSUPPORTED_VERSION", "/version",
+			"%q is not a version this engine reads", d.Version)
+	}
+	p := &d.Pipeline
+	if strings.TrimSpace(p.Name) == "" {
+		return errAt("MISSING_NAME", "/pipeline/name", "a pipeline needs a name")
+	}
+	if len(p.Blocks) == 0 {
+		return errAt("NO_BLOCKS", "/pipeline/blocks", "a pipeline needs at least one block")
+	}
+
+	names := map[string]string{} // node name -> what defined it
+	for i, b := range p.Blocks {
+		ptr := fmt.Sprintf("/pipeline/blocks/%d", i)
+		if b.Name == "" {
+			return errAt("MISSING_NAME", ptr+"/name", "a block needs a name")
+		}
+		if prev, dup := names[b.Name]; dup {
+			return errAt("DUPLICATE_NODE", ptr+"/name",
+				"%q is already defined by a %s", b.Name, prev)
+		}
+		names[b.Name] = "block"
+
+		if b.Source.Kind == "" {
+			return errAt("MISSING_SOURCE", ptr+"/source", "a block needs a source")
+		}
+		switch b.Source.Kind {
+		case "jdbc", "odbc":
+			if b.Source.Connection == "" {
+				return errAt("MISSING_CONNECTION", ptr+"/source/connection",
+					"a %s source names a connection", b.Source.Kind)
+			}
+			switch b.Source.Mode {
+			case "table":
+				if b.Source.Table == "" {
+					return errAt("MISSING_TABLE", ptr+"/source/table",
+						"mode \"table\" needs a table")
+				}
+			case "sql":
+				if b.Source.Query == "" {
+					return errAt("MISSING_QUERY", ptr+"/source/query",
+						"mode \"sql\" needs a query")
+				}
+			default:
+				return errAt("UNSUPPORTED_MODE", ptr+"/source/mode",
+					"%q is not a source mode", b.Source.Mode)
+			}
+		case "file":
+			if b.Source.Format == "" {
+				return errAt("MISSING_FORMAT", ptr+"/source/format", "a file source needs a format")
+			}
+		case "iceberg", "delta":
+			if b.Source.Table == "" {
+				return errAt("MISSING_TABLE", ptr+"/source/table",
+					"a governed table source needs a table")
+			}
+		default:
+			return errAt("UNSUPPORTED_SOURCE", ptr+"/source/kind",
+				"%q is not a source kind", b.Source.Kind)
+		}
+
+		if len(b.Columns) == 0 {
+			return errAt("NO_COLUMNS", ptr+"/columns", "a block projects at least one column")
+		}
+		seen := map[string]bool{}
+		for j, c := range b.Columns {
+			cptr := fmt.Sprintf("%s/columns/%d", ptr, j)
+			if c.Name == "" {
+				return errAt("MISSING_NAME", cptr+"/name", "a column needs a name")
+			}
+			if seen[c.Output()] {
+				return errAt("DUPLICATE_COLUMN", cptr,
+					"%q is projected twice; alias one of them", c.Output())
+			}
+			seen[c.Output()] = true
+			if c.Transform != nil && c.Transform.Fn == "" {
+				return errAt("MISSING_FUNCTION", cptr+"/transform/fn",
+					"a transform needs a function")
+			}
+			for k, a := range c.Transform.args() {
+				if a.Kind != "literal" && a.Kind != "column" {
+					return errAt("UNSUPPORTED_ARGUMENT",
+						fmt.Sprintf("%s/transform/args/%d/kind", cptr, k),
+						"an argument is a literal or a column, not %q", a.Kind)
+				}
+			}
+		}
+	}
+
+	for i, j := range p.Joins {
+		ptr := fmt.Sprintf("/pipeline/joins/%d", i)
+		if j.Name == "" {
+			return errAt("MISSING_NAME", ptr+"/name", "a join needs a name")
+		}
+		if prev, dup := names[j.Name]; dup {
+			return errAt("DUPLICATE_NODE", ptr+"/name", "%q is already defined by a %s", j.Name, prev)
+		}
+		if _, ok := names[j.Left]; !ok {
+			return errAt("UNKNOWN_INPUT", ptr+"/left", "%q is not a defined node", j.Left)
+		}
+		if j.Type == "passthrough" {
+			if j.Right != "" {
+				return errAt("UNEXPECTED_INPUT", ptr+"/right",
+					"a passthrough join takes one input")
+			}
+		} else {
+			if _, ok := names[j.Right]; !ok {
+				return errAt("UNKNOWN_INPUT", ptr+"/right", "%q is not a defined node", j.Right)
+			}
+			if j.Type != "cross" && len(j.Using) == 0 {
+				return errAt("MISSING_JOIN_KEYS", ptr+"/using",
+					"a %s join needs join keys", j.Type)
+			}
+		}
+		names[j.Name] = "join"
+	}
+
+	if len(p.Targets) == 0 {
+		return errAt("NO_TARGETS", "/pipeline/targets", "a pipeline needs at least one target")
+	}
+	for i, t := range p.Targets {
+		ptr := fmt.Sprintf("/pipeline/targets/%d", i)
+		if _, ok := names[t.Block]; !ok {
+			return errAt("UNKNOWN_INPUT", ptr+"/block", "%q is not a defined node", t.Block)
+		}
+		if t.Load.Mode == "" {
+			return errAt("MISSING_LOAD_MODE", ptr+"/load/mode", "a target needs a load mode")
+		}
+	}
+	return nil
+}
+
+func (t *Transform) args() []Arg {
+	if t == nil {
+		return nil
+	}
+	return t.Args
+}
+
+// Connections is the credentials file a source's connection name resolves
+// against. It is separate from the pipeline so lineage can name a dataset
+// without the pipeline knowing the host.
+type Connections struct {
+	Connections map[string]Connection `json:"connections"`
+}
+
+// Connection is one entry from that file.
+type Connection struct {
+	URL        string            `json:"url"`
+	Driver     string            `json:"driver"`
+	Properties map[string]string `json:"properties"`
+	BasePath   string            `json:"basePath"`
+}
+
+// LoadConnections reads the connections file.
+func LoadConnections(path string) (*Connections, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var c Connections
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return nil, errAt("MALFORMED_CONNECTIONS", "", "%v", err)
+	}
+	return &c, nil
+}

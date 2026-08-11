@@ -1,0 +1,272 @@
+// Package runner executes a pipeline document.
+//
+// Execution is strictly eager: every node is materialised in declaration order
+// and held until the last consumer has used it. There is no optimiser and no
+// lazy plan, which is the trade this engine makes — it gives up whole-plan
+// rewriting in exchange for starting in milliseconds instead of seconds.
+//
+// The consequences are worth stating plainly rather than discovering later:
+//
+//   - A filter is applied where it is declared, not pushed through a join. The
+//     one pushdown that survives is the projection into the database, because
+//     that happens at read time and needs no plan.
+//   - Every intermediate frame is resident. Data larger than memory is the
+//     boundary of this design, not a tuning problem, and the manifest records
+//     peak row counts so that boundary is visible before it is hit.
+package runner
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/xogtatech/etl-engine-go/internal/contract"
+	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/etl-engine-go/internal/joins"
+	"github.com/xogtatech/etl-engine-go/internal/predicate"
+	"github.com/xogtatech/etl-engine-go/internal/sources"
+	"github.com/xogtatech/etl-engine-go/internal/targets"
+	"github.com/xogtatech/etl-engine-go/internal/transforms"
+)
+
+// Result is everything a run produced.
+type Result struct {
+	Pipeline  string            `json:"pipeline"`
+	RunID     string            `json:"runId"`
+	StartedAt string            `json:"startedAt"`
+	Duration  string            `json:"durationMs"`
+	Status    string            `json:"status"`
+	Nodes     map[string]int    `json:"nodeRowCounts"`
+	Targets   []targets.Written `json:"targets"`
+	Inputs    []string          `json:"inputs"`
+	Failure   *Failure          `json:"error,omitempty"`
+}
+
+// Failure carries the typed error a run ended with.
+type Failure struct {
+	Code      string `json:"code"`
+	Pointer   string `json:"pointer,omitempty"`
+	Message   string `json:"message"`
+	Retryable bool   `json:"retryable"`
+}
+
+// Options configures a run.
+type Options struct {
+	Connections *contract.Connections
+	Warehouse   string
+	Format      string
+	// DryRun resolves and computes everything but writes nothing.
+	DryRun bool
+}
+
+// Run executes the document.
+func Run(doc *contract.Document, opts Options) (*Result, error) {
+	started := time.Now().UTC()
+	res := &Result{
+		Pipeline:  doc.Pipeline.Name,
+		RunID:     fmt.Sprintf("go-%d", started.UnixNano()),
+		StartedAt: started.Format(time.RFC3339),
+		Status:    "succeeded",
+		Nodes:     map[string]int{},
+	}
+
+	frames := map[string]*frame.Frame{}
+
+	// --- blocks -----------------------------------------------------------
+	for _, b := range doc.Pipeline.Blocks {
+		f, ds, err := sources.Read(b.Source, b.Columns, opts.Connections)
+		if err != nil {
+			return fail(res, started, "READ_FAILED", "", err)
+		}
+		res.Inputs = append(res.Inputs, fmt.Sprintf("%s/%s", ds.Namespace, ds.Name))
+
+		projected, err := project(f, b.Columns)
+		if err != nil {
+			return fail(res, started, "PROJECTION_FAILED", "", err)
+		}
+		frames[b.Name] = projected
+		res.Nodes[b.Name] = projected.NumRows()
+	}
+
+	// --- joins ------------------------------------------------------------
+	for _, j := range doc.Pipeline.Joins {
+		left, ok := frames[j.Left]
+		if !ok {
+			return fail(res, started, "UNKNOWN_INPUT", "", fmt.Errorf("%q was not produced", j.Left))
+		}
+		var right *frame.Frame
+		if j.Type != "passthrough" {
+			right, ok = frames[j.Right]
+			if !ok {
+				return fail(res, started, "UNKNOWN_INPUT", "", fmt.Errorf("%q was not produced", j.Right))
+			}
+		}
+
+		aliases := map[string]string{}
+		for _, a := range j.Aliases {
+			aliases[a.Column] = a.As
+		}
+
+		out, err := joins.Execute(left, right, joins.Spec{
+			Type:      joins.Type(j.Type),
+			LeftKeys:  j.Using,
+			RightKeys: j.Using,
+			Aliases:   aliases,
+		})
+		if err != nil {
+			return fail(res, started, "JOIN_FAILED", "", err)
+		}
+
+		result := out.Frame
+		if len(j.Filters) > 0 {
+			result, err = applyFilters(result, j.Filters)
+			if err != nil {
+				return fail(res, started, "FILTER_FAILED", "", err)
+			}
+		}
+		frames[j.Name] = result
+		res.Nodes[j.Name] = result.NumRows()
+	}
+
+	// --- targets ----------------------------------------------------------
+	for _, t := range doc.Pipeline.Targets {
+		f, ok := frames[t.Block]
+		if !ok {
+			return fail(res, started, "UNKNOWN_INPUT", "", fmt.Errorf("%q was not produced", t.Block))
+		}
+		if opts.DryRun {
+			res.Targets = append(res.Targets, targets.Written{
+				Table: t.Table, Format: "(dry-run)", Mode: t.Load.Mode, RowCount: f.NumRows(),
+			})
+			continue
+		}
+		w, err := targets.Write(f, t.Table, t.Load.Mode, targets.Options{
+			Warehouse: opts.Warehouse,
+			Format:    opts.Format,
+		})
+		if err != nil {
+			return fail(res, started, "WRITE_FAILED", "", err)
+		}
+		res.Targets = append(res.Targets, *w)
+	}
+
+	res.Duration = fmt.Sprintf("%d", time.Since(started).Milliseconds())
+	return res, nil
+}
+
+func fail(res *Result, started time.Time, code, pointer string, err error) (*Result, error) {
+	res.Status = "failed"
+	res.Duration = fmt.Sprintf("%d", time.Since(started).Milliseconds())
+	res.Failure = &Failure{
+		Code:    code,
+		Pointer: pointer,
+		Message: err.Error(),
+		// A read or a write may succeed on a retry; a contract or projection
+		// error will fail identically every time, so saying so saves a retry.
+		Retryable: code == "READ_FAILED" || code == "WRITE_FAILED",
+	}
+	return res, err
+}
+
+// project applies keep, transforms and aliases, in that order.
+func project(f *frame.Frame, cols []contract.Column) (*frame.Frame, error) {
+	index := map[string]int{}
+	for i, fl := range f.Fields {
+		index[fl.Name] = i
+	}
+
+	kept := make([]contract.Column, 0, len(cols))
+	for _, c := range cols {
+		if c.Keep {
+			kept = append(kept, c)
+		}
+	}
+	if len(kept) == 0 {
+		kept = cols
+	}
+
+	fields := make([]frame.Field, len(kept))
+	for i, c := range kept {
+		kind := frame.KindFromContract(c.Type)
+		if c.Transform != nil {
+			if k, ok := transforms.ResultKind(c.Transform.Fn); ok {
+				kind = k
+			} else {
+				return nil, fmt.Errorf("TRANSFORM_NOT_FOUND: %q", c.Transform.Fn)
+			}
+		}
+		fields[i] = frame.Field{Name: c.Output(), Kind: kind}
+	}
+
+	out := frame.New(fields)
+	for _, row := range f.Rows {
+		newRow := make([]frame.Value, len(kept))
+		for i, c := range kept {
+			src, ok := index[c.Name]
+			if !ok {
+				return nil, fmt.Errorf("COLUMN_NOT_FOUND: %q is not in the source", c.Name)
+			}
+			v := row[src]
+			if c.Transform != nil {
+				call := transforms.Call{Fn: c.Transform.Fn}
+				for _, a := range c.Transform.Args {
+					call.Args = append(call.Args, transforms.Arg{
+						Kind:  transforms.ArgKind(a.Kind),
+						Value: a.Value,
+					})
+				}
+				tv, err := transforms.Apply(call, v, row, index)
+				if err != nil {
+					return nil, err
+				}
+				v = tv
+			}
+			newRow[i] = v
+		}
+		if err := out.Append(newRow); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func applyFilters(f *frame.Frame, filters []string) (*frame.Frame, error) {
+	index := map[string]int{}
+	for i, fl := range f.Fields {
+		index[fl.Name] = i
+	}
+	exprs := make([]*predicate.Expr, len(filters))
+	for i, s := range filters {
+		e, err := predicate.Compile(s)
+		if err != nil {
+			return nil, err
+		}
+		// Validate column references before examining a single row.
+		for _, c := range e.Columns() {
+			if _, ok := index[c]; !ok {
+				return nil, fmt.Errorf("COLUMN_NOT_FOUND: filter references unknown column %q", c)
+			}
+		}
+		exprs[i] = e
+	}
+
+	out := frame.New(append([]frame.Field{}, f.Fields...))
+	for _, row := range f.Rows {
+		keep := true
+		for _, e := range exprs {
+			ok, err := e.Eval(row, index)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				keep = false
+				break
+			}
+		}
+		if keep {
+			if err := out.Append(append([]frame.Value{}, row...)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}

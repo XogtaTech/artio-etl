@@ -1,0 +1,188 @@
+package joins
+
+import (
+	"testing"
+
+	"github.com/xogtatech/etl-engine-go/internal/frame"
+)
+
+// The fixtures below are the e2e fixture rows, by hand. Five orders and five
+// customers, where the interesting rows are order 13 (customer 9, who does not
+// exist) and order 14 (a null customer). The expected counts are the answer key
+// from the manual testing guide, §3.
+func orders() *frame.Frame {
+	f := frame.New([]frame.Field{
+		{Name: "order_id", Kind: frame.KindInt},
+		{Name: "cust_id", Kind: frame.KindInt},
+		{Name: "amount_cents", Kind: frame.KindInt},
+	})
+	f.Rows = [][]frame.Value{
+		{frame.Int(10), frame.Int(1), frame.Int(250)},
+		{frame.Int(11), frame.Int(2), frame.Int(175)},
+		{frame.Int(12), frame.Int(3), frame.Int(990)},
+		{frame.Int(13), frame.Int(9), frame.Int(40)},                // orphan
+		{frame.Int(14), frame.NullOf(frame.KindInt), frame.Int(15)}, // null key
+	}
+	return f
+}
+
+func customers() *frame.Frame {
+	f := frame.New([]frame.Field{
+		{Name: "cust_id", Kind: frame.KindInt},
+		{Name: "email", Kind: frame.KindString},
+		{Name: "region", Kind: frame.KindString},
+	})
+	f.Rows = [][]frame.Value{
+		{frame.Int(1), frame.Str("ada@example.com"), frame.Str("US")},
+		{frame.Int(2), frame.Str("bo@example.com"), frame.Str("US")},
+		{frame.Int(3), frame.Str("cy@example.com"), frame.Str("EU")},
+		{frame.Int(4), frame.NullOf(frame.KindString), frame.Str("EU")}, // null email
+		{frame.Int(5), frame.Str("eve@example.com"), frame.Str("APAC")},
+	}
+	return f
+}
+
+func run(t *testing.T, typ Type) *frame.Frame {
+	t.Helper()
+	res, err := Execute(orders(), customers(), Spec{
+		Type:      typ,
+		LeftKeys:  []string{"cust_id"},
+		RightKeys: []string{"cust_id"},
+	})
+	if err != nil {
+		t.Fatalf("%s join: %v", typ, err)
+	}
+	return res.Frame
+}
+
+func TestJoinRowCountsMatchTheAnswerKey(t *testing.T) {
+	// Straight from the guide's table: the count each join type must produce
+	// against these exact rows.
+	want := map[Type]int{
+		Inner: 3, // only the matched orders
+		Left:  5, // every order, two with null customer columns
+		Right: 5, // every customer; 4 and 5 have no order
+		Full:  7, // the union of both outer sides
+		Semi:  3, // matched orders, no right-hand columns
+		Anti:  2, // orders 13 and 14, the orphans
+	}
+	for typ, expected := range want {
+		got := run(t, typ).NumRows()
+		if got != expected {
+			t.Errorf("%s join: got %d rows, want %d", typ, got, expected)
+		}
+	}
+}
+
+func TestCrossJoinIsTheCartesianProduct(t *testing.T) {
+	// Both sides carry cust_id and there is no key to collapse it, so the join
+	// must refuse until an alias resolves the collision.
+	_, err := Execute(orders(), customers(), Spec{Type: Cross})
+	if err == nil {
+		t.Fatal("cross join with a duplicated column name should be refused")
+	}
+
+	res, err := Execute(orders(), customers(), Spec{
+		Type:    Cross,
+		Aliases: map[string]string{"cust_id": "o_cust_id"},
+	})
+	if err != nil {
+		t.Fatalf("aliased cross join: %v", err)
+	}
+	if got := res.Frame.NumRows(); got != 25 {
+		t.Errorf("cross join: got %d rows, want 25", got)
+	}
+}
+
+func TestANullKeyNeverMatches(t *testing.T) {
+	// Order 14's customer is null. It must be absent from the inner join and
+	// present in the anti join — the same rule seen from both sides.
+	inner := run(t, Inner)
+	idx := inner.Index("order_id")
+	for _, row := range inner.Rows {
+		if row[idx].I == 14 {
+			t.Fatal("inner join matched a null key")
+		}
+	}
+
+	anti := run(t, Anti)
+	seen := map[int64]bool{}
+	for _, row := range anti.Rows {
+		seen[row[anti.Index("order_id")].I] = true
+	}
+	if !seen[13] || !seen[14] {
+		t.Errorf("anti join should hold orders 13 and 14, got %v", seen)
+	}
+}
+
+func TestSemiAndAntiDropRightHandColumns(t *testing.T) {
+	for _, typ := range []Type{Semi, Anti} {
+		f := run(t, typ)
+		if f.Index("email") != -1 || f.Index("region") != -1 {
+			t.Errorf("%s join leaked right-hand columns: %v", typ, f.Names())
+		}
+		if len(f.Fields) != 3 {
+			t.Errorf("%s join: got %d columns, want the left side's 3", typ, len(f.Fields))
+		}
+	}
+}
+
+func TestOuterJoinsPadWithTypedNulls(t *testing.T) {
+	left := run(t, Left)
+	email := left.Index("email")
+	var padded int
+	for _, row := range left.Rows {
+		id := row[left.Index("order_id")].I
+		if id == 13 || id == 14 {
+			if !row[email].Null {
+				t.Errorf("order %d should have a null email after a left join", id)
+			}
+			if row[email].Kind != frame.KindString {
+				t.Errorf("order %d: padding lost the column's type", id)
+			}
+			padded++
+		}
+	}
+	if padded != 2 {
+		t.Errorf("expected 2 unmatched orders, saw %d", padded)
+	}
+}
+
+func TestFullJoinCarriesTheKeyFromBothSides(t *testing.T) {
+	full := run(t, Full)
+	key := full.Index("cust_id")
+	seen := map[int64]bool{}
+	var nulls int
+	for _, row := range full.Rows {
+		if row[key].Null {
+			nulls++
+			continue
+		}
+		seen[row[key].I] = true
+	}
+	// Customers 4 and 5 have no order, so they arrive from the right side and
+	// must still carry their key rather than a null.
+	for _, id := range []int64{4, 5} {
+		if !seen[id] {
+			t.Errorf("full join lost the key for unmatched customer %d", id)
+		}
+	}
+	// Order 14's null customer stays null.
+	if nulls != 1 {
+		t.Errorf("expected exactly one null key row, got %d", nulls)
+	}
+}
+
+func TestMissingJoinColumnIsATypedError(t *testing.T) {
+	_, err := Execute(orders(), customers(), Spec{
+		Type:      Inner,
+		LeftKeys:  []string{"nope"},
+		RightKeys: []string{"cust_id"},
+	})
+	if err == nil {
+		t.Fatal("expected an error for a missing join column")
+	}
+	if got := err.Error(); got[:17] != "COLUMN_NOT_FOUND:" {
+		t.Errorf("want a COLUMN_NOT_FOUND error, got %q", got)
+	}
+}
