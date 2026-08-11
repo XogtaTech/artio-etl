@@ -1,5 +1,9 @@
 # Overnight state — 11 August 2026
 
+> A readable version of this report is published at
+> <https://claude.ai/code/artifact/6dc01847-e2cd-4ad8-b0fb-3963495e658f>
+> (private to you until you share it).
+
 Three pieces of work, in the order they happened. Everything is committed;
 nothing is left half-applied. Read §0 if you read nothing else.
 
@@ -12,7 +16,8 @@ nothing is left half-applied. Read §0 if you read nothing else.
 | **e2e stack** | All 7 services up. Two had been dead for 6 days; restarted. **119/119 assertions pass.** |
 | **gomainframe → source-only** | Synced. Builds, 8/8 packages pass, consumer `copyparq` 7/7 passes. |
 | **etl-engine → source-only** | Merged, **not** overwritten. 22 files in, 0 deleted. Engine suite green, UI 103/103 green. |
-| **Go engine (new)** | `~/Desktop/etl-engine-go`, 4 commits. All 8 joins + grouping match PySpark on live data. |
+| **Go engine (new)** | `~/Desktop/etl-engine-go`, 6 commits. Runs **20 of 25** real pipelines; all 8 joins + grouping match PySpark. |
+| **Re-verified at the end** | The 119 assertions were run again after all of tonight's work: still **119/119**. |
 
 **The one thing to check first:** the etl-engine merge resolved a genuine
 semantic collision — both sides had independently claimed contract version
@@ -228,7 +233,42 @@ Also: of the PySpark engine's 60 modules, **only 11 import pyspark**. Everything
 that decides what a pipeline *means* is already Spark-free. A second engine
 needs a second executor, not a second contract.
 
-### 4.4 What is deliberately absent
+### 4.4 Coverage against your real pipelines
+
+All 25 pipeline documents in `live/work` were run through it:
+**25 validate, 20 run, 5 refused.**
+
+The refusals matter more than the runs. An earlier pass "ran" 20 — including
+`customer_scd2` and `orders_cdc` — but only because the writer ignored the
+`scd2`/`cdc` load modes and wrote a plain file. That is a table with the right
+row count and the wrong contents, and it would pass a count-based comparison. The
+engine now checks every document against its real capabilities *before reading a
+row* and refuses with a typed error naming the JSON pointer.
+
+| refused | because |
+|---|---|
+| `customer_scd2`, `orders_cdc` | load modes `scd2` / `cdc` |
+| `quality_gate`, `step4_publish` | a `quality` gate |
+| `guarded_load` | a `when` guard |
+
+An Iceberg **source** was the biggest gap, so I built it — through
+`iceberg-go`'s hadoop catalog, resolving the current snapshot rather than
+listing the directory (an overwritten Iceberg table keeps its superseded files
+for time travel, so a directory read returns every generation at once). The Go
+engine now reads `chain.step1_customers` — a governed table the PySpark engine
+wrote into the shared lake — and joins it to MySQL. That unlocked two more hops
+of the chain and moved coverage from 18 to 20.
+
+The five refusals left reduce to three missing features: MERGE semantics
+(`scd2`/`cdc`), `when` guards, and quality gates with dead-letter routing.
+
+Verified value-by-value against PySpark, not just by row count:
+`transform_string`'s **14 transform outputs are character-for-character
+identical**, including a one-argument `replace` (removal), `lpad`, `rpad`,
+`regexp_replace`, `initcap` and a `concat` with a column reference. Full matrix
+in `docs/COVERAGE.md`.
+
+### 4.5 What is deliberately absent
 
 SCD2, CDC, quality gates, governed-table commits, spill to disk, decimal types.
 Nothing is half-implemented. `docs/FEASIBILITY.md` grades each one.
