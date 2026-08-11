@@ -157,7 +157,7 @@ func buildQuery(src contract.Source, cols []contract.Column, conn contract.Conne
 		host = u.Scheme + "://" + u.Host
 	}
 	if src.Mode == "sql" {
-		return src.Query, Dataset{Namespace: host, Name: "(query)"}
+		return src.SQL, Dataset{Namespace: host, Name: "(query)"}
 	}
 	names := make([]string, 0, len(cols))
 	for _, c := range cols {

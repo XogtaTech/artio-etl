@@ -61,10 +61,12 @@ type Source struct {
 	Connection string `json:"connection"`
 	Mode       string `json:"mode"`
 	Table      string `json:"table"`
-	Query      string `json:"query"`
-	Format     string `json:"format"`
-	Path       string `json:"path"`
-	Catalog    string `json:"catalog"`
+	// SQL is the pushed-down query for mode "sql". The contract spells this
+	// field `sql`, not `query`.
+	SQL     string `json:"sql"`
+	Format  string `json:"format"`
+	Path    string `json:"path"`
+	Catalog string `json:"catalog"`
 }
 
 // Column is a projected column, optionally transformed and renamed.
@@ -97,15 +99,46 @@ type Arg struct {
 }
 
 // Join combines two blocks, or filters one in the passthrough case.
+//
+// GroupBy and Aggregates live here rather than on a node of their own, which is
+// what ADR 0008 decided: grouping is a property of the join that produced the
+// rows. Declaring either requires contract version 1.4.
 type Join struct {
-	Name    string   `json:"name"`
-	Left    string   `json:"left"`
-	Right   string   `json:"right,omitempty"`
-	Type    string   `json:"type"`
-	Using   []string `json:"using,omitempty"`
-	Filters []string `json:"filters,omitempty"`
-	Aliases []Alias  `json:"aliases,omitempty"`
-	When    any      `json:"when,omitempty"`
+	Name       string      `json:"name"`
+	Left       string      `json:"left"`
+	Right      string      `json:"right,omitempty"`
+	Type       string      `json:"type"`
+	Using      []string    `json:"using,omitempty"`
+	Filters    []string    `json:"filters,omitempty"`
+	Aliases    []Alias     `json:"aliases,omitempty"`
+	GroupBy    []string    `json:"groupBy,omitempty"`
+	Aggregates []Aggregate `json:"aggregates,omitempty"`
+	// Having filters the grouped rows, so it reads the aggregates' output
+	// names rather than the input columns. `filters` is the WHERE that runs
+	// before grouping; this is the HAVING that runs after.
+	Having []string `json:"having,omitempty"`
+	When   any      `json:"when,omitempty"`
+}
+
+// Aggregate is one aggregation over the rows of a group. The owning column is
+// the implicit and only argument.
+type Aggregate struct {
+	Column string `json:"column"`
+	Fn     string `json:"fn"`
+	Alias  string `json:"alias,omitempty"`
+}
+
+// Grouping reports whether this join aggregates. The contract keeps groupBy and
+// aggregates together, so either one means the node groups.
+func (j Join) Grouping() bool { return len(j.GroupBy) > 0 || len(j.Aggregates) > 0 }
+
+// OutputName is `alias ?? fn_column`, matching the PySpark engine. Spark's own
+// default of `sum(amount)` is legal but awkward as a downstream identifier.
+func (a Aggregate) OutputName() string {
+	if a.Alias != "" {
+		return a.Alias
+	}
+	return fmt.Sprintf("%s_%s", a.Fn, a.Column)
 }
 
 // Alias renames a column after a join, which is how a cross join resolves a
@@ -203,8 +236,8 @@ func (d *Document) Validate() error {
 						"mode \"table\" needs a table")
 				}
 			case "sql":
-				if b.Source.Query == "" {
-					return errAt("MISSING_QUERY", ptr+"/source/query",
+				if b.Source.SQL == "" {
+					return errAt("MISSING_QUERY", ptr+"/source/sql",
 						"mode \"sql\" needs a query")
 				}
 			default:
@@ -269,6 +302,14 @@ func (d *Document) Validate() error {
 				return errAt("UNEXPECTED_INPUT", ptr+"/right",
 					"a passthrough join takes one input")
 			}
+			// The contract requires filters here. A passthrough with none is a
+			// node that does nothing, and the PySpark engine rejects it — so
+			// this engine must too, or a document valid for one is invalid for
+			// the other.
+			if len(j.Filters) == 0 {
+				return errAt("SCHEMA_VIOLATION", ptr+"/filters",
+					"a passthrough join requires filters")
+			}
 		} else {
 			if _, ok := names[j.Right]; !ok {
 				return errAt("UNKNOWN_INPUT", ptr+"/right", "%q is not a defined node", j.Right)
@@ -276,6 +317,22 @@ func (d *Document) Validate() error {
 			if j.Type != "cross" && len(j.Using) == 0 {
 				return errAt("MISSING_JOIN_KEYS", ptr+"/using",
 					"a %s join needs join keys", j.Type)
+			}
+		}
+		// A document that uses a feature without declaring the version that
+		// unlocks it is rejected, rather than quietly accepted by an engine
+		// that happens to understand it.
+		if j.Grouping() && d.Version < "1.4" {
+			return errAt("UNDECLARED_FEATURE", ptr+"/groupBy",
+				"grouping needs version 1.4; this document declares %s", d.Version)
+		}
+		for k, a := range j.Aggregates {
+			aptr := fmt.Sprintf("%s/aggregates/%d", ptr, k)
+			if a.Column == "" {
+				return errAt("MISSING_COLUMN", aptr+"/column", "an aggregate needs a column")
+			}
+			if a.Fn == "" {
+				return errAt("MISSING_FUNCTION", aptr+"/fn", "an aggregate needs a function")
 			}
 		}
 		names[j.Name] = "join"

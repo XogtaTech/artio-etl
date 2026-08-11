@@ -1,0 +1,200 @@
+package aggregate
+
+import (
+	"math"
+	"testing"
+
+	"github.com/xogtatech/etl-engine-go/internal/frame"
+)
+
+// The customer fixture rows: three regions, one null email, one zero balance
+// and one negative balance.
+func customers() *frame.Frame {
+	f := frame.New([]frame.Field{
+		{Name: "region", Kind: frame.KindString},
+		{Name: "email", Kind: frame.KindString},
+		{Name: "balance", Kind: frame.KindFloat},
+	})
+	f.Rows = [][]frame.Value{
+		{frame.Str("US"), frame.Str("ada@example.com"), frame.Float(1250.00)},
+		{frame.Str("US"), frame.Str("bo@example.com"), frame.Float(99.00)},
+		{frame.Str("EU"), frame.Str("cy@example.com"), frame.Float(42000.50)},
+		{frame.Str("EU"), frame.NullOf(frame.KindString), frame.Float(0.00)},
+		{frame.Str("APAC"), frame.Str("eve@example.com"), frame.Float(-17.25)},
+	}
+	return f
+}
+
+func groupByRegion(t *testing.T, specs ...Spec) map[string][]frame.Value {
+	t.Helper()
+	out, err := Apply(customers(), []string{"region"}, specs)
+	if err != nil {
+		t.Fatalf("aggregate: %v", err)
+	}
+	byRegion := map[string][]frame.Value{}
+	for _, row := range out.Rows {
+		byRegion[row[0].String()] = row
+	}
+	return byRegion
+}
+
+func TestCountIgnoresNulls(t *testing.T) {
+	// EU has two customers but one has a null email, so count(email) is 1.
+	rows := groupByRegion(t, Spec{Column: "email", Fn: "count"})
+	if got := rows["EU"][1].I; got != 1 {
+		t.Errorf("count(email) for EU = %d, want 1 — the null must not be counted", got)
+	}
+	if got := rows["US"][1].I; got != 2 {
+		t.Errorf("count(email) for US = %d, want 2", got)
+	}
+}
+
+func TestSumAndAvgAcrossGroups(t *testing.T) {
+	rows := groupByRegion(t,
+		Spec{Column: "balance", Fn: "sum"},
+		Spec{Column: "balance", Fn: "avg"},
+	)
+	if got := rows["US"][1].F; math.Abs(got-1349.00) > 1e-9 {
+		t.Errorf("sum(balance) US = %v, want 1349", got)
+	}
+	if got := rows["US"][2].F; math.Abs(got-674.50) > 1e-9 {
+		t.Errorf("avg(balance) US = %v, want 674.5", got)
+	}
+	// The negative balance must survive rather than being clamped.
+	if got := rows["APAC"][1].F; math.Abs(got-(-17.25)) > 1e-9 {
+		t.Errorf("sum(balance) APAC = %v, want -17.25", got)
+	}
+}
+
+func TestMinMaxKeepTheColumnType(t *testing.T) {
+	rows := groupByRegion(t,
+		Spec{Column: "balance", Fn: "min"},
+		Spec{Column: "balance", Fn: "max"},
+	)
+	if got := rows["US"][1].F; got != 99 {
+		t.Errorf("min US = %v, want 99", got)
+	}
+	if got := rows["US"][2].F; got != 1250 {
+		t.Errorf("max US = %v, want 1250", got)
+	}
+	if k := rows["US"][1].Kind; k != frame.KindFloat {
+		t.Errorf("min lost the column type: %v", k)
+	}
+}
+
+// A group whose values are all null yields null, not zero. Zero would be a
+// claim the data does not make.
+func TestAllNullGroupYieldsNullNotZero(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "region", Kind: frame.KindString},
+		{Name: "balance", Kind: frame.KindFloat},
+	})
+	f.Rows = [][]frame.Value{
+		{frame.Str("US"), frame.NullOf(frame.KindFloat)},
+		{frame.Str("US"), frame.NullOf(frame.KindFloat)},
+	}
+	out, err := Apply(f, []string{"region"}, []Spec{
+		{Column: "balance", Fn: "sum"},
+		{Column: "balance", Fn: "count"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.Rows[0][1].Null {
+		t.Errorf("sum of an all-null group = %v, want null", out.Rows[0][1].String())
+	}
+	if out.Rows[0][2].I != 0 {
+		t.Errorf("count of an all-null group = %d, want 0", out.Rows[0][2].I)
+	}
+}
+
+// Unlike a join key, a null group key forms a group: grouping asks which rows
+// share a value, and all-null is a legitimate answer.
+func TestANullGroupKeyFormsItsOwnGroup(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "region", Kind: frame.KindString},
+		{Name: "n", Kind: frame.KindInt},
+	})
+	f.Rows = [][]frame.Value{
+		{frame.Str("US"), frame.Int(1)},
+		{frame.NullOf(frame.KindString), frame.Int(2)},
+		{frame.NullOf(frame.KindString), frame.Int(3)},
+	}
+	out, err := Apply(f, []string{"region"}, []Spec{{Column: "n", Fn: "sum"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.NumRows() != 2 {
+		t.Fatalf("got %d groups, want 2 (US and the null key)", out.NumRows())
+	}
+	for _, row := range out.Rows {
+		if row[0].Null && row[1].F != 5 {
+			t.Errorf("the null-key group summed to %v, want 5", row[1].F)
+		}
+	}
+}
+
+func TestSampleVarianceUsesNMinusOne(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "v", Kind: frame.KindFloat},
+	})
+	// Values 2, 4, 4, 4, 5, 5, 7, 9: sample variance is 4.571428…, population
+	// variance is 4. Getting the denominator wrong is silent and plausible.
+	for _, v := range []float64{2, 4, 4, 4, 5, 5, 7, 9} {
+		f.Rows = append(f.Rows, []frame.Value{frame.Str("g"), frame.Float(v)})
+	}
+	out, err := Apply(f, []string{"g"}, []Spec{
+		{Column: "v", Fn: "variance"},
+		{Column: "v", Fn: "stddev"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.Rows[0][1].F; math.Abs(got-32.0/7.0) > 1e-9 {
+		t.Errorf("variance = %v, want %v (sample, n-1)", got, 32.0/7.0)
+	}
+	if got := out.Rows[0][2].F; math.Abs(got-math.Sqrt(32.0/7.0)) > 1e-9 {
+		t.Errorf("stddev = %v", got)
+	}
+}
+
+func TestSingleRowGroupHasNoSampleVariance(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "v", Kind: frame.KindFloat},
+	})
+	f.Rows = [][]frame.Value{{frame.Str("g"), frame.Float(3)}}
+	out, err := Apply(f, []string{"g"}, []Spec{{Column: "v", Fn: "variance"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.Rows[0][1].Null {
+		t.Errorf("variance of one observation = %v, want null", out.Rows[0][1].String())
+	}
+}
+
+func TestOutputNameDefaultsToFnColumn(t *testing.T) {
+	if got := (Spec{Column: "amount", Fn: "sum"}).OutputName(); got != "sum_amount" {
+		t.Errorf("OutputName = %q, want sum_amount", got)
+	}
+	if got := (Spec{Column: "amount", Fn: "sum", Alias: "revenue"}).OutputName(); got != "revenue" {
+		t.Errorf("alias ignored: %q", got)
+	}
+}
+
+func TestCollidingOutputNameIsRejected(t *testing.T) {
+	_, err := Apply(customers(), []string{"region"}, []Spec{
+		{Column: "balance", Fn: "sum", Alias: "region"},
+	})
+	if err == nil {
+		t.Fatal("an aggregate aliased onto a group key should be refused")
+	}
+}
+
+func TestUnknownAggregateIsATypedError(t *testing.T) {
+	_, err := Apply(customers(), []string{"region"}, []Spec{{Column: "balance", Fn: "median"}})
+	if err == nil {
+		t.Fatal("expected UNKNOWN_AGGREGATE")
+	}
+}

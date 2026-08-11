@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/xogtatech/etl-engine-go/internal/aggregate"
 	"github.com/xogtatech/etl-engine-go/internal/contract"
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 	"github.com/xogtatech/etl-engine-go/internal/joins"
@@ -122,6 +123,31 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			if err != nil {
 				return fail(res, started, "FILTER_FAILED", "", err)
 			}
+		}
+		// Grouping happens after the join and after its filters: a filter
+		// declared on the node selects the rows that are then grouped, which is
+		// a WHERE rather than a HAVING.
+		if j.Grouping() {
+			specs := make([]aggregate.Spec, len(j.Aggregates))
+			for i, a := range j.Aggregates {
+				specs[i] = aggregate.Spec{Column: a.Column, Fn: a.Fn, Alias: a.Alias}
+			}
+			result, err = aggregate.Apply(result, j.GroupBy, specs)
+			if err != nil {
+				return fail(res, started, "AGGREGATE_FAILED", "", err)
+			}
+			// HAVING reads the grouped output, so it runs here and can name an
+			// aggregate's alias. Applying it before the group-by would silently
+			// turn it into a WHERE.
+			if len(j.Having) > 0 {
+				result, err = applyFilters(result, j.Having)
+				if err != nil {
+					return fail(res, started, "HAVING_FAILED", "", err)
+				}
+			}
+		} else if len(j.Having) > 0 {
+			return fail(res, started, "HAVING_WITHOUT_GROUPING", "",
+				fmt.Errorf("%q declares `having` but does not group", j.Name))
 		}
 		frames[j.Name] = result
 		res.Nodes[j.Name] = result.NumRows()
