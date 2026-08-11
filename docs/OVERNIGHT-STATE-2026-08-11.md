@@ -224,9 +224,36 @@ size:
 | 5,000,000 | **2,490 ms** | 3,341 ms | 2,170 ms | 417 ms |
 | 10,000,000 | 9,257 ms | **5,384 ms** | 8,671 ms | 1,767 ms |
 
-**Crossover is ~6–7 million rows.** Below it Go wins because Spark's ~3.2 s of
-startup dominates; above it Spark wins because its join genuinely scales and
-Go's hash join is linear and entirely in memory.
+**Corrected on the morning of 11 Aug — the table above was measured with a
+single-threaded Go join against Spark on `local[2]`, on a 12-core machine.** One
+core against two, reported as a property of the two engines. Re-measured with a
+partitioned parallel join and Spark on `local[12]`:
+
+| left rows | Go (4 workers, GOGC=400) | Spark `local[12]` |
+|---:|---:|---:|
+| 1,000,000 | **221 ms** | 4,223 ms |
+| 5,000,000 | **1,554 ms** | 4,177 ms |
+| 10,000,000 | **~3,000 ms** | 4,920 ms |
+| 12,000,000 | **4,435 ms** | ~4,600 ms |
+| 20,000,000 | 12,547 ms | **4,989 ms** |
+
+**Crossover is ~12–13 million rows**, not 6–7 — roughly double.
+
+Threads were not the lever, and this is the more useful finding. Twelve workers
+buy only **1.6×** and it degrades past four (1: 7,087 ms · 2: 5,986 · 4: 4,388 ·
+8: 5,023 · 12: 6,052). The partitioning is clean and passes `-race`, so that is
+not contention — it is memory. At 4 workers, `GOGC=400` alone takes the join
+from 5,714 ms to 2,516: **GC was ~55% of it**, and the collector knob beat every
+core on the machine.
+
+The cause is `frame.Value` at **80 bytes** — a tagged union paying for an int64,
+a float64, a string header and a 24-byte `time.Time` in every cell. A 9.5M-row
+result allocates ~3 GB. That is why Go goes superlinear past ~10M while Spark
+stays flat, and why at 20M Spark's join is 1,714 ms against Go's 11,556.
+
+**The next move is a columnar frame, not more cores.** 8 bytes per int64 cell
+instead of 80, nulls in a validity bitmap — roughly an order of magnitude less
+allocation. Adding threads to the current layout is close to spent.
 
 ### 4.3 The finding that matters most
 
