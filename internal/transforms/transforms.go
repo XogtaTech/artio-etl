@@ -17,6 +17,7 @@ package transforms
 import (
 	"crypto/md5"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"fmt"
 	"math"
@@ -86,7 +87,15 @@ func (r resolved) asInt() (int, bool) {
 	return int(f), ok
 }
 
-func (r resolved) isNull() bool { return !r.lit && r.val.Null }
+// isNull covers both shapes a null can arrive in: an unset column value, and a
+// literal NULL written into the document. Missing the literal case made
+// equal_null(NULL, NULL) answer false where Spark answers true.
+func (r resolved) isNull() bool {
+	if r.lit {
+		return r.raw == nil
+	}
+	return r.val.Null
+}
 
 // Fn is the signature every curated function implements. `owner` is the value of
 // the column the transform is declared on.
@@ -359,11 +368,10 @@ func init() {
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
-		if f < 0 {
-			// SQL returns null for the square root of a negative rather than
-			// NaN, and a NaN would survive into Parquet as a real value.
-			return frame.NullOf(frame.KindFloat), nil
-		}
+		// Spark returns NaN for the square root of a negative, not null —
+		// verified against Spark 4.2, and worth stating because the log family
+		// three lines away returns null for the same kind of domain error.
+		// math.Sqrt already yields NaN here, so nothing special is needed.
 		return frame.Float(math.Sqrt(f)), nil
 	})
 
@@ -372,9 +380,30 @@ func init() {
 		sum := md5.Sum([]byte(o.String()))
 		return frame.Str(hex.EncodeToString(sum[:])), nil
 	})
-	register("sha2", "hash", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		sum := sha256.Sum256([]byte(o.String()))
-		return frame.Str(hex.EncodeToString(sum[:])), nil
+	// Spark's sha2(expr, numBits) requires the bit length; 0 and 256 both mean
+	// SHA-256. Accepting one argument here would take a document Spark rejects.
+	register("sha2", "hash", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		bits := 256
+		if len(args) > 0 {
+			if b, ok := args[0].asInt(); ok && b != 0 {
+				bits = b
+			}
+		}
+		switch bits {
+		case 224:
+			sum := sha256.Sum224([]byte(o.String()))
+			return frame.Str(hex.EncodeToString(sum[:])), nil
+		case 256:
+			sum := sha256.Sum256([]byte(o.String()))
+			return frame.Str(hex.EncodeToString(sum[:])), nil
+		case 384:
+			sum := sha512.Sum384([]byte(o.String()))
+			return frame.Str(hex.EncodeToString(sum[:])), nil
+		case 512:
+			sum := sha512.Sum512([]byte(o.String()))
+			return frame.Str(hex.EncodeToString(sum[:])), nil
+		}
+		return frame.NullOf(frame.KindString), nil
 	})
 
 	// ---- datetime --------------------------------------------------------

@@ -1,0 +1,1034 @@
+[
+ {
+  "fn": "abs",
+  "owner": -5,
+  "args": []
+ },
+ {
+  "fn": "acos",
+  "owner": 0.5,
+  "args": []
+ },
+ {
+  "fn": "acos",
+  "owner": 2,
+  "args": []
+ },
+ {
+  "fn": "acosh",
+  "owner": 2,
+  "args": []
+ },
+ {
+  "fn": "acosh",
+  "owner": 0.5,
+  "args": []
+ },
+ {
+  "fn": "ascii",
+  "owner": "A",
+  "args": []
+ },
+ {
+  "fn": "ascii",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "asin",
+  "owner": 0.5,
+  "args": []
+ },
+ {
+  "fn": "asin",
+  "owner": 2,
+  "args": []
+ },
+ {
+  "fn": "asinh",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "atan",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "atan2",
+  "owner": 1,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "atanh",
+  "owner": 0.5,
+  "args": []
+ },
+ {
+  "fn": "atanh",
+  "owner": 2,
+  "args": []
+ },
+ {
+  "fn": "base64",
+  "owner": "hello",
+  "args": []
+ },
+ {
+  "fn": "bigint",
+  "owner": "42",
+  "args": []
+ },
+ {
+  "fn": "bin",
+  "owner": 5,
+  "args": []
+ },
+ {
+  "fn": "bit_count",
+  "owner": 7,
+  "args": []
+ },
+ {
+  "fn": "bit_get",
+  "owner": 5,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "bit_get",
+  "owner": 5,
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "bit_length",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "boolean",
+  "owner": "true",
+  "args": []
+ },
+ {
+  "fn": "boolean",
+  "owner": "false",
+  "args": []
+ },
+ {
+  "fn": "bround",
+  "owner": 2.5,
+  "args": []
+ },
+ {
+  "fn": "bround",
+  "owner": 3.5,
+  "args": []
+ },
+ {
+  "fn": "bround",
+  "owner": 2.567,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "btrim",
+  "owner": "xxabcxx",
+  "args": [
+   "x"
+  ]
+ },
+ {
+  "fn": "cbrt",
+  "owner": 27,
+  "args": []
+ },
+ {
+  "fn": "cbrt",
+  "owner": -8,
+  "args": []
+ },
+ {
+  "fn": "ceil",
+  "owner": 2.1,
+  "args": []
+ },
+ {
+  "fn": "ceiling",
+  "owner": 2.1,
+  "args": []
+ },
+ {
+  "fn": "ceiling",
+  "owner": -2.1,
+  "args": []
+ },
+ {
+  "fn": "char",
+  "owner": 65,
+  "args": []
+ },
+ {
+  "fn": "char_length",
+  "owner": "\u00c9ve",
+  "args": []
+ },
+ {
+  "fn": "character_length",
+  "owner": "\u00c9ve",
+  "args": []
+ },
+ {
+  "fn": "chr",
+  "owner": 65,
+  "args": []
+ },
+ {
+  "fn": "coalesce",
+  "owner": null,
+  "args": [
+   "fb"
+  ]
+ },
+ {
+  "fn": "coalesce",
+  "owner": "x",
+  "args": [
+   "fb"
+  ]
+ },
+ {
+  "fn": "concat_ws",
+  "owner": "-",
+  "args": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "fn": "contains",
+  "owner": "hello",
+  "args": [
+   "ell"
+  ]
+ },
+ {
+  "fn": "conv",
+  "owner": "ff",
+  "args": [
+   16,
+   10
+  ]
+ },
+ {
+  "fn": "conv",
+  "owner": "255",
+  "args": [
+   10,
+   16
+  ]
+ },
+ {
+  "fn": "cos",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "cosh",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "cot",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "cot",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "crc32",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "csc",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "date_add",
+  "owner": "2026-07-30",
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "date_sub",
+  "owner": "2026-08-02",
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-08-02",
+  "args": [
+   "2026-08-01"
+  ]
+ },
+ {
+  "fn": "dayofmonth",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "degrees",
+  "owner": 3.141592653589793,
+  "args": []
+ },
+ {
+  "fn": "double",
+  "owner": "4.5",
+  "args": []
+ },
+ {
+  "fn": "elt",
+  "owner": 2,
+  "args": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "fn": "endswith",
+  "owner": "hello",
+  "args": [
+   "lo"
+  ]
+ },
+ {
+  "fn": "equal_null",
+  "owner": null,
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "equal_null",
+  "owner": "a",
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "equal_null",
+  "owner": "a",
+  "args": [
+   "b"
+  ]
+ },
+ {
+  "fn": "exp",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "expm1",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "factorial",
+  "owner": 5,
+  "args": []
+ },
+ {
+  "fn": "factorial",
+  "owner": -1,
+  "args": []
+ },
+ {
+  "fn": "factorial",
+  "owner": 21,
+  "args": []
+ },
+ {
+  "fn": "factorial",
+  "owner": 20,
+  "args": []
+ },
+ {
+  "fn": "find_in_set",
+  "owner": "b",
+  "args": [
+   "a,b,c"
+  ]
+ },
+ {
+  "fn": "find_in_set",
+  "owner": "z",
+  "args": [
+   "a,b,c"
+  ]
+ },
+ {
+  "fn": "floor",
+  "owner": 2.9,
+  "args": []
+ },
+ {
+  "fn": "format_number",
+  "owner": 1234567.891,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "getbit",
+  "owner": 5,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "greatest",
+  "owner": 99,
+  "args": [
+   100
+  ]
+ },
+ {
+  "fn": "hex",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "hypot",
+  "owner": 3,
+  "args": [
+   4
+  ]
+ },
+ {
+  "fn": "ifnull",
+  "owner": null,
+  "args": [
+   "fallback"
+  ]
+ },
+ {
+  "fn": "ifnull",
+  "owner": "x",
+  "args": [
+   "fallback"
+  ]
+ },
+ {
+  "fn": "initcap",
+  "owner": "ada lovelace",
+  "args": []
+ },
+ {
+  "fn": "instr",
+  "owner": "hello",
+  "args": [
+   "ll"
+  ]
+ },
+ {
+  "fn": "instr",
+  "owner": "hello",
+  "args": [
+   "zz"
+  ]
+ },
+ {
+  "fn": "int",
+  "owner": "42",
+  "args": []
+ },
+ {
+  "fn": "isnan",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "isnotnull",
+  "owner": null,
+  "args": []
+ },
+ {
+  "fn": "isnotnull",
+  "owner": "x",
+  "args": []
+ },
+ {
+  "fn": "isnull",
+  "owner": null,
+  "args": []
+ },
+ {
+  "fn": "isnull",
+  "owner": "x",
+  "args": []
+ },
+ {
+  "fn": "last_day",
+  "owner": "2026-08-01",
+  "args": []
+ },
+ {
+  "fn": "lcase",
+  "owner": "ABC",
+  "args": []
+ },
+ {
+  "fn": "least",
+  "owner": 1250,
+  "args": [
+   100
+  ]
+ },
+ {
+  "fn": "left",
+  "owner": "abc",
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "left",
+  "owner": "abc",
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "len",
+  "owner": "\u00c9ve",
+  "args": []
+ },
+ {
+  "fn": "length",
+  "owner": "\u00c9ve \u00c5dams",
+  "args": []
+ },
+ {
+  "fn": "levenshtein",
+  "owner": "kitten",
+  "args": [
+   "sitting"
+  ]
+ },
+ {
+  "fn": "ln",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "ln",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "ln",
+  "owner": -1,
+  "args": []
+ },
+ {
+  "fn": "log",
+  "owner": 100,
+  "args": [
+   10
+  ]
+ },
+ {
+  "fn": "log",
+  "owner": 0,
+  "args": [
+   10
+  ]
+ },
+ {
+  "fn": "log10",
+  "owner": 100,
+  "args": []
+ },
+ {
+  "fn": "log10",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "log1p",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "log1p",
+  "owner": -1,
+  "args": []
+ },
+ {
+  "fn": "log2",
+  "owner": 8,
+  "args": []
+ },
+ {
+  "fn": "log2",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "lower",
+  "owner": "ABC",
+  "args": []
+ },
+ {
+  "fn": "lpad",
+  "owner": "ab",
+  "args": [
+   5,
+   "."
+  ]
+ },
+ {
+  "fn": "ltrim",
+  "owner": "  a",
+  "args": []
+ },
+ {
+  "fn": "luhn_check",
+  "owner": "4111111111111111",
+  "args": []
+ },
+ {
+  "fn": "luhn_check",
+  "owner": "4111111111111112",
+  "args": []
+ },
+ {
+  "fn": "md5",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "month",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "nanvl",
+  "owner": 1,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "negative",
+  "owner": 5,
+  "args": []
+ },
+ {
+  "fn": "nullif",
+  "owner": "EU",
+  "args": [
+   "EU"
+  ]
+ },
+ {
+  "fn": "nullif",
+  "owner": "US",
+  "args": [
+   "EU"
+  ]
+ },
+ {
+  "fn": "nullifzero",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "nullifzero",
+  "owner": 5,
+  "args": []
+ },
+ {
+  "fn": "nvl",
+  "owner": null,
+  "args": [
+   "fallback"
+  ]
+ },
+ {
+  "fn": "nvl",
+  "owner": "x",
+  "args": [
+   "fallback"
+  ]
+ },
+ {
+  "fn": "nvl2",
+  "owner": null,
+  "args": [
+   "notnull",
+   "isnull"
+  ]
+ },
+ {
+  "fn": "nvl2",
+  "owner": "x",
+  "args": [
+   "notnull",
+   "isnull"
+  ]
+ },
+ {
+  "fn": "octet_length",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "pmod",
+  "owner": -7,
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "pmod",
+  "owner": 7,
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "positive",
+  "owner": -5,
+  "args": []
+ },
+ {
+  "fn": "pow",
+  "owner": 2,
+  "args": [
+   10
+  ]
+ },
+ {
+  "fn": "power",
+  "owner": 2,
+  "args": [
+   10
+  ]
+ },
+ {
+  "fn": "quote",
+  "owner": "it's",
+  "args": []
+ },
+ {
+  "fn": "radians",
+  "owner": 180,
+  "args": []
+ },
+ {
+  "fn": "regexp_replace",
+  "owner": "ada@x.com",
+  "args": [
+   "^[a-z]+@",
+   "redacted@"
+  ]
+ },
+ {
+  "fn": "repeat",
+  "owner": "ab",
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "repeat",
+  "owner": "ab",
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "replace",
+  "owner": "a@example.com",
+  "args": [
+   "@example.com"
+  ]
+ },
+ {
+  "fn": "replace",
+  "owner": "US",
+  "args": [
+   "US",
+   "USA"
+  ]
+ },
+ {
+  "fn": "reverse",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "right",
+  "owner": "abc",
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "right",
+  "owner": "abc",
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "rint",
+  "owner": 2.5,
+  "args": []
+ },
+ {
+  "fn": "rint",
+  "owner": 3.5,
+  "args": []
+ },
+ {
+  "fn": "round",
+  "owner": 2.5,
+  "args": []
+ },
+ {
+  "fn": "round",
+  "owner": -17.25,
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "rpad",
+  "owner": "ab",
+  "args": [
+   5,
+   "*"
+  ]
+ },
+ {
+  "fn": "rtrim",
+  "owner": "a  ",
+  "args": []
+ },
+ {
+  "fn": "sec",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "sha2",
+  "owner": "abc",
+  "args": [
+   256
+  ]
+ },
+ {
+  "fn": "sha2",
+  "owner": "abc",
+  "args": [
+   512
+  ]
+ },
+ {
+  "fn": "sign",
+  "owner": -5,
+  "args": []
+ },
+ {
+  "fn": "sign",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "signum",
+  "owner": -5,
+  "args": []
+ },
+ {
+  "fn": "signum",
+  "owner": 5,
+  "args": []
+ },
+ {
+  "fn": "sin",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "sinh",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "soundex",
+  "owner": "Robert",
+  "args": []
+ },
+ {
+  "fn": "soundex",
+  "owner": "Rupert",
+  "args": []
+ },
+ {
+  "fn": "space",
+  "owner": 3,
+  "args": []
+ },
+ {
+  "fn": "split_part",
+  "owner": "a,b,c",
+  "args": [
+   ",",
+   2
+  ]
+ },
+ {
+  "fn": "sqrt",
+  "owner": 9,
+  "args": []
+ },
+ {
+  "fn": "sqrt",
+  "owner": -1,
+  "args": []
+ },
+ {
+  "fn": "startswith",
+  "owner": "hello",
+  "args": [
+   "he"
+  ]
+ },
+ {
+  "fn": "string",
+  "owner": 42,
+  "args": []
+ },
+ {
+  "fn": "substr",
+  "owner": "abcdef",
+  "args": [
+   2,
+   3
+  ]
+ },
+ {
+  "fn": "substring",
+  "owner": "abcdef",
+  "args": [
+   2,
+   3
+  ]
+ },
+ {
+  "fn": "substring_index",
+  "owner": "a.b.c",
+  "args": [
+   ".",
+   2
+  ]
+ },
+ {
+  "fn": "substring_index",
+  "owner": "a.b.c",
+  "args": [
+   ".",
+   -2
+  ]
+ },
+ {
+  "fn": "tan",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "tanh",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "to_date",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "translate",
+  "owner": "abcd",
+  "args": [
+   "abc",
+   "xy"
+  ]
+ },
+ {
+  "fn": "trim",
+  "owner": "  a  ",
+  "args": []
+ },
+ {
+  "fn": "ucase",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "unbase64",
+  "owner": "aGVsbG8=",
+  "args": []
+ },
+ {
+  "fn": "unhex",
+  "owner": "616263",
+  "args": []
+ },
+ {
+  "fn": "upper",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "url_decode",
+  "owner": "a+b%26c",
+  "args": []
+ },
+ {
+  "fn": "url_encode",
+  "owner": "a b&c",
+  "args": []
+ },
+ {
+  "fn": "year",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "zeroifnull",
+  "owner": null,
+  "args": []
+ },
+ {
+  "fn": "zeroifnull",
+  "owner": 5,
+  "args": []
+ }
+]
