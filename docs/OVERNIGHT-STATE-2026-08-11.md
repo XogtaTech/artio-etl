@@ -16,7 +16,7 @@ nothing is left half-applied. Read §0 if you read nothing else.
 | **e2e stack** | All 7 services up. Two had been dead for 6 days; restarted. **119/119 assertions pass.** |
 | **gomainframe → source-only** | Synced. Builds, 8/8 packages pass, consumer `copyparq` 7/7 passes. |
 | **etl-engine → source-only** | Merged, **not** overwritten. 22 files in, 0 deleted. Engine suite green, UI 103/103 green. |
-| **Go engine (new)** | `~/Desktop/etl-engine-go`, 6 commits. Runs **20 of 25** real pipelines; all 8 joins + grouping match PySpark. |
+| **Go engine (new)** | `~/Desktop/etl-engine-go`, 10 commits. Runs **23 of 25** real pipelines; all 8 joins + grouping match PySpark. |
 | **Re-verified at the end** | The 119 assertions were run again after all of tonight's work: still **119/119**. |
 
 **The one thing to check first:** the etl-engine merge resolved a genuine
@@ -236,7 +236,7 @@ needs a second executor, not a second contract.
 ### 4.4 Coverage against your real pipelines
 
 All 25 pipeline documents in `live/work` were run through it:
-**25 validate, 20 run, 5 refused.**
+**25 validate, 23 run, 2 refused.**
 
 The refusals matter more than the runs. An earlier pass "ran" 20 — including
 `customer_scd2` and `orders_cdc` — but only because the writer ignored the
@@ -245,22 +245,26 @@ row count and the wrong contents, and it would pass a count-based comparison. Th
 engine now checks every document against its real capabilities *before reading a
 row* and refuses with a typed error naming the JSON pointer.
 
-| refused | because |
-|---|---|
-| `customer_scd2`, `orders_cdc` | load modes `scd2` / `cdc` |
-| `quality_gate`, `step4_publish` | a `quality` gate |
-| `guarded_load` | a `when` guard |
+The only two refused are `customer_scd2` and `orders_cdc` — both the same
+underlying gap, row-level MERGE. Everything else these 25 documents exercise now
+runs. Three features were built through the night to get there:
 
-An Iceberg **source** was the biggest gap, so I built it — through
-`iceberg-go`'s hadoop catalog, resolving the current snapshot rather than
-listing the directory (an overwritten Iceberg table keeps its superseded files
-for time travel, so a directory read returns every generation at once). The Go
-engine now reads `chain.step1_customers` — a governed table the PySpark engine
-wrote into the shared lake — and joins it to MySQL. That unlocked two more hops
-of the chain and moved coverage from 18 to 20.
-
-The five refusals left reduce to three missing features: MERGE semantics
-(`scd2`/`cdc`), `when` guards, and quality gates with dead-letter routing.
+- **Iceberg sources**, via `iceberg-go`'s hadoop catalog, resolving the current
+  snapshot rather than listing the directory (an overwritten Iceberg table keeps
+  its superseded files for time travel, so a directory read returns every
+  generation at once). The Go engine reads `chain.step1_customers` — a governed
+  table the PySpark engine wrote into the shared lake — and joins it to MySQL.
+- **`when` guards** (ADR 0006). Verified on `guarded_load` both ways: with
+  `load_mode=full` both targets fire; with `load_mode=delta` the reconciliation
+  target is skipped and absent from the output, so it leaves no lineage edge. An
+  unresolvable guard errors rather than defaulting — defaulting true runs work
+  the author asked to skip, defaulting false skips work they asked to run, and
+  both are silent.
+- **Quality gates** with a mandatory dead-letter. On `quality_gate`: 4 clean rows
+  written, customer 4 rejected for its null email and landed carrying
+  `_dq_failures=email_notNull`, under the same `_dq_*` column names the PySpark
+  engine uses. Run twice, the dead-letter holds two rows while the target still
+  holds four — rejected rows accumulate, the target does not.
 
 Verified value-by-value against PySpark, not just by row count:
 `transform_string`'s **14 transform outputs are character-for-character
