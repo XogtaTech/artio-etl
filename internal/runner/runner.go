@@ -70,6 +70,12 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		Nodes:     map[string]int{},
 	}
 
+	// Refuse anything this engine cannot honour before reading a row, so an
+	// unsupported feature is a typed error rather than a plausible wrong result.
+	if err := Check(doc); err != nil {
+		return fail(res, started, "UNSUPPORTED_FEATURE", "", err)
+	}
+
 	frames := map[string]*frame.Frame{}
 
 	// --- blocks -----------------------------------------------------------

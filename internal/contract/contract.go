@@ -52,6 +52,7 @@ type Block struct {
 	Source  Source   `json:"source"`
 	Columns []Column `json:"columns"`
 	When    any      `json:"when,omitempty"`
+	Quality any      `json:"quality,omitempty"`
 }
 
 // Source names a connection and how to read it. Credentials never appear here —
@@ -157,6 +158,7 @@ type Target struct {
 	Path    string `json:"path,omitempty"`
 	Load    Load   `json:"load"`
 	When    any    `json:"when,omitempty"`
+	Quality any    `json:"quality,omitempty"`
 }
 
 // Load is the write mode.

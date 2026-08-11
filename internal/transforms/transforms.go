@@ -20,6 +20,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 
@@ -211,10 +212,54 @@ func init() {
 		return frame.Str(string(r[start-1 : end])), nil
 	})
 	register("replace", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		if len(args) < 2 {
-			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: replace needs a search and a replacement")
+		if len(args) < 1 {
+			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: replace needs a search string")
 		}
-		return frame.Str(strings.ReplaceAll(o.String(), args[0].asString(), args[1].asString())), nil
+		// The replacement is optional: `replace(email, '@example.com')` removes
+		// the match, matching SQL's two-argument form where the replacement
+		// defaults to the empty string.
+		replacement := ""
+		if len(args) > 1 {
+			replacement = args[1].asString()
+		}
+		return frame.Str(strings.ReplaceAll(o.String(), args[0].asString(), replacement)), nil
+	})
+	register("initcap", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		// Title-case each whitespace-separated word, lowercasing the remainder,
+		// which is what SQL initcap does — "ADA lovelace" becomes "Ada Lovelace".
+		words := strings.Fields(strings.ToLower(o.String()))
+		for i, w := range words {
+			r := []rune(w)
+			r[0] = []rune(strings.ToUpper(string(r[0])))[0]
+			words[i] = string(r)
+		}
+		return frame.Str(strings.Join(words, " ")), nil
+	})
+	register("ltrim", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		return frame.Str(strings.TrimLeft(o.String(), " \t\n\r")), nil
+	})
+	register("rtrim", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		return frame.Str(strings.TrimRight(o.String(), " \t\n\r")), nil
+	})
+	register("lpad", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		return pad(o, args, true)
+	})
+	register("rpad", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		return pad(o, args, false)
+	})
+	register("regexp_replace", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		if len(args) < 2 {
+			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: regexp_replace needs a pattern and a replacement")
+		}
+		re, err := regexp.Compile(args[0].asString())
+		if err != nil {
+			// A bad pattern is a document error, not a row error, so it names
+			// the pattern rather than the row it happened to fail on.
+			return frame.Value{}, fmt.Errorf("INVALID_PATTERN: %q: %v", args[0].asString(), err)
+		}
+		// Go spells a capture reference $1 where SQL engines accept $1 too, so
+		// the common patterns port unchanged.
+		return frame.Str(re.ReplaceAllString(o.String(), args[1].asString())), nil
 	})
 
 	// ---- conditional -----------------------------------------------------
@@ -308,6 +353,18 @@ func init() {
 			return frame.NullOf(frame.KindInt), nil
 		}
 		return frame.Int(int64(math.Floor(f))), nil
+	})
+	register("sqrt", "math", frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		f, ok := o.AsFloat()
+		if !ok {
+			return frame.NullOf(frame.KindFloat), nil
+		}
+		if f < 0 {
+			// SQL returns null for the square root of a negative rather than
+			// NaN, and a NaN would survive into Parquet as a real value.
+			return frame.NullOf(frame.KindFloat), nil
+		}
+		return frame.Float(math.Sqrt(f)), nil
 	})
 
 	// ---- hash ------------------------------------------------------------
@@ -431,6 +488,31 @@ func init() {
 		}
 		return frame.Time(t.UTC()), nil
 	})
+}
+
+// pad implements lpad/rpad: pad to a width with a fill string, truncating when
+// the value is already longer than the target width, as SQL does.
+func pad(o frame.Value, args []resolved, left bool) (frame.Value, error) {
+	if len(args) < 1 {
+		return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: pad needs a width")
+	}
+	width, ok := args[0].asInt()
+	if !ok {
+		return frame.Value{}, fmt.Errorf("ARGUMENT_TYPE: pad needs an integer width")
+	}
+	fill := " "
+	if len(args) > 1 && args[1].asString() != "" {
+		fill = args[1].asString()
+	}
+	r := []rune(o.String())
+	if len(r) >= width {
+		return frame.Str(string(r[:width])), nil
+	}
+	padding := []rune(strings.Repeat(fill, (width-len(r))/len([]rune(fill))+1))[:width-len(r)]
+	if left {
+		return frame.Str(string(padding) + string(r)), nil
+	}
+	return frame.Str(string(r) + string(padding)), nil
 }
 
 func shiftDays(o frame.Value, args []resolved, sign int) (frame.Value, error) {
