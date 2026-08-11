@@ -67,6 +67,8 @@ func Write(f *frame.Frame, table, mode string, opts Options) (*Written, error) {
 	switch format {
 	case "jsonl":
 		err = writeJSONL(f, path)
+	case "parquet":
+		err = writeParquet(f, path)
 	default:
 		err = writeCSV(f, path)
 	}
