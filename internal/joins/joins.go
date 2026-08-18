@@ -78,28 +78,6 @@ type Result struct {
 	Partitions int
 }
 
-// keyOf builds the composite hash key for a materialised row, returning
-// ok=false when any component is null. A composite key with one null component
-// matches nothing, which is the same rule applied per-column.
-//
-// This is the form the spilling join uses, because the rows it keys have come
-// back off disk as rows. The in-memory paths use keyAt below, which reads the
-// same bytes straight out of the columns.
-func keyOf(row []frame.Value, idx []int) (string, bool) {
-	var b strings.Builder
-	for n, i := range idx {
-		k, ok := row[i].Key()
-		if !ok {
-			return "", false
-		}
-		if n > 0 {
-			b.WriteByte(0x1f) // unit separator: cannot occur in a rendered key
-		}
-		b.WriteString(k)
-	}
-	return b.String(), true
-}
-
 // keyAt builds the composite key for row r of f without materialising the row.
 //
 // Building a key was the last thing forcing a 80-byte Value into existence per
@@ -144,43 +122,42 @@ func keyAt(f *frame.Frame, r int, idx []int, b *strings.Builder) (string, bool) 
 
 // keyFn produces a row's join key, returning ok=false for a null — which is the
 // rule that keeps a null out of an inner join's output and inside an anti
-// join's. A keyFn is not safe to share between goroutines; keyMaker hands out
-// one per worker.
+// join's. A keyFn is bound to one frame and is not safe to share between
+// goroutines, so each worker and each spilled partition binds its own.
 type keyFn[K comparable] func(row int) (K, bool)
 
-type keyMaker[K comparable] func() keyFn[K]
+// keyBinder binds a key function to a frame. Passing the binder rather than the
+// function is what lets the parallel path give every worker its own, and lets
+// the spilling path re-bind to each partition it reads back off disk.
+type keyBinder[K comparable] func(f *frame.Frame, idx []int) keyFn[K]
 
-// stringKeys renders composite and non-packable keys. Each key function carries
-// its own builder, so the parallel path's workers do not share one.
-func stringKeys(f *frame.Frame, idx []int) keyMaker[string] {
-	return func() keyFn[string] {
-		var b strings.Builder
-		return func(r int) (string, bool) { return keyAt(f, r, idx, &b) }
-	}
+// bindString renders composite and non-packable keys. Each bound function
+// carries its own builder.
+func bindString(f *frame.Frame, idx []int) keyFn[string] {
+	var b strings.Builder
+	return func(r int) (string, bool) { return keyAt(f, r, idx, &b) }
 }
 
-// packedKeys returns int64 key functions when both sides qualify.
-func packedKeys(left, right *frame.Frame, lIdx, rIdx []int) (keyMaker[int64], keyMaker[int64], bool) {
+// bindPacked reads the single key column's stored int64 directly.
+func bindPacked(f *frame.Frame, idx []int) keyFn[int64] {
+	c := f.Col(idx[0])
+	return func(r int) (int64, bool) { return c.Packed(r) }
+}
+
+// canPack reports whether both sides qualify for the packed key.
+func canPack(left, right *frame.Frame, lIdx, rIdx []int) bool {
 	if len(lIdx) != 1 || len(rIdx) != 1 {
-		return nil, nil, false
+		return false
 	}
 	lc, rc := left.Col(lIdx[0]), right.Col(rIdx[0])
 	if !packable(lc) || !packable(rc) || lc.Kind() != rc.Kind() {
-		return nil, nil, false
+		return false
 	}
 	// Row counts are held as int32 in the hash table's chain, so a build side
 	// beyond that would index the wrong row. It is not a reachable size — two
 	// billion resident rows is more memory than the keys alone could fit in —
 	// but silently joining the wrong rows is not an acceptable way to find out.
-	if left.NumRows() > math.MaxInt32 || right.NumRows() > math.MaxInt32 {
-		return nil, nil, false
-	}
-	of := func(c *frame.Column) keyMaker[int64] {
-		return func() keyFn[int64] {
-			return func(r int) (int64, bool) { return c.Packed(r) }
-		}
-	}
-	return of(lc), of(rc), true
+	return left.NumRows() <= math.MaxInt32 && right.NumRows() <= math.MaxInt32
 }
 
 func packable(c *frame.Column) bool {
@@ -374,11 +351,12 @@ func nullsFor(fields []frame.Field, keep []int) []frame.Value {
 // join holds is its hash table and its output columns — not a slice of 80-byte
 // cells per row on top of them.
 func hashJoin(left, right *frame.Frame, lIdx, rIdx []int, spec Spec) (*Result, error) {
-	if lm, rm, ok := packedKeys(left, right, lIdx, rIdx); ok {
-		return hashJoinOn(left, right, lm(), rm(), lIdx, rIdx, spec)
+	if canPack(left, right, lIdx, rIdx) {
+		return hashJoinOn(left, right,
+			bindPacked(left, lIdx), bindPacked(right, rIdx), lIdx, rIdx, spec)
 	}
 	return hashJoinOn(left, right,
-		stringKeys(left, lIdx)(), stringKeys(right, rIdx)(), lIdx, rIdx, spec)
+		bindString(left, lIdx), bindString(right, rIdx), lIdx, rIdx, spec)
 }
 
 func hashJoinOn[K comparable](
@@ -462,11 +440,12 @@ func appendUnmatchedRight(
 // match. The output schema stays left-then-right so a pipeline can swap the
 // join type without its targets changing shape.
 func rightJoin(left, right *frame.Frame, lIdx, rIdx []int, spec Spec) (*Result, error) {
-	if lm, rm, ok := packedKeys(left, right, lIdx, rIdx); ok {
-		return rightJoinOn(left, right, lm(), rm(), lIdx, rIdx, spec)
+	if canPack(left, right, lIdx, rIdx) {
+		return rightJoinOn(left, right,
+			bindPacked(left, lIdx), bindPacked(right, rIdx), lIdx, rIdx, spec)
 	}
 	return rightJoinOn(left, right,
-		stringKeys(left, lIdx)(), stringKeys(right, rIdx)(), lIdx, rIdx, spec)
+		bindString(left, lIdx), bindString(right, rIdx), lIdx, rIdx, spec)
 }
 
 func rightJoinOn[K comparable](
@@ -501,10 +480,10 @@ func rightJoinOn[K comparable](
 
 // semiAnti emits left rows only, with no right-hand columns at all.
 func semiAnti(left, right *frame.Frame, lIdx, rIdx []int, spec Spec) (*Result, error) {
-	if lm, rm, ok := packedKeys(left, right, lIdx, rIdx); ok {
-		return semiAntiOn(left, right, lm(), rm(), spec)
+	if canPack(left, right, lIdx, rIdx) {
+		return semiAntiOn(left, right, bindPacked(left, lIdx), bindPacked(right, rIdx), spec)
 	}
-	return semiAntiOn(left, right, stringKeys(left, lIdx)(), stringKeys(right, rIdx)(), spec)
+	return semiAntiOn(left, right, bindString(left, lIdx), bindString(right, rIdx), spec)
 }
 
 func semiAntiOn[K comparable](

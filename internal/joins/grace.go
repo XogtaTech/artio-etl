@@ -3,7 +3,6 @@ package joins
 import (
 	"container/heap"
 	"fmt"
-	"strings"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 	"github.com/xogtatech/etl-engine-go/internal/memory"
@@ -14,8 +13,24 @@ import (
 //
 // Both sides are hashed into the same number of partitions, so a left row in
 // partition 3 can only match a right row in partition 3. Each pair is then an
-// ordinary in-memory hash join over a slice of the data. Nothing about the
-// answer changes; only how much of it is resident at once.
+// ordinary in-memory hash join over a slice of the data — the same `table` and
+// the same key functions the resident join uses, re-bound to the partition read
+// back off disk. Nothing about the answer changes; only how much of it is
+// resident at once.
+//
+// Nothing here materialises a row either. A partition is written as batches of
+// columns and read back as a frame, so the spilling path holds cells at the
+// same 8 bytes the in-memory path does. That was not true of the first version,
+// which wrote one `frame.Value` per cell and so spent more on encoding than the
+// frame it was protecting was worth.
+//
+// Worth knowing before reaching for the budget: spilling no longer lowers peak
+// memory on ordinary work, and the encoder is not the reason. What a join holds
+// is its inputs, its hash table and its output, and the budget governs only the
+// middle one — which columnar cells and the packed key together made cheap
+// enough that partitioning has nothing left to save. `docs/MEMORY.md` §4 has
+// the argument and §5 the numbers. The budget remains a guarantee about the
+// table's size, which is what it was asked for; it is no longer an optimisation.
 //
 // Two properties are worth stating because they are what make this safe to
 // substitute for the in-memory path rather than a second, differently-behaved
@@ -24,9 +39,9 @@ import (
 //   - The output is in the same order. Left rows are written to their partition
 //     in input order, so each partition's output is ascending by input index,
 //     and a k-way merge over the partitions restores the exact sequence the
-//     in-memory join produces. `TestSpillingJoinMatchesInMemoryJoin` asserts
-//     row-for-row equality rather than set equality, which is the assertion that
-//     would catch this drifting.
+//     in-memory join produces. `TestSpillingJoinMatchesInMemoryJoinExactly`
+//     asserts row-for-row equality rather than set equality, which is the
+//     assertion that would catch this drifting.
 //   - A null key still never matches. Null-keyed left rows cannot be hashed to a
 //     partition, so they go to a partition of their own that is joined against
 //     nothing — which is the correct answer for all four types here, and is what
@@ -34,23 +49,32 @@ import (
 
 // maxParts caps the partition count.
 //
-// Higher is not better: each partition is a file with a 64KiB write buffer, so
-// the buffers alone reach the budget's own scale, and a run with few rows per
-// partition spends more time in per-file overhead than in joining. When the
-// build side is so large that even 128 partitions do not bring a slice under
-// the budget, the slice is joined anyway and the budget is exceeded for that
-// partition — recursive re-partitioning is the standard answer and is not
+// Higher is not better: each partition accumulates a batch before writing it,
+// so the partition count multiplies the write-side memory, and a run with few
+// rows per partition spends more time in per-file overhead than in joining.
+// When the build side is so large that even 128 partitions do not bring a slice
+// under the budget, the slice is joined anyway and the budget is exceeded for
+// that partition — recursive re-partitioning is the standard answer and is not
 // implemented here.
 const maxParts = 128
 
 // tableOverhead is how much more a hash table costs than the rows it indexes.
 //
-// The map holds a string key per distinct value plus a []int of positions, and
-// Go's map keeps spare bucket capacity to stay below its load factor. Three is
-// a working figure from the join benchmark rather than a derivation, and it
-// errs high: over-partitioning costs some throughput, while under-partitioning
-// costs the guarantee the flag was set to obtain.
+// The map holds one entry per distinct key and Go's map keeps spare bucket
+// capacity to stay below its load factor. Three is a working figure from the
+// join benchmark rather than a derivation, and it errs high: over-partitioning
+// costs some throughput, while under-partitioning costs the guarantee the flag
+// was set to obtain.
 const tableOverhead = 3
+
+// The write-side batch bounds. A batch is held in memory until it is written,
+// once per partition, so these are the floor and ceiling on memory the budget
+// does not otherwise account for.
+const (
+	minBatchRows     = 64
+	maxBatchRows     = 8192
+	defaultBatchRows = 4096
+)
 
 // chooseParts picks the partition count from the build side's size.
 func chooseParts(buildBytes, budget int64) int {
@@ -67,6 +91,43 @@ func chooseParts(buildBytes, budget int64) int {
 	return int(need)
 }
 
+// batchRowsFor sizes the write-side batch from the budget.
+//
+// Every open partition accumulates one batch, so the cost is parts × batch ×
+// row. Aiming that at an eighth of the budget leaves the rest for the thing the
+// budget is actually for — the hash table over one partition — while keeping
+// batches large enough that a write is worth making. The bounds matter more
+// than the fraction: a batch of one row would reproduce the row-at-a-time
+// encoding this replaced, and an unbounded one would reproduce the problem the
+// budget exists to prevent.
+func batchRowsFor(budget int64, parts int, rowBytes int64) int {
+	if budget <= 0 {
+		return defaultBatchRows
+	}
+	if rowBytes < 1 {
+		rowBytes = 1
+	}
+	n := budget / 8 / int64(parts+1) / rowBytes
+	if n < minBatchRows {
+		return minBatchRows
+	}
+	if n > maxBatchRows {
+		return maxBatchRows
+	}
+	return int(n)
+}
+
+// rowBytesOf is what one row of a frame retains, for sizing the batches.
+func rowBytesOf(f *frame.Frame) int64 {
+	if f.NumRows() == 0 {
+		return 1
+	}
+	if n := memory.SizeOfFrame(f) / int64(f.NumRows()); n > 0 {
+		return n
+	}
+	return 1
+}
+
 // canSpill reports whether a join type is handled by the spilling path.
 //
 // The same four as the partitioned path, and for the same reason: all are
@@ -79,6 +140,16 @@ func canSpill(t Type) bool { return canParallelise(t) }
 // graceJoin runs the join with at most one partition of the build side resident.
 func graceJoin(
 	left, right *frame.Frame, lIdx, rIdx []int, spec Spec, budget memory.Budget,
+) (*Result, error) {
+	if canPack(left, right, lIdx, rIdx) {
+		return graceJoinOn(left, right, lIdx, rIdx, spec, budget, bindPacked, intBucket)
+	}
+	return graceJoinOn(left, right, lIdx, rIdx, spec, budget, bindString, stringBucket)
+}
+
+func graceJoinOn[K comparable](
+	left, right *frame.Frame, lIdx, rIdx []int, spec Spec, budget memory.Budget,
+	bind keyBinder[K], bucket func(K) uint64,
 ) (*Result, error) {
 	parts := chooseParts(memory.SizeOfFrame(right), budget.Allocated)
 
@@ -95,8 +166,10 @@ func graceJoin(
 			return nil, err
 		}
 	}
+	width := len(left.Fields)
+	batch := batchRowsFor(budget.Allocated, parts, rowBytesOf(left)+rowBytesOf(right))
 
-	rightRun, err := spill.NewRun(budget.Dir, "right", parts)
+	rightRun, err := spill.NewRun(budget.Dir, "right", parts, right.Fields, batch)
 	if err != nil {
 		return nil, err
 	}
@@ -104,19 +177,13 @@ func graceJoin(
 
 	// A right row with a null key matches nothing, and none of these four types
 	// emit unmatched right rows, so it never has to reach disk.
-	//
-	// The row buffer is reused: the encoder writes each row out before the next
-	// call overwrites it, so spilling a frame costs one materialised row rather
-	// than one per row on top of the frame itself.
-	var kb strings.Builder
-	rbuf := make([]frame.Value, right.NumCols())
+	rkey := bind(right, rIdx)
 	for i := 0; i < right.NumRows(); i++ {
-		k, ok := keyAt(right, i, rIdx, &kb)
+		k, ok := rkey(i)
 		if !ok {
 			continue
 		}
-		rbuf = right.RowInto(i, rbuf)
-		if err := rightRun.Write(bucketOf(k, parts), spill.Row{Index: int64(i), Values: rbuf}); err != nil {
+		if err := rightRun.Append(int(bucket(k)%uint64(parts)), right, i, int64(i)); err != nil {
 			return nil, err
 		}
 	}
@@ -126,20 +193,19 @@ func graceJoin(
 
 	// The extra partition, index `parts`, is the home for null-keyed left rows.
 	// It is joined against an empty table, which is exactly "matched nothing".
-	leftRun, err := spill.NewRun(budget.Dir, "left", parts+1)
+	leftRun, err := spill.NewRun(budget.Dir, "left", parts+1, left.Fields, batch)
 	if err != nil {
 		return nil, err
 	}
 	defer leftRun.Close()
 
-	lbuf := make([]frame.Value, left.NumCols())
+	lkey := bind(left, lIdx)
 	for i := 0; i < left.NumRows(); i++ {
 		part := parts
-		if k, ok := keyAt(left, i, lIdx, &kb); ok {
-			part = bucketOf(k, parts)
+		if k, ok := lkey(i); ok {
+			part = int(bucket(k) % uint64(parts))
 		}
-		lbuf = left.RowInto(i, lbuf)
-		if err := leftRun.Write(part, spill.Row{Index: int64(i), Values: lbuf}); err != nil {
+		if err := leftRun.Append(part, left, i, int64(i)); err != nil {
 			return nil, err
 		}
 	}
@@ -147,7 +213,7 @@ func graceJoin(
 		return nil, err
 	}
 
-	outRun, err := spill.NewRun(budget.Dir, "out", parts+1)
+	outRun, err := spill.NewRun(budget.Dir, "out", parts+1, fields, batch)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +221,7 @@ func graceJoin(
 
 	for p := 0; p <= parts; p++ {
 		if err := joinPartition(
-			p, parts, leftRun, rightRun, outRun, lIdx, rIdx, keep, right.Fields, spec,
+			p, parts, leftRun, rightRun, outRun, lIdx, rIdx, keep, width, spec, bind,
 		); err != nil {
 			return nil, err
 		}
@@ -176,30 +242,26 @@ func graceJoin(
 }
 
 // joinPartition joins one aligned pair of partitions, writing its output to the
-// matching output partition. Only this partition's right rows are resident.
-func joinPartition(
+// matching output partition. Only this partition's build side is resident, plus
+// one batch of the probe side.
+func joinPartition[K comparable](
 	p, parts int,
 	leftRun, rightRun, outRun *spill.Run,
-	lIdx, rIdx, keep []int,
-	rightFields []frame.Field,
-	spec Spec,
+	lIdx, rIdx, keep []int, width int,
+	spec Spec, bind keyBinder[K],
 ) error {
-	table := map[string][]int{}
-	var buildRows []spill.Row
+	var build *frame.Frame
+	var t *table[K]
 	if p < parts {
-		var err error
-		buildRows, err = rightRun.Load(p)
+		loaded, _, err := rightRun.Load(p)
 		if err != nil {
 			return err
 		}
-		for i, r := range buildRows {
-			// The key is recomputed rather than spilled alongside the row: it is
-			// derivable from the row, and writing it would put the widest string
-			// in the row on disk twice.
-			if k, ok := keyOf(r.Values, rIdx); ok {
-				table[k] = append(table[k], i)
-			}
-		}
+		build = loaded
+		// The key is recomputed from the loaded partition rather than spilled
+		// alongside it: it is derivable from the columns, and writing it would
+		// put the key column on disk twice.
+		t = newTable(nil, build.NumRows(), bind(build, rIdx))
 	}
 
 	reader, err := leftRun.Reader(p)
@@ -209,52 +271,82 @@ func joinPartition(
 	defer reader.Close()
 
 	for {
-		lrow, ok, err := reader.Next()
+		probe, index, ok, err := reader.Next()
 		if err != nil {
 			return err
 		}
 		if !ok {
 			return nil
 		}
+		lkey := bind(probe, lIdx)
 
-		var hits []int
-		if k, keyed := keyOf(lrow.Values, lIdx); keyed {
-			hits = table[k]
-		}
-
-		switch spec.Type {
-		case Semi, Anti:
-			if (spec.Type == Semi) == (len(hits) > 0) {
-				if err := outRun.Write(p, spill.Row{Index: lrow.Index, Values: lrow.Values}); err != nil {
-					return err
+		for i := 0; i < probe.NumRows(); i++ {
+			var entry int32
+			if t != nil {
+				if k, keyed := lkey(i); keyed {
+					entry = t.first(k)
 				}
 			}
-		default:
-			if len(hits) == 0 {
-				if spec.Type == Left {
-					row := append(append([]frame.Value{}, lrow.Values...), nullsFor(rightFields, keep)...)
-					if err := outRun.Write(p, spill.Row{Index: lrow.Index, Values: row}); err != nil {
+
+			switch spec.Type {
+			case Semi, Anti:
+				if (spec.Type == Semi) == (entry != 0) {
+					outRun.AppendCells(p, 0, probe, i, nil)
+					if err := outRun.Commit(p, index[i]); err != nil {
 						return err
 					}
 				}
-				continue
-			}
-			for _, ri := range hits {
-				row := append(append([]frame.Value{}, lrow.Values...), project(buildRows[ri].Values, keep)...)
-				if err := outRun.Write(p, spill.Row{Index: lrow.Index, Values: row}); err != nil {
-					return err
+			default:
+				if entry == 0 {
+					if spec.Type == Left {
+						outRun.AppendCells(p, 0, probe, i, nil)
+						outRun.AppendNulls(p, width, len(keep))
+						if err := outRun.Commit(p, index[i]); err != nil {
+							return err
+						}
+					}
+					continue
+				}
+				for ; entry != 0; entry = t.after(entry) {
+					outRun.AppendCells(p, 0, probe, i, nil)
+					outRun.AppendCells(p, width, build, t.row(entry-1), keep)
+					if err := outRun.Commit(p, index[i]); err != nil {
+						return err
+					}
 				}
 			}
 		}
 	}
 }
 
-// cursor is one output partition part-way through the merge.
+// cursor is one output partition part-way through the merge: the batch it is
+// currently reading, and where it has got to inside it.
 type cursor struct {
 	reader *spill.Reader
-	row    spill.Row
+	batch  *frame.Frame
+	index  []int64
+	pos    int
 	part   int
 }
+
+// advance moves to the next row, reading the next batch when the current one
+// runs out. It reports false at the end of the partition.
+func (c *cursor) advance() (bool, error) {
+	c.pos++
+	for c.pos >= len(c.index) {
+		batch, index, ok, err := c.reader.Next()
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, nil
+		}
+		c.batch, c.index, c.pos = batch, index, 0
+	}
+	return true, nil
+}
+
+func (c *cursor) at() int64 { return c.index[c.pos] }
 
 // mergeHeap orders cursors by the input row that produced their current output
 // row, so popping it repeatedly yields the whole result in input order.
@@ -266,7 +358,7 @@ type cursor struct {
 type mergeHeap []*cursor
 
 func (h mergeHeap) Len() int            { return len(h) }
-func (h mergeHeap) Less(i, j int) bool  { return h[i].row.Index < h[j].row.Index }
+func (h mergeHeap) Less(i, j int) bool  { return h[i].at() < h[j].at() }
 func (h mergeHeap) Swap(i, j int)       { h[i], h[j] = h[j], h[i] }
 func (h *mergeHeap) Push(x interface{}) { *h = append(*h, x.(*cursor)) }
 func (h *mergeHeap) Pop() interface{} {
@@ -278,7 +370,7 @@ func (h *mergeHeap) Pop() interface{} {
 }
 
 // mergeRuns walks every output partition in lockstep, appending rows to out in
-// input order. Only one row per partition is resident.
+// input order. Only one batch per partition is resident.
 func mergeRuns(outRun *spill.Run, out *frame.Frame) error {
 	h := &mergeHeap{}
 	defer func() {
@@ -292,25 +384,24 @@ func mergeRuns(outRun *spill.Run, out *frame.Frame) error {
 		if err != nil {
 			return err
 		}
-		row, ok, err := reader.Next()
+		c := &cursor{reader: reader, part: p, pos: -1}
+		ok, err := c.advance()
 		if err != nil {
 			reader.Close()
-			return err
+			return fmt.Errorf("SPILL_FAILED: %w", err)
 		}
 		if !ok {
 			reader.Close()
 			continue
 		}
-		*h = append(*h, &cursor{reader: reader, row: row, part: p})
+		*h = append(*h, c)
 	}
 	heap.Init(h)
 
 	for h.Len() > 0 {
 		c := (*h)[0]
-		if err := out.Append(c.row.Values); err != nil {
-			return fmt.Errorf("SPILL_FAILED: %w", err)
-		}
-		row, ok, err := c.reader.Next()
+		out.AppendCells(0, c.batch, c.pos, nil)
+		ok, err := c.advance()
 		if err != nil {
 			return err
 		}
@@ -319,7 +410,6 @@ func mergeRuns(outRun *spill.Run, out *frame.Frame) error {
 			heap.Pop(h)
 			continue
 		}
-		c.row = row
 		heap.Fix(h, 0)
 	}
 	return nil

@@ -208,29 +208,30 @@ func TestThePackedAndRenderedKeyPathsAgree(t *testing.T) {
 	l, r := bigSides(60_000)
 	lIdx, rIdx := []int{l.Index("key")}, []int{r.Index("key")}
 
-	lm, rm, ok := packedKeys(l, r, lIdx, rIdx)
-	if !ok {
+	if !canPack(l, r, lIdx, rIdx) {
 		t.Fatal("an int key on both sides should take the packed path")
 	}
+	packedL := func() keyFn[int64] { return bindPacked(l, lIdx) }
+	packedR := func() keyFn[int64] { return bindPacked(r, rIdx) }
+	renderedL := func() keyFn[string] { return bindString(l, lIdx) }
+	renderedR := func() keyFn[string] { return bindString(r, rIdx) }
 
 	for _, typ := range []Type{Inner, Left, Full, Right} {
 		spec := Spec{Type: typ, LeftKeys: []string{"key"}, RightKeys: []string{"key"}}
 		var packed, rendered *Result
 		var err error
 		if typ == Right {
-			packed, err = rightJoinOn(l, r, lm(), rm(), lIdx, rIdx, spec)
+			packed, err = rightJoinOn(l, r, packedL(), packedR(), lIdx, rIdx, spec)
 			if err != nil {
 				t.Fatal(err)
 			}
-			rendered, err = rightJoinOn(l, r,
-				stringKeys(l, lIdx)(), stringKeys(r, rIdx)(), lIdx, rIdx, spec)
+			rendered, err = rightJoinOn(l, r, renderedL(), renderedR(), lIdx, rIdx, spec)
 		} else {
-			packed, err = hashJoinOn(l, r, lm(), rm(), lIdx, rIdx, spec)
+			packed, err = hashJoinOn(l, r, packedL(), packedR(), lIdx, rIdx, spec)
 			if err != nil {
 				t.Fatal(err)
 			}
-			rendered, err = hashJoinOn(l, r,
-				stringKeys(l, lIdx)(), stringKeys(r, rIdx)(), lIdx, rIdx, spec)
+			rendered, err = hashJoinOn(l, r, renderedL(), renderedR(), lIdx, rIdx, spec)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -240,11 +241,11 @@ func TestThePackedAndRenderedKeyPathsAgree(t *testing.T) {
 
 	for _, typ := range []Type{Semi, Anti} {
 		spec := Spec{Type: typ, LeftKeys: []string{"key"}, RightKeys: []string{"key"}}
-		packed, err := semiAntiOn(l, r, lm(), rm(), spec)
+		packed, err := semiAntiOn(l, r, packedL(), packedR(), spec)
 		if err != nil {
 			t.Fatal(err)
 		}
-		rendered, err := semiAntiOn(l, r, stringKeys(l, lIdx)(), stringKeys(r, rIdx)(), spec)
+		rendered, err := semiAntiOn(l, r, renderedL(), renderedR(), spec)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -272,7 +273,7 @@ func TestOnlyKindsWithAOneToOnePackingTakeTheFastPath(t *testing.T) {
 		l.Col(0).AppendNull()
 		r := frame.NewSized([]frame.Field{{Name: "key", Kind: c.kind}}, 1)
 		r.Col(0).AppendNull()
-		if _, _, got := packedKeys(l, r, []int{0}, []int{0}); got != c.want {
+		if got := canPack(l, r, []int{0}, []int{0}); got != c.want {
 			t.Errorf("%v: packed path = %v, want %v", c.kind, got, c.want)
 		}
 	}
@@ -283,7 +284,7 @@ func TestOnlyKindsWithAOneToOnePackingTakeTheFastPath(t *testing.T) {
 	l.Col(0).Append(frame.Int(0))
 	r := frame.NewSized([]frame.Field{{Name: "key", Kind: frame.KindTimestamp}}, 1)
 	r.Col(0).Append(frame.Time(time.UnixMicro(0).UTC()))
-	if _, _, ok := packedKeys(l, r, []int{0}, []int{0}); ok {
+	if canPack(l, r, []int{0}, []int{0}) {
 		t.Error("an int key and a timestamp key took a shared packed path")
 	}
 
@@ -292,7 +293,7 @@ func TestOnlyKindsWithAOneToOnePackingTakeTheFastPath(t *testing.T) {
 		{Name: "a", Kind: frame.KindInt}, {Name: "b", Kind: frame.KindInt}}, 1)
 	l2.Col(0).Append(frame.Int(1))
 	l2.Col(1).Append(frame.Int(2))
-	if _, _, ok := packedKeys(l2, l2, []int{0, 1}, []int{0, 1}); ok {
+	if canPack(l2, l2, []int{0, 1}, []int{0, 1}) {
 		t.Error("a two-column key took the packed path")
 	}
 }

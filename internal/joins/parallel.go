@@ -105,18 +105,17 @@ func intBucket(k int64) uint64 {
 
 // parallelJoin runs inner/left/semi/anti across P workers.
 func parallelJoin(left, right *frame.Frame, lIdx, rIdx []int, spec Spec, workers int) (*Result, error) {
-	if lm, rm, ok := packedKeys(left, right, lIdx, rIdx); ok {
-		return parallelJoinOn(left, right, lm, rm, intBucket, rIdx, spec, workers)
+	if canPack(left, right, lIdx, rIdx) {
+		return parallelJoinOn(left, right, bindPacked, intBucket, lIdx, rIdx, spec, workers)
 	}
-	return parallelJoinOn(left, right,
-		stringKeys(left, lIdx), stringKeys(right, rIdx), stringBucket, rIdx, spec, workers)
+	return parallelJoinOn(left, right, bindString, stringBucket, lIdx, rIdx, spec, workers)
 }
 
 func parallelJoinOn[K comparable](
 	left, right *frame.Frame,
-	lm, rm keyMaker[K],
+	bind keyBinder[K],
 	bucket func(K) uint64,
-	rIdx []int, spec Spec, workers int,
+	lIdx, rIdx []int, spec Spec, workers int,
 ) (*Result, error) {
 	p := workers
 
@@ -137,7 +136,7 @@ func parallelJoinOn[K comparable](
 
 	// --- partition the build side ------------------------------------------
 	// Right rows with a null key are dropped here: they can match nothing.
-	rkey := rm()
+	rkey := bind(right, rIdx)
 	rightBuckets := make([][]int, p)
 	for i := 0; i < right.NumRows(); i++ {
 		if k, ok := rkey(i); ok {
@@ -151,7 +150,7 @@ func parallelJoinOn[K comparable](
 	// owner[i] records which stream will hold left row i's output. Keeping it
 	// turns the final merge into a linear walk: for each left row in order,
 	// drain its owner's stream. No comparisons, no heap.
-	lkey := lm()
+	lkey := bind(left, lIdx)
 	leftBuckets := make([][]int, p)
 	owner := make([]int, left.NumRows())
 	nullStream := p // the null-key rows form stream p
@@ -175,9 +174,9 @@ func parallelJoinOn[K comparable](
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
-			// Each worker builds its own key functions: they carry a string
+			// Each worker binds its own key functions: they carry a string
 			// builder, which is not safe to share.
-			wl, wr := lm(), rm()
+			wl, wr := bind(left, lIdx), bind(right, rIdx)
 			t := newTable(rightBuckets[w], 0, wr)
 
 			local := stream{

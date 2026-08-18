@@ -1,6 +1,7 @@
 package joins
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
@@ -160,4 +161,119 @@ func TestChoosePartsScalesWithTheBuildSide(t *testing.T) {
 			}
 		})
 	}
+}
+
+// compositeSides builds a pair whose join key is two columns, one of them a
+// string, so the join cannot pack its key and has to render one.
+func compositeSides(n int) (*frame.Frame, *frame.Frame) {
+	right := n / 5
+
+	l := frame.NewSized([]frame.Field{
+		{Name: "region", Kind: frame.KindString},
+		{Name: "key", Kind: frame.KindInt},
+		{Name: "id", Kind: frame.KindInt},
+	}, n)
+	regions := []string{"US", "EU", "APAC"}
+	for i := 0; i < n; i++ {
+		var k frame.Value
+		switch {
+		case i%20 == 0:
+			k = frame.NullOf(frame.KindInt) // never matches
+		case i%37 == 0:
+			k = frame.Int(int64(right + i)) // orphan
+		default:
+			k = frame.Int(int64(i % right))
+		}
+		if i%29 == 0 {
+			l.Col(0).Append(frame.NullOf(frame.KindString)) // a null in the other component
+		} else {
+			l.Col(0).Append(frame.Str(regions[i%3]))
+		}
+		l.Col(1).Append(k)
+		l.Col(2).Append(frame.Int(int64(i)))
+	}
+
+	r := frame.NewSized([]frame.Field{
+		{Name: "region", Kind: frame.KindString},
+		{Name: "key", Kind: frame.KindInt},
+		{Name: "label", Kind: frame.KindString},
+	}, right)
+	for i := 0; i < right; i++ {
+		r.Col(0).Append(frame.Str(regions[i%3]))
+		r.Col(1).Append(frame.Int(int64(i)))
+		r.Col(2).Append(frame.Str("label-" + strconv.Itoa(i)))
+	}
+	return l, r
+}
+
+// A composite key takes the rendered path, and it has to spill to the same
+// answer as the packed one does. It is also the case where a null in *one*
+// component of the key makes the whole key match nothing.
+func TestSpillingJoinOnACompositeKeyMatchesInMemory(t *testing.T) {
+	l, r := compositeSides(60_000)
+
+	for _, typ := range []Type{Inner, Left, Semi, Anti} {
+		spec := Spec{
+			Type:      typ,
+			LeftKeys:  []string{"region", "key"},
+			RightKeys: []string{"region", "key"},
+			Workers:   1,
+		}
+
+		inMemory, err := Execute(l, r, spec)
+		if err != nil {
+			t.Fatalf("%s in memory: %v", typ, err)
+		}
+
+		spec.Budget = memory.Budget{Allocated: 256 << 10, Dir: t.TempDir()}
+		spilled, err := Execute(l, r, spec)
+		if err != nil {
+			t.Fatalf("%s spilled: %v", typ, err)
+		}
+		if !spilled.Spilled {
+			t.Fatalf("%s stayed in memory under a 256KiB budget; the test proves nothing", typ)
+		}
+		sameFrame(t, spilled.Frame, inMemory.Frame, string(typ)+" composite")
+	}
+}
+
+// The batch size is the write-side memory the budget does not otherwise account
+// for, so it has to scale down with the budget rather than sit at a constant.
+func TestBatchRowsScalesWithTheBudget(t *testing.T) {
+	if got := batchRowsFor(0, 8, 100); got != defaultBatchRows {
+		t.Errorf("an unbounded budget gave %d rows, want the default %d", got, defaultBatchRows)
+	}
+	if got := batchRowsFor(1<<10, 128, 1000); got != minBatchRows {
+		t.Errorf("a tiny budget over many partitions gave %d rows, want the floor %d",
+			got, minBatchRows)
+	}
+	if got := batchRowsFor(1<<40, 2, 100); got != maxBatchRows {
+		t.Errorf("an enormous budget gave %d rows, want the ceiling %d", got, maxBatchRows)
+	}
+	small := batchRowsFor(64<<20, 64, 200)
+	large := batchRowsFor(512<<20, 64, 200)
+	if !(small < large) {
+		t.Errorf("a larger budget gave %d rows against %d for a smaller one", large, small)
+	}
+}
+
+// Rows have to survive being split across batches on the way out as well as in,
+// which a batch size of one row per partition forces at every boundary.
+func TestSpillingSurvivesASingleRowBatch(t *testing.T) {
+	l, r := bigSides(5_000)
+
+	inMemory := runWith(t, l, r, Left, 1)
+
+	res, err := Execute(l, r, Spec{
+		Type: Left, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
+		// A budget small enough that batchRowsFor bottoms out at its floor.
+		Budget: memory.Budget{Allocated: 4 << 10, Dir: t.TempDir()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Spilled {
+		t.Fatal("a 4KiB budget did not spill")
+	}
+	sameFrame(t, res.Frame, inMemory, "left join at the minimum batch size")
 }

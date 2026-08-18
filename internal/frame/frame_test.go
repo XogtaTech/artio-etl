@@ -1,6 +1,8 @@
 package frame
 
 import (
+	"bytes"
+	"encoding/gob"
 	"strings"
 	"testing"
 	"time"
@@ -319,5 +321,127 @@ func TestAppendChecksArity(t *testing.T) {
 	f := New(sampleFields())
 	if err := f.Append([]Value{Int(1)}); err == nil {
 		t.Fatal("a row of the wrong width was accepted")
+	}
+}
+
+// The wire form has to survive an encoder that drops nil and empty slices,
+// which is what `encoding/gob` does, so a decoded column must be rebuildable
+// from whatever survives.
+func TestColumnDataRoundTripsThroughAnEncoder(t *testing.T) {
+	f := NewSized(sampleFields(), 8)
+	for i := 0; i < 200; i++ {
+		row := sample(i)
+		if i%5 == 0 {
+			for c := range row {
+				row[c] = NullOf(f.Fields[c].Kind)
+			}
+		}
+		if err := f.Append(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := gob.NewEncoder(&buf).Encode(f.Data()); err != nil {
+		t.Fatal(err)
+	}
+	var data []ColumnData
+	if err := gob.NewDecoder(&buf).Decode(&data); err != nil {
+		t.Fatal(err)
+	}
+	got, err := FromData(sampleFields(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.NumRows() != f.NumRows() {
+		t.Fatalf("decoded %d rows, encoded %d", got.NumRows(), f.NumRows())
+	}
+	for i := 0; i < f.NumRows(); i++ {
+		for c := range f.Fields {
+			a, b := got.At(i, c), f.At(i, c)
+			if a.Null != b.Null || a.Kind != b.Kind || a.String() != b.String() {
+				t.Fatalf("row %d col %d: got %q(null=%v,kind=%v), want %q(null=%v,kind=%v)",
+					i, c, a.String(), a.Null, a.Kind, b.String(), b.Null, b.Kind)
+			}
+		}
+	}
+}
+
+// The null bitmap grows only as far as the last null, so a column whose nulls
+// are all near the front carries fewer words than its cell count implies. That
+// is the normal encoding, and a decoder that treated it as truncated would
+// refuse perfectly good data.
+func TestAColumnWhoseNullsAreAllEarlyRoundTrips(t *testing.T) {
+	c := NewColumn(KindInt, 200)
+	for i := 0; i < 200; i++ {
+		if i < 3 {
+			c.AppendNull()
+			continue
+		}
+		c.Append(Int(int64(i)))
+	}
+	d := c.Data()
+	if len(d.Nulls) != 1 {
+		t.Fatalf("bitmap is %d words; the test is not covering the short case", len(d.Nulls))
+	}
+
+	back, err := ColumnFromData(d)
+	if err != nil {
+		t.Fatalf("a column with a short bitmap was refused: %v", err)
+	}
+	for i := 0; i < 200; i++ {
+		if got, want := back.IsNull(i), i < 3; got != want {
+			t.Fatalf("cell %d null=%v, want %v", i, got, want)
+		}
+		if i >= 3 && back.At(i).I != int64(i) {
+			t.Fatalf("cell %d = %d, want %d", i, back.At(i).I, i)
+		}
+	}
+}
+
+// Storage that cannot describe the column it claims to be is a corrupt spill
+// file. Reading zeros past the end of a short array would produce rows that
+// exist, hold the wrong values, and say nothing about it.
+func TestDecodingRefusesStorageThatDoesNotAddUp(t *testing.T) {
+	cases := []struct {
+		name string
+		data ColumnData
+	}{
+		{"a negative cell count", ColumnData{Kind: KindInt, N: -1}},
+		{"fewer values than cells", ColumnData{Kind: KindInt, N: 4, Fixed: []int64{1, 2}}},
+		{"fewer strings than cells", ColumnData{Kind: KindString, N: 4, Text: []string{"a"}}},
+		{"fewer kinds than cells", ColumnData{
+			Kind: KindInt, N: 4, Fixed: []int64{1, 2, 3, 4}, Kinds: []uint8{0}}},
+		{"a bitmap longer than the column", ColumnData{
+			Kind: KindInt, N: 4, Fixed: []int64{1, 2, 3, 4}, Nulls: []uint64{0, 0}}},
+		{"no values at all", ColumnData{Kind: KindInt, N: 4}},
+	}
+	for _, c := range cases {
+		if _, err := ColumnFromData(c.data); err == nil {
+			t.Errorf("%s was accepted", c.name)
+		}
+	}
+
+	// And a frame whose columns disagree about how many rows it holds.
+	if _, err := FromData(
+		[]Field{{Name: "a", Kind: KindInt}, {Name: "b", Kind: KindInt}},
+		[]ColumnData{
+			{Kind: KindInt, N: 2, Fixed: []int64{1, 2}},
+			{Kind: KindInt, N: 1, Fixed: []int64{1}},
+		},
+	); err == nil {
+		t.Error("a frame with columns of different lengths was accepted")
+	}
+
+	// And one with the wrong number of columns for its schema.
+	if _, err := FromData(
+		[]Field{{Name: "a", Kind: KindInt}},
+		[]ColumnData{
+			{Kind: KindInt, N: 1, Fixed: []int64{1}},
+			{Kind: KindInt, N: 1, Fixed: []int64{1}},
+		},
+	); err == nil {
+		t.Error("a frame with more columns than fields was accepted")
 	}
 }

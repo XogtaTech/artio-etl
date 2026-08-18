@@ -1,14 +1,18 @@
 # Memory: the budget, the representation, and what is still unbounded
 
-Two changes give this engine a memory story: a declared ceiling that a join will
-spill to disk rather than exceed, and a columnar frame that made the ceiling
-worth having by cutting what a row costs to hold by roughly an order of
-magnitude.
+Three changes, in the order they happened: a declared ceiling that a join spills
+to disk rather than exceed; a columnar frame that cut what a cell costs to hold
+from 80 bytes to 8; and a spill encoder that writes those columns instead of
+turning them back into rows.
 
-They arrived in that order, and the order matters. The budget came first and
-worked, but the measurements it produced were dominated by a representation that
-spent most of its bytes on padding. Fixing the representation changed which
-numbers the budget is choosing between.
+The order matters, and so does where it ended up. The budget came first and
+worked, but every measurement it produced was dominated by a representation
+spending most of its bytes on padding. Fixing the representation — and then the
+key, and then the encoder — moved the numbers by an order of magnitude and, in
+doing so, **removed most of the budget's reason to exist**: the hash table it
+bounds is no longer where a join's memory goes. §4 is that argument, and §5 is
+the measurement behind it. A document that only recorded the wins would be
+hiding the most useful thing here.
 
 ---
 
@@ -154,8 +158,19 @@ a right join is that with the sides swapped. Both keep the in-memory path rather
 than a half-tested fast one.
 
 The partition count is chosen from the build side's measured size against the
-budget, capped at 128. Higher is not better: each partition is a file with a
-64KiB write buffer, so the buffers alone reach the budget's own scale.
+budget, capped at 128.
+
+A partition is written as **batches of columns**, not as rows: the row indices as
+one array, then each column's storage as it sits in memory. A partition read
+back is a frame, which the join keys and probes with exactly the same `table`
+and key functions the resident path uses — so the spilling join is not a second
+implementation with its own bugs, it is the same one over a smaller slice.
+
+Batch size is memory, and it is why the partition count is capped. Every open
+partition accumulates a batch before writing it, so the cost is partitions ×
+batch × row; the batch size is derived from the budget to keep all of them
+together under an eighth of it, with a floor so that a small budget does not
+degenerate back into writing a row at a time.
 
 ---
 
@@ -163,29 +178,41 @@ budget, capped at 128. Higher is not better: each partition is a file with a
 
 This is the honest list, and it is where the next work is.
 
+**The budget bounds the hash table, and the hash table is no longer where the
+memory goes.** This is the finding that matters, and it is a consequence of the
+other work rather than a defect in the spilling. A join holds three things: its
+input frames, its hash table, and its output frame. The budget governs the
+second. Columnar cells made the frames eight times cheaper, and the packed key
+with its chained build side made the table cheaper still — so on every shape
+measured in §5, spilling now *raises* peak memory rather than lowering it. It
+replaces a hash table that costs about 100MiB with disk traffic and batch
+buffers, while the inputs and the output stay exactly where they were.
+
+That does not make the budget useless: it is still a guarantee that a join will
+not hold an unbounded table whatever the data turns out to be, which is the
+thing an operator asked for. It does mean the flag no longer buys a smaller
+process on ordinary work, and the honest advice is to leave it off unless the
+build side's cardinality is the thing you are afraid of.
+
 **Source frames are still fully materialised.** The engine reads a whole table
 into a frame before any operator sees it, so a join's inputs are resident
-whatever the budget says. The budget bounds the join's *working set* — its hash
-table and the partition it is currently joining — not the data it was handed.
-An end-to-end bound needs streaming sources, which is a change to the source
-layer rather than to the join.
+whatever the budget says.
+
+**So is the output frame.** `Execute` returns a frame, so the result is
+assembled in memory even when it was computed a partition at a time. For an
+inner join with fan-out the output is the largest single allocation in the run.
+
+Those two are now the whole problem. An end-to-end memory bound needs streaming
+sources and a streaming target — a change to the layer above the operators, not
+to the join — and until it exists `--memory` bounds a part of the run that is no
+longer the expensive part.
 
 **A spilling join does not also run in parallel.** Both paths partition, but for
 different reasons, and only one is a correctness matter: exceeding the budget is
 what the operator asked to avoid, while running on one core is merely slower. So
-spilling is chosen first and the parallel path is skipped. Doing both is the
-right end state; the partitioning schemes already agree, so it is a scheduling
-change rather than a redesign.
-
-**The spill encoding is row-oriented, and is now the expensive part.** Rows are
-written with `encoding/gob` as `[]frame.Value` — the 80-byte form — because it
-round-trips a `time.Time` without a hand-written codec and a spilled join is
-already paying for disk. That was a reasonable trade when the frames were also
-row-major. It is not any more: see the 16MiB row of the table below, where
-spilling now costs *more* peak memory than not spilling, because materialising
-rows to encode them is more expensive than the columnar frame it was protecting.
-Writing columns instead — Arrow IPC, or anything that keeps the 8-byte form —
-would fix it.
+spilling is chosen first and the parallel path is skipped. The partitioning
+schemes already agree, so doing both is a scheduling change rather than a
+redesign.
 
 **Recursive re-partitioning is not implemented.** When the build side is so
 large that even 128 partitions do not bring a slice under the budget, the slice
@@ -199,22 +226,45 @@ Machine: 12-core Apple Silicon, 24GiB, Go 1.26.5, macOS. Peak RSS is the
 process high-water mark from `getrusage`, measured in separate processes because
 it is a per-process figure.
 
-### The same 2M-row inner join, before and after
+### The same 2M-row inner join, three representations
 
-| | row-major | columnar |
-|---|---:|---:|
-| input frames | 467MiB | **57.9MiB** |
-| peak RSS, no budget | 1.36GiB | **126MiB** |
-| elapsed, no budget | 595ms | **101ms** |
-| 64MiB budget | spilled, 4 parts, 704MiB, 2.97s | **does not spill**, 126MiB, 100ms |
-| 16MiB budget | spilled, 15 parts, 783MiB, 2.85s | spilled, 3 parts, 238MiB, 2.84s |
+| | row-major frames | columnar frames, row spill | columnar throughout |
+|---|---:|---:|---:|
+| input frames | 467MiB | 57.9MiB | **58.2MiB** |
+| peak RSS, no budget | 1.36GiB | 126MiB | **126MiB** |
+| elapsed, no budget | 595ms | 101ms | **89ms** |
+| 64MiB budget | spilled, 704MiB, 2.97s | does not spill | **does not spill** |
+| 16MiB budget | spilled, 783MiB, 2.85s | spilled, 238MiB, 2.84s | **spilled, 164MiB, 345ms** |
+| 4MiB budget | — | — | **spilled, 164MiB, 484ms** |
 
 Output was byte-identical in every run — 1,848,648 rows.
 
-The 64MiB row is the point. Before, a 64MiB budget forced a join of this size to
-disk and cost 5× the wall clock to stay inside it. Now the same join fits, and
-the budget costs nothing at all. The 16MiB row is the counterpoint from §4: the
-spill path's row encoding now costs more than the frame it protects.
+The middle column is the state after the frames went columnar but the spill
+encoder still wrote rows, and it is why that encoder was replaced: spilling a
+frame meant materialising every 8-byte cell back into the 80-byte `Value` form
+to encode it, which cost more than the frame being protected. Writing batches of
+columns instead makes the 16MiB case **8× faster and 31% smaller**, and brings a
+4MiB budget over twelve partitions into range at all.
+
+### Where the budget stopped paying for itself
+
+The same join at 20M rows, and two more shapes, with and without a budget:
+
+| join | no budget | with a budget | |
+|---|---:|---:|---|
+| inner, 20M | 1.23GiB / 3.41s | 128MiB → 1.57GiB / 3.91s | 4 partitions |
+| semi, 20M | 962MiB / 1.76s | 128MiB → 1.12GiB / 3.32s | 4 partitions |
+| anti, 20M | 703MiB / 1.17s | 128MiB → 1.14GiB / 1.90s | 4 partitions |
+
+**Spilling costs more than it saves on all three.** That is not the encoder any
+more — it is §4's first point. Inputs are 533MiB and the inner join's output is
+another ~880MiB, neither of them governed by the budget, while the hash table
+the budget *does* govern now costs about 100MiB. There is nothing left for
+partitioning to save, and the disk traffic and batch buffers are pure addition.
+
+The measurement is worth keeping precisely because it is negative. The budget
+was built, then the representation underneath it changed by an order of
+magnitude, and the thing it was built to bound stopped being the problem.
 
 ### Crossover against PySpark
 
@@ -292,6 +342,8 @@ at the bottom of the table are floors, not measurements.
 go run ./cmd/spillbench -rows 2000000
 go run ./cmd/spillbench -rows 2000000 -memory 64MiB
 go run ./cmd/spillbench -rows 2000000 -memory 16MiB
+go run ./cmd/spillbench -rows 20000000 -memory 128MiB
+go run ./cmd/spillbench -rows 20000000 -type anti
 
 # Crossover, Go side.
 go run ./cmd/joinbench -rows 50000000 -workers 12

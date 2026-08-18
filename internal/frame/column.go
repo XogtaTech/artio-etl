@@ -1,6 +1,7 @@
 package frame
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -375,3 +376,68 @@ func (c *Column) Bytes() int64 {
 
 // stringHeader is the pointer-and-length pair Go keeps for every string.
 const stringHeader = 16
+
+// ColumnData is a column's storage in a form another package can write down and
+// read back.
+//
+// It exists so that spilling a frame to disk does not have to go through rows.
+// A spill encoder writes these arrays as they stand — 8 bytes a fixed-width
+// cell and a bit a null, the same as in memory — where encoding rows would have
+// to materialise every cell back into the 80-byte Value form first, which is
+// more expensive than the frame being protected.
+//
+// The slices are the column's own, not copies. That is safe for writing, which
+// is all this is for; a decoder builds a fresh column from decoded slices.
+type ColumnData struct {
+	Kind  Kind
+	N     int
+	Nulls []uint64
+	Fixed []int64
+	Text  []string
+	Kinds []uint8
+}
+
+// Data exposes the column's storage for an encoder.
+func (c *Column) Data() ColumnData {
+	return ColumnData{
+		Kind: c.kind, N: c.n,
+		Nulls: c.nulls, Fixed: c.fixed, Text: c.text, Kinds: c.kinds,
+	}
+}
+
+// ColumnFromData rebuilds a column from decoded storage.
+//
+// The lengths are checked rather than trusted. A truncated spill file would
+// otherwise produce a column that reads zeros past its end — rows that exist,
+// are the wrong values, and are silent about it, which is the one failure mode
+// worth spending a bounds check on.
+func ColumnFromData(d ColumnData) (*Column, error) {
+	if d.N < 0 {
+		return nil, fmt.Errorf("column reports %d cells", d.N)
+	}
+	if d.Fixed != nil && len(d.Fixed) < d.N {
+		return nil, fmt.Errorf("column of %d cells carries %d fixed values", d.N, len(d.Fixed))
+	}
+	if d.Text != nil && len(d.Text) < d.N {
+		return nil, fmt.Errorf("column of %d cells carries %d strings", d.N, len(d.Text))
+	}
+	if d.Kinds != nil && len(d.Kinds) < d.N {
+		return nil, fmt.Errorf("column of %d cells carries %d kinds", d.N, len(d.Kinds))
+	}
+	// The bitmap is grown only as far as the last null, so a column whose
+	// trailing cells are all non-null carries fewer words than its cell count
+	// would suggest — that is the normal encoding, not a truncated one. A
+	// bitmap *longer* than the column is the nonsense case: it would carry null
+	// bits for cells that do not exist.
+	if len(d.Nulls) > (d.N+63)/64 {
+		return nil, fmt.Errorf("column of %d cells carries a %d-word null bitmap",
+			d.N, len(d.Nulls))
+	}
+	if d.Fixed == nil && d.Text == nil && d.N > 0 {
+		return nil, fmt.Errorf("column of %d cells carries no values", d.N)
+	}
+	return &Column{
+		kind: d.Kind, n: d.N,
+		nulls: d.Nulls, fixed: d.Fixed, text: d.Text, kinds: d.Kinds,
+	}, nil
+}

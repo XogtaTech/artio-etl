@@ -350,6 +350,37 @@ func (f *Frame) NullRow() []Value {
 	return row
 }
 
+// Data exposes every column's storage for an encoder.
+func (f *Frame) Data() []ColumnData {
+	out := make([]ColumnData, len(f.cols))
+	for i, c := range f.cols {
+		out[i] = c.Data()
+	}
+	return out
+}
+
+// FromData rebuilds a frame from decoded column storage.
+func FromData(fields []Field, data []ColumnData) (*Frame, error) {
+	if len(data) != len(fields) {
+		return nil, fmt.Errorf("%d columns for a %d-column schema", len(data), len(fields))
+	}
+	f := &Frame{Fields: fields, cols: make([]*Column, len(data))}
+	for i, d := range data {
+		c, err := ColumnFromData(d)
+		if err != nil {
+			return nil, fmt.Errorf("column %d (%s): %w", i, fields[i].Name, err)
+		}
+		f.cols[i] = c
+	}
+	if !f.Consistent() {
+		return nil, fmt.Errorf("columns hold different numbers of cells")
+	}
+	if len(f.cols) == 0 {
+		f.n = 0
+	}
+	return f, nil
+}
+
 // Bytes is what the frame retains, which is what the memory budget is spent on.
 func (f *Frame) Bytes() int64 {
 	var n int64
