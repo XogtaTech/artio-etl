@@ -933,6 +933,40 @@ Both point the same way: the budget needs to be held by the *run* and drawn down
 by the joins that are live at once, rather than handed to each of them in full.
 That is a scheduling change, and it is where this should go next.
 
+### Sizing the shard, measured
+
+The 100-column pipeline under a 64MiB budget, as the shard stopped being a count
+and became a size:
+
+| shard policy | shards | shard size | batch | 2 workers | 8 workers |
+|---|---:|---:|---:|---:|---:|
+| pinned constant | 128 | 625KB | 64 rows | 1648.2s | 408.2s |
+| derived from buffers | 44 | 79MiB | 64 rows | 381.9s | 370.7s |
+| **sized at 128MiB** | **25** | **~136MiB** | **100 rows** | **369.6s** | **356.0s** |
+
+**356.0s is the best this pipeline has run**, against 597.6s unbounded and 391.0s
+for PySpark with 8g of driver and two 4g executors. The whole distance from
+1648s to 356s is one question asked three ways, and only the third asking —
+*how big should a shard be?* — was the right one. The first two asked how many.
+
+Most of it came from escaping the constant; the last 3–4% came from sizing
+properly. That ordering is worth remembering: the large win was in noticing a
+number was never chosen, not in choosing it well.
+
+The worker-versus-memory coupling is now visible in what the join reports of
+itself:
+
+```
+2 workers: j_cust (25 shards, 2000000 build rows, held 343MiB)
+8 workers: j_cust (25 shards, 2000000 build rows, held 1.24GiB)
+```
+
+Four times the workers, near enough four times the resident set, for 4% of the
+wall clock — because each worker in flight is holding its own ~136MiB shard.
+That is the constraint derived earlier, arriving as a measurement rather than an
+argument, and it is the reason the budget has to be drawn down by the joins that
+are live rather than handed to each of them whole.
+
 ### Crossover, end to end through the runner
 
 Everything above measures operators. This measures a *pipeline*: `etlgo run`
