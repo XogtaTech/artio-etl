@@ -1,18 +1,24 @@
 # Memory: the budget, the representation, and what is still unbounded
 
-Three changes, in the order they happened: a declared ceiling that a join spills
+Four changes, in the order they happened: a declared ceiling that a join spills
 to disk rather than exceed; a columnar frame that cut what a cell costs to hold
-from 80 bytes to 8; and a spill encoder that writes those columns instead of
-turning them back into rows.
+from 80 bytes to 8; a spill encoder that writes those columns instead of
+turning them back into rows; and a streaming seam that stops the inputs and the
+output being held at all.
 
 The order matters, and so does where it ended up. The budget came first and
 worked, but every measurement it produced was dominated by a representation
 spending most of its bytes on padding. Fixing the representation — and then the
 key, and then the encoder — moved the numbers by an order of magnitude and, in
 doing so, **removed most of the budget's reason to exist**: the hash table it
-bounds is no longer where a join's memory goes. §4 is that argument, and §5 is
-the measurement behind it. A document that only recorded the wins would be
-hiding the most useful thing here.
+bounds is no longer where a join's memory goes. §4 is that argument and §5 the
+measurement behind it — a document that only recorded the wins would be hiding
+the most useful thing here.
+
+The fourth change answers it. The budget bounds the table; the seam bounds
+everything else, and the two compose: a 5M-row join over a thirty-column table
+goes from **4.68GiB to 213MiB**, and what is left is the build side, which is
+the part `--memory` was always able to govern.
 
 ---
 
@@ -174,6 +180,48 @@ degenerate back into writing a row at a time.
 
 ---
 
+### 3a. The streaming seam
+
+A budget can only divide what an operator holds on purpose. It cannot do
+anything about what an operator was *handed*, or about what it is expected to
+return, and on real shapes those are almost all of it.
+
+`frame.Stream` is the seam that fixes that — a sequence of batches, ending at
+the first error:
+
+```go
+for batch, err := range s {
+    if err != nil {
+        return err
+    }
+    ...
+}
+```
+
+Three things consume or produce one today:
+
+- **`joins.ExecuteStream`** probes a streaming side against a materialised build
+  side, emitting one output batch per input batch. Only the probe-driven types
+  do this — inner, left, semi and anti decide each probe row against the table
+  and are finished with it. A full join owes the build rows that nothing
+  matched, which is knowable only after the last probe row; a right join is that
+  with the sides swapped. Both could stream with a tail batch and neither does.
+- **`targets.Writer`** lands batches as they arrive. All three formats stream:
+  CSV and JSONL by construction, Parquet as one row group per batch. The
+  materialised `targets.Write` is now this writer with a single batch, so the
+  two cannot drift in what they produce.
+- **`frame.Of`, `frame.Batches` and `frame.Collect`** are the adapters at the
+  boundary of the code that has not been converted. None of them bound anything
+  — `Collect` in particular gives the whole bound back — and they exist so a
+  streaming operator can be used before the thing feeding it streams.
+
+**The build side is not streamed and cannot be.** A hash join has to see every
+build row before it can answer anything about the first probe row; that is what
+blocking means, and no plumbing removes it. What the build side can do is spill,
+which §3 already does. Between the two, a join's residency is the build table —
+bounded by `--memory` — plus one batch each way, and nothing that grows with the
+probe side or with the result.
+
 ## 4. What the budget does not bound
 
 This is the honest list, and it is where the next work is.
@@ -198,18 +246,21 @@ Where it cannot deliver, it now says so rather than reporting success — a join
 whose result alone exceeds the budget comes back with `overBudget` and the
 figure it actually held (§5).
 
-**Source frames are still fully materialised.** The engine reads a whole table
-into a frame before any operator sees it, so a join's inputs are resident
-whatever the budget says.
+**The probe side and the output no longer have to be held.** This was the whole
+problem, and §3a is the answer to it: `frame.Stream` is a sequence of batches,
+`joins.ExecuteStream` probes one batch at a time, and `targets.Writer` lands one
+batch at a time, so a join's residency is its build table plus one batch in and
+one batch out. Measured in §5: 4.68GiB to 213MiB on the shape the budget could
+not touch.
 
-**So is the output frame.** `Execute` returns a frame, so the result is
-assembled in memory even when it was computed a partition at a time. For an
-inner join with fan-out the output is the largest single allocation in the run.
-
-Those two are now the whole problem. An end-to-end memory bound needs streaming
-sources and a streaming target — a change to the layer above the operators, not
-to the join — and until it exists `--memory` bounds a part of the run that is no
-longer the expensive part.
+**Sources do not stream yet, and the runner does not use the seam.** The
+operators and the writers do; `sources.Read` still materialises a whole table,
+and `runner` still passes frames between blocks, quality gates, aggregates and
+targets. So the seam is proven and exercised but not yet wired into a pipeline
+run — a caller assembling source → join → target by hand gets the bound today,
+and a declared pipeline does not. Converting the source layer is the next step
+and is mechanical: `readJDBC` already loops over `rows.Next()` and only
+materialises at the end.
 
 **A spilling join does not also run in parallel.** Both paths partition, but for
 different reasons, and only one is a correctness matter: exceeding the budget is
@@ -342,6 +393,32 @@ That is the difference between a budget that is a guarantee and a budget that is
 a setting which appears to have been accepted. `--memory` now either keeps the
 join inside, or says plainly that it could not.
 
+### What the seam was worth
+
+One join end to end — probe side in, join, file out — run twice in separate
+processes. The materialised run builds the whole probe frame, joins it, and
+writes the whole result; the streaming run produces the probe side a batch at a
+time and hands each output batch straight to the writer. Output was byte-for-byte
+identical in every pair.
+
+| shape | materialised | streaming | |
+|---|---:|---:|---|
+| 20M rows, 2 columns | 1.51GiB / 5.12s | **711MiB / 3.71s** | 2.1× less |
+| 5M rows, 18 columns | 4.68GiB / 10.44s | **213MiB / 9.88s** | **22× less** |
+
+The second row is the one that matters. That is the shape from the previous
+section — the one where a join held 4.74GiB while reporting itself comfortably
+inside a 128MiB budget, because the only thing the budget could see was a 40MB
+hash table. Streaming takes it to 213MiB, and what remains *is* the build side
+and its table, which is exactly the part `--memory` governs.
+
+So the two mechanisms compose, and neither is sufficient alone. The budget
+bounds the table. The seam bounds everything else. Before the seam the budget
+was bounding the small half; after it, the halves are the same size.
+
+It is also not slower. Streaming wins on wall clock in both rows, because a
+batch that is written and dropped stays in cache and never has to be collected.
+
 ### Crossover against PySpark
 
 Both engines on the same 12 cores, same problem, wall clock from process start —
@@ -426,6 +503,10 @@ go run ./cmd/spillbench -rows 20000000 -type anti
 go run ./cmd/spillbench -rows 5000000 -text 28
 go run ./cmd/spillbench -rows 5000000 -text 16 -memory 128MiB
 go run ./cmd/spillbench -rows 5000000 -righttext 16 -memory 512MiB
+
+# What streaming is worth. Separate processes, and it writes real files.
+go run ./cmd/streambench -rows 5000000 -text 16 -mode materialise -out /tmp/sb
+go run ./cmd/streambench -rows 5000000 -text 16 -mode stream      -out /tmp/sb
 
 # Crossover, Go side.
 go run ./cmd/joinbench -rows 50000000 -workers 12

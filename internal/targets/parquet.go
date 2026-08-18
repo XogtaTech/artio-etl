@@ -13,15 +13,8 @@ package targets
 // with, so the two agree about types.
 
 import (
-	"fmt"
-	"os"
-
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
-	"github.com/apache/arrow-go/v18/arrow/memory"
-	"github.com/apache/arrow-go/v18/parquet"
-	"github.com/apache/arrow-go/v18/parquet/compress"
-	"github.com/apache/arrow-go/v18/parquet/pqarrow"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 )
@@ -48,9 +41,9 @@ func arrowType(k frame.Kind) arrow.DataType {
 	}
 }
 
-func arrowSchema(f *frame.Frame) *arrow.Schema {
-	fields := make([]arrow.Field, len(f.Fields))
-	for i, fl := range f.Fields {
+func arrowSchemaOf(in []frame.Field) *arrow.Schema {
+	fields := make([]arrow.Field, len(in))
+	for i, fl := range in {
 		fields[i] = arrow.Field{
 			Name: fl.Name,
 			Type: arrowType(fl.Kind),
@@ -61,47 +54,6 @@ func arrowSchema(f *frame.Frame) *arrow.Schema {
 		}
 	}
 	return arrow.NewSchema(fields, nil)
-}
-
-// writeParquet lands the frame as a single Parquet file.
-func writeParquet(f *frame.Frame, path string) error {
-	schema := arrowSchema(f)
-	pool := memory.NewGoAllocator()
-	b := array.NewRecordBuilder(pool, schema)
-	defer b.Release()
-
-	for _, row := range f.Rows() {
-		for i, v := range row {
-			appendValue(b.Field(i), v, f.Fields[i].Kind)
-		}
-	}
-
-	rec := b.NewRecord()
-	defer rec.Release()
-
-	fh, err := os.Create(path)
-	if err != nil {
-		return fmt.Errorf("WRITE_FAILED: %v", err)
-	}
-	defer fh.Close()
-
-	props := parquet.NewWriterProperties(
-		// Snappy is what the rest of the tooling reads by default and is the
-		// cheapest codec that every Iceberg reader supports.
-		parquet.WithCompression(compress.Codecs.Snappy),
-	)
-	w, err := pqarrow.NewFileWriter(schema, fh, props, pqarrow.DefaultWriterProps())
-	if err != nil {
-		return fmt.Errorf("WRITE_FAILED: %v", err)
-	}
-	if err := w.Write(rec); err != nil {
-		w.Close()
-		return fmt.Errorf("WRITE_FAILED: %v", err)
-	}
-	if err := w.Close(); err != nil {
-		return fmt.Errorf("WRITE_FAILED: %v", err)
-	}
-	return nil
 }
 
 // appendValue writes one cell, preserving nulls as real Parquet nulls rather
