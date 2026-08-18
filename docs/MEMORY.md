@@ -455,6 +455,40 @@ skew, and a skewed shard is the one that blows the budget. Ranges earn their
 place for a different job: an ordered merge, or a range predicate that a hash
 cannot express at all.
 
+### The stats are already there
+
+An Iceberg table carries per-file column statistics in its manifests — lower and
+upper bounds, null counts, value counts — which is what makes file and row-group
+pruning possible without reading anything. This engine was asking for none of
+it: `readIceberg` called `tbl.Scan()` with no options at all, read every column
+of every file, and trimmed afterwards. That contradicted the package's own
+stated principle, which the JDBC path does follow: *a block that declares three
+columns issues a SELECT for three columns, not a SELECT \* that is trimmed
+afterwards.*
+
+The projection is now pushed (`WithSelectedFields`), resolved against the
+table's own spelling first, since Iceberg field names are case-sensitive and a
+contract is written by a person — `CUST_ID` against a `cust_id` column would
+otherwise be a scan that quietly returned nothing. Columns a scan does not ask
+for are never decoded out of Parquet, and on a wide table that is most of the
+read. The e2e tables are five rows, so this is verified for correctness and not
+for speed.
+
+The other half is the one worth building next, and it is where the earlier
+question about range shards actually leads. `WithRowFilter` takes a boolean
+expression and Iceberg uses the manifest stats to skip files before opening
+them. A hash join reads its build side first, so by the time the probe side is
+read the engine knows the exact range of keys that can possibly match — and can
+hand Iceberg a `BETWEEN` derived from it, or an `IsIn` when the build side is
+small. That is dynamic partition pruning, it needs no statistics this engine
+would have to compute or maintain, and unlike a cheaper probe it attacks the
+larger part of the floor measured above: the rows are never read.
+
+It needs one thing first, which is a planning change rather than an operator
+one: the runner reads every block before it joins anything, so nothing is
+available to derive a filter from. Reading the build side first is what unlocks
+it.
+
 ### Crossover against PySpark
 
 Both engines on the same 12 cores, same problem, wall clock from process start —

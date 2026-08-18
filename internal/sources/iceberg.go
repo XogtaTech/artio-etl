@@ -21,6 +21,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/iceberg-go"
 	icebergcat "github.com/apache/iceberg-go/catalog/hadoop"
 	icetable "github.com/apache/iceberg-go/table"
 
@@ -70,7 +71,21 @@ func readIceberg(src contract.Source, cols []contract.Column, cats Catalogs) (*f
 			"CONNECTION_UNAVAILABLE: cannot load %s — has the upstream pipeline run? (%v)", src.Table, err)
 	}
 
-	schema, batches, err := tbl.Scan().ToArrowRecords(ctx)
+	// Push the projection into the scan, exactly as the JDBC path pushes it
+	// into the SELECT. Iceberg does more with it than a database does: the
+	// columns a scan does not ask for are never decoded out of Parquet, and on
+	// a wide table that is most of the read.
+	//
+	// The declared names are resolved against the table's own spelling first.
+	// Iceberg field names are case-sensitive and a contract is written by a
+	// person, so `CUST_ID` against a `cust_id` column would otherwise be a scan
+	// that quietly returns nothing.
+	selected, err := selectedFields(tbl.Schema(), cols)
+	if err != nil {
+		return nil, ds, err
+	}
+
+	schema, batches, err := tbl.Scan(icetable.WithSelectedFields(selected...)).ToArrowRecords(ctx)
 	if err != nil {
 		return nil, ds, fmt.Errorf("READ_FAILED: %v", err)
 	}
@@ -198,4 +213,30 @@ func coerceFloat(v float64, k frame.Kind) frame.Value {
 	default:
 		return frame.Float(v)
 	}
+}
+
+// selectedFields resolves the declared columns against the table's schema,
+// returning the names the scan should ask for.
+//
+// A block that declares no columns reads the table as it is, which is the
+// contract's "everything" and the only case where a full scan is what was
+// asked for.
+func selectedFields(schema *iceberg.Schema, cols []contract.Column) ([]string, error) {
+	if len(cols) == 0 {
+		return nil, nil
+	}
+	actual := map[string]string{}
+	for _, f := range schema.Fields() {
+		actual[strings.ToLower(f.Name)] = f.Name
+	}
+	out := make([]string, 0, len(cols))
+	for _, c := range cols {
+		name, ok := actual[strings.ToLower(c.Name)]
+		if !ok {
+			return nil, fmt.Errorf(
+				"COLUMN_NOT_FOUND: the table has no column %q", c.Name)
+		}
+		out = append(out, name)
+	}
+	return out, nil
 }
