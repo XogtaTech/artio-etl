@@ -3,6 +3,7 @@ package runner
 import (
 	"fmt"
 
+	"github.com/xogtatech/etl-engine-go/internal/aggregate"
 	"github.com/xogtatech/etl-engine-go/internal/contract"
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 	"github.com/xogtatech/etl-engine-go/internal/guards"
@@ -343,11 +344,12 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		}
 		if j.Grouping() {
 			// An aggregate cannot emit its first row until it has seen the
-			// last, so its output is a frame and its schema is the aggregate's
-			// rather than the join's. Deriving that statically is possible and
-			// is not done here; a grouped join is materialised anyway.
+			// last, so a grouped join is held whole. Its schema is derivable
+			// all the same — the join's output, with the grouping's applied on
+			// top — and deriving it is what makes an aggregate naming a column
+			// that does not exist a refusal rather than a failure after the
+			// join has already run.
 			p.materialise[j.Name] = true
-			continue
 		}
 		left, ok := p.schema[j.Left]
 		if !ok {
@@ -369,6 +371,19 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		})
 		if err != nil {
 			return p, fmt.Errorf("%s: %w", j.Name, err)
+		}
+
+		if j.Grouping() {
+			specs := make([]aggregate.Spec, len(j.Aggregates))
+			for i, a := range j.Aggregates {
+				specs[i] = aggregate.Spec{Column: a.Column, Fn: a.Fn, Alias: a.Alias}
+			}
+			// The node's filters run between the join and the grouping, and
+			// HAVING runs after it. Neither changes the shape, so neither
+			// appears here.
+			if fields, err = aggregate.OutputFields(fields, j.GroupBy, specs); err != nil {
+				return p, fmt.Errorf("%s: %w", j.Name, err)
+			}
 		}
 		p.schema[j.Name] = fields
 	}

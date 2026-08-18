@@ -215,3 +215,41 @@ func mustSet(f *frame.Frame, rows [][]frame.Value) *frame.Frame {
 	}
 	return f
 }
+
+// The derived schema and the computed one have to be the same, because the
+// planner hands the first to whatever reads a grouped node while the run
+// produces the second. A divergence would be silent: a downstream join planned
+// against columns the grouping does not actually emit.
+func TestTheDerivedSchemaMatchesWhatApplyProduces(t *testing.T) {
+	cases := [][]Spec{
+		{{Column: "balance", Fn: "sum"}},
+		{{Column: "balance", Fn: "min"}, {Column: "balance", Fn: "max"}},
+		{{Column: "email", Fn: "count", Alias: "emails"}},
+		{
+			{Column: "balance", Fn: "avg"},
+			{Column: "balance", Fn: "stddev"},
+			{Column: "balance", Fn: "variance"},
+			{Column: "email", Fn: "count"},
+			{Column: "region", Fn: "max", Alias: "last_region"},
+		},
+	}
+	for _, specs := range cases {
+		f := customers()
+		want, err := OutputFields(f.Fields, []string{"region"}, specs)
+		if err != nil {
+			t.Fatalf("%v: deriving: %v", specs, err)
+		}
+		out, err := Apply(f, []string{"region"}, specs)
+		if err != nil {
+			t.Fatalf("%v: applying: %v", specs, err)
+		}
+		if len(out.Fields) != len(want) {
+			t.Fatalf("%v: applied %v, derived %v", specs, out.Fields, want)
+		}
+		for i := range want {
+			if out.Fields[i] != want[i] {
+				t.Errorf("%v column %d: applied %v, derived %v", specs, i, out.Fields[i], want[i])
+			}
+		}
+	}
+}

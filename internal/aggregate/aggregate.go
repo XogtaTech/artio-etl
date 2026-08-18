@@ -64,44 +64,81 @@ func resultKind(fn string, input frame.Kind) frame.Kind {
 	}
 }
 
-// Apply groups the frame and computes the aggregates.
-func Apply(f *frame.Frame, groupBy []string, specs []Spec) (*frame.Frame, error) {
-	keyIdx := make([]int, len(groupBy))
+// OutputFields is the schema a grouping produces, from the input schema alone.
+//
+// Nothing here reads a row. A grouping's shape is the group keys followed by
+// the aggregates, the keys keeping their column's type and each aggregate
+// taking the type its function produces — all of which the declaration and the
+// input schema settle between them. That makes a grouped node's schema
+// derivable at plan time like every other node's, so an aggregate naming a
+// column that does not exist is a refusal before anything is read rather than a
+// failure after the join has already run.
+func OutputFields(in []frame.Field, groupBy []string, specs []Spec) ([]frame.Field, error) {
+	fields, _, _, err := resolve(in, groupBy, specs)
+	return fields, err
+}
+
+// resolve computes the output schema and the input positions the grouping reads.
+func resolve(
+	in []frame.Field, groupBy []string, specs []Spec,
+) (fields []frame.Field, keyIdx, specIdx []int, err error) {
+	index := func(name string) int {
+		for i, fl := range in {
+			if fl.Name == name {
+				return i
+			}
+		}
+		return -1
+	}
+
+	keyIdx = make([]int, len(groupBy))
 	for i, name := range groupBy {
-		j := f.Index(name)
+		j := index(name)
 		if j < 0 {
-			return nil, fmt.Errorf("COLUMN_NOT_FOUND: group key %q is not on this node", name)
+			return nil, nil, nil, fmt.Errorf(
+				"COLUMN_NOT_FOUND: group key %q is not on this node", name)
 		}
 		keyIdx[i] = j
 	}
 
-	specIdx := make([]int, len(specs))
+	specIdx = make([]int, len(specs))
 	for i, s := range specs {
 		if !Supported[s.Fn] {
-			return nil, fmt.Errorf("UNKNOWN_AGGREGATE: %q is not a registered aggregate", s.Fn)
+			return nil, nil, nil, fmt.Errorf(
+				"UNKNOWN_AGGREGATE: %q is not a registered aggregate", s.Fn)
 		}
-		j := f.Index(s.Column)
+		j := index(s.Column)
 		if j < 0 {
-			return nil, fmt.Errorf("COLUMN_NOT_FOUND: aggregate column %q is not on this node", s.Column)
+			return nil, nil, nil, fmt.Errorf(
+				"COLUMN_NOT_FOUND: aggregate column %q is not on this node", s.Column)
 		}
 		specIdx[i] = j
 	}
 
 	// Output schema: the keys, then the aggregates.
-	fields := make([]frame.Field, 0, len(groupBy)+len(specs))
+	fields = make([]frame.Field, 0, len(groupBy)+len(specs))
 	seen := map[string]bool{}
 	for i, name := range groupBy {
-		fields = append(fields, frame.Field{Name: name, Kind: f.Fields[keyIdx[i]].Kind})
+		fields = append(fields, frame.Field{Name: name, Kind: in[keyIdx[i]].Kind})
 		seen[name] = true
 	}
 	for i, s := range specs {
 		name := s.OutputName()
 		if seen[name] {
-			return nil, fmt.Errorf(
+			return nil, nil, nil, fmt.Errorf(
 				"DUPLICATE_COLUMN: %q collides with a group key or another aggregate; alias it", name)
 		}
 		seen[name] = true
-		fields = append(fields, frame.Field{Name: name, Kind: resultKind(s.Fn, f.Fields[specIdx[i]].Kind)})
+		fields = append(fields, frame.Field{Name: name, Kind: resultKind(s.Fn, in[specIdx[i]].Kind)})
+	}
+	return fields, keyIdx, specIdx, nil
+}
+
+// Apply groups the frame and computes the aggregates.
+func Apply(f *frame.Frame, groupBy []string, specs []Spec) (*frame.Frame, error) {
+	fields, keyIdx, specIdx, err := resolve(f.Fields, groupBy, specs)
+	if err != nil {
+		return nil, err
 	}
 
 	type group struct {

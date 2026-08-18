@@ -197,3 +197,111 @@ func TestASchemaErrorIsRefusedBeforeAnythingIsOpened(t *testing.T) {
 		t.Fatal("a join on a column that does not exist was planned without complaint")
 	}
 }
+
+// A grouped join is held whole, because an aggregate cannot emit before it has
+// seen the last row — but its shape is still a property of the document: the
+// group keys keep their type and each aggregate takes the type its function
+// produces.
+func TestAGroupedJoinsSchemaIsDerivedToo(t *testing.T) {
+	p := mustPlan(t, doc(func(d *contract.Document) {
+		d.Pipeline.Blocks[0].Columns = append(d.Pipeline.Blocks[0].Columns,
+			contract.Column{Name: "amount", Type: "double", Keep: true},
+			contract.Column{Name: "region", Type: "string", Keep: true})
+		d.Pipeline.Joins[0].GroupBy = []string{"region"}
+		d.Pipeline.Joins[0].Aggregates = []contract.Aggregate{
+			{Column: "amount", Fn: "sum"},
+			{Column: "amount", Fn: "count", Alias: "orders"},
+			{Column: "amount", Fn: "max"},
+		}
+	}), false)
+
+	if !p.materialise["joined"] {
+		t.Error("a grouped join streamed; an aggregate cannot emit before its last row")
+	}
+
+	want := []frame.Field{
+		{Name: "region", Kind: frame.KindString},    // the key keeps its type
+		{Name: "sum_amount", Kind: frame.KindFloat}, // sum widens to double
+		{Name: "orders", Kind: frame.KindInt},       // count is a bigint, and aliased
+		{Name: "max_amount", Kind: frame.KindFloat}, // min and max keep the column's type
+	}
+	got := p.schema["joined"]
+	if len(got) != len(want) {
+		t.Fatalf("grouped schema is %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("column %d is %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
+// An aggregate over a column the join does not produce is now caught before a
+// database is opened, rather than after the join has already run.
+func TestAGroupingThatCannotWorkIsRefusedAtPlanTime(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		mutate func(*contract.Document)
+	}{
+		{"a group key that is not on the node", func(d *contract.Document) {
+			d.Pipeline.Joins[0].GroupBy = []string{"nope"}
+			d.Pipeline.Joins[0].Aggregates = []contract.Aggregate{{Column: "order_id", Fn: "count"}}
+		}},
+		{"an aggregate column that is not on the node", func(d *contract.Document) {
+			d.Pipeline.Joins[0].GroupBy = []string{"cust_id"}
+			d.Pipeline.Joins[0].Aggregates = []contract.Aggregate{{Column: "nope", Fn: "sum"}}
+		}},
+		{"an aggregate that is not registered", func(d *contract.Document) {
+			d.Pipeline.Joins[0].GroupBy = []string{"cust_id"}
+			d.Pipeline.Joins[0].Aggregates = []contract.Aggregate{{Column: "order_id", Fn: "median"}}
+		}},
+		{"an aggregate colliding with a group key", func(d *contract.Document) {
+			d.Pipeline.Joins[0].GroupBy = []string{"cust_id"}
+			d.Pipeline.Joins[0].Aggregates = []contract.Aggregate{
+				{Column: "order_id", Fn: "count", Alias: "cust_id"}}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if _, err := planRun(doc(c.mutate), false); err == nil {
+				t.Errorf("%s was planned without complaint", c.name)
+			}
+		})
+	}
+}
+
+// A grouped join feeding another node is the case that made this necessary
+// rather than merely tidy: without the grouped node's schema, planning the node
+// that reads it has nothing to work from.
+func TestAGroupedJoinCanFeedAnotherJoin(t *testing.T) {
+	p, err := planRun(doc(func(d *contract.Document) {
+		d.Pipeline.Blocks[0].Columns = append(d.Pipeline.Blocks[0].Columns,
+			contract.Column{Name: "amount", Type: "double", Keep: true})
+		d.Pipeline.Joins[0].GroupBy = []string{"cust_id"}
+		d.Pipeline.Joins[0].Aggregates = []contract.Aggregate{{Column: "amount", Fn: "sum"}}
+
+		d.Pipeline.Blocks = append(d.Pipeline.Blocks,
+			contract.Block{Name: "tiers", Columns: cols("cust_id")})
+		d.Pipeline.Joins = append(d.Pipeline.Joins, contract.Join{
+			Name: "tiered", Left: "joined", Right: "tiers",
+			Type: "inner", Using: []string{"cust_id"},
+		})
+		d.Pipeline.Targets[0].Block = "tiered"
+	}), false)
+	if err != nil {
+		t.Fatalf("a grouped join feeding another join could not be planned: %v", err)
+	}
+
+	want := []frame.Field{
+		{Name: "cust_id", Kind: frame.KindInt},
+		{Name: "sum_amount", Kind: frame.KindFloat},
+	}
+	got := p.schema["tiered"]
+	if len(got) != len(want) {
+		t.Fatalf("downstream schema is %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("column %d is %v, want %v", i, got[i], want[i])
+		}
+	}
+}

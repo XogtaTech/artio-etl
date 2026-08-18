@@ -288,6 +288,23 @@ Everything else streams from the source, through projection, transforms and
 filters, through the join, to the file. `planRun` is where those rules live and
 `plan_test.go` states each of them as the reason it exists.
 
+Being held whole and having a derivable schema are separate questions, and
+conflating them was a bug. A grouped join is materialised, but its shape still
+follows from the document — the group keys keep their column's type and each
+aggregate takes the type its function produces — so `aggregate.OutputFields`
+derives it and the planner applies it on top of the join's. Without that, the
+node that *reads* a grouped join has nothing to plan against, and a pipeline
+whose rollup feeds another join was refused outright:
+
+```
+UNKNOWN_INPUT: "df_final" reads "df_rollup", which is not produced
+```
+
+It also moves a class of error forward. An aggregate over a column the join does
+not produce, an unregistered function, or an alias colliding with a group key is
+now a refusal before a database is opened rather than a failure after the join
+has already run.
+
 ## 4. What the budget does not bound
 
 This is the honest list, and it is where the next work is.
