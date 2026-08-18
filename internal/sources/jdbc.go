@@ -45,23 +45,59 @@ type Streamed struct {
 	Batches frame.Stream
 }
 
-// DefaultBatchRows is the batch size a source uses when the caller does not
-// choose one. It is large enough that the per-batch work disappears against
-// the per-row work, and small enough that a batch is not itself a memory
-// problem on a wide table.
-const DefaultBatchRows = 8192
+// A batch is sized in rows by default and in bytes when the run has a budget.
+//
+// Rows is the wrong unit in principle: 8192 rows of a six-column table is
+// 800KB, and 8192 rows of a 333-column table is nearly 40MB — one constant
+// producing batches two orders of magnitude apart. But it is the right unit in
+// practice for an unbounded run, and that is a measurement rather than a
+// preference. On a 333-column pipeline, byte-shaped batches fell to a few
+// hundred rows, cost about 9% of the wall clock in per-batch overhead, and
+// saved only 4% of the peak — because a pipeline's memory was never in its
+// batches. It was in the materialised build sides, which is what `--memory`
+// addresses by sharding them.
+//
+// Where byte-shaping is decisive is the spilling path. With 8192-row batches at
+// 333 columns, the same pipeline under a 64MiB budget had not finished after 66
+// minutes and was using 9% of a core — thrashing, not computing. Byte-shaped, it
+// took 8.7 minutes. So the batch is bounded exactly when the run asked to be
+// bounded, and left alone otherwise.
+const (
+	// DefaultBatchRows is the row count an unbounded run uses.
+	DefaultBatchRows = 8192
+	// TargetBatchBytes is what a batch should weigh when a budget is set.
+	TargetBatchBytes = 1 << 20
+	// The bounds on a byte-shaped batch. A batch of a handful of rows spends
+	// more time in per-batch overhead than in work; a batch of a hundred
+	// thousand is the memory problem again.
+	MinBatchRows = 256
+	MaxBatchRows = 8192
+)
+
+// BatchRowsFor is how many rows of this schema weigh TargetBatchBytes.
+func BatchRowsFor(fields []frame.Field) int {
+	rowBytes := frame.RowBytes(fields)
+	if rowBytes < 1 {
+		rowBytes = 1
+	}
+	n := TargetBatchBytes / rowBytes
+	if n < MinBatchRows {
+		return MinBatchRows
+	}
+	if n > MaxBatchRows {
+		return MaxBatchRows
+	}
+	return int(n)
+}
 
 // Open prepares a block's source for streaming.
 func Open(
 	src contract.Source, cols []contract.Column,
-	conns *contract.Connections, cats Catalogs, batchRows int,
+	conns *contract.Connections, cats Catalogs, batchRows int, bounded bool,
 ) (*Streamed, error) {
-	if batchRows < 1 {
-		batchRows = DefaultBatchRows
-	}
 	switch src.Kind {
 	case "jdbc", "odbc":
-		return openJDBC(src, cols, conns, batchRows)
+		return openJDBC(src, cols, conns, batchRows, bounded)
 	case "iceberg":
 		return openIceberg(src, cols, cats)
 	default:
@@ -75,7 +111,7 @@ func Open(
 // It is Open drained into one frame, so the streaming path is the only
 // implementation and the two cannot disagree about a type coercion or a null.
 func Read(src contract.Source, cols []contract.Column, conns *contract.Connections, cats Catalogs) (*frame.Frame, Dataset, error) {
-	s, err := Open(src, cols, conns, cats, 0)
+	s, err := Open(src, cols, conns, cats, 0, false)
 	if err != nil {
 		return nil, Dataset{}, err
 	}
@@ -131,7 +167,8 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 }
 
 func openJDBC(
-	src contract.Source, cols []contract.Column, conns *contract.Connections, batchRows int,
+	src contract.Source, cols []contract.Column, conns *contract.Connections,
+	batchRows int, bounded bool,
 ) (*Streamed, error) {
 	conn, ok := conns.Connections[src.Connection]
 	if !ok {
@@ -181,6 +218,17 @@ func openJDBC(
 		}
 		kinds[i] = k
 		fields[i] = frame.Field{Name: n, Kind: k}
+	}
+
+	switch {
+	case batchRows > 0:
+		// The caller chose.
+	case bounded:
+		// Sized here rather than by the caller, because the schema is only
+		// known once the query has been described.
+		batchRows = BatchRowsFor(fields)
+	default:
+		batchRows = DefaultBatchRows
 	}
 
 	batches := func(yield func(*frame.Frame, error) bool) {

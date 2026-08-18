@@ -43,6 +43,14 @@ type Writer struct {
 	csv  *csv.Writer
 	json *json.Encoder
 	pq   *pqarrow.FileWriter
+	// Parquet accumulates batches into a row group rather than writing one per
+	// batch: a batch is sized for the memory a pipeline holds, and a row group
+	// is sized for the file a reader will later open. They are not the same
+	// number, and tying them together makes a wide pipeline write a Parquet
+	// file of hundreds of tiny row groups.
+	arrow    *array.RecordBuilder
+	rowGroup int
+	buffered int
 
 	names []string
 	rows  int
@@ -53,6 +61,35 @@ type Writer struct {
 // bufferSize is the write buffer under the text formats. Parquet does its own
 // buffering by row group.
 const bufferSize = 256 << 10
+
+// RowGroupBytes is roughly what one Parquet row group should weigh. The row
+// count follows from the schema, for the same reason a batch's does: a fixed
+// count is a different size for every table.
+//
+// The bounds are a reader's concern rather than a writer's. Too few rows in a
+// group and the file is mostly footer, its statistics useless for pruning; too
+// many and the writer holds the whole group before it can flush.
+const (
+	RowGroupBytes   = 32 << 20
+	MinRowGroupRows = 1024
+	MaxRowGroupRows = 262144
+)
+
+// rowGroupRowsFor is how many rows of this schema make a row group.
+func rowGroupRowsFor(fields []frame.Field) int {
+	rowBytes := frame.RowBytes(fields)
+	if rowBytes < 1 {
+		rowBytes = 1
+	}
+	n := RowGroupBytes / rowBytes
+	if n < MinRowGroupRows {
+		return MinRowGroupRows
+	}
+	if n > MaxRowGroupRows {
+		return MaxRowGroupRows
+	}
+	return int(n)
+}
 
 // Open prepares a target for a stream of the given schema.
 func Open(fields []frame.Field, table, mode string, opts Options) (*Writer, error) {
@@ -105,6 +142,8 @@ func Open(fields []frame.Field, table, mode string, opts Options) (*Writer, erro
 			return nil, fmt.Errorf("WRITE_FAILED: %v", err)
 		}
 		w.pq = pq
+		w.arrow = array.NewRecordBuilder(arrowmem.NewGoAllocator(), schema)
+		w.rowGroup = rowGroupRowsFor(fields)
 	case "jsonl":
 		w.buf = bufio.NewWriterSize(fh, bufferSize)
 		w.json = json.NewEncoder(w.buf)
@@ -176,25 +215,34 @@ func (w *Writer) writeJSONBatch(f *frame.Frame) error {
 	return nil
 }
 
-// writeParquetBatch lands a batch as one row group. Row groups are how Parquet
-// is streamed; a reader sees one file either way.
+// writeParquetBatch adds a batch to the row group being built, flushing it when
+// it is large enough.
 func (w *Writer) writeParquetBatch(f *frame.Frame) error {
-	schema := arrowSchemaOf(w.fields)
-	b := array.NewRecordBuilder(arrowmem.NewGoAllocator(), schema)
-	defer b.Release()
-
 	for _, row := range f.Rows() {
 		for i, v := range row {
-			appendValue(b.Field(i), v, w.fields[i].Kind)
+			appendValue(w.arrow.Field(i), v, w.fields[i].Kind)
 		}
 	}
-	rec := b.NewRecord()
-	defer rec.Release()
+	w.buffered += f.NumRows()
+	w.rows += f.NumRows()
+	if w.buffered >= w.rowGroup {
+		return w.flushRowGroup()
+	}
+	return nil
+}
 
+// flushRowGroup writes what has accumulated as one row group. NewRecord resets
+// the builder, so it is reused rather than rebuilt per group.
+func (w *Writer) flushRowGroup() error {
+	if w.buffered == 0 {
+		return nil
+	}
+	rec := w.arrow.NewRecord()
+	defer rec.Release()
 	if err := w.pq.Write(rec); err != nil {
 		return fmt.Errorf("WRITE_FAILED: %v", err)
 	}
-	w.rows += f.NumRows()
+	w.buffered = 0
 	return nil
 }
 
@@ -208,11 +256,19 @@ func (w *Writer) Close() (*Written, error) {
 
 	var closeErr error
 	if w.pq != nil {
-		// The Parquet writer owns the file once it has been handed one: its
-		// Close writes the footer and closes the handle. Closing it again here
-		// is not harmless — it reports "file already closed" and turns a
-		// successful write into a failed one.
-		closeErr = w.pq.Close()
+		closeErr = w.flushRowGroup()
+		if w.arrow != nil {
+			w.arrow.Release()
+			w.arrow = nil
+		}
+		// Closed even when the flush failed, or the file is leaked; the first
+		// error is the one worth reporting. The Parquet writer owns the file
+		// once it has been handed one — its Close writes the footer and closes
+		// the handle — so closing it again here is not harmless: it reports
+		// "file already closed" and turns a successful write into a failed one.
+		if err := w.pq.Close(); err != nil && closeErr == nil {
+			closeErr = err
+		}
 	} else {
 		if w.csv != nil {
 			w.csv.Flush()

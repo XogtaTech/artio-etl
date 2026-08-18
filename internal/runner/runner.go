@@ -137,7 +137,10 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			res.Skipped = append(res.Skipped, b.Name)
 			continue
 		}
-		src, err := sources.Open(b.Source, b.Columns, opts.Connections, opts.Catalogs, 0)
+		// A source's batches are bounded in bytes only when the run declared a
+		// budget; otherwise a row count is left to give the throughput.
+		src, err := sources.Open(b.Source, b.Columns, opts.Connections, opts.Catalogs,
+			0, opts.Budget.Allocated > 0)
 		if err != nil {
 			return fail(res, started, "READ_FAILED", "", err)
 		}

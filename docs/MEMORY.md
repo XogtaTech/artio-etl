@@ -746,6 +746,84 @@ The worker knee does not move with width:
 Flat above two, with memory the only thing that grows — the same shape as the
 narrow pipeline, so the default holds.
 
+### A hundred columns: Spark pulls ahead, and a hypothesis of mine fails
+
+Two of the eight tables widened to **100 columns** and the rest to 20–30, giving
+340 source columns and a **333-column output**; 8M orders against 2M customers,
+10.2GB in Postgres. Both engines wrote the same thing, verified by counting
+Spark's table: **7,600,000 × 333** and 100,000 × 63.
+
+| | wall | memory |
+|---|---:|---|
+| Go, 2 probe workers a join | 586.3s | 7267MiB measured peak |
+| **PySpark**, 8g driver + 2×4g executors | **391.0s** | 16GiB provisioned |
+
+So across three widths of the same seven-join pipeline:
+
+| output columns | Go | Spark | |
+|---:|---:|---:|---|
+| ~10 | 25.7s | — | Go dominant |
+| 57 | 101–103s | 102–107s | parity |
+| **333** | **586s** | **391s** | **Spark 1.5×** |
+
+The crossover is a width, not a row count. At this width, cold and warm runs also
+converge (580.2s against 586.3s), which is worth knowing: the cold-cache artifact
+that produced two false readings earlier only bites when a run is short.
+
+**And a prediction of mine did not survive.** I had said the 8192-row batch was
+"almost certainly a large part" of the peak, because 8192 rows of a 333-column
+table is nearly 40MB against 800KB for six columns. Byte-shaped batches were
+built, and:
+
+| | wall | peak |
+|---|---:|---:|
+| 8192-row batches, no budget | 586.3s | 7267MiB |
+| byte-shaped batches, no budget | 637.2s | 6949MiB |
+
+**4% of the memory for 9% of the wall clock.** The batches were not where the
+memory was. It was in the materialised build sides — 2M customer rows at 100
+columns is a couple of gigabytes on its own — which is the thing `--memory`
+already addresses, and the thing a batch size cannot.
+
+### Where the budget finally earns its keep
+
+The same pipeline, byte-shaped batches, under a 64MiB budget:
+
+| | wall | peak | |
+|---|---:|---:|---|
+| no budget | 637.2s | 6949MiB | |
+| **`--memory 64MiB`** | **524.6s** | **5714MiB** | `j_cust (128 shards, 2000000 build rows)` |
+
+**18% faster and 18% lighter.** This reverses the finding in "Where the budget
+stopped paying for itself" above, and the reversal is the point rather than an
+embarrassment: that section measured narrow build sides, where the table was
+~100MiB and partitioning it could only add cost. A 2M-row build side of 100
+columns is a different object, and sharding it pays for itself twice over.
+
+The budget is not a throughput tax that buys a memory guarantee. On wide data it
+is faster *and* smaller. Which of those two regimes you are in is decided by how
+much the build side weighs, and the engine reports which one it chose.
+
+### Byte-shaped batches, but only under a budget
+
+Two measurements pull in opposite directions. Without a budget, byte-shaped
+batches cost 9% of the run to save 4% of the peak. With one, they are the
+difference between finishing and not: the old row-shaped batching under the same
+64MiB budget had **not finished after 66 minutes** and was using 9% of a core —
+thrashing rather than computing — where byte-shaped took 8.7 minutes. A 333-column
+row at 8192 rows a batch is 40MB being sharded 128 ways.
+
+So the batch is bounded in bytes exactly when the run asked to be bounded, and
+left as a row count otherwise. That is not a compromise between two preferences;
+it is the two regimes having different right answers.
+
+One thing had to be fixed alongside it. The Parquet writer emitted **one row
+group per batch**, so a byte-shaped batch would have written a file of hundreds
+of tiny row groups — mostly footer, with statistics too fine-grained to prune on.
+Row groups now accumulate to ~32MiB independently of the batch size, and
+`TestSmallBatchesDoNotFragmentTheParquetFile` reads the file back to check that
+200 batches do not become 200 row groups.
+
 ### Crossover, end to end through the runner
 
 Everything above measures operators. This measures a *pipeline*: `etlgo run`

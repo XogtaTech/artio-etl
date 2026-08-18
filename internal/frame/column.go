@@ -377,6 +377,32 @@ func (c *Column) Bytes() int64 {
 // stringHeader is the pointer-and-length pair Go keeps for every string.
 const stringHeader = 16
 
+// nominalStringBytes is what a string cell is assumed to carry when only the
+// schema is known. It is a guess and it is used only for sizing batches, where
+// being within a factor of two is enough; a column's real contents are measured
+// by Bytes() once they exist.
+const nominalStringBytes = 24
+
+// RowBytes estimates what one row of a schema retains, from the schema alone.
+//
+// This exists because a batch size has to be chosen before any data arrives,
+// and choosing it in rows is the mistake this codebase has now made twice: a
+// count that is sensible for six columns is not sensible for three hundred.
+// Six columns is about 100 bytes a row and 333 is nearer five kilobytes, so a
+// fixed 8192-row batch is 800KB in one case and 38MB in the other.
+func RowBytes(fields []Field) int64 {
+	var n int64
+	for _, f := range fields {
+		if f.Kind == KindString {
+			n += stringHeader + nominalStringBytes
+			continue
+		}
+		n += 8
+	}
+	// The null bitmaps, one bit per column.
+	return n + int64(len(fields))/8 + 1
+}
+
 // ColumnData is a column's storage in a form another package can write down and
 // read back.
 //

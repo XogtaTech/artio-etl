@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apache/arrow-go/v18/parquet/file"
+
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 )
 
@@ -144,5 +146,60 @@ func TestAFailingStreamDoesNotReportSuccess(t *testing.T) {
 	if _, err := WriteStream(boom, f.Fields, "t.boom", "overwrite",
 		Options{Warehouse: t.TempDir(), Format: "csv"}); err == nil {
 		t.Fatal("a stream that failed part-way reported success")
+	}
+}
+
+// A batch is sized for the memory a pipeline holds; a row group is sized for
+// the file a reader will open. Tying them together makes a wide pipeline, whose
+// batches are necessarily small, write a Parquet file of hundreds of tiny row
+// groups — mostly footer, with statistics too fine-grained to prune on.
+func TestSmallBatchesDoNotFragmentTheParquetFile(t *testing.T) {
+	const rows = 20_000
+	f := fixture(t, rows)
+
+	got, err := WriteStream(frame.Batches(f, 100), f.Fields, "t.groups", "overwrite",
+		Options{Warehouse: t.TempDir(), Format: "parquet"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RowCount != rows {
+		t.Fatalf("wrote %d rows, want %d", got.RowCount, rows)
+	}
+
+	rdr, err := file.OpenParquetFile(got.Files[0], false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rdr.Close()
+
+	groups := rdr.NumRowGroups()
+	if groups >= rows/100 {
+		t.Errorf("200 batches produced %d row groups; the writer is following "+
+			"the batch size instead of the row-group size", groups)
+	}
+	var total int64
+	for i := 0; i < groups; i++ {
+		total += rdr.RowGroup(i).NumRows()
+	}
+	if total != rows {
+		t.Errorf("the row groups hold %d rows between them, want %d", total, rows)
+	}
+}
+
+// The row group is sized in bytes for the same reason a batch is.
+func TestRowGroupRowsShrinkAsTheRowGrows(t *testing.T) {
+	narrow := rowGroupRowsFor([]frame.Field{{Kind: frame.KindInt}, {Kind: frame.KindInt}})
+	wide := make([]frame.Field, 333)
+	for i := range wide {
+		wide[i] = frame.Field{Kind: frame.KindString}
+	}
+	if got := rowGroupRowsFor(wide); got >= narrow {
+		t.Errorf("a 333-column row group takes %d rows, no fewer than a two-column one's %d",
+			got, narrow)
+	}
+	for _, n := range []int{narrow, rowGroupRowsFor(wide)} {
+		if n < MinRowGroupRows || n > MaxRowGroupRows {
+			t.Errorf("row group of %d rows is outside [%d, %d]", n, MinRowGroupRows, MaxRowGroupRows)
+		}
 	}
 }

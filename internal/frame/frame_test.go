@@ -3,6 +3,7 @@ package frame
 import (
 	"bytes"
 	"encoding/gob"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -443,5 +444,42 @@ func TestDecodingRefusesStorageThatDoesNotAddUp(t *testing.T) {
 		},
 	); err == nil {
 		t.Error("a frame with more columns than fields was accepted")
+	}
+}
+
+// A batch has to be sized in bytes, and bytes come from the schema. The bug
+// this guards is a row count that is reasonable for a narrow table and absurd
+// for a wide one.
+func TestRowBytesTracksWidthNotColumnCount(t *testing.T) {
+	narrow := []Field{
+		{Name: "a", Kind: KindInt}, {Name: "b", Kind: KindInt},
+		{Name: "c", Kind: KindString}, {Name: "d", Kind: KindFloat},
+		{Name: "e", Kind: KindBool}, {Name: "f", Kind: KindTimestamp},
+	}
+	wide := make([]Field, 0, 333)
+	for i := 0; i < 333; i++ {
+		k := KindInt
+		if i%3 != 2 {
+			k = KindString
+		}
+		wide = append(wide, Field{Name: "c" + strconv.Itoa(i), Kind: k})
+	}
+
+	n, w := RowBytes(narrow), RowBytes(wide)
+	if n <= 0 || w <= 0 {
+		t.Fatalf("row bytes must be positive: narrow=%d wide=%d", n, w)
+	}
+	// 333 columns against 6, most of them strings: an order of magnitude at
+	// least, or the estimate is not tracking width.
+	if w < n*10 {
+		t.Errorf("a 333-column row estimates %d bytes against %d for six columns", w, n)
+	}
+	// And a string column must cost more than a fixed-width one, or a table of
+	// text would be sized as if it were integers.
+	if RowBytes([]Field{{Kind: KindString}}) <= RowBytes([]Field{{Kind: KindInt}}) {
+		t.Error("a string cell is estimated no larger than an int cell")
+	}
+	if RowBytes(nil) <= 0 {
+		t.Error("an empty schema must still have a positive row size")
 	}
 }
