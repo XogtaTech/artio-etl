@@ -112,7 +112,7 @@ func Apply(f *frame.Frame, groupBy []string, specs []Spec) (*frame.Frame, error)
 	groups := map[string]*group{}
 	var ordered []*group
 
-	for _, row := range f.Rows {
+	for _, row := range f.Rows() {
 		// A null key participates in grouping, unlike a null join key, so the
 		// key encoding must distinguish "null" from any real value rather than
 		// refusing to produce one.

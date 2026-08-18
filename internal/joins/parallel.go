@@ -39,11 +39,17 @@ import (
 // sizes the contract tests use the serial path is faster.
 const parallelThreshold = 50_000
 
-// tagged is one output row and the left row that produced it, so the partitions
-// can be merged back into declaration order.
-type tagged struct {
-	idx int
-	row []frame.Value
+// stream is one worker's output: an output frame in left-row order, and the left
+// row that produced each of its rows so the runs can be merged back into
+// declaration order.
+//
+// Holding a frame rather than a slice of rows is what keeps the parallel path
+// as cheap in memory as the serial one. Each worker's rows land straight into
+// columns; nothing ever exists as a slice of 80-byte cells, not even
+// transiently, and the merge at the end copies cell to cell.
+type stream struct {
+	out  *frame.Frame
+	from []int
 }
 
 // canParallelise reports whether a join type is handled by the partitioned path.
@@ -75,12 +81,43 @@ func workerCount(requested int) int {
 
 var hashSeed = maphash.MakeSeed()
 
+// bucketOf places a rendered key. The spilling join uses it too, so the two
+// partitioning schemes agree by construction.
 func bucketOf(key string, p int) int {
 	return int(maphash.String(hashSeed, key) % uint64(p))
 }
 
+func stringBucket(k string) uint64 { return maphash.String(hashSeed, k) }
+
+// intBucket mixes a packed key before it is reduced modulo the worker count.
+//
+// The keys this sees are usually dense integers, and taking those modulo P
+// directly is uniform only by luck: an id column that advances in steps sharing
+// a factor with P piles every row into a few buckets, which turns a parallel
+// join into a serial one with extra bookkeeping. This is splitmix64's
+// finalizer, which avalanches cheaply enough to sit in the loop.
+func intBucket(k int64) uint64 {
+	x := uint64(k) + 0x9e3779b97f4a7c15
+	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+	return x ^ (x >> 31)
+}
+
 // parallelJoin runs inner/left/semi/anti across P workers.
 func parallelJoin(left, right *frame.Frame, lIdx, rIdx []int, spec Spec, workers int) (*Result, error) {
+	if lm, rm, ok := packedKeys(left, right, lIdx, rIdx); ok {
+		return parallelJoinOn(left, right, lm, rm, intBucket, rIdx, spec, workers)
+	}
+	return parallelJoinOn(left, right,
+		stringKeys(left, lIdx), stringKeys(right, rIdx), stringBucket, rIdx, spec, workers)
+}
+
+func parallelJoinOn[K comparable](
+	left, right *frame.Frame,
+	lm, rm keyMaker[K],
+	bucket func(K) uint64,
+	rIdx []int, spec Spec, workers int,
+) (*Result, error) {
 	p := workers
 
 	var (
@@ -96,13 +133,15 @@ func parallelJoin(left, right *frame.Frame, lIdx, rIdx []int, spec Spec, workers
 			return nil, err
 		}
 	}
+	width := len(left.Fields)
 
 	// --- partition the build side ------------------------------------------
 	// Right rows with a null key are dropped here: they can match nothing.
+	rkey := rm()
 	rightBuckets := make([][]int, p)
-	for i, row := range right.Rows {
-		if k, ok := keyOf(row, rIdx); ok {
-			b := bucketOf(k, p)
+	for i := 0; i < right.NumRows(); i++ {
+		if k, ok := rkey(i); ok {
+			b := int(bucket(k) % uint64(p))
 			rightBuckets[b] = append(rightBuckets[b], i)
 		}
 	}
@@ -111,103 +150,103 @@ func parallelJoin(left, right *frame.Frame, lIdx, rIdx []int, spec Spec, workers
 	//
 	// owner[i] records which stream will hold left row i's output. Keeping it
 	// turns the final merge into a linear walk: for each left row in order,
-	// drain its owner's run. No comparisons, no heap.
+	// drain its owner's stream. No comparisons, no heap.
+	lkey := lm()
 	leftBuckets := make([][]int, p)
-	owner := make([]int, len(left.Rows))
+	owner := make([]int, left.NumRows())
 	nullStream := p // the null-key rows form stream p
 	var nullKeyLeft []int
-	for i, row := range left.Rows {
-		k, ok := keyOf(row, lIdx)
+	for i := 0; i < left.NumRows(); i++ {
+		k, ok := lkey(i)
 		if !ok {
 			owner[i] = nullStream
 			nullKeyLeft = append(nullKeyLeft, i)
 			continue
 		}
-		b := bucketOf(k, p)
+		b := int(bucket(k) % uint64(p))
 		owner[i] = b
 		leftBuckets[b] = append(leftBuckets[b], i)
 	}
 
 	// --- probe, one goroutine per bucket -----------------------------------
-	out := make([][]tagged, p)
+	streams := make([]stream, p+1)
 	var wg sync.WaitGroup
 	for w := 0; w < p; w++ {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
-			table := make(map[string][]int, len(rightBuckets[w]))
-			for _, ri := range rightBuckets[w] {
-				k, _ := keyOf(right.Rows[ri], rIdx)
-				table[k] = append(table[k], ri)
-			}
+			// Each worker builds its own key functions: they carry a string
+			// builder, which is not safe to share.
+			wl, wr := lm(), rm()
+			t := newTable(rightBuckets[w], 0, wr)
 
-			local := make([]tagged, 0, len(leftBuckets[w]))
+			local := stream{
+				out:  frame.NewSized(fields, len(leftBuckets[w])),
+				from: make([]int, 0, len(leftBuckets[w])),
+			}
 			for _, li := range leftBuckets[w] {
-				lrow := left.Rows[li]
-				k, _ := keyOf(lrow, lIdx)
-				hits := table[k]
+				var entry int32
+				if k, ok := wl(li); ok {
+					entry = t.first(k)
+				}
 
 				switch spec.Type {
-				case Semi:
-					if len(hits) > 0 {
-						local = append(local, tagged{li, append([]frame.Value{}, lrow...)})
-					}
-				case Anti:
-					if len(hits) == 0 {
-						local = append(local, tagged{li, append([]frame.Value{}, lrow...)})
+				case Semi, Anti:
+					if (spec.Type == Semi) == (entry != 0) {
+						local.out.AppendCells(0, left, li, nil)
+						local.from = append(local.from, li)
 					}
 				default:
-					if len(hits) == 0 {
+					if entry == 0 {
 						if spec.Type == Left {
-							local = append(local, tagged{li,
-								append(append([]frame.Value{}, lrow...), nullsFor(right.Fields, keep)...)})
+							local.out.AppendCells(0, left, li, nil)
+							local.out.AppendNulls(width, len(keep))
+							local.from = append(local.from, li)
 						}
 						continue
 					}
-					for _, ri := range hits {
-						local = append(local, tagged{li,
-							append(append([]frame.Value{}, lrow...), project(right.Rows[ri], keep)...)})
+					for ; entry != 0; entry = t.after(entry) {
+						local.out.AppendCells(0, left, li, nil)
+						local.out.AppendCells(width, right, t.row(entry-1), keep)
+						local.from = append(local.from, li)
 					}
 				}
 			}
-			out[w] = local
+			streams[w] = local
 		}(w)
 	}
 	wg.Wait()
 
 	// A null-key left row matches nothing, which each join type reads
 	// differently: dropped by inner and semi, kept by left and anti.
-	nulls := make([]tagged, 0, len(nullKeyLeft))
+	nulls := stream{out: frame.NewSized(fields, len(nullKeyLeft))}
 	if spec.Type == Left || spec.Type == Anti {
 		for _, li := range nullKeyLeft {
-			lrow := left.Rows[li]
-			if spec.Type == Anti {
-				nulls = append(nulls, tagged{li, append([]frame.Value{}, lrow...)})
-			} else {
-				nulls = append(nulls, tagged{li,
-					append(append([]frame.Value{}, lrow...), nullsFor(right.Fields, keep)...)})
+			nulls.out.AppendCells(0, left, li, nil)
+			if spec.Type == Left {
+				nulls.out.AppendNulls(width, len(keep))
 			}
+			nulls.from = append(nulls.from, li)
 		}
 	}
-	out = append(out, nulls)
+	streams[nullStream] = nulls
 
 	// --- merge back into left-row order ------------------------------------
 	// Each stream is already in increasing left-row order and the streams are
 	// disjoint, so walking the left rows and draining the owning stream
 	// restores the serial path's exact output. Linear, no comparisons.
 	total := 0
-	for _, run := range out {
-		total += len(run)
+	for _, st := range streams {
+		total += len(st.from)
 	}
-	result := frame.New(fields)
-	result.Rows = make([][]frame.Value, 0, total)
+	result := frame.NewSized(fields, total)
 
-	cursor := make([]int, len(out))
-	for li := range left.Rows {
+	cursor := make([]int, len(streams))
+	for li := 0; li < left.NumRows(); li++ {
 		w := owner[li]
-		run := out[w]
-		for cursor[w] < len(run) && run[cursor[w]].idx == li {
-			result.Rows = append(result.Rows, run[cursor[w]].row)
+		st := streams[w]
+		for cursor[w] < len(st.from) && st.from[cursor[w]] == li {
+			result.AppendCells(0, st.out, cursor[w], nil)
 			cursor[w]++
 		}
 	}

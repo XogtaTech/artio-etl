@@ -116,9 +116,10 @@ the reasoning that "SQL returns null for a domain error". Spark returns NaN.
 2. **Tier B, datetime (65).** Slower per function — Spark's format strings,
    `try_*` variants and interval types each need cases — but no new machinery.
 3. **Decide on tier C (78).** This is the real fork: adding arrays, maps and
-   structs to `frame.Value` is a change to the value model, and it interacts
-   with the columnar rewrite that the benchmark work already argues for
-   (`FEASIBILITY.md` §2a). Doing both at once is cheaper than doing them apart.
+   structs is a change to the value model. The columnar rewrite it was going to
+   interact with has since landed (`FEASIBILITY.md` §2b), so the question is now
+   concrete rather than hypothetical: a nested type needs a child-column layout
+   in `internal/frame`, not another member on `frame.Value`.
 4. **Never do D and E (85).** Route any pipeline declaring one to the PySpark
    engine; the capability check in `internal/runner/capability.go` already
    refuses unknown functions with a typed error, so this is already safe.

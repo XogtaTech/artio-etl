@@ -2,6 +2,7 @@ package joins
 
 import (
 	"testing"
+	"time"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 )
@@ -16,13 +17,13 @@ func orders() *frame.Frame {
 		{Name: "cust_id", Kind: frame.KindInt},
 		{Name: "amount_cents", Kind: frame.KindInt},
 	})
-	f.Rows = [][]frame.Value{
+	mustSet(f, [][]frame.Value{
 		{frame.Int(10), frame.Int(1), frame.Int(250)},
 		{frame.Int(11), frame.Int(2), frame.Int(175)},
 		{frame.Int(12), frame.Int(3), frame.Int(990)},
 		{frame.Int(13), frame.Int(9), frame.Int(40)},                // orphan
 		{frame.Int(14), frame.NullOf(frame.KindInt), frame.Int(15)}, // null key
-	}
+	})
 	return f
 }
 
@@ -32,13 +33,13 @@ func customers() *frame.Frame {
 		{Name: "email", Kind: frame.KindString},
 		{Name: "region", Kind: frame.KindString},
 	})
-	f.Rows = [][]frame.Value{
+	mustSet(f, [][]frame.Value{
 		{frame.Int(1), frame.Str("ada@example.com"), frame.Str("US")},
 		{frame.Int(2), frame.Str("bo@example.com"), frame.Str("US")},
 		{frame.Int(3), frame.Str("cy@example.com"), frame.Str("EU")},
 		{frame.Int(4), frame.NullOf(frame.KindString), frame.Str("EU")}, // null email
 		{frame.Int(5), frame.Str("eve@example.com"), frame.Str("APAC")},
-	}
+	})
 	return f
 }
 
@@ -99,7 +100,7 @@ func TestANullKeyNeverMatches(t *testing.T) {
 	// present in the anti join — the same rule seen from both sides.
 	inner := run(t, Inner)
 	idx := inner.Index("order_id")
-	for _, row := range inner.Rows {
+	for _, row := range inner.Rows() {
 		if row[idx].I == 14 {
 			t.Fatal("inner join matched a null key")
 		}
@@ -107,7 +108,7 @@ func TestANullKeyNeverMatches(t *testing.T) {
 
 	anti := run(t, Anti)
 	seen := map[int64]bool{}
-	for _, row := range anti.Rows {
+	for _, row := range anti.Rows() {
 		seen[row[anti.Index("order_id")].I] = true
 	}
 	if !seen[13] || !seen[14] {
@@ -131,7 +132,7 @@ func TestOuterJoinsPadWithTypedNulls(t *testing.T) {
 	left := run(t, Left)
 	email := left.Index("email")
 	var padded int
-	for _, row := range left.Rows {
+	for _, row := range left.Rows() {
 		id := row[left.Index("order_id")].I
 		if id == 13 || id == 14 {
 			if !row[email].Null {
@@ -153,7 +154,7 @@ func TestFullJoinCarriesTheKeyFromBothSides(t *testing.T) {
 	key := full.Index("cust_id")
 	seen := map[int64]bool{}
 	var nulls int
-	for _, row := range full.Rows {
+	for _, row := range full.Rows() {
 		if row[key].Null {
 			nulls++
 			continue
@@ -184,5 +185,143 @@ func TestMissingJoinColumnIsATypedError(t *testing.T) {
 	}
 	if got := err.Error(); got[:17] != "COLUMN_NOT_FOUND:" {
 		t.Errorf("want a COLUMN_NOT_FOUND error, got %q", got)
+	}
+}
+
+// mustSet loads a fixture into a frame.
+//
+// A frame stores columns, so rows are handed to it rather than assigned into
+// it. A fixture whose rows do not match its schema is a broken test rather than
+// a failing one, and most of these fixtures are built outside a test function
+// where there is no *testing.T to report to, so it panics.
+func mustSet(f *frame.Frame, rows [][]frame.Value) *frame.Frame {
+	if err := f.SetRows(rows); err != nil {
+		panic(err)
+	}
+	return f
+}
+
+// The two key representations have to be interchangeable. They are chosen by
+// looking at the schema, so a pipeline's answer would otherwise depend on the
+// column type it happened to join on rather than on the data.
+func TestThePackedAndRenderedKeyPathsAgree(t *testing.T) {
+	l, r := bigSides(60_000)
+	lIdx, rIdx := []int{l.Index("key")}, []int{r.Index("key")}
+
+	lm, rm, ok := packedKeys(l, r, lIdx, rIdx)
+	if !ok {
+		t.Fatal("an int key on both sides should take the packed path")
+	}
+
+	for _, typ := range []Type{Inner, Left, Full, Right} {
+		spec := Spec{Type: typ, LeftKeys: []string{"key"}, RightKeys: []string{"key"}}
+		var packed, rendered *Result
+		var err error
+		if typ == Right {
+			packed, err = rightJoinOn(l, r, lm(), rm(), lIdx, rIdx, spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rendered, err = rightJoinOn(l, r,
+				stringKeys(l, lIdx)(), stringKeys(r, rIdx)(), lIdx, rIdx, spec)
+		} else {
+			packed, err = hashJoinOn(l, r, lm(), rm(), lIdx, rIdx, spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rendered, err = hashJoinOn(l, r,
+				stringKeys(l, lIdx)(), stringKeys(r, rIdx)(), lIdx, rIdx, spec)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		sameFrame(t, packed.Frame, rendered.Frame, string(typ)+" packed vs rendered")
+	}
+
+	for _, typ := range []Type{Semi, Anti} {
+		spec := Spec{Type: typ, LeftKeys: []string{"key"}, RightKeys: []string{"key"}}
+		packed, err := semiAntiOn(l, r, lm(), rm(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rendered, err := semiAntiOn(l, r, stringKeys(l, lIdx)(), stringKeys(r, rIdx)(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sameFrame(t, packed.Frame, rendered.Frame, string(typ)+" packed vs rendered")
+	}
+}
+
+// Which kinds qualify is a correctness question, not a tuning one: a kind whose
+// packed form is not one-to-one with its rendered key would match different
+// rows on the fast path.
+func TestOnlyKindsWithAOneToOnePackingTakeTheFastPath(t *testing.T) {
+	cases := []struct {
+		kind frame.Kind
+		want bool
+	}{
+		{frame.KindInt, true},
+		{frame.KindTimestamp, true},
+		{frame.KindBool, true},
+		{frame.KindFloat, false},  // every NaN bit pattern renders as "NaN"
+		{frame.KindDate, false},   // the key is the calendar day, not the instant
+		{frame.KindString, false}, // no packed form
+	}
+	for _, c := range cases {
+		l := frame.NewSized([]frame.Field{{Name: "key", Kind: c.kind}}, 1)
+		l.Col(0).AppendNull()
+		r := frame.NewSized([]frame.Field{{Name: "key", Kind: c.kind}}, 1)
+		r.Col(0).AppendNull()
+		if _, _, got := packedKeys(l, r, []int{0}, []int{0}); got != c.want {
+			t.Errorf("%v: packed path = %v, want %v", c.kind, got, c.want)
+		}
+	}
+
+	// Sides that disagree cannot share a packing, because equal packed values
+	// would be different rendered keys.
+	l := frame.NewSized([]frame.Field{{Name: "key", Kind: frame.KindInt}}, 1)
+	l.Col(0).Append(frame.Int(0))
+	r := frame.NewSized([]frame.Field{{Name: "key", Kind: frame.KindTimestamp}}, 1)
+	r.Col(0).Append(frame.Time(time.UnixMicro(0).UTC()))
+	if _, _, ok := packedKeys(l, r, []int{0}, []int{0}); ok {
+		t.Error("an int key and a timestamp key took a shared packed path")
+	}
+
+	// A composite key has no single column to pack.
+	l2 := frame.NewSized([]frame.Field{
+		{Name: "a", Kind: frame.KindInt}, {Name: "b", Kind: frame.KindInt}}, 1)
+	l2.Col(0).Append(frame.Int(1))
+	l2.Col(1).Append(frame.Int(2))
+	if _, _, ok := packedKeys(l2, l2, []int{0, 1}, []int{0, 1}); ok {
+		t.Error("a two-column key took the packed path")
+	}
+}
+
+// The reason a date key is excluded, as behaviour rather than as a comment: a
+// date is a calendar day, so two instants inside one day are the same key. The
+// packed microseconds are not, and a date join that took the fast path would
+// stop matching.
+func TestADateKeyMatchesAcrossTheSameDay(t *testing.T) {
+	morning := time.Date(2026, 8, 11, 9, 0, 0, 0, time.UTC)
+	evening := time.Date(2026, 8, 11, 17, 30, 0, 0, time.UTC)
+
+	l := frame.NewSized([]frame.Field{{Name: "day", Kind: frame.KindDate}}, 1)
+	l.Col(0).Append(frame.Date(morning))
+	r := frame.NewSized([]frame.Field{
+		{Name: "day", Kind: frame.KindDate},
+		{Name: "label", Kind: frame.KindString},
+	}, 1)
+	r.Col(0).Append(frame.Date(evening))
+	r.Col(1).Append(frame.Str("same day"))
+
+	res, err := Execute(l, r, Spec{
+		Type: Inner, LeftKeys: []string{"day"}, RightKeys: []string{"day"}, Workers: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Frame.NumRows() != 1 {
+		t.Fatalf("a date join matched %d rows, want 1 — two instants on one day are one date",
+			res.Frame.NumRows())
 	}
 }

@@ -18,9 +18,11 @@ package joins
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/etl-engine-go/internal/memory"
 )
 
 // Type is a join kind from the contract.
@@ -60,16 +62,29 @@ type Spec struct {
 	// Workers caps the partitioned join's goroutines. 0 means GOMAXPROCS; 1
 	// forces the serial path, which the tests use to prove the two agree.
 	Workers int
+	// Budget is the run's memory ceiling. When the build side does not fit
+	// inside it the join spills to disk instead of holding the whole table.
+	// The zero value is unbounded, which is the behaviour that predates it.
+	Budget memory.Budget
 }
 
 // Result is the joined frame.
 type Result struct {
 	Frame *frame.Frame
+	// Spilled records that the join went to disk, and over how many partitions.
+	// A run that silently got slower is a support question; a run that reports
+	// it spilled is a budget that needs raising.
+	Spilled    bool
+	Partitions int
 }
 
-// keyOf builds the composite hash key for a row, returning ok=false when any
-// component is null. A composite key with one null component matches nothing,
-// which is the same rule applied per-column.
+// keyOf builds the composite hash key for a materialised row, returning
+// ok=false when any component is null. A composite key with one null component
+// matches nothing, which is the same rule applied per-column.
+//
+// This is the form the spilling join uses, because the rows it keys have come
+// back off disk as rows. The in-memory paths use keyAt below, which reads the
+// same bytes straight out of the columns.
 func keyOf(row []frame.Value, idx []int) (string, bool) {
 	var b strings.Builder
 	for n, i := range idx {
@@ -84,6 +99,152 @@ func keyOf(row []frame.Value, idx []int) (string, bool) {
 	}
 	return b.String(), true
 }
+
+// keyAt builds the composite key for row r of f without materialising the row.
+//
+// Building a key was the last thing forcing a 80-byte Value into existence per
+// probe, and a hash join builds one per row on both sides. The builder is
+// carried in by the caller so a whole build or probe loop reuses one buffer.
+func keyAt(f *frame.Frame, r int, idx []int, b *strings.Builder) (string, bool) {
+	b.Reset()
+	for n, i := range idx {
+		if n > 0 {
+			b.WriteByte(0x1f)
+		}
+		if !f.Col(i).WriteKey(b, r) {
+			return "", false
+		}
+	}
+	return b.String(), true
+}
+
+// A join key has to be one comparable value per row, and rendering it as a
+// string is the general answer: it works for a composite key over columns of
+// mixed types. It is also, once the cells themselves stopped costing 80 bytes,
+// the most expensive thing left in a join. Ten million build rows means ten
+// million key strings and a map[string] holding them, which outweighs the
+// frames being joined.
+//
+// When the key is a single fixed-width column that both sides declare the same
+// way, the int64 the column already stores is itself a usable key and the
+// rendering disappears. The condition is that the packed form must be
+// one-to-one with the rendered one, or the fast path would find different
+// matches from the slow one:
+//
+//   - int, timestamp and bool are one-to-one, so they take it.
+//   - float is not. Finite floats are — the key renders with enough precision
+//     to round-trip — but every NaN bit pattern renders as "NaN", so two NaNs
+//     that match on the rendered key would not match on their bits.
+//   - date is not: its key is the calendar day, so two instants inside one day
+//     are equal as strings and differ as microseconds.
+//   - string has no packed form at all.
+//
+// A column that has widened is excluded too, since its cells no longer all
+// carry the kind the check was made against.
+
+// keyFn produces a row's join key, returning ok=false for a null — which is the
+// rule that keeps a null out of an inner join's output and inside an anti
+// join's. A keyFn is not safe to share between goroutines; keyMaker hands out
+// one per worker.
+type keyFn[K comparable] func(row int) (K, bool)
+
+type keyMaker[K comparable] func() keyFn[K]
+
+// stringKeys renders composite and non-packable keys. Each key function carries
+// its own builder, so the parallel path's workers do not share one.
+func stringKeys(f *frame.Frame, idx []int) keyMaker[string] {
+	return func() keyFn[string] {
+		var b strings.Builder
+		return func(r int) (string, bool) { return keyAt(f, r, idx, &b) }
+	}
+}
+
+// packedKeys returns int64 key functions when both sides qualify.
+func packedKeys(left, right *frame.Frame, lIdx, rIdx []int) (keyMaker[int64], keyMaker[int64], bool) {
+	if len(lIdx) != 1 || len(rIdx) != 1 {
+		return nil, nil, false
+	}
+	lc, rc := left.Col(lIdx[0]), right.Col(rIdx[0])
+	if !packable(lc) || !packable(rc) || lc.Kind() != rc.Kind() {
+		return nil, nil, false
+	}
+	// Row counts are held as int32 in the hash table's chain, so a build side
+	// beyond that would index the wrong row. It is not a reachable size — two
+	// billion resident rows is more memory than the keys alone could fit in —
+	// but silently joining the wrong rows is not an acceptable way to find out.
+	if left.NumRows() > math.MaxInt32 || right.NumRows() > math.MaxInt32 {
+		return nil, nil, false
+	}
+	of := func(c *frame.Column) keyMaker[int64] {
+		return func() keyFn[int64] {
+			return func(r int) (int64, bool) { return c.Packed(r) }
+		}
+	}
+	return of(lc), of(rc), true
+}
+
+func packable(c *frame.Column) bool {
+	if !c.Uniform() {
+		return false
+	}
+	switch c.Kind() {
+	case frame.KindInt, frame.KindTimestamp, frame.KindBool:
+		return true
+	}
+	return false
+}
+
+// table indexes the build side by key.
+//
+// Rows sharing a key are chained through a single int32 array rather than each
+// key owning a []int. A map[K][]int allocates a slice header and a backing
+// array per distinct key, which at ten million keys costs more than everything
+// else in the join put together; the chain costs four bytes a row and no
+// allocations at all.
+//
+// Entries are stored as position+1 so that the map's zero value means "no
+// match" without a second lookup.
+type table[K comparable] struct {
+	head map[K]int32
+	next []int32
+	// rows maps a position back to a build-side row. It is nil when the table
+	// covers every row in order, which is the serial path; the parallel path
+	// gives each worker one bucket and needs the indirection.
+	rows []int
+}
+
+// newTable indexes n build rows, or the rows listed in `rows` when it is given.
+func newTable[K comparable](rows []int, n int, key keyFn[K]) *table[K] {
+	if rows != nil {
+		n = len(rows)
+	}
+	t := &table[K]{head: make(map[K]int32, n), next: make([]int32, n), rows: rows}
+	// Built from the last position backwards so that following a chain yields
+	// rows in ascending order. A left row that matches several build rows must
+	// fan out in build-row order, and the serial, parallel and spilling paths
+	// all have to agree on it — two runs of one pipeline produce identical
+	// files or the comparison means nothing.
+	for p := n - 1; p >= 0; p-- {
+		if k, ok := key(t.row(int32(p))); ok {
+			t.next[p] = t.head[k]
+			t.head[k] = int32(p) + 1
+		}
+	}
+	return t
+}
+
+func (t *table[K]) row(pos int32) int {
+	if t.rows == nil {
+		return int(pos)
+	}
+	return t.rows[pos]
+}
+
+// first is the first matching position+1, or 0 when nothing matches.
+func (t *table[K]) first(k K) int32 { return t.head[k] }
+
+// after is the next position+1 in the chain, or 0 at its end.
+func (t *table[K]) after(entry int32) int32 { return t.next[entry-1] }
 
 func resolveKeys(f *frame.Frame, names []string, side string) ([]int, error) {
 	idx := make([]int, len(names))
@@ -120,6 +281,17 @@ func Execute(left, right *frame.Frame, spec Spec) (*Result, error) {
 	rIdx, err := resolveKeys(right, spec.RightKeys, "right")
 	if err != nil {
 		return nil, err
+	}
+
+	// Spill before parallelising. Both paths partition, but they partition for
+	// different reasons and only one of them is a correctness matter: exceeding
+	// the budget is what the operator asked to avoid, while running on one core
+	// is merely slower. A spilling join that also ran in parallel is the right
+	// end state and is not implemented here — see docs/MEMORY.md §4.
+	if buildFits := !spec.Budget.Exceeds(
+		memory.SizeOfFrame(right) * tableOverhead,
+	); !buildFits && canSpill(spec.Type) {
+		return graceJoin(left, right, lIdx, rIdx, spec, spec.Budget)
 	}
 
 	// Partition when there is enough work to pay for it and the join type is
@@ -196,110 +368,132 @@ func nullsFor(fields []frame.Field, keep []int) []frame.Value {
 
 // hashJoin covers inner, left and full. The right side is built into a hash
 // table; the left side probes it.
+//
+// Nothing here materialises a row. Keys come from the key columns and output
+// rows are assembled cell to cell straight from the input columns, so what the
+// join holds is its hash table and its output columns — not a slice of 80-byte
+// cells per row on top of them.
 func hashJoin(left, right *frame.Frame, lIdx, rIdx []int, spec Spec) (*Result, error) {
+	if lm, rm, ok := packedKeys(left, right, lIdx, rIdx); ok {
+		return hashJoinOn(left, right, lm(), rm(), lIdx, rIdx, spec)
+	}
+	return hashJoinOn(left, right,
+		stringKeys(left, lIdx)(), stringKeys(right, rIdx)(), lIdx, rIdx, spec)
+}
+
+func hashJoinOn[K comparable](
+	left, right *frame.Frame, lkey, rkey keyFn[K], lIdx, rIdx []int, spec Spec,
+) (*Result, error) {
 	fields, keep, err := outputSchema(left, right, rIdx)
 	if err != nil {
 		return nil, err
 	}
-	out := frame.New(fields)
+	out := frame.NewSized(fields, left.NumRows())
+	width := len(left.Fields)
 
-	table := make(map[string][]int, right.NumRows())
-	for i, row := range right.Rows {
-		if k, ok := keyOf(row, rIdx); ok {
-			table[k] = append(table[k], i)
-		}
-		// A right row with a null key is unmatchable. For a full join it still
-		// has to appear as an unmatched right row, which the sweep below does
-		// by tracking matches rather than by consulting this table.
-	}
+	// A right row with a null key is unmatchable, and newTable drops it. For a
+	// full join it still has to appear as an unmatched right row, which the
+	// sweep below does by tracking matches rather than by consulting the table.
+	t := newTable(nil, right.NumRows(), rkey)
 
 	matchedRight := make([]bool, right.NumRows())
-	for _, lrow := range left.Rows {
-		k, ok := keyOf(lrow, lIdx)
-		var hits []int
-		if ok {
-			hits = table[k]
+	for li := 0; li < left.NumRows(); li++ {
+		var entry int32
+		if k, ok := lkey(li); ok {
+			entry = t.first(k)
 		}
-		if len(hits) == 0 {
+		if entry == 0 {
 			if spec.Type == Left || spec.Type == Full {
-				row := append(append([]frame.Value{}, lrow...), nullsFor(right.Fields, keep)...)
-				if err := out.Append(row); err != nil {
-					return nil, err
-				}
+				out.AppendCells(0, left, li, nil)
+				out.AppendNulls(width, len(keep))
 			}
 			continue
 		}
-		for _, ri := range hits {
+		for ; entry != 0; entry = t.after(entry) {
+			ri := t.row(entry - 1)
 			matchedRight[ri] = true
-			row := append(append([]frame.Value{}, lrow...), project(right.Rows[ri], keep)...)
-			if err := out.Append(row); err != nil {
-				return nil, err
-			}
+			out.AppendCells(0, left, li, nil)
+			out.AppendCells(width, right, ri, keep)
 		}
 	}
 
 	if spec.Type == Full {
-		leftNulls := left.NullRow()
-		for i, rrow := range right.Rows {
-			if matchedRight[i] {
+		carry := keyCarry(width, lIdx, rIdx)
+		for ri := 0; ri < right.NumRows(); ri++ {
+			if matchedRight[ri] {
 				continue
 			}
-			// The key columns live on the left in the output schema, so an
-			// unmatched right row carries its key values across into them.
-			row := append([]frame.Value{}, leftNulls...)
-			for n, li := range lIdx {
-				row[li] = rrow[rIdx[n]]
-			}
-			row = append(row, project(rrow, keep)...)
-			if err := out.Append(row); err != nil {
-				return nil, err
-			}
+			appendUnmatchedRight(out, left, right, ri, carry, keep, width)
 		}
 	}
 
 	return &Result{Frame: applyAliases(out, spec.Aliases)}, nil
 }
 
+// keyCarry maps each left column to the right column whose value it takes when
+// a right row arrives unmatched, or -1 when it is padded with a null. The key
+// columns live on the left in the output schema, so an unmatched right row has
+// to carry its key values across into them rather than leave them null.
+func keyCarry(width int, lIdx, rIdx []int) []int {
+	carry := make([]int, width)
+	for i := range carry {
+		carry[i] = -1
+	}
+	for n, li := range lIdx {
+		carry[li] = rIdx[n]
+	}
+	return carry
+}
+
+func appendUnmatchedRight(
+	out, left, right *frame.Frame, ri int, carry, keep []int, width int,
+) {
+	for c := 0; c < width; c++ {
+		if carry[c] >= 0 {
+			out.Col(c).AppendFrom(right.Col(carry[c]), ri)
+		} else {
+			out.Col(c).AppendNull()
+		}
+	}
+	out.AppendCells(width, right, ri, keep)
+}
+
 // rightJoin emits every right row, padding the left side where there is no
 // match. The output schema stays left-then-right so a pipeline can swap the
 // join type without its targets changing shape.
 func rightJoin(left, right *frame.Frame, lIdx, rIdx []int, spec Spec) (*Result, error) {
+	if lm, rm, ok := packedKeys(left, right, lIdx, rIdx); ok {
+		return rightJoinOn(left, right, lm(), rm(), lIdx, rIdx, spec)
+	}
+	return rightJoinOn(left, right,
+		stringKeys(left, lIdx)(), stringKeys(right, rIdx)(), lIdx, rIdx, spec)
+}
+
+func rightJoinOn[K comparable](
+	left, right *frame.Frame, lkey, rkey keyFn[K], lIdx, rIdx []int, spec Spec,
+) (*Result, error) {
 	fields, keep, err := outputSchema(left, right, rIdx)
 	if err != nil {
 		return nil, err
 	}
-	out := frame.New(fields)
+	out := frame.NewSized(fields, right.NumRows())
+	width := len(left.Fields)
 
-	table := make(map[string][]int, left.NumRows())
-	for i, row := range left.Rows {
-		if k, ok := keyOf(row, lIdx); ok {
-			table[k] = append(table[k], i)
-		}
-	}
+	t := newTable(nil, left.NumRows(), lkey)
+	carry := keyCarry(width, lIdx, rIdx)
 
-	leftNulls := left.NullRow()
-	for _, rrow := range right.Rows {
-		k, ok := keyOf(rrow, rIdx)
-		var hits []int
-		if ok {
-			hits = table[k]
+	for ri := 0; ri < right.NumRows(); ri++ {
+		var entry int32
+		if k, ok := rkey(ri); ok {
+			entry = t.first(k)
 		}
-		if len(hits) == 0 {
-			row := append([]frame.Value{}, leftNulls...)
-			for n, li := range lIdx {
-				row[li] = rrow[rIdx[n]]
-			}
-			row = append(row, project(rrow, keep)...)
-			if err := out.Append(row); err != nil {
-				return nil, err
-			}
+		if entry == 0 {
+			appendUnmatchedRight(out, left, right, ri, carry, keep, width)
 			continue
 		}
-		for _, li := range hits {
-			row := append(append([]frame.Value{}, left.Rows[li]...), project(rrow, keep)...)
-			if err := out.Append(row); err != nil {
-				return nil, err
-			}
+		for ; entry != 0; entry = t.after(entry) {
+			out.AppendCells(0, left, t.row(entry-1), nil)
+			out.AppendCells(width, right, ri, keep)
 		}
 	}
 	return &Result{Frame: applyAliases(out, spec.Aliases)}, nil
@@ -307,20 +501,31 @@ func rightJoin(left, right *frame.Frame, lIdx, rIdx []int, spec Spec) (*Result, 
 
 // semiAnti emits left rows only, with no right-hand columns at all.
 func semiAnti(left, right *frame.Frame, lIdx, rIdx []int, spec Spec) (*Result, error) {
-	present := make(map[string]bool, right.NumRows())
-	for _, row := range right.Rows {
-		if k, ok := keyOf(row, rIdx); ok {
-			present[k] = true
+	if lm, rm, ok := packedKeys(left, right, lIdx, rIdx); ok {
+		return semiAntiOn(left, right, lm(), rm(), spec)
+	}
+	return semiAntiOn(left, right, stringKeys(left, lIdx)(), stringKeys(right, rIdx)(), spec)
+}
+
+func semiAntiOn[K comparable](
+	left, right *frame.Frame, lkey, rkey keyFn[K], spec Spec,
+) (*Result, error) {
+	// Presence is all these two need, so the build side is a set rather than a
+	// chained table: an anti join asks whether anything matched, never which.
+	present := make(map[K]struct{}, right.NumRows())
+	for ri := 0; ri < right.NumRows(); ri++ {
+		if k, ok := rkey(ri); ok {
+			present[k] = struct{}{}
 		}
 	}
-	out := frame.New(append([]frame.Field{}, left.Fields...))
-	for _, lrow := range left.Rows {
-		k, ok := keyOf(lrow, lIdx)
-		matched := ok && present[k]
+	out := frame.NewSized(append([]frame.Field{}, left.Fields...), left.NumRows())
+	for li := 0; li < left.NumRows(); li++ {
+		matched := false
+		if k, ok := lkey(li); ok {
+			_, matched = present[k]
+		}
 		if (spec.Type == Semi) == matched {
-			if err := out.Append(append([]frame.Value{}, lrow...)); err != nil {
-				return nil, err
-			}
+			out.AppendCells(0, left, li, nil)
 		}
 	}
 	return &Result{Frame: applyAliases(out, spec.Aliases)}, nil
@@ -334,13 +539,12 @@ func crossJoin(left, right *frame.Frame, spec Spec) (*Result, error) {
 	if err := checkDuplicates(fields); err != nil {
 		return nil, err
 	}
-	out := frame.New(fields)
-	for _, l := range left.Rows {
-		for _, r := range right.Rows {
-			row := append(append([]frame.Value{}, l...), r...)
-			if err := out.Append(row); err != nil {
-				return nil, err
-			}
+	out := frame.NewSized(fields, left.NumRows()*right.NumRows())
+	width := len(left.Fields)
+	for li := 0; li < left.NumRows(); li++ {
+		for ri := 0; ri < right.NumRows(); ri++ {
+			out.AppendCells(0, left, li, nil)
+			out.AppendCells(width, right, ri, nil)
 		}
 	}
 	return &Result{Frame: out}, nil
@@ -373,11 +577,8 @@ func applyAliases(f *frame.Frame, aliases map[string]string) *frame.Frame {
 	return f
 }
 
+// cloneFrame is the passthrough path: one input, renamed columns, no copy of
+// the data itself.
 func cloneFrame(f *frame.Frame, aliases map[string]string) *frame.Frame {
-	out := frame.New(aliasFields(append([]frame.Field{}, f.Fields...), aliases))
-	out.Rows = make([][]frame.Value, len(f.Rows))
-	for i, r := range f.Rows {
-		out.Rows[i] = append([]frame.Value{}, r...)
-	}
-	return out
+	return f.Clone(aliasFields(append([]frame.Field{}, f.Fields...), aliases))
 }

@@ -5,6 +5,13 @@ estimated. The prototype in this repository is the evidence for the claims about
 joins and transforms; the claims about Iceberg commits are about `pushparq`,
 which already exists.
 
+**Amended 2026-08-18.** §2a closed with a prediction: that a columnar frame was
+the only change that would move the crossover materially. It was built, and §2b
+records what it actually did. The measurements in §2 and §2a are left exactly as
+they were taken — they are the reason the work happened, and a document that
+quietly rewrites its own evidence after the fact is worth less than one that
+shows both readings.
+
 ---
 
 ## 1. The short version
@@ -36,9 +43,13 @@ not exist yet, and it is what this prototype starts.
 **Recommendation.** Build the Go engine as a *fast path*, selected per job, not
 as a migration target. Route work to it by size and by feature, fall back to
 PySpark otherwise, and keep both honest with one shared conformance suite. Do
-not plan to retire the PySpark engine; above roughly 12–13 million rows per join
-it is simply the better machine, and it owns capabilities that would take a long
-time to match.
+not plan to retire the PySpark engine: it owns capabilities that would take a
+long time to match, and above some join size it is simply the better machine.
+
+*Where that size falls has moved.* It was ~12–13 million rows when this was
+written; after the columnar rewrite it is ~125 million (§2b). The recommendation
+is unchanged — route by size — but the routing threshold is now high enough that
+most of what this platform runs falls on the Go side of it.
 
 ---
 
@@ -135,6 +146,66 @@ faster.
 int64 cell instead of 80, with nulls in a validity bitmap — would cut allocation
 by roughly an order of magnitude, and it is the only change that would move the
 crossover materially. Adding cores to the current layout is close to spent.
+
+---
+
+## 2b. What the columnar rewrite bought — measured 2026-08-18
+
+§2a ended with a prediction: *"a columnar representation — 8 bytes per int64 cell
+instead of 80, with nulls in a validity bitmap — would cut allocation by roughly
+an order of magnitude, and it is the only change that would move the crossover
+materially."*
+
+It was built. The prediction was right about the mechanism and understated the
+effect.
+
+**Storage.** A frame keeps one column per field. A fixed-width cell costs 8
+bytes and a null costs one bit; a string cell costs a 16-byte header with its
+contents shared rather than copied. `frame.Value` still exists at 80 bytes, but
+only as the row an operator is currently looking at — materialised on demand,
+reused across iterations, and never built at all on the join's hot paths.
+
+**And then the key.** With cells no longer dominant, the rendered string join
+key became the largest cost: one allocation per row on both sides into a
+`map[string][]int` that at ten million distinct keys outweighed the frames being
+joined. A join on a single fixed-width column now uses the packed int64 the
+column already holds, and rows sharing a key chain through one `int32` array
+instead of each key owning a slice. Details, and why float and date keys are
+excluded from it, are in `MEMORY.md` §2a.
+
+**The same 2M-row inner join:** input frames 467MiB → **57.9MiB**; peak RSS
+1.36GiB → **126MiB**; elapsed 595ms → **101ms**. A 64MiB budget used to force
+this join to disk at 5× the wall clock; it now fits inside it with room to
+spare.
+
+**Crossover**, both engines on all 12 cores, wall clock from process start,
+Spark materialising its whole output rather than counting:
+
+| left rows | Go, was | **Go, now** | Spark `local[12]` |
+|---:|---:|---:|---:|
+| 1,000,000 | 221 ms | **66 ms** | 4,379 ms |
+| 10,000,000 | ~3,000 ms | **647 ms** | 5,141 ms |
+| 20,000,000 | 12,547 ms | **1,340 ms** | 5,540 ms |
+| 50,000,000 | — | **3,518 ms** | 7,446 ms |
+| 100,000,000 | — | **9,424 ms** | 10,244 ms |
+| 125,000,000 | — | 11,434 ms | 11,422 ms |
+| 150,000,000 | — | 16,031 ms | **11,755 ms** |
+
+**Crossover: ~12–13 million rows → ~125 million.** Treat it as a band; past
+about 90M the machine is near its memory limit and the curve gets noisy.
+
+**"Adding cores to the current layout is close to spent" was true of that
+layout, and only of that layout.** Twelve workers used to buy 1.6× and to get
+*worse* past four. On a 50M-row join they now buy **4.2×**, monotonically, and
+the best worker count is the whole machine. The `GOGC=400` knob that once took a
+join from 5,714ms to 2,516 — GC being ~55% of it — now makes no difference at
+all: 4,730ms at the default against 5,263 with it.
+
+That is the useful lesson, and it generalises past this engine. Every ceiling
+measured in §2a — thread scaling, the GC knob, the crossover — was the same
+ceiling wearing three hats, and none of them were the thing they looked like.
+
+Full numbers, method, and what is still *not* bounded: `MEMORY.md`.
 
 ---
 

@@ -118,12 +118,12 @@ func Apply(f *frame.Frame, spec *Spec, node, runID string, now time.Time) (*Resu
 			// isolation, so every member of a duplicated group is rejected —
 			// keeping the first would make the result depend on row order.
 			seen := map[string]int{}
-			for _, row := range f.Rows {
+			for _, row := range f.Rows() {
 				if k, ok := row[col].Key(); ok {
 					seen[k]++
 				}
 			}
-			for i, row := range f.Rows {
+			for i, row := range f.Rows() {
 				k, ok := row[col].Key()
 				if ok && seen[k] > 1 {
 					failures[i] = append(failures[i], rule.Name())
@@ -132,7 +132,7 @@ func Apply(f *frame.Frame, spec *Spec, node, runID string, now time.Time) (*Resu
 			}
 			continue
 		}
-		for i, row := range f.Rows {
+		for i, row := range f.Rows() {
 			if !check(row[col]) {
 				failures[i] = append(failures[i], rule.Name())
 				counts[rule.Name()]++
@@ -151,7 +151,7 @@ func Apply(f *frame.Frame, spec *Spec, node, runID string, now time.Time) (*Resu
 					"COLUMN_NOT_FOUND: rule %s references unknown column %q", rule.RuleName, c)
 			}
 		}
-		for i, row := range f.Rows {
+		for i, row := range f.Rows() {
 			ok, err := expr.Eval(row, index)
 			if err != nil {
 				return nil, err
@@ -194,7 +194,7 @@ func Apply(f *frame.Frame, spec *Spec, node, runID string, now time.Time) (*Resu
 		frame.Field{Name: AtColumn, Kind: frame.KindTimestamp},
 	))
 
-	for i, row := range f.Rows {
+	for i, row := range f.Rows() {
 		if len(failures[i]) == 0 {
 			if err := passing.Append(append([]frame.Value{}, row...)); err != nil {
 				return nil, err

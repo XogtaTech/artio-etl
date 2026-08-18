@@ -102,7 +102,7 @@ func writeCSV(f *frame.Frame, path string) error {
 	if err := w.Write(f.Names()); err != nil {
 		return fmt.Errorf("WRITE_FAILED: %v", err)
 	}
-	for _, row := range f.Rows {
+	for _, row := range f.Rows() {
 		rec := make([]string, len(row))
 		for i, v := range row {
 			rec[i] = v.String()
@@ -125,7 +125,7 @@ func writeJSONL(f *frame.Frame, path string) error {
 
 	enc := json.NewEncoder(fh)
 	names := f.Names()
-	for _, row := range f.Rows {
+	for _, row := range f.Rows() {
 		obj := make(map[string]any, len(row))
 		for i, v := range row {
 			if v.Null {

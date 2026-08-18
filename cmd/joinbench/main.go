@@ -12,11 +12,29 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strconv"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 	"github.com/xogtatech/etl-engine-go/internal/joins"
+	"github.com/xogtatech/etl-engine-go/internal/memory"
 )
+
+// peakRSS is the process high-water resident size in bytes. Linux reports
+// ru_maxrss in kilobytes and macOS in bytes, a difference that silently makes
+// one platform's numbers look a thousand times better than the other's.
+func peakRSS() int64 {
+	var ru unix.Rusage
+	if err := unix.Getrusage(unix.RUSAGE_SELF, &ru); err != nil {
+		return 0
+	}
+	if runtime.GOOS == "linux" {
+		return int64(ru.Maxrss) * 1024
+	}
+	return int64(ru.Maxrss)
+}
 
 // workerCountFor mirrors the join package's resolution so the benchmark reports
 // the number actually used, not the flag.
@@ -41,12 +59,15 @@ func main() {
 	}
 
 	build := time.Now()
-	l := frame.New([]frame.Field{
+	l := frame.NewSized([]frame.Field{
 		{Name: "id", Kind: frame.KindInt},
 		{Name: "key", Kind: frame.KindInt},
 		{Name: "amount", Kind: frame.KindInt},
-	})
-	l.Rows = make([][]frame.Value, 0, *n)
+	}, *n)
+	// Cells go straight into the columns. Building a []frame.Value per row and
+	// handing it to Append would allocate 80 bytes a cell on the way in, which
+	// at these sizes would make the generator, not the join, the thing being
+	// measured.
 	for i := 0; i < *n; i++ {
 		// Every twentieth key is null, so the null-handling path is exercised
 		// at scale rather than only in the fixtures.
@@ -54,16 +75,18 @@ func main() {
 		if i%20 == 0 {
 			k = frame.NullOf(frame.KindInt)
 		}
-		l.Rows = append(l.Rows, []frame.Value{frame.Int(int64(i)), k, frame.Int(int64(i * 7))})
+		l.Col(0).Append(frame.Int(int64(i)))
+		l.Col(1).Append(k)
+		l.Col(2).Append(frame.Int(int64(i * 7)))
 	}
 
-	r := frame.New([]frame.Field{
+	r := frame.NewSized([]frame.Field{
 		{Name: "key", Kind: frame.KindInt},
 		{Name: "label", Kind: frame.KindString},
-	})
-	r.Rows = make([][]frame.Value, 0, right)
+	}, right)
 	for i := 0; i < right; i++ {
-		r.Rows = append(r.Rows, []frame.Value{frame.Int(int64(i)), frame.Str(fmt.Sprintf("label-%d", i))})
+		r.Col(0).Append(frame.Int(int64(i)))
+		r.Col(1).Append(frame.Str("label-" + strconv.Itoa(i)))
 	}
 	buildTook := time.Since(build)
 
@@ -80,8 +103,11 @@ func main() {
 	}
 	joinTook := time.Since(joinStart)
 
-	fmt.Printf("rows_left=%d rows_right=%d workers=%d out=%d build_ms=%d join_ms=%d total_ms=%d\n",
+	fmt.Printf("rows_left=%d rows_right=%d workers=%d out=%d build_ms=%d join_ms=%d total_ms=%d inputs=%s output=%s peak=%s\n",
 		*n, right, workerCountFor(*workers), res.Frame.NumRows(),
 		buildTook.Milliseconds(), joinTook.Milliseconds(),
-		time.Since(processStart).Milliseconds())
+		time.Since(processStart).Milliseconds(),
+		memory.FormatSize(l.Bytes()+r.Bytes()),
+		memory.FormatSize(res.Frame.Bytes()),
+		memory.FormatSize(peakRSS()))
 }

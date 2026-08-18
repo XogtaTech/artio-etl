@@ -13,11 +13,10 @@ import (
 func bigSides(n int) (*frame.Frame, *frame.Frame) {
 	right := n / 5
 
-	l := frame.New([]frame.Field{
+	l := frame.NewSized([]frame.Field{
 		{Name: "id", Kind: frame.KindInt},
 		{Name: "key", Kind: frame.KindInt},
-	})
-	l.Rows = make([][]frame.Value, 0, n)
+	}, n)
 	for i := 0; i < n; i++ {
 		var k frame.Value
 		switch {
@@ -28,21 +27,23 @@ func bigSides(n int) (*frame.Frame, *frame.Frame) {
 		default:
 			k = frame.Int(int64(i % right))
 		}
-		l.Rows = append(l.Rows, []frame.Value{frame.Int(int64(i)), k})
+		l.Col(0).Append(frame.Int(int64(i)))
+		l.Col(1).Append(k)
 	}
 
-	r := frame.New([]frame.Field{
+	r := frame.NewSized([]frame.Field{
 		{Name: "key", Kind: frame.KindInt},
 		{Name: "label", Kind: frame.KindString},
-	})
-	r.Rows = make([][]frame.Value, 0, right+50)
+	}, right+50)
 	for i := 0; i < right; i++ {
-		r.Rows = append(r.Rows, []frame.Value{frame.Int(int64(i)), frame.Str(fmt.Sprintf("l-%d", i))})
+		r.Col(0).Append(frame.Int(int64(i)))
+		r.Col(1).Append(frame.Str(fmt.Sprintf("l-%d", i)))
 	}
 	// Duplicate keys on the build side: a left row must fan out, in right-row
 	// order, on both paths.
 	for i := 0; i < 50; i++ {
-		r.Rows = append(r.Rows, []frame.Value{frame.Int(int64(i)), frame.Str(fmt.Sprintf("dup-%d", i))})
+		r.Col(0).Append(frame.Int(int64(i)))
+		r.Col(1).Append(frame.Str(fmt.Sprintf("dup-%d", i)))
 	}
 	return l, r
 }
@@ -85,9 +86,9 @@ func TestParallelMatchesSerialExactly(t *testing.T) {
 			}
 			// Row order is part of the contract here, not just the multiset:
 			// two runs of the same pipeline must produce identical files.
-			for i := range serial.Rows {
-				for c := range serial.Rows[i] {
-					a, b := par.Rows[i][c], serial.Rows[i][c]
+			for i := 0; i < serial.NumRows(); i++ {
+				for c := 0; c < serial.NumCols(); c++ {
+					a, b := par.At(i, c), serial.At(i, c)
 					if a.Null != b.Null || (!a.Null && a.String() != b.String()) {
 						t.Fatalf("%s, %d workers: row %d col %d is %q(null=%v), serial gives %q(null=%v)",
 							typ, w, i, c, a.String(), a.Null, b.String(), b.Null)
@@ -105,7 +106,7 @@ func TestParallelStillNeverMatchesANullKey(t *testing.T) {
 
 	inner := runWith(t, l, r, Inner, 12)
 	key := inner.Index("key")
-	for i, row := range inner.Rows {
+	for i, row := range inner.Rows() {
 		if row[key].Null {
 			t.Fatalf("row %d of the inner join carries a null key", i)
 		}
@@ -113,7 +114,7 @@ func TestParallelStillNeverMatchesANullKey(t *testing.T) {
 
 	anti := runWith(t, l, r, Anti, 12)
 	var nulls int
-	for _, row := range anti.Rows {
+	for _, row := range anti.Rows() {
 		if row[anti.Index("key")].Null {
 			nulls++
 		}

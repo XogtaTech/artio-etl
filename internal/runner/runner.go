@@ -25,6 +25,7 @@ import (
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 	"github.com/xogtatech/etl-engine-go/internal/guards"
 	"github.com/xogtatech/etl-engine-go/internal/joins"
+	"github.com/xogtatech/etl-engine-go/internal/memory"
 	"github.com/xogtatech/etl-engine-go/internal/predicate"
 	"github.com/xogtatech/etl-engine-go/internal/quality"
 	"github.com/xogtatech/etl-engine-go/internal/sources"
@@ -45,7 +46,12 @@ type Result struct {
 	DeadLetter []targets.Written   `json:"deadLetter,omitempty"`
 	Violations []quality.Violation `json:"qualityViolations,omitempty"`
 	Inputs     []string            `json:"inputs"`
-	Failure    *Failure            `json:"error,omitempty"`
+	// Spilled names the joins that went to disk to stay inside the budget. It
+	// is reported rather than logged because "the run was slow" and "the run
+	// was slow because it was given too little memory" are the same observation
+	// only if the second one is written down.
+	Spilled []string `json:"spilled,omitempty"`
+	Failure *Failure `json:"error,omitempty"`
 }
 
 // Failure carries the typed error a run ended with.
@@ -65,6 +71,8 @@ type Options struct {
 	Format      string
 	// DryRun resolves and computes everything but writes nothing.
 	DryRun bool
+	// Budget is the memory ceiling for the run. The zero value is unbounded.
+	Budget memory.Budget
 }
 
 // Run executes the document.
@@ -138,9 +146,14 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			LeftKeys:  j.Using,
 			RightKeys: j.Using,
 			Aliases:   aliases,
+			Budget:    opts.Budget,
 		})
 		if err != nil {
 			return fail(res, started, "JOIN_FAILED", "", err)
+		}
+		if out.Spilled {
+			res.Spilled = append(res.Spilled,
+				fmt.Sprintf("%s (%d partitions)", j.Name, out.Partitions))
 		}
 
 		result := out.Frame
@@ -301,7 +314,7 @@ func project(f *frame.Frame, cols []contract.Column) (*frame.Frame, error) {
 	}
 
 	out := frame.New(fields)
-	for _, row := range f.Rows {
+	for _, row := range f.Rows() {
 		newRow := make([]frame.Value, len(kept))
 		for i, c := range kept {
 			src, ok := index[c.Name]
@@ -353,7 +366,7 @@ func applyFilters(f *frame.Frame, filters []string) (*frame.Frame, error) {
 	}
 
 	out := frame.New(append([]frame.Field{}, f.Fields...))
-	for _, row := range f.Rows {
+	for _, row := range f.Rows() {
 		keep := true
 		for _, e := range exprs {
 			ok, err := e.Eval(row, index)

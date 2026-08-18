@@ -15,13 +15,13 @@ func customers() *frame.Frame {
 		{Name: "region", Kind: frame.KindString},
 		{Name: "balance", Kind: frame.KindFloat},
 	})
-	f.Rows = [][]frame.Value{
+	mustSet(f, [][]frame.Value{
 		{frame.Int(1), frame.Str("ada@example.com"), frame.Str("US"), frame.Float(1250)},
 		{frame.Int(2), frame.Str("bo@example.com"), frame.Str("US"), frame.Float(99)},
 		{frame.Int(3), frame.Str("cy@example.com"), frame.Str("EU"), frame.Float(42000.50)},
 		{frame.Int(4), frame.NullOf(frame.KindString), frame.Str("EU"), frame.Float(0)},
 		{frame.Int(5), frame.Str("eve@example.com"), frame.Str("APAC"), frame.Float(-17.25)},
-	}
+	})
 	return f
 }
 
@@ -42,7 +42,7 @@ func TestNotNullRejectsOnlyTheNullRow(t *testing.T) {
 	if r.Rejected.NumRows() != 1 {
 		t.Fatalf("rejected = %d, want 1", r.Rejected.NumRows())
 	}
-	if got := r.Rejected.Rows[0][r.Rejected.Index("cust_id")].I; got != 4 {
+	if got := r.Rejected.At(0, r.Rejected.Index("cust_id")).I; got != 4 {
 		t.Errorf("rejected customer %d, want 4", got)
 	}
 }
@@ -50,7 +50,7 @@ func TestNotNullRejectsOnlyTheNullRow(t *testing.T) {
 // The evidence is the point of a dead-letter table.
 func TestARejectedRowCarriesItsEvidence(t *testing.T) {
 	r := apply(t, &Spec{Columns: []ColumnRule{{Column: "email", Kind: "notNull"}}})
-	row := r.Rejected.Rows[0]
+	row := r.Rejected.Row(0)
 	if got := row[r.Rejected.Index(FailuresColumn)].String(); got != "email_notNull" {
 		t.Errorf("%s = %q", FailuresColumn, got)
 	}
@@ -85,7 +85,7 @@ func TestARowBreakingTwoRulesRecordsBoth(t *testing.T) {
 	}})
 	// Row 4 is null so it fails notNull; maxLength ignores nulls, so it should
 	// carry exactly one rule while the others carry maxLength.
-	for _, row := range r.Rejected.Rows {
+	for _, row := range r.Rejected.Rows() {
 		id := row[r.Rejected.Index("cust_id")].I
 		got := row[r.Rejected.Index(FailuresColumn)].String()
 		if id == 4 && got != "email_notNull" {
@@ -106,7 +106,7 @@ func TestBetweenBoundsTheBalance(t *testing.T) {
 	if r.Rejected.NumRows() != 1 {
 		t.Fatalf("rejected = %d, want 1", r.Rejected.NumRows())
 	}
-	if got := r.Rejected.Rows[0][r.Rejected.Index("cust_id")].I; got != 5 {
+	if got := r.Rejected.At(0, r.Rejected.Index("cust_id")).I; got != 5 {
 		t.Errorf("rejected customer %d, want 5", got)
 	}
 }
@@ -158,4 +158,17 @@ func TestAnUnknownColumnIsATypedError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected COLUMN_NOT_FOUND")
 	}
+}
+
+// mustSet loads a fixture into a frame.
+//
+// A frame stores columns, so rows are handed to it rather than assigned into
+// it. A fixture whose rows do not match its schema is a broken test rather than
+// a failing one, and most of these fixtures are built outside a test function
+// where there is no *testing.T to report to, so it panics.
+func mustSet(f *frame.Frame, rows [][]frame.Value) *frame.Frame {
+	if err := f.SetRows(rows); err != nil {
+		panic(err)
+	}
+	return f
 }

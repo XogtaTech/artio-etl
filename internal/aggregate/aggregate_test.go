@@ -15,13 +15,13 @@ func customers() *frame.Frame {
 		{Name: "email", Kind: frame.KindString},
 		{Name: "balance", Kind: frame.KindFloat},
 	})
-	f.Rows = [][]frame.Value{
+	mustSet(f, [][]frame.Value{
 		{frame.Str("US"), frame.Str("ada@example.com"), frame.Float(1250.00)},
 		{frame.Str("US"), frame.Str("bo@example.com"), frame.Float(99.00)},
 		{frame.Str("EU"), frame.Str("cy@example.com"), frame.Float(42000.50)},
 		{frame.Str("EU"), frame.NullOf(frame.KindString), frame.Float(0.00)},
 		{frame.Str("APAC"), frame.Str("eve@example.com"), frame.Float(-17.25)},
-	}
+	})
 	return f
 }
 
@@ -32,7 +32,9 @@ func groupByRegion(t *testing.T, specs ...Spec) map[string][]frame.Value {
 		t.Fatalf("aggregate: %v", err)
 	}
 	byRegion := map[string][]frame.Value{}
-	for _, row := range out.Rows {
+	// AllRows, not Rows: the iterator reuses one row buffer, so a map that
+	// keeps its rows past the loop has to keep copies of them.
+	for _, row := range out.AllRows() {
 		byRegion[row[0].String()] = row
 	}
 	return byRegion
@@ -89,10 +91,10 @@ func TestAllNullGroupYieldsNullNotZero(t *testing.T) {
 		{Name: "region", Kind: frame.KindString},
 		{Name: "balance", Kind: frame.KindFloat},
 	})
-	f.Rows = [][]frame.Value{
+	mustSet(f, [][]frame.Value{
 		{frame.Str("US"), frame.NullOf(frame.KindFloat)},
 		{frame.Str("US"), frame.NullOf(frame.KindFloat)},
-	}
+	})
 	out, err := Apply(f, []string{"region"}, []Spec{
 		{Column: "balance", Fn: "sum"},
 		{Column: "balance", Fn: "count"},
@@ -100,11 +102,11 @@ func TestAllNullGroupYieldsNullNotZero(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !out.Rows[0][1].Null {
-		t.Errorf("sum of an all-null group = %v, want null", out.Rows[0][1].String())
+	if !out.At(0, 1).Null {
+		t.Errorf("sum of an all-null group = %v, want null", out.At(0, 1).String())
 	}
-	if out.Rows[0][2].I != 0 {
-		t.Errorf("count of an all-null group = %d, want 0", out.Rows[0][2].I)
+	if out.At(0, 2).I != 0 {
+		t.Errorf("count of an all-null group = %d, want 0", out.At(0, 2).I)
 	}
 }
 
@@ -115,11 +117,11 @@ func TestANullGroupKeyFormsItsOwnGroup(t *testing.T) {
 		{Name: "region", Kind: frame.KindString},
 		{Name: "n", Kind: frame.KindInt},
 	})
-	f.Rows = [][]frame.Value{
+	mustSet(f, [][]frame.Value{
 		{frame.Str("US"), frame.Int(1)},
 		{frame.NullOf(frame.KindString), frame.Int(2)},
 		{frame.NullOf(frame.KindString), frame.Int(3)},
-	}
+	})
 	out, err := Apply(f, []string{"region"}, []Spec{{Column: "n", Fn: "sum"}})
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +129,7 @@ func TestANullGroupKeyFormsItsOwnGroup(t *testing.T) {
 	if out.NumRows() != 2 {
 		t.Fatalf("got %d groups, want 2 (US and the null key)", out.NumRows())
 	}
-	for _, row := range out.Rows {
+	for _, row := range out.Rows() {
 		if row[0].Null && row[1].F != 5 {
 			t.Errorf("the null-key group summed to %v, want 5", row[1].F)
 		}
@@ -142,7 +144,9 @@ func TestSampleVarianceUsesNMinusOne(t *testing.T) {
 	// Values 2, 4, 4, 4, 5, 5, 7, 9: sample variance is 4.571428…, population
 	// variance is 4. Getting the denominator wrong is silent and plausible.
 	for _, v := range []float64{2, 4, 4, 4, 5, 5, 7, 9} {
-		f.Rows = append(f.Rows, []frame.Value{frame.Str("g"), frame.Float(v)})
+		if err := f.Append([]frame.Value{frame.Str("g"), frame.Float(v)}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	out, err := Apply(f, []string{"g"}, []Spec{
 		{Column: "v", Fn: "variance"},
@@ -151,10 +155,10 @@ func TestSampleVarianceUsesNMinusOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := out.Rows[0][1].F; math.Abs(got-32.0/7.0) > 1e-9 {
+	if got := out.At(0, 1).F; math.Abs(got-32.0/7.0) > 1e-9 {
 		t.Errorf("variance = %v, want %v (sample, n-1)", got, 32.0/7.0)
 	}
-	if got := out.Rows[0][2].F; math.Abs(got-math.Sqrt(32.0/7.0)) > 1e-9 {
+	if got := out.At(0, 2).F; math.Abs(got-math.Sqrt(32.0/7.0)) > 1e-9 {
 		t.Errorf("stddev = %v", got)
 	}
 }
@@ -164,13 +168,13 @@ func TestSingleRowGroupHasNoSampleVariance(t *testing.T) {
 		{Name: "g", Kind: frame.KindString},
 		{Name: "v", Kind: frame.KindFloat},
 	})
-	f.Rows = [][]frame.Value{{frame.Str("g"), frame.Float(3)}}
+	mustSet(f, [][]frame.Value{{frame.Str("g"), frame.Float(3)}})
 	out, err := Apply(f, []string{"g"}, []Spec{{Column: "v", Fn: "variance"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !out.Rows[0][1].Null {
-		t.Errorf("variance of one observation = %v, want null", out.Rows[0][1].String())
+	if !out.At(0, 1).Null {
+		t.Errorf("variance of one observation = %v, want null", out.At(0, 1).String())
 	}
 }
 
@@ -197,4 +201,17 @@ func TestUnknownAggregateIsATypedError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected UNKNOWN_AGGREGATE")
 	}
+}
+
+// mustSet loads a fixture into a frame.
+//
+// A frame stores columns, so rows are handed to it rather than assigned into
+// it. A fixture whose rows do not match its schema is a broken test rather than
+// a failing one, and most of these fixtures are built outside a test function
+// where there is no *testing.T to report to, so it panics.
+func mustSet(f *frame.Frame, rows [][]frame.Value) *frame.Frame {
+	if err := f.SetRows(rows); err != nil {
+		panic(err)
+	}
+	return f
 }

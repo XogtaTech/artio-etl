@@ -1,0 +1,377 @@
+package frame
+
+import (
+	"math"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Column is one column's storage, and it is the answer to the measurement that
+// `internal/memory` was reporting: `Value` is a tagged union carrying an int64,
+// a float64, a bool, a string header and a `time.Time` all at once, so every
+// cell of every column cost 80 bytes whatever it actually held.
+//
+// A column knows its type once, for all of its cells, so it does not have to
+// store one per cell:
+//
+//   - int, float, bool, date and timestamp go in `fixed`, one int64 each.
+//     Floats are their IEEE bits, bools are 0 or 1, and dates and timestamps
+//     are microseconds since the Unix epoch.
+//   - strings go in `text`, one string header each. Go strings are immutable
+//     and shared by reference, so a header is 16 bytes and the bytes behind it
+//     are not copied when a row is projected through a join.
+//   - nulls go in a bitmap, one bit each, so an all-null column of ten million
+//     rows is a megabyte rather than 800.
+//
+// That is 8 bytes for a fixed-width cell and 16 for a string, against 80 for
+// both before. `TestAFixedWidthCellCostsEightBytes` pins the first number so a
+// field added to `Value` cannot quietly undo this.
+//
+// Microseconds, not nanoseconds, is deliberate. Nanoseconds in an int64 only
+// reach from 1678 to 2262, which excludes dates that turn up in real data (a
+// zero date, a year-9999 sentinel), while microseconds cover the whole range
+// `time.Time` can render. It is also the unit Parquet, Iceberg and Spark use
+// for a timestamp, so it is the precision this engine could actually write out
+// even when it held more.
+//
+// # Mixed kinds
+//
+// A `Value` carries its own Kind and every operator dispatches on it, so a
+// column declared `bigint` that is handed a float must keep behaving as it did
+// when each cell carried its own type — otherwise moving to columnar storage
+// would silently change a join key or a rendered value. Rather than forbid it
+// or pay a type tag per cell, a column that meets a value disagreeing with it
+// widens: it allocates a per-cell kind array from that point on. Uniform
+// columns, which is all of them in practice, never allocate it.
+type Column struct {
+	kind  Kind
+	n     int
+	nulls []uint64
+	fixed []int64
+	text  []string
+	// kinds is nil until a value arrives whose Kind differs from the column's.
+	kinds []uint8
+}
+
+// NewColumn builds an empty column of the given kind, with room for capacity
+// cells.
+func NewColumn(kind Kind, capacity int) *Column {
+	c := &Column{kind: kind}
+	if capacity > 0 {
+		if kind == KindString {
+			c.text = make([]string, 0, capacity)
+		} else {
+			c.fixed = make([]int64, 0, capacity)
+		}
+		c.nulls = make([]uint64, 0, (capacity+63)/64)
+	}
+	return c
+}
+
+// Kind is the column's declared type.
+func (c *Column) Kind() Kind { return c.kind }
+
+// Len is the cell count.
+func (c *Column) Len() int { return c.n }
+
+// IsNull reports whether cell i is null.
+func (c *Column) IsNull(i int) bool {
+	w := i >> 6
+	if w >= len(c.nulls) {
+		return false
+	}
+	return c.nulls[w]&(1<<uint(i&63)) != 0
+}
+
+// KindAt is the Kind cell i's value carries, which is the column's kind unless
+// the column has widened.
+func (c *Column) KindAt(i int) Kind {
+	if c.kinds == nil || i >= len(c.kinds) {
+		return c.kind
+	}
+	return Kind(c.kinds[i])
+}
+
+func (c *Column) markNull(i int) {
+	w := i >> 6
+	for len(c.nulls) <= w {
+		c.nulls = append(c.nulls, 0)
+	}
+	c.nulls[w] |= 1 << uint(i&63)
+}
+
+// The storage invariant: whichever of fixed and text is non-nil has exactly n
+// entries. A uniform column only ever allocates one of them, which is what
+// makes a fixed-width cell cost 8 bytes and a string cell 16.
+
+// ensureFixed makes fixed hold the n cells that came before the one being
+// appended, which is how a string column that meets a number starts holding
+// numbers without disturbing the cells it already has.
+func (c *Column) ensureFixed() {
+	if c.fixed == nil {
+		c.fixed = make([]int64, c.n, c.n+16)
+		return
+	}
+	for len(c.fixed) < c.n {
+		c.fixed = append(c.fixed, 0)
+	}
+}
+
+func (c *Column) ensureText() {
+	if c.text == nil {
+		c.text = make([]string, c.n, c.n+16)
+		return
+	}
+	for len(c.text) < c.n {
+		c.text = append(c.text, "")
+	}
+}
+
+// pad brings whichever stores exist up to n, after a cell has been appended to
+// the other one.
+func (c *Column) pad() {
+	for c.fixed != nil && len(c.fixed) < c.n {
+		c.fixed = append(c.fixed, 0)
+	}
+	for c.text != nil && len(c.text) < c.n {
+		c.text = append(c.text, "")
+	}
+}
+
+// widenTo records the kind of the cell about to be appended at index n,
+// allocating the per-cell array the first time a value disagrees with the
+// column and back-filling the cells that came before with the column's kind.
+func (c *Column) widenTo(k Kind) {
+	if c.kinds == nil {
+		if k == c.kind {
+			return
+		}
+		c.kinds = make([]uint8, c.n, c.n+16)
+		for i := range c.kinds {
+			c.kinds[i] = uint8(c.kind)
+		}
+	}
+	for len(c.kinds) < c.n {
+		c.kinds = append(c.kinds, uint8(c.kind))
+	}
+	c.kinds = append(c.kinds, uint8(k))
+}
+
+// AppendNull appends a null of the column's kind. A null has no contents, so
+// only the bitmap really records it; the payload slice grows to keep indexes
+// aligned.
+func (c *Column) AppendNull() {
+	c.widenTo(c.kind)
+	c.markNull(c.n)
+	if c.kind == KindString {
+		c.ensureText()
+		c.text = append(c.text, "")
+	} else {
+		c.ensureFixed()
+		c.fixed = append(c.fixed, 0)
+	}
+	c.n++
+	c.pad()
+}
+
+// Append adds a value. A null keeps the column's kind rather than the value's,
+// so an all-null column still has a type to write out.
+func (c *Column) Append(v Value) {
+	if v.Null {
+		c.AppendNull()
+		return
+	}
+	c.widenTo(v.Kind)
+	if v.Kind == KindString {
+		c.ensureText()
+		c.text = append(c.text, v.S)
+	} else {
+		c.ensureFixed()
+		c.fixed = append(c.fixed, packed(v))
+	}
+	c.n++
+	c.pad()
+}
+
+// packed is a non-string value's 8-byte form.
+func packed(v Value) int64 {
+	switch v.Kind {
+	case KindInt:
+		return v.I
+	case KindFloat:
+		return int64(math.Float64bits(v.F))
+	case KindBool:
+		if v.B {
+			return 1
+		}
+		return 0
+	case KindDate, KindTimestamp:
+		return v.T.UTC().UnixMicro()
+	default:
+		return 0
+	}
+}
+
+// At materialises cell i as a Value. The Value is a view for the row-at-a-time
+// operators to work through; it is not what the frame retains.
+func (c *Column) At(i int) Value {
+	k := c.KindAt(i)
+	if c.IsNull(i) {
+		return Value{Null: true, Kind: k}
+	}
+	switch k {
+	case KindString:
+		if i < len(c.text) {
+			return Value{Kind: KindString, S: c.text[i]}
+		}
+		return Value{Kind: KindString}
+	case KindInt:
+		return Value{Kind: KindInt, I: c.fixedAt(i)}
+	case KindFloat:
+		return Value{Kind: KindFloat, F: math.Float64frombits(uint64(c.fixedAt(i)))}
+	case KindBool:
+		return Value{Kind: KindBool, B: c.fixedAt(i) != 0}
+	default:
+		return Value{Kind: k, T: time.UnixMicro(c.fixedAt(i)).UTC()}
+	}
+}
+
+func (c *Column) fixedAt(i int) int64 {
+	if i < len(c.fixed) {
+		return c.fixed[i]
+	}
+	return 0
+}
+
+// AppendFrom copies cell i of src onto the end of c without building a Value.
+// This is the path a join's output takes, so it is the one that decides whether
+// projecting a row costs an allocation per cell. It does not.
+func (c *Column) AppendFrom(src *Column, i int) {
+	if src.IsNull(i) {
+		c.AppendNull()
+		return
+	}
+	k := src.KindAt(i)
+	c.widenTo(k)
+	if k == KindString {
+		c.ensureText()
+		c.text = append(c.text, src.textAt(i))
+	} else {
+		c.ensureFixed()
+		c.fixed = append(c.fixed, src.fixedAt(i))
+	}
+	c.n++
+	c.pad()
+}
+
+func (c *Column) textAt(i int) string {
+	if i < len(c.text) {
+		return c.text[i]
+	}
+	return ""
+}
+
+// Uniform reports whether every cell carries the column's own kind, which is
+// true of every column that was not handed a value disagreeing with it.
+func (c *Column) Uniform() bool { return c.kinds == nil }
+
+// Packed returns cell i's stored 8-byte form, and false for a null.
+//
+// For a fixed-width column this is the whole value, which is what lets a join
+// on a single such column use it as a hash key directly instead of rendering
+// one. It is meaningless for a string column, whose contents are not in this
+// array; callers check the kind first.
+func (c *Column) Packed(i int) (int64, bool) {
+	if c.IsNull(i) {
+		return 0, false
+	}
+	return c.fixedAt(i), true
+}
+
+// View returns a read-only-by-construction alias of this column.
+//
+// Every slice is clipped so its capacity equals its length, which makes an
+// append to either column allocate a fresh array instead of writing into the
+// other's. Sharing is therefore safe without a copy and without a flag to
+// forget to check.
+func (c *Column) View() *Column {
+	v := &Column{kind: c.kind, n: c.n}
+	if c.fixed != nil {
+		v.fixed = c.fixed[:len(c.fixed):len(c.fixed)]
+	}
+	if c.text != nil {
+		v.text = c.text[:len(c.text):len(c.text)]
+	}
+	if c.nulls != nil {
+		v.nulls = c.nulls[:len(c.nulls):len(c.nulls)]
+	}
+	if c.kinds != nil {
+		v.kinds = c.kinds[:len(c.kinds):len(c.kinds)]
+	}
+	return v
+}
+
+// WriteKey appends cell i's hash-join key to b, returning false for a null.
+//
+// It writes the same bytes Value.Key() produces, because both go through
+// writeKey: the spilling join recomputes keys from rows it read back off disk
+// while the in-memory join reads them from columns, and the two must agree or a
+// spilled join would find different matches.
+func (c *Column) WriteKey(b *strings.Builder, i int) bool {
+	if c.IsNull(i) {
+		return false
+	}
+	k := c.KindAt(i)
+	if k == KindString {
+		s := ""
+		if i < len(c.text) {
+			s = c.text[i]
+		}
+		writeKey(b, k, 0, s)
+		return true
+	}
+	writeKey(b, k, c.fixedAt(i), "")
+	return true
+}
+
+// writeKey is the single definition of a key's bytes, over the packed form.
+func writeKey(b *strings.Builder, k Kind, i int64, s string) {
+	switch k {
+	case KindInt:
+		b.WriteString("i:")
+		b.WriteString(strconv.FormatInt(i, 10))
+	case KindFloat:
+		b.WriteString("f:")
+		b.WriteString(strconv.FormatFloat(math.Float64frombits(uint64(i)), 'g', -1, 64))
+	case KindBool:
+		b.WriteString("b:")
+		b.WriteString(strconv.FormatBool(i != 0))
+	case KindDate:
+		b.WriteString("d:")
+		b.WriteString(time.UnixMicro(i).UTC().Format("2006-01-02"))
+	case KindTimestamp:
+		b.WriteString("t:")
+		b.WriteString(time.UnixMicro(i).UTC().Format(time.RFC3339Nano))
+	default:
+		b.WriteString("s:")
+		b.WriteString(s)
+	}
+}
+
+// Bytes is what this column retains, for the memory budget. String contents are
+// counted once per cell even though equal strings usually share their bytes,
+// which errs high — the budget exists to be conservative.
+func (c *Column) Bytes() int64 {
+	n := int64(len(c.fixed))*8 + int64(len(c.nulls))*8 + int64(len(c.kinds))
+	if c.text != nil {
+		n += int64(len(c.text)) * stringHeader
+		for i := range c.text {
+			n += int64(len(c.text[i]))
+		}
+	}
+	return n
+}
+
+// stringHeader is the pointer-and-length pair Go keeps for every string.
+const stringHeader = 16

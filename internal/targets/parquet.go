@@ -70,7 +70,7 @@ func writeParquet(f *frame.Frame, path string) error {
 	b := array.NewRecordBuilder(pool, schema)
 	defer b.Release()
 
-	for _, row := range f.Rows {
+	for _, row := range f.Rows() {
 		for i, v := range row {
 			appendValue(b.Field(i), v, f.Fields[i].Kind)
 		}

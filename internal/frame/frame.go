@@ -1,21 +1,29 @@
 // Package frame holds the in-memory dataframe the Go engine computes on.
 //
-// The representation is row-oriented on purpose. This engine materialises every
-// step (a block, a join) rather than building a lazy plan, so a frame is always
-// a finished result that something else is about to consume. Row-major keeps the
-// join and transform code obvious, and the fixtures it is verified against are
-// small. A columnar Arrow representation is the production path and is why
-// `Field` carries an explicit `Kind`: the schema is already separated from the
-// values, so swapping the storage does not change the operator signatures.
+// The storage is columnar. A frame keeps one `Column` per field, each holding
+// its cells in a typed array with a null bitmap beside it, and materialises a
+// `[]Value` row only when an operator asks for one. That split is the point:
+// `Value` is a tagged union carrying every kind at once and costs 80 bytes, so
+// while it is a convenient thing to hand an operator it is a ruinous thing to
+// store ten million of. In a column a fixed-width cell costs 8 bytes and a
+// string cell 16, and a null costs one bit.
 //
-// The one thing that is not a prototype shortcut is null handling. SQL null
+// The row view is not a compatibility shim to be removed later. Materialising
+// one row at a time is bounded work, and it lets the transform, quality and
+// aggregate operators stay written in the obvious way while the hot paths — the
+// join's key building and its output projection — read and write columns
+// directly and never build a Value at all.
+//
+// The one thing that is not an optimisation is null handling. SQL null
 // semantics are the whole reason the join answer key looks the way it does — a
 // null key never matches, so an anti join finds the order whose customer is
-// null. Every operator here goes through Value.Null rather than a sentinel.
+// null. The bitmap is consulted before the payload everywhere, and a null
+// carries its column's Kind so an all-null column still has a type to write out.
 package frame
 
 import (
 	"fmt"
+	"iter"
 	"strconv"
 	"strings"
 	"time"
@@ -101,20 +109,13 @@ func (v Value) Key() (string, bool) {
 	if v.Null {
 		return "", false
 	}
-	switch v.Kind {
-	case KindInt:
-		return "i:" + strconv.FormatInt(v.I, 10), true
-	case KindFloat:
-		return "f:" + strconv.FormatFloat(v.F, 'g', -1, 64), true
-	case KindBool:
-		return "b:" + strconv.FormatBool(v.B), true
-	case KindDate:
-		return "d:" + v.T.UTC().Format("2006-01-02"), true
-	case KindTimestamp:
-		return "t:" + v.T.UTC().Format(time.RFC3339Nano), true
-	default:
-		return "s:" + v.S, true
-	}
+	// Both this and Column.WriteKey go through writeKey. The spilling join
+	// recomputes keys from rows it read back off disk while the in-memory join
+	// reads them straight from columns, and if the two ever disagreed a join
+	// would find different matches depending on how much memory it was given.
+	var b strings.Builder
+	writeKey(&b, v.Kind, packed(v), v.S)
+	return b.String(), true
 }
 
 // String renders a value for display and for the CSV/JSON writers. A null is
@@ -165,15 +166,30 @@ type Field struct {
 	Kind Kind
 }
 
-// Frame is a materialised result: a schema and its rows.
+// Frame is a materialised result: a schema and its columns.
 type Frame struct {
 	Fields []Field
-	Rows   [][]Value
+	cols   []*Column
+	// n is the row count only for a frame with no columns at all, which a semi
+	// join on a zero-column input would produce. Otherwise the columns are the
+	// authority, so a half-appended row shows up as columns of unequal length
+	// rather than as a row count that quietly disagrees with them.
+	n int
 }
 
 // New builds an empty frame with the given schema.
-func New(fields []Field) *Frame {
-	return &Frame{Fields: fields, Rows: nil}
+func New(fields []Field) *Frame { return NewSized(fields, 0) }
+
+// NewSized builds an empty frame with room for capacity rows. Sizing up front
+// is worth doing on a join output: the columns are the largest allocation the
+// engine makes, and growing them by doubling copies every cell again.
+func NewSized(fields []Field, capacity int) *Frame {
+	f := &Frame{Fields: fields}
+	f.cols = make([]*Column, len(fields))
+	for i, fl := range fields {
+		f.cols[i] = NewColumn(fl.Kind, capacity)
+	}
+	return f
 }
 
 // Names returns the column names in order.
@@ -195,14 +211,74 @@ func (f *Frame) Index(name string) int {
 	return -1
 }
 
-// NullRow builds a row of typed nulls matching this frame's schema, used to pad
-// the unmatched side of an outer join.
-func (f *Frame) NullRow() []Value {
-	row := make([]Value, len(f.Fields))
-	for i, fl := range f.Fields {
-		row[i] = NullOf(fl.Kind)
+// NumRows is the row count.
+func (f *Frame) NumRows() int {
+	if len(f.cols) == 0 {
+		return f.n
 	}
-	return row
+	return f.cols[0].Len()
+}
+
+// NumCols is the column count.
+func (f *Frame) NumCols() int { return len(f.cols) }
+
+// Col exposes a column for the paths that work on storage directly.
+func (f *Frame) Col(i int) *Column { return f.cols[i] }
+
+// At materialises one cell.
+func (f *Frame) At(r, c int) Value { return f.cols[c].At(r) }
+
+// IsNull reports whether one cell is null, without materialising it.
+func (f *Frame) IsNull(r, c int) bool { return f.cols[c].IsNull(r) }
+
+// Row materialises row r as a fresh slice.
+func (f *Frame) Row(r int) []Value { return f.RowInto(r, nil) }
+
+// RowInto materialises row r into buf, reusing it when it is long enough.
+// Operators that walk a whole frame should hold one buffer and pass it back in,
+// which keeps the row view from costing an allocation per row.
+func (f *Frame) RowInto(r int, buf []Value) []Value {
+	if cap(buf) < len(f.cols) {
+		buf = make([]Value, len(f.cols))
+	}
+	buf = buf[:len(f.cols)]
+	for c, col := range f.cols {
+		buf[c] = col.At(r)
+	}
+	return buf
+}
+
+// Rows iterates the frame a row at a time, yielding the row index and a
+// materialised row.
+//
+// The row buffer is reused across iterations. That is what makes walking a
+// frame cost one 80-byte row rather than one per row, and it is the reason a
+// body that keeps its row past the iteration has to copy it — which every
+// caller here does, because every one of them was already copying to append
+// into an output frame.
+func (f *Frame) Rows() iter.Seq2[int, []Value] {
+	return func(yield func(int, []Value) bool) {
+		buf := make([]Value, len(f.cols))
+		n := f.NumRows()
+		for i := 0; i < n; i++ {
+			if !yield(i, f.RowInto(i, buf)) {
+				return
+			}
+		}
+	}
+}
+
+// AllRows materialises the whole frame as rows.
+//
+// This is the shape the tests and fixtures are written in, and it is the one
+// call in the package that costs 80 bytes a cell — for a frame of any size it
+// is the wrong thing to reach for, which is why the operators do not.
+func (f *Frame) AllRows() [][]Value {
+	out := make([][]Value, f.NumRows())
+	for i := range out {
+		out[i] = f.Row(i)
+	}
+	return out
 }
 
 // Append adds a row, checking arity so a malformed operator fails here rather
@@ -211,9 +287,109 @@ func (f *Frame) Append(row []Value) error {
 	if len(row) != len(f.Fields) {
 		return fmt.Errorf("row has %d values, schema has %d columns", len(row), len(f.Fields))
 	}
-	f.Rows = append(f.Rows, row)
+	for i, v := range row {
+		f.cols[i].Append(v)
+	}
+	if len(f.cols) == 0 {
+		f.n++
+	}
 	return nil
 }
 
-// NumRows is the row count.
-func (f *Frame) NumRows() int { return len(f.Rows) }
+// SetRows replaces the frame's contents with the given rows.
+func (f *Frame) SetRows(rows [][]Value) error {
+	f.cols = make([]*Column, len(f.Fields))
+	for i, fl := range f.Fields {
+		f.cols[i] = NewColumn(fl.Kind, len(rows))
+	}
+	f.n = 0
+	for _, r := range rows {
+		if err := f.Append(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AppendCells copies row r of src into this frame's columns starting at column
+// `at`, taking either every column of src or the ones named in cols.
+//
+// This is how a join builds its output: cell to cell, with no Value in between
+// and no per-row slice allocated. A row is complete once every column has been
+// filled, which the caller arranges by covering [0, NumCols).
+func (f *Frame) AppendCells(at int, src *Frame, r int, cols []int) {
+	if cols == nil {
+		for i, col := range src.cols {
+			f.cols[at+i].AppendFrom(col, r)
+		}
+		return
+	}
+	for i, j := range cols {
+		f.cols[at+i].AppendFrom(src.cols[j], r)
+	}
+}
+
+// AppendNulls fills count columns from `at` with typed nulls, which is what
+// pads the unmatched side of an outer join.
+func (f *Frame) AppendNulls(at, count int) {
+	for i := 0; i < count; i++ {
+		f.cols[at+i].AppendNull()
+	}
+}
+
+// AppendValueAt appends one value to one column, for the outer-join case that
+// carries a key value across into the other side's key column.
+func (f *Frame) AppendValueAt(c int, v Value) { f.cols[c].Append(v) }
+
+// NullRow builds a row of typed nulls matching this frame's schema.
+func (f *Frame) NullRow() []Value {
+	row := make([]Value, len(f.Fields))
+	for i, fl := range f.Fields {
+		row[i] = NullOf(fl.Kind)
+	}
+	return row
+}
+
+// Bytes is what the frame retains, which is what the memory budget is spent on.
+func (f *Frame) Bytes() int64 {
+	var n int64
+	for _, c := range f.cols {
+		n += c.Bytes()
+	}
+	return n
+}
+
+// Consistent reports whether every column holds the same number of cells. An
+// operator that filled some of a row and not the rest is the failure this
+// catches; the tests assert it after every path that builds a frame column-wise.
+func (f *Frame) Consistent() bool {
+	for _, c := range f.cols {
+		if c.Len() != f.cols[0].Len() {
+			return false
+		}
+	}
+	return true
+}
+
+// CloneEmpty builds a frame with the same schema and no rows, sized for
+// capacity.
+func (f *Frame) CloneEmpty(capacity int) *Frame {
+	return NewSized(append([]Field{}, f.Fields...), capacity)
+}
+
+// Clone returns a frame with the given schema over this frame's data, without
+// copying any of it.
+//
+// Columns are append-only, so the clone takes a view of each one whose capacity
+// is clipped to its length: reading is shared, and an append to either frame
+// allocates rather than writing into storage the other can see. That turns a
+// passthrough — one input, no second side, possibly renamed columns — from a
+// full copy of the data into a handful of slice headers.
+func (f *Frame) Clone(fields []Field) *Frame {
+	out := &Frame{Fields: fields, n: f.n}
+	out.cols = make([]*Column, len(f.cols))
+	for i, c := range f.cols {
+		out.cols[i] = c.View()
+	}
+	return out
+}
