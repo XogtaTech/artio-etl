@@ -40,6 +40,9 @@ func main() {
 		"memory this run may use, e.g. 4GiB; joins spill to disk rather than exceed it. "+
 			"Empty means unbounded. Must not exceed what the host has.")
 	spillDir := fs.String("spill-dir", "", "where spill files go; empty uses the OS temp dir")
+	joinWorkers := fs.Int("join-workers", 0,
+		"probe workers per streaming join; 0 divides the machine between the joins "+
+			"that run at once")
 	var params paramFlag
 	fs.Var(&params, "param", "run parameter as name=value; repeat for more")
 	_ = fs.Parse(os.Args[2:])
@@ -98,6 +101,7 @@ func main() {
 			Format:      *format,
 			DryRun:      *dryRun,
 			Budget:      budget,
+			JoinWorkers: *joinWorkers,
 		})
 		if *manifestDir != "" {
 			if err := writeManifest(*manifestDir, res); err != nil {

@@ -81,6 +81,10 @@ type Options struct {
 	DryRun bool
 	// Budget is the memory ceiling for the run. The zero value is unbounded.
 	Budget memory.Budget
+	// JoinWorkers is how many probe workers each streaming join may use. Zero
+	// divides the machine between the joins that run at once, which is the
+	// right answer often enough that the flag exists mostly for measuring.
+	JoinWorkers int
 }
 
 // Run executes the document.
@@ -108,6 +112,13 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		return fail(res, started, "SCHEMA_INVALID", "", err)
 	}
 	nodes := map[string]*node{}
+
+	// Every streaming join gets a share of the machine rather than all of it;
+	// they run at the same time, on different batches.
+	joinWorkers := opts.JoinWorkers
+	if joinWorkers < 1 {
+		joinWorkers = workersPerJoin(pl.streaming)
+	}
 
 	// Streamed joins report what they did only once their stream has been
 	// drained, which happens at the target. The order is kept so two runs of
@@ -197,6 +208,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 					return fail(res, started, "JOIN_FAILED", "", err)
 				}
 				stats := &joins.Stats{}
+				spec.Workers = joinWorkers
 				out = joins.ExecuteSharded(ls, rs, spec, opts.Budget, stats)
 				sharded = append(sharded, shardReport{j.Name, stats})
 			}

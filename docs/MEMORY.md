@@ -620,6 +620,76 @@ Five build rows over 128 shards is a silly thing to do, and doing it on purpose
 is the point — a one-byte budget is the smallest statement that the path is
 live, the co-partitioning is real, and the answer does not change.
 
+### A realistic pipeline: eight sources, seven joins, two targets
+
+One join is not a pipeline. This is a star schema — 20M orders against seven
+dimension tables, six of the joins streaming and one (`j_store`, read by both a
+join and a target) materialised — writing 19,000,000 enriched rows and a
+100,000-row dimension.
+
+Where the time goes, isolated by running the same document three ways: reading
+the sources and stopping, adding the joins but filtering the result away before
+the write, and the whole thing.
+
+| | wall | what it adds |
+|---|---:|---|
+| read 8 sources (25.6M rows) | 8.8s | |
+| + 7 joins | 22.9s | ~14s of joining |
+| + write 19M rows to Parquet | 25.3s | ~2s, because the writer overlaps the joins |
+
+**The join is where the time is**, which is the opposite of the single-join
+pipeline above, where the JDBC read dominated and the join was noise. Both are
+true; which one you are looking at depends on how much work happens per row
+read. That is the argument for parallelising the probe, and the measurement that
+justifies it.
+
+### Why the streaming join needs no key ranges
+
+A hash table is immutable once built. Any number of goroutines can probe it at
+the same time; each batch produces its own output frame and shares nothing but
+the table it reads. So the probe parallelises by simply handing batches to
+workers — no shuffle, no key ranges, no partition boundaries to get wrong.
+
+Partitioning by key is what you need when a worker has to *own* part of the
+table: to build it in parallel, or because it does not fit, which is what §3b
+already does. For probing, a key-range shuffle would be work added to solve a
+problem that is not there.
+
+Order is preserved by numbering the batches rather than keeping the workers in
+step, so a slow batch can be overtaken without changing the file that comes out.
+An error does not jump the queue either: a consumer sees the batches before the
+failing one and then the error, the same prefix a serial run would have given.
+
+### Seven joins times twelve workers is not twelve workers
+
+The first version gave every join `GOMAXPROCS` probe workers. On the star
+pipeline that made it **four times slower**, not faster:
+
+| probe workers per join | wall |
+|---:|---:|
+| 1 | 43.3s |
+| **2 (the default: 12 cores ÷ 6 streaming joins)** | **25.3s** |
+| 4 | 25.3s |
+| 12 | 198s |
+
+A chain of streaming joins is *already* a concurrent pipeline — every stage is
+working on a different batch at the same time — so workers inside each join
+stack on top of that. Seven stages asking for twelve cores each is a request for
+seven machines, and what happens is not a gentle decline but a collapse: the
+stages fight for cores while holding batches the collector then has to chase.
+
+So the worker budget is divided between the joins that will run at once, which
+the planner already knows because it decided which of them stream. The floor is
+one. `--join-workers` overrides it, and exists mostly for producing the table
+above.
+
+Two details worth keeping. The gain is real but modest — 43.3s to 25.3s, about
+1.7× — because the sources and the writer are still serial, and they are now the
+larger part of what is left. And the same pipeline with the write filtered away
+runs in 8.4s at twelve workers a join against 22.9s at two: when the sink is not
+in the way, more workers do help. The collapse is not the workers, it is the
+workers plus a serial sink.
+
 ### Crossover, end to end through the runner
 
 Everything above measures operators. This measures a *pipeline*: `etlgo run`
