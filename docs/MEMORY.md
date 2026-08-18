@@ -419,6 +419,42 @@ was bounding the small half; after it, the halves are the same size.
 It is also not slower. Streaming wins on wall clock in both rows, because a
 batch that is written and dropped stays in cache and never has to be collected.
 
+### How much is spent on rows that cannot match
+
+Whether pruning is worth building depends on how much work a run does on probe
+rows that produce nothing. Same 20M-row streaming join, varying only how many
+probe keys exist on the build side:
+
+| probe rows that can match | output rows | elapsed |
+|---:|---:|---:|
+| 100% | 19,000,000 | 3.78s |
+| 50% | 9,400,000 | 2.48s |
+| 5% | 800,000 | 1.40s |
+| 0% | 0 | **1.24s** |
+
+**A join where nothing matches still costs a third of one where everything
+does.** That 1.24s is the floor: producing 20M probe rows, extracting 20M keys,
+and doing 20M lookups that all miss. It is the ceiling on what any scheme for
+skipping unproductive work can recover — and most of it is *producing* the rows
+rather than probing them, since a lookup that misses is one hash and one bucket
+read.
+
+The conclusion is about where to put the effort. Making the probe cheaper — a
+Bloom filter in front of the table, or range shards with min/max so a shard can
+be skipped — attacks the smaller part of that floor. Not *reading* the rows
+attacks the larger part, and needs the predicate to reach the source: a
+`BETWEEN` derived from the build side's key range, pushed into the SQL where an
+index can serve it, or into Iceberg where it prunes files and row groups before
+anything is decoded.
+
+Range sharding the spill specifically is not the move. Shard-level min/max only
+prunes when the two sides' key ranges fail to overlap, which for a fact joined
+to a dimension is never — every fact key is in the dimension by construction.
+Hash shards are uniform for free, whereas ranges need quantile sampling or they
+skew, and a skewed shard is the one that blows the budget. Ranges earn their
+place for a different job: an ordered merge, or a range predicate that a hash
+cannot express at all.
+
 ### Crossover against PySpark
 
 Both engines on the same 12 cores, same problem, wall clock from process start —
@@ -507,6 +543,9 @@ go run ./cmd/spillbench -rows 5000000 -righttext 16 -memory 512MiB
 # What streaming is worth. Separate processes, and it writes real files.
 go run ./cmd/streambench -rows 5000000 -text 16 -mode materialise -out /tmp/sb
 go run ./cmd/streambench -rows 5000000 -text 16 -mode stream      -out /tmp/sb
+
+# What a run costs when nothing can match, which bounds what pruning can save.
+go run ./cmd/streambench -rows 20000000 -match 0 -out /tmp/sb
 
 # Crossover, Go side.
 go run ./cmd/joinbench -rows 50000000 -workers 12

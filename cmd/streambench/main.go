@@ -41,13 +41,19 @@ func probeFields(text int) []frame.Field {
 }
 
 // fillProbe writes rows [start, end) of the probe side into f.
-func fillProbe(f *frame.Frame, start, end, right, text int) {
+//
+// match is the percentage of probe rows whose key exists on the build side. It
+// is the knob that says how much of a run is spent on rows that cannot produce
+// output — the headroom any pruning scheme, range shards or runtime filters,
+// would be trying to recover.
+func fillProbe(f *frame.Frame, start, end, right, text, match int) {
 	for i := start; i < end; i++ {
 		var k frame.Value
 		switch {
 		case i%20 == 0:
 			k = frame.NullOf(frame.KindInt)
-		case i%37 == 0:
+		case int(uint64(i)*7919%100) >= match:
+			// An orphan: a key above every key the build side holds.
 			k = frame.Int(int64(right + i))
 		default:
 			k = frame.Int(int64(i % right))
@@ -63,7 +69,7 @@ func fillProbe(f *frame.Frame, start, end, right, text int) {
 // probeStream produces the probe side a batch at a time and never holds it.
 // This is what a streaming source would do; nothing here is retained after the
 // consumer is finished with a batch.
-func probeStream(n, batch, right, text int) frame.Stream {
+func probeStream(n, batch, right, text, match int) frame.Stream {
 	fields := probeFields(text)
 	return func(yield func(*frame.Frame, error) bool) {
 		for start := 0; start < n; start += batch {
@@ -72,7 +78,7 @@ func probeStream(n, batch, right, text int) frame.Stream {
 				end = n
 			}
 			b := frame.NewSized(fields, end-start)
-			fillProbe(b, start, end, right, text)
+			fillProbe(b, start, end, right, text, match)
 			if !yield(b, nil) {
 				return
 			}
@@ -111,6 +117,7 @@ func main() {
 	text := flag.Int("text", 0, "extra string columns on the probe side")
 	batch := flag.Int("batch", 8192, "rows per streamed batch")
 	mode := flag.String("mode", "stream", "stream or materialise")
+	match := flag.Int("match", 100, "percent of probe rows whose key exists on the build side")
 	format := flag.String("format", "csv", "output format")
 	out := flag.String("out", "", "warehouse directory (required)")
 	flag.Parse()
@@ -136,14 +143,14 @@ func main() {
 
 	switch *mode {
 	case "stream":
-		s := joins.ExecuteStream(probeStream(*rows, *batch, right, *text), build, spec)
+		s := joins.ExecuteStream(probeStream(*rows, *batch, right, *text, *match), build, spec)
 		// The output schema is the probe's columns plus the build's, less the
 		// key, which USING semantics emits once.
 		fields := append(probeFields(*text), frame.Field{Name: "label", Kind: frame.KindString})
 		written, err = targets.WriteStream(s, fields, "bench.joined", "overwrite", opts)
 	case "materialise":
 		probe := frame.NewSized(probeFields(*text), *rows)
-		fillProbe(probe, 0, *rows, right, *text)
+		fillProbe(probe, 0, *rows, right, *text, *match)
 		var res *joins.Result
 		res, err = joins.Execute(probe, build, spec)
 		if err == nil {
@@ -158,8 +165,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("%-12s rows=%-9d text=%-3d batch=%-6d out=%-9d bytes=%-9s peak=%-9s %v\n",
-		*mode, *rows, *text, *batch, written.RowCount,
+	fmt.Printf("%-12s rows=%-9d text=%-3d match=%-4d out=%-9d bytes=%-9s peak=%-9s %v\n",
+		*mode, *rows, *text, *match, written.RowCount,
 		memory.FormatSize(written.Bytes), memory.FormatSize(peakRSS()),
 		time.Since(started).Round(time.Millisecond))
 }
