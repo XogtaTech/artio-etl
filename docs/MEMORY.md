@@ -700,6 +700,52 @@ So the rule is: divide the cores between the joins that run at once, and never
 go below two. Given a choice between the two mistakes, make the memory one.
 `--join-workers` overrides it.
 
+### Wide rows: where the two engines meet
+
+The star pipeline above is realistic in shape and thin in bytes — its widest
+table has six columns. Real fact tables are not like that, and §5 already
+established that this engine's limit is byte-shaped rather than row-shaped, so
+the same pipeline was rebuilt over wide tables: **8 sources, 64 source columns**,
+20M orders with twenty columns of their own, seven joins, producing
+**19,000,000 rows of 57 columns** and a 14-column dimension. The Postgres source
+is 4.2GB.
+
+Both engines write the same thing, verified by counting the Iceberg table Spark
+produced: 19,000,000 × 57 and 100,000 × 14.
+
+| | wall clock | memory |
+|---|---:|---|
+| **Go**, 2 probe workers a join | **101–103s** | 4.5GiB peak RSS |
+| **PySpark**, 8g driver + 2×4g executors (8 cores) | **102–107s** | 16GiB provisioned |
+
+**They meet.** On the narrow pipeline the Go engine finished the same 20M rows in
+25.7s and Spark could not get near it; widen the rows and the two are within a
+few percent of each other. That is the crossover arriving through width rather
+than through row count, which is the same lesson as §5's byte-shaped wall seen
+from the other end: what decides this is bytes of work per row, not rows.
+
+The memory column is the part not to skip. The Go engine's figure is measured
+peak resident; Spark's is what it was *given* — a driver and two executors sized
+to hold what they hold. Parity in time at a quarter of the provisioned memory is
+a different result from parity in time.
+
+Two caveats, both learned the hard way. Every number here is a warm run: the
+first Go run of the wide pipeline took 143s against 101s warm, the same
+cold-cache effect that produced a fake 198s reading earlier in this document.
+And Spark needs its executor memory set explicitly — the engine's allocator asks
+for 10g executors by default, which a 4g worker refuses to launch.
+
+The worker knee does not move with width:
+
+| probe workers a join | wall | peak RSS |
+|---:|---:|---:|
+| **2** | **101.4s** | 4529MiB |
+| 4 | 102.9s | 4762MiB |
+| 8 | 103.5s | 5295MiB |
+
+Flat above two, with memory the only thing that grows — the same shape as the
+narrow pipeline, so the default holds.
+
 ### Crossover, end to end through the runner
 
 Everything above measures operators. This measures a *pipeline*: `etlgo run`
