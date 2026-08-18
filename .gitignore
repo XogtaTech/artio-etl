@@ -1,4 +1,7 @@
 warehouse/
 *.out
-etlgo
+# The built binary at the repository root, not `cmd/etlgo/`. Without the
+# leading slash this pattern matched the command's source directory too, and
+# the engine's entrypoint went uncommitted.
+/etlgo
 .DS_Store

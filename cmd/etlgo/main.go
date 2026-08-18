@@ -1,0 +1,241 @@
+// Command etlgo runs a pipeline document without a JVM.
+//
+// The verbs mirror the PySpark engine's on purpose — validate, plan, lineage,
+// run — so the same document can be pointed at either engine and the outputs
+// compared. Where this engine cannot do something yet it says so with a typed
+// error rather than doing something approximate.
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/xogtatech/etl-engine-go/internal/contract"
+	"github.com/xogtatech/etl-engine-go/internal/guards"
+	"github.com/xogtatech/etl-engine-go/internal/memory"
+	"github.com/xogtatech/etl-engine-go/internal/runner"
+	"github.com/xogtatech/etl-engine-go/internal/sources"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	cmd := os.Args[1]
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	file := fs.String("file", "", "pipeline document")
+	connFile := fs.String("connections-file", "", "connections file")
+	catFile := fs.String("catalogs-file", "", "catalogs file, needed for iceberg sources")
+	warehouse := fs.String("warehouse", "", "output root for landed files")
+	format := fs.String("format", "csv", "landed file format: csv or jsonl")
+	manifestDir := fs.String("manifest-dir", "", "where to write the run manifest")
+	dryRun := fs.Bool("dry-run", false, "resolve and compute but write nothing")
+	memSize := fs.String("memory", "",
+		"memory this run may use, e.g. 4GiB; joins spill to disk rather than exceed it. "+
+			"Empty means unbounded. Must not exceed what the host has.")
+	spillDir := fs.String("spill-dir", "", "where spill files go; empty uses the OS temp dir")
+	var params paramFlag
+	fs.Var(&params, "param", "run parameter as name=value; repeat for more")
+	_ = fs.Parse(os.Args[2:])
+
+	if *file == "" {
+		fatal("MISSING_ARGUMENT", "--file is required")
+	}
+
+	doc, err := contract.LoadDocument(*file)
+	if err != nil {
+		fatalErr(err)
+	}
+
+	switch cmd {
+	case "validate":
+		fmt.Printf("%s is valid\n", doc.Pipeline.Name)
+
+	case "plan":
+		printPlan(doc)
+
+	case "lineage":
+		// Lineage reads the declaration; it needs neither a connection nor a run.
+		printLineage(doc)
+
+	case "run":
+		if *connFile == "" {
+			fatal("MISSING_ARGUMENT", "--connections-file is required to run")
+		}
+		conns, err := contract.LoadConnections(*connFile)
+		if err != nil {
+			fatalErr(err)
+		}
+		wh := *warehouse
+		if wh == "" {
+			wh = filepath.Join(".", "warehouse")
+		}
+		var cats sources.Catalogs
+		if *catFile != "" {
+			raw, err := os.ReadFile(*catFile)
+			if err != nil {
+				fatalErr(err)
+			}
+			if err := json.Unmarshal(raw, &cats); err != nil {
+				fatal("MALFORMED_CATALOGS", err.Error())
+			}
+		}
+		budget, err := memory.Resolve(*memSize, *spillDir)
+		if err != nil {
+			fatalErr(err)
+		}
+		res, runErr := runner.Run(doc, runner.Options{
+			Connections: conns,
+			Catalogs:    cats,
+			Params:      guards.Params(params),
+			Warehouse:   wh,
+			Format:      *format,
+			DryRun:      *dryRun,
+			Budget:      budget,
+		})
+		if *manifestDir != "" {
+			if err := writeManifest(*manifestDir, res); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: could not write manifest: %v\n", err)
+			}
+		}
+		out, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Println(string(out))
+		if runErr != nil {
+			os.Exit(1)
+		}
+
+	default:
+		usage()
+		os.Exit(2)
+	}
+}
+
+// paramFlag collects repeated --param name=value flags.
+type paramFlag map[string]string
+
+func (p paramFlag) String() string { return fmt.Sprint(map[string]string(p)) }
+
+func (p *paramFlag) Set(v string) error {
+	name, value, found := strings.Cut(v, "=")
+	if !found {
+		return fmt.Errorf("expected name=value, got %q", v)
+	}
+	if *p == nil {
+		*p = paramFlag{}
+	}
+	(*p)[name] = value
+	return nil
+}
+
+func printPlan(doc *contract.Document) {
+	fmt.Printf("pipeline %s (contract %s)\n", doc.Pipeline.Name, doc.Version)
+	for _, b := range doc.Pipeline.Blocks {
+		src := b.Source.Table
+		if b.Source.Mode == "sql" {
+			src = "(query)"
+		}
+		fmt.Printf("  read   %-12s %s:%s %s\n", b.Name, b.Source.Kind, b.Source.Connection, src)
+		for _, c := range b.Columns {
+			if !c.Keep {
+				continue
+			}
+			t := ""
+			if c.Transform != nil {
+				t = " -> " + c.Transform.Fn + "()"
+			}
+			fmt.Printf("           %-16s %-10s%s\n", c.Output(), c.Type, t)
+		}
+	}
+	for _, j := range doc.Pipeline.Joins {
+		if j.Type == "passthrough" {
+			fmt.Printf("  filter %-12s from %s %v\n", j.Name, j.Left, j.Filters)
+		} else {
+			fmt.Printf("  join   %-12s %s %s %s on %v\n", j.Name, j.Left, j.Type, j.Right, j.Using)
+			if len(j.Filters) > 0 {
+				fmt.Printf("           where %v\n", j.Filters)
+			}
+		}
+		if j.Grouping() {
+			names := make([]string, len(j.Aggregates))
+			for i, a := range j.Aggregates {
+				names[i] = fmt.Sprintf("%s(%s) as %s", a.Fn, a.Column,
+					contract.Aggregate{Column: a.Column, Fn: a.Fn, Alias: a.Alias}.OutputName())
+			}
+			fmt.Printf("           group by %v -> %v\n", j.GroupBy, names)
+			if len(j.Having) > 0 {
+				fmt.Printf("           having %v\n", j.Having)
+			}
+		}
+	}
+	for _, t := range doc.Pipeline.Targets {
+		fmt.Printf("  write  %-12s -> %s/%s (%s)\n", t.Block, t.Catalog, t.Table, t.Load.Mode)
+	}
+}
+
+// printLineage emits the input and output dataset names. Matching an output
+// name here to another pipeline's input name is what joins the graph, so the
+// naming has to agree with the PySpark engine's exactly.
+func printLineage(doc *contract.Document) {
+	type edge struct {
+		Inputs  []string `json:"inputs"`
+		Outputs []string `json:"outputs"`
+		Job     string   `json:"job"`
+	}
+	e := edge{Job: doc.Pipeline.Name}
+	for _, b := range doc.Pipeline.Blocks {
+		switch b.Source.Kind {
+		case "iceberg", "delta":
+			e.Inputs = append(e.Inputs, fmt.Sprintf("%s://%s/%s", b.Source.Kind, b.Source.Catalog, b.Source.Table))
+		default:
+			name := b.Source.Table
+			if b.Source.Mode == "sql" {
+				name = "(query)"
+			}
+			e.Inputs = append(e.Inputs, fmt.Sprintf("%s:%s/%s", b.Source.Kind, b.Source.Connection, name))
+		}
+	}
+	for _, t := range doc.Pipeline.Targets {
+		e.Outputs = append(e.Outputs, fmt.Sprintf("%s://%s/%s", t.Format, t.Catalog, t.Table))
+	}
+	out, _ := json.MarshalIndent(e, "", "  ")
+	fmt.Println(string(out))
+}
+
+func writeManifest(dir string, res *runner.Result) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	name := fmt.Sprintf("%s-%s.json", res.RunID, time.Now().UTC().Format("20060102T150405Z"))
+	raw, err := json.MarshalIndent(res, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, name), raw, 0o644)
+}
+
+func fatal(code, msg string) {
+	fmt.Fprintf(os.Stderr, "%s: %s\n", code, msg)
+	os.Exit(1)
+}
+
+func fatalErr(err error) {
+	fmt.Fprintln(os.Stderr, err.Error())
+	os.Exit(1)
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, `etlgo — run a pipeline document without a JVM
+
+  etlgo validate --file p.json
+  etlgo plan     --file p.json
+  etlgo lineage  --file p.json
+  etlgo run      --file p.json --connections-file connections.json \
+                 --warehouse ./warehouse [--catalogs-file catalogs.json]
+                 [--format csv|jsonl|parquet] [--manifest-dir m] [--dry-run]`)
+}
