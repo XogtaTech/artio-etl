@@ -215,12 +215,46 @@ Three things consume or produce one today:
   — `Collect` in particular gives the whole bound back — and they exist so a
   streaming operator can be used before the thing feeding it streams.
 
+- **`joins.ExecuteSharded`** takes *both* sides as streams and co-partitions them
+  on the join key as they arrive, so neither is ever whole. It is the piece that
+  makes the budget mean something; see §3b.
+
 **The build side is not streamed and cannot be.** A hash join has to see every
 build row before it can answer anything about the first probe row; that is what
 blocking means, and no plumbing removes it. What the build side can do is spill,
 which §3 already does. Between the two, a join's residency is the build table —
 bounded by `--memory` — plus one batch each way, and nothing that grows with the
 probe side or with the result.
+
+### 3b. Sharding both sides, on the way in
+
+`graceJoin` already co-partitions both sides — that is what a partitioned hash
+join *is*, since equal keys hash equally and so shard p of one side can only
+match shard p of the other. What it could never do is save anything, and §5
+records it costing more peak memory than not spilling on every shape measured.
+
+The sharding was never the problem. Sharding something already resident was.
+`graceJoin` takes two frames, so by the time it is called both sides are whole
+in memory and writing shards of them to disk is pure addition.
+
+`ExecuteSharded` does it on arrival. Both sides come in as streams, each batch
+is partitioned by key and written straight out, and nothing accumulates: the
+join holds one build shard, its table, and a batch each way. The output is
+sharded too — by the probe row that produced it — and merged back into probe
+order as it is yielded, so the answer is identical to the resident join's, row
+for row, and not merely as a set.
+
+Two details make it usable by default rather than a mode to opt into:
+
+- **A build side that fits is never written.** It is accumulated while its
+  estimated table stays inside the budget, and if the stream ends first the
+  resident probe-streaming join runs and no file is created. A dimension joined
+  to a fact takes that path every time.
+- **A stream does not know its own size**, so when the build side does overflow
+  there is no way to compute a shard count from it — by the time you know, the
+  shards are written. It uses the maximum. Over-partitioning costs throughput;
+  under-partitioning costs the guarantee the budget was set to obtain, and
+  erring toward the guarantee is the same choice made everywhere else here.
 
 ## 4. What the budget does not bound
 
@@ -489,6 +523,35 @@ one: the runner reads every block before it joins anything, so nothing is
 available to derive a filter from. Reading the build side first is what unlocks
 it.
 
+### What sharding both sides is worth
+
+A 20M-row probe side joined to a **20M-row build side**, both generated as
+streams so that neither is materialised before the join sees it — which is the
+measurement the earlier spill numbers got wrong by handing the join two finished
+frames.
+
+| | peak | elapsed |
+|---|---:|---:|
+| build side resident (`ExecuteStream`) | 2.8GiB | 7.37s |
+| co-partitioned, 256MiB budget | 764MiB | 9.99s |
+| co-partitioned, 64MiB budget | **194MiB** | 9.97s |
+
+**14× less at the tighter budget, and — for the first time — asking for less
+memory gets you less memory.** That is the whole point: until both sides were
+sharded on arrival, `--memory` was a dial connected to nothing, because the
+build side it was meant to bound was handed over already resident.
+
+The cost is about 35% more wall clock, which is the disk traffic and the merge.
+Output was byte-identical to the resident join's in every pair.
+
+So the three mechanisms compose, and each covers what the others cannot:
+
+| | bounds |
+|---|---|
+| the streaming seam (§3a) | the probe side and the output |
+| co-partitioning on arrival (§3b) | the build side |
+| the budget (§1) | how large a shard's table is allowed to get |
+
 ### Crossover against PySpark
 
 Both engines on the same 12 cores, same problem, wall clock from process start —
@@ -577,6 +640,10 @@ go run ./cmd/spillbench -rows 5000000 -righttext 16 -memory 512MiB
 # What streaming is worth. Separate processes, and it writes real files.
 go run ./cmd/streambench -rows 5000000 -text 16 -mode materialise -out /tmp/sb
 go run ./cmd/streambench -rows 5000000 -text 16 -mode stream      -out /tmp/sb
+
+# Sharding both sides, with the build side as large as the probe side.
+go run ./cmd/streambench -rows 20000000 -ratio 1 -mode stream               -out /tmp/sb
+go run ./cmd/streambench -rows 20000000 -ratio 1 -mode shard -memory 64MiB  -out /tmp/sb
 
 # What a run costs when nothing can match, which bounds what pruning can save.
 go run ./cmd/streambench -rows 20000000 -match 0 -out /tmp/sb

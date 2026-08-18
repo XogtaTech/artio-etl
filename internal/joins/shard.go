@@ -1,0 +1,440 @@
+package joins
+
+import (
+	"container/heap"
+	"fmt"
+	"iter"
+
+	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/etl-engine-go/internal/memory"
+	"github.com/xogtatech/etl-engine-go/internal/spill"
+)
+
+// The sharded join: both sides co-partitioned on the join key, on the way in.
+//
+// `graceJoin` already shards both sides — that is what makes a partitioned hash
+// join work at all, since equal keys hash equally and so shard p of one side
+// can only match shard p of the other. What it could not do is *save* anything,
+// because it takes two frames. By the time it is called both sides are already
+// whole in memory, so writing shards of them to disk is pure addition, and the
+// measurements in `docs/MEMORY.md` §5 say exactly that: spilling cost more peak
+// memory than not spilling, on every shape.
+//
+// The sharding was never the problem. Sharding something already resident was.
+//
+// This does it on arrival. Both sides come in as streams, each batch is
+// partitioned by key and written straight out, and nothing accumulates: what
+// the join holds is one build shard, its table, and a batch each way. The
+// output is streamed too, merged back into input order as it goes.
+//
+// It is the composition of the two mechanisms rather than a third one. The
+// budget bounds the table, the seam bounds the inputs and the output, and the
+// sharding is what lets the build side be bigger than the budget without either
+// of those stopping being true.
+//
+// # The build side is still consumed first, and still whole — on disk
+//
+// A hash join cannot answer anything about its first probe row until it has
+// seen every build row, so the build stream is drained before the probe stream
+// starts. Draining it to disk rather than to memory is the whole trick.
+//
+// There is a fast path worth having: while the build side is being drained it
+// is accumulated in memory, and if the stream ends before the budget is reached
+// nothing is written at all and the resident probe-streaming join runs instead.
+// A dimension table joined to a fact table takes that path every time.
+
+// Stats records what a streaming join did.
+//
+// It exists for the same reason Result.Spilled does: a run that silently went
+// to disk is a support question, and a run that reports it sharded is a budget
+// that needs raising. A nil *Stats is fine when the caller does not care.
+type Stats struct {
+	// Sharded records that both sides were partitioned to disk, and over how
+	// many shards. False means the build side fitted and nothing was written.
+	Sharded    bool
+	Partitions int
+	// BuildRows is how many rows the build side turned out to hold, which a
+	// stream does not know until it has been consumed.
+	BuildRows int
+}
+
+func (s *Stats) set(sharded bool, parts, buildRows int) {
+	if s == nil {
+		return
+	}
+	s.Sharded, s.Partitions, s.BuildRows = sharded, parts, buildRows
+}
+
+// ExecuteSharded joins two streams, co-partitioning both sides by the join key
+// so that neither is ever whole in memory.
+//
+// A budget of zero means unbounded, in which case the build side is collected
+// and this degenerates to ExecuteStream — the same rule the rest of the package
+// follows, that no declared budget means the behaviour that predates budgets.
+func ExecuteSharded(
+	left, right frame.Stream, spec Spec, budget memory.Budget, stats *Stats,
+) frame.Stream {
+	return func(yield func(*frame.Frame, error) bool) {
+		if !Valid(spec.Type) {
+			yield(nil, fmt.Errorf("UNSUPPORTED_JOIN: %q", spec.Type))
+			return
+		}
+		if !CanStream(spec.Type) {
+			yield(nil, fmt.Errorf(
+				"UNSUPPORTED_JOIN: %q needs a side whole before it can answer; use Execute",
+				spec.Type))
+			return
+		}
+		if len(spec.LeftKeys) == 0 || len(spec.LeftKeys) != len(spec.RightKeys) {
+			yield(nil, fmt.Errorf(
+				"JOIN_KEYS_INVALID: %s join needs matching left and right keys", spec.Type))
+			return
+		}
+
+		nextRight, stopRight := iter.Pull2(right)
+		defer stopRight()
+		nextLeft, stopLeft := iter.Pull2(left)
+		defer stopLeft()
+
+		// Both first batches are pulled before anything is written, because the
+		// choice between a packed and a rendered key has to be made from the
+		// two schemas together and cannot be revised once a side is sharded.
+		rFirst, err, haveRight := nextRight()
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		lFirst, err, haveLeft := nextLeft()
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		if !haveLeft {
+			// No probe rows, so no output rows, whatever the build side holds.
+			stats.set(false, 0, 0)
+			return
+		}
+		if !haveRight {
+			stats.set(false, 0, 0)
+			emptyBuild(lFirst, nextLeft, spec, yield)
+			return
+		}
+
+		rIdx, err := resolveKeys(rFirst, spec.RightKeys, "right")
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		lIdx, err := resolveKeys(lFirst, spec.LeftKeys, "left")
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+
+		rest := resume(rFirst, nextRight)
+		if canPack(lFirst, rFirst, lIdx, rIdx) {
+			shardedOn(rest, lFirst, nextLeft, lIdx, rIdx, spec, budget,
+				bindPacked, intBucket, true, stats, yield)
+			return
+		}
+		shardedOn(rest, lFirst, nextLeft, lIdx, rIdx, spec, budget,
+			bindString, stringBucket, false, stats, yield)
+	}
+}
+
+// resume rebuilds a stream from a batch already pulled and the rest of a puller.
+func resume(first *frame.Frame, next func() (*frame.Frame, error, bool)) frame.Stream {
+	return func(yield func(*frame.Frame, error) bool) {
+		if first != nil && !yield(first, nil) {
+			return
+		}
+		for {
+			batch, err, ok := next()
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if !ok {
+				return
+			}
+			if !yield(batch, nil) {
+				return
+			}
+		}
+	}
+}
+
+// emptyBuild answers a join whose build side produced nothing.
+//
+// Semi and inner emit nothing, which needs no schema. Anti emits every probe
+// row, which needs only the probe's. A left join has to pad with the build
+// side's columns, and a stream that yielded no batches never said what they
+// are — so that is an error rather than a guess at the shape of the output.
+func emptyBuild(
+	first *frame.Frame, next func() (*frame.Frame, error, bool),
+	spec Spec, yield func(*frame.Frame, error) bool,
+) {
+	switch spec.Type {
+	case Inner, Semi:
+		return
+	case Anti:
+		for batch, err := range resume(first, next) {
+			if !yield(batch, err) || err != nil {
+				return
+			}
+		}
+	default:
+		yield(nil, fmt.Errorf(
+			"SCHEMA_UNKNOWN: a %s join cannot pad against a build side that produced no batches",
+			spec.Type))
+	}
+}
+
+// shardedOn is the body, once the keying has been chosen.
+func shardedOn[K comparable](
+	right frame.Stream,
+	lFirst *frame.Frame, nextLeft func() (*frame.Frame, error, bool),
+	lIdx, rIdx []int, spec Spec, budget memory.Budget,
+	bind keyBinder[K], bucket func(K) uint64, packed bool,
+	stats *Stats, yield func(*frame.Frame, error) bool,
+) {
+	// --- drain the build side, to memory while it fits ----------------------
+	var buffered *frame.Frame
+	var overflow frame.Stream
+	nextRight, stopRight := iter.Pull2(right)
+	defer stopRight()
+
+	for {
+		batch, err, ok := nextRight()
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		if !ok {
+			break
+		}
+		if buffered == nil {
+			buffered = frame.NewSized(batch.Fields, batch.NumRows())
+		}
+		for i := 0; i < batch.NumRows(); i++ {
+			buffered.AppendCells(0, batch, i, nil)
+		}
+		if budget.Exceeds(tableBytes(buffered, rIdx, packed)) {
+			// Everything after this point goes to disk, along with what is
+			// already held.
+			overflow = resume(nil, nextRight)
+			break
+		}
+	}
+
+	probe := resume(lFirst, nextLeft)
+
+	// --- the build side fitted: no disk at all ------------------------------
+	if overflow == nil {
+		stats.set(false, 0, buffered.NumRows())
+		for batch, err := range ExecuteStream(probe, buffered, spec) {
+			if !yield(batch, err) || err != nil {
+				return
+			}
+		}
+		return
+	}
+
+	// --- it did not: co-partition both sides --------------------------------
+	//
+	// The shard count cannot be computed from the build side's size, because a
+	// stream does not know its own size until it has been consumed and by then
+	// the shards are written. So it is the maximum. Over-partitioning costs
+	// some throughput; under-partitioning costs the guarantee the budget was
+	// set to obtain, and erring toward the guarantee is the same choice made
+	// everywhere else here.
+	parts := maxParts
+	buildRows := buffered.NumRows()
+	rowBytes := rowBytesOf(buffered) + rowBytesOf(lFirst)
+	batchRows := batchRowsFor(budget.Allocated, parts, rowBytes)
+
+	rightRun, err := spill.NewRun(budget.Dir, "right", parts, buffered.Fields, batchRows)
+	if err != nil {
+		yield(nil, err)
+		return
+	}
+	defer rightRun.Close()
+
+	shardBuild := func(f *frame.Frame) error {
+		key := bind(f, rIdx)
+		for i := 0; i < f.NumRows(); i++ {
+			k, ok := key(i)
+			if !ok {
+				// A build row with a null key matches nothing, and none of the
+				// four streaming types emit unmatched build rows, so it never
+				// has to reach disk.
+				continue
+			}
+			if err := rightRun.Append(int(bucket(k)%uint64(parts)), f, i, int64(i)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := shardBuild(buffered); err != nil {
+		yield(nil, err)
+		return
+	}
+	buffered = nil // the shards own it now
+	for batch, err := range overflow {
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		if err := shardBuild(batch); err != nil {
+			yield(nil, err)
+			return
+		}
+		buildRows += batch.NumRows()
+	}
+	stats.set(true, parts, buildRows)
+	if err := rightRun.Seal(); err != nil {
+		yield(nil, err)
+		return
+	}
+
+	// --- shard the probe side ----------------------------------------------
+	var fields []frame.Field
+	var keep []int
+	if spec.Type == Semi || spec.Type == Anti {
+		fields = append([]frame.Field{}, lFirst.Fields...)
+	} else {
+		fields, keep, err = outputSchema(lFirst, sample(rightRun), rIdx)
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+	}
+	fields = aliasFields(fields, spec.Aliases)
+	width := len(lFirst.Fields)
+
+	// The extra shard, index `parts`, is the home for null-keyed probe rows. It
+	// is joined against an empty table, which is exactly "matched nothing".
+	leftRun, err := spill.NewRun(budget.Dir, "left", parts+1, lFirst.Fields, batchRows)
+	if err != nil {
+		yield(nil, err)
+		return
+	}
+	defer leftRun.Close()
+
+	var row int64
+	for batch, err := range probe {
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		key := bind(batch, lIdx)
+		for i := 0; i < batch.NumRows(); i++ {
+			part := parts
+			if k, ok := key(i); ok {
+				part = int(bucket(k) % uint64(parts))
+			}
+			if err := leftRun.Append(part, batch, i, row); err != nil {
+				yield(nil, err)
+				return
+			}
+			row++
+		}
+	}
+	if err := leftRun.Seal(); err != nil {
+		yield(nil, err)
+		return
+	}
+
+	// --- join shard by shard ------------------------------------------------
+	outRun, err := spill.NewRun(budget.Dir, "out", parts+1, fields, batchRows)
+	if err != nil {
+		yield(nil, err)
+		return
+	}
+	defer outRun.Close()
+
+	for p := 0; p <= parts; p++ {
+		if err := joinPartition(
+			p, parts, leftRun, rightRun, outRun, lIdx, rIdx, keep, width, spec, bind,
+		); err != nil {
+			yield(nil, err)
+			return
+		}
+	}
+	if err := outRun.Seal(); err != nil {
+		yield(nil, err)
+		return
+	}
+
+	// --- merge back into probe order, a batch at a time ----------------------
+	for batch, err := range mergeStream(outRun, fields, batchRows) {
+		if !yield(batch, err) || err != nil {
+			return
+		}
+	}
+}
+
+// sample returns an empty frame carrying the build side's schema, which is all
+// outputSchema needs from it.
+func sample(run *spill.Run) *frame.Frame { return frame.New(run.Fields()) }
+
+// mergeStream walks every output shard in lockstep, yielding batches in probe
+// order. Only one batch per shard is resident, plus the one being filled.
+func mergeStream(outRun *spill.Run, fields []frame.Field, batchRows int) frame.Stream {
+	return func(yield func(*frame.Frame, error) bool) {
+		h := &mergeHeap{}
+		defer func() {
+			for _, c := range *h {
+				c.reader.Close()
+			}
+		}()
+
+		for p := 0; p < outRun.Parts(); p++ {
+			reader, err := outRun.Reader(p)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			c := &cursor{reader: reader, part: p, pos: -1}
+			ok, err := c.advance()
+			if err != nil {
+				reader.Close()
+				yield(nil, fmt.Errorf("SPILL_FAILED: %w", err))
+				return
+			}
+			if !ok {
+				reader.Close()
+				continue
+			}
+			*h = append(*h, c)
+		}
+		heap.Init(h)
+
+		batch := frame.NewSized(fields, batchRows)
+		for h.Len() > 0 {
+			c := (*h)[0]
+			batch.AppendCells(0, c.batch, c.pos, nil)
+			if batch.NumRows() >= batchRows {
+				if !yield(batch, nil) {
+					return
+				}
+				batch = frame.NewSized(fields, batchRows)
+			}
+			ok, err := c.advance()
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if !ok {
+				c.reader.Close()
+				heap.Pop(h)
+				continue
+			}
+			heap.Fix(h, 0)
+		}
+		if batch.NumRows() > 0 {
+			yield(batch, nil)
+		}
+	}
+}
