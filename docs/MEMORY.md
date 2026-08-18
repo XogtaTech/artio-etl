@@ -620,7 +620,84 @@ Five build rows over 128 shards is a silly thing to do, and doing it on purpose
 is the point — a one-byte budget is the smallest statement that the path is
 live, the co-partitioning is real, and the answer does not change.
 
-### Crossover against PySpark
+### Crossover, end to end through the runner
+
+Everything above measures operators. This measures a *pipeline*: `etlgo run`
+against `etl-engine run`, same declaration, same Postgres, from process start to
+the last byte written. Twenty million orders joined to four million customers on
+`cust_id`, every twentieth key null, both engines returning **19,000,000 rows**
+at 20M — verified by counting the Iceberg table Spark wrote.
+
+| left rows | **Go, end to end** | Go peak RSS | PySpark `local[12]`, 8g driver |
+|---:|---:|---:|---:|
+| 1,000,000 | **0.85s** | 77MiB | 6.74s |
+| 5,000,000 | **3.20s** | 213MiB | 10.05s |
+| 10,000,000 | **6.10s** | 373MiB | 14.69s |
+| 20,000,000 | **11.96s** | 704MiB | 21.75s |
+
+**There is no crossover in this range, and the curves diverge rather than
+converge**: Go costs about 0.59s per million rows and Spark about 0.79s, on top
+of roughly six seconds Spark spends before it reads anything.
+
+That is not a contradiction of the ~125M figure above; it is a different
+question. The operator benchmark hands both engines data that is already in
+memory, so Spark can put twelve cores on the join and its per-row cost falls
+below Go's. A pipeline reads from somewhere, and a single JDBC connection is
+serial for everyone — neither engine can parallelise the thing that dominates,
+so Spark's advantage never appears and its fixed cost never amortises.
+
+The case that would change it is a source both engines can read in parallel: an
+Iceberg table across many files, where Spark reads files concurrently and this
+engine still reads record batches one after another. That is untested here and
+is the honest place to expect the crossover to reappear.
+
+Two things are worth noting about the Spark column. Its peak memory is not in
+the table because the JVM is a child process, so measuring the Python driver
+measures the wrong thing. And at its default driver memory the 20M run **failed**
+— `Retried waiting for GCLocker too often`, a heap exhaustion — where the Go
+engine completed the same pipeline in 704MiB. The 8g figure above is Spark given
+what it needs, which is the fair comparison, but the default being insufficient
+at twenty million rows is itself the operational point.
+
+### What wiring streaming into the runner was worth
+
+The same pipeline, before and after the runner used the seam — and the streaming
+join is *single-threaded*, where the frame path ran the partitioned parallel
+join across every core:
+
+| left rows | frames + parallel join | streaming | |
+|---:|---:|---:|---|
+| 1,000,000 | 1.88s / 317MiB | **0.85s / 77MiB** | 4.1× less memory |
+| 5,000,000 | 3.37s / 1262MiB | **3.20s / 213MiB** | 5.9× |
+| 10,000,000 | 6.20s / 2216MiB | **6.10s / 373MiB** | 5.9× |
+| 20,000,000 | 13.96s / 3481MiB | **11.96s / 704MiB** | 4.9× |
+
+Streaming is five times lighter *and* slightly faster, despite giving up the
+parallel join. Losing twelve cores cost nothing measurable because the join was
+never the bottleneck in a pipeline that reads over JDBC — which is the same
+lesson as the section above, arriving from the other direction. Restoring
+parallelism inside the streaming join is worth doing when a source can feed it
+faster than one connection can.
+
+### The budget, in a real pipeline
+
+The same 20M-row pipeline, varying only `--memory`:
+
+| | peak RSS | elapsed | |
+|---|---:|---:|---|
+| no budget | 704MiB | 12.03s | |
+| `--memory 256MiB` | 708MiB | 11.92s | does not shard — the table is 160MB and fits |
+| `--memory 64MiB` | **227MiB** | 17.54s | `df_j (128 shards, 3999999 build rows)` |
+
+All three wrote 19,000,000 rows. The middle row is the point as much as the
+last: a budget the join already fits inside costs nothing, and the flag reports
+plainly when it did have to shard.
+
+### Crossover against PySpark, at the operator
+
+This measures the join with both engines handed data that is already in memory.
+It is the older question and the more flattering one; the pipeline measurement
+above is what a scheduled run actually experiences, and it answers differently.
 
 Both engines on the same 12 cores, same problem, wall clock from process start —
 a run that computes in 40ms but waits four seconds for a JVM is a four-second
@@ -716,7 +793,14 @@ go run ./cmd/streambench -rows 20000000 -ratio 1 -mode shard -memory 64MiB  -out
 # What a run costs when nothing can match, which bounds what pruning can save.
 go run ./cmd/streambench -rows 20000000 -match 0 -out /tmp/sb
 
-# Crossover, Go side.
+# Crossover end to end. Needs bench tables in the e2e Postgres:
+#   CREATE TABLE bench.orders   AS SELECT ... FROM generate_series(1, 20000000) i;
+#   CREATE TABLE bench.customers AS SELECT ... FROM generate_series(1, 4000000) i;
+# then the same pipeline document through each engine.
+etlgo run --file bench.pipeline.json --connections-file ... --warehouse /tmp/wh
+etl-engine run --file bench.pipeline.json --connections-file ... --master 'local[12]'
+
+# Crossover at the operator, Go side.
 go run ./cmd/joinbench -rows 50000000 -workers 12
 
 # Crossover, Spark side. Needs the etl-engine virtualenv, which has pyspark
