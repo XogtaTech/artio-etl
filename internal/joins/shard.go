@@ -281,8 +281,19 @@ func shardedOn[K comparable](
 	// --- it did not: co-partition both sides --------------------------------
 	buildRows := buffered.NumRows()
 	rowBytes := rowBytesOf(buffered) + rowBytesOf(lFirst)
-	parts := shardsFor(estimatedTable(spec, packed), budget.Allocated, rowBytes)
-	batchRows := batchRowsFor(budget.Allocated, parts, rowBytes)
+
+	// How much build-side data there is to shard. The buffered portion is a
+	// floor that costs nothing to know — the stream overflowed the budget, so
+	// most of the build side is usually already here — and the caller's
+	// estimate is used when it is larger.
+	buildBytes := buffered.Bytes()
+	if spec.BuildRows > int64(buffered.NumRows()) && buffered.NumRows() > 0 {
+		perRow := buffered.Bytes() / int64(buffered.NumRows())
+		if declared := spec.BuildRows * perRow; declared > buildBytes {
+			buildBytes = declared
+		}
+	}
+	parts, batchRows := shardPlan(buildBytes, budget.Allocated, rowBytes)
 
 	rightRun, err := spill.NewRun(budget.Dir, "right", parts, buffered.Fields, batchRows)
 	if err != nil {
@@ -487,70 +498,75 @@ func mergeStream(outRun *spill.Run, fields []frame.Field, batchRows int) frame.S
 	}
 }
 
-// shardsFor picks the shard count.
+// TargetShardBytes is how much build-side data one shard should hold.
 //
-// This used to be the constant `maxParts`, on the reasoning that a stream does
-// not know its own size so nothing could be computed from it. That was true of
-// the size and false of everything else, and the constant was badly wrong: on a
-// 333-column pipeline it split an 80MB table 128 ways into shards of 625KB
-// against a 64MiB budget, while the write buffers those 128 shards implied came
-// to about 250MB — four times the budget, in memory the budget never counted.
+// A shard is a unit of work, and 128MiB is the size the rest of this ecosystem
+// settled on for one — a Parquet row group, an HDFS block, a Spark partition.
+// Sizing it directly is what the earlier attempts were failing to do: the shard
+// count was first a constant, then a number falling out of write-buffer
+// arithmetic, and in neither case was anyone choosing how big a shard should be.
+// The count is the consequence.
+const TargetShardBytes = 128 << 20
+
+// bufferShare is how much of the budget the open shards' write buffers may take,
+// leaving the rest for the shard being joined.
+const bufferShare = 2
+
+// shardPlan picks the shard count and the batch each open shard buffers.
 //
-// Two bounds decide it. The build side's table has to fit in a shard, which
-// pushes the count up and needs the size; the open shards' write buffers have to
-// fit in the budget, which pushes it down and needs only the row width. The
-// second is always computable, so it is the answer when the first is unknown —
-// a principled ceiling rather than a constant.
+// They are one decision, not two, because they trade against each other under a
+// single constraint:
 //
-// When the two conflict the buffers win, because a shard slightly too large is
-// a budget overrun the caller is told about, while buffers too large is one
-// nobody is watching. Stats.OverBudget is how the caller finds out.
-func shardsFor(tableBytes, budget, rowBytes int64) int {
-	ceiling := shardsWithinBuffers(budget, rowBytes)
-	if tableBytes <= 0 {
-		return ceiling
+//	shards × batch × rowBytes × 3 runs  ≤  budget / 2
+//
+// The count comes first, from the size a shard should be. The batch is then
+// whatever that leaves. If the batch would fall below the floor — the point
+// where the encoding costs more than the data — there are more shards than the
+// budget can keep open, and the count comes down until it can.
+//
+// The earlier version inverted this: it held the batch at its floor, derived the
+// count from what was left, and so always produced the largest number of the
+// smallest shards the budget allowed. That was 128 shards of 625KB on a
+// 100-column pipeline, and the 4.3× that came from cutting it to 44 was the
+// clue that it should have been going the other way.
+func shardPlan(buildBytes, budget, rowBytes int64) (parts, batch int) {
+	parts = 2
+	if buildBytes > 0 {
+		parts = int((buildBytes + TargetShardBytes - 1) / TargetShardBytes)
 	}
-	if n := chooseParts(tableBytes, budget); n < ceiling {
-		return n
+	if parts > maxParts {
+		parts = maxParts
 	}
-	return ceiling
+	if parts < 2 {
+		parts = 2
+	}
+
+	batch = batchWithin(budget, parts, rowBytes)
+	for batch <= minBatchRows && parts > 2 {
+		// More shards than the budget can hold open. Fewer, larger ones.
+		parts /= 2
+		batch = batchWithin(budget, parts, rowBytes)
+	}
+	return parts, batch
 }
 
-// shardsWithinBuffers is how many shards the budget can afford to keep open.
-//
-// Every open shard holds an unwritten batch in each of the three runs, and a
-// batch cannot fall below minBatchRows without the encoding becoming the cost.
-// Half the budget is left for the shard being joined.
-func shardsWithinBuffers(budget, rowBytes int64) int {
-	if budget <= 0 || rowBytes <= 0 {
-		return 2
+// batchWithin is the largest batch that keeps every open shard's buffers inside
+// the budget's share.
+func batchWithin(budget int64, parts int, rowBytes int64) int {
+	if budget <= 0 {
+		return defaultBatchRows
 	}
-	per := int64(minBatchRows) * rowBytes * 3
-	n := (budget / 2) / per
-	if n < 2 {
-		return 2
+	if rowBytes < 1 {
+		rowBytes = 1
 	}
-	if n > maxParts {
-		return maxParts
+	n := (budget / bufferShare) / (int64(parts) * rowBytes * 3)
+	if n < minBatchRows {
+		return minBatchRows
+	}
+	if n > maxBatchRows {
+		return maxBatchRows
 	}
 	return int(n)
-}
-
-// estimatedTable is the caller's estimate of the build side's hash table, or 0
-// when it did not say.
-//
-// A stream does not know its own size, but a *caller* often does: an Iceberg
-// manifest carries per-file record counts, a database knows its table
-// statistics, and a materialised node knows exactly. Spec.BuildRows is where
-// that knowledge arrives when there is any.
-func estimatedTable(spec Spec, packed bool) int64 {
-	if spec.BuildRows <= 0 {
-		return 0
-	}
-	if packed {
-		return spec.BuildRows * packedEntryBytes
-	}
-	return spec.BuildRows * renderedEntryBytes
 }
 
 // joinPartitions joins every shard, up to workers of them at a time.

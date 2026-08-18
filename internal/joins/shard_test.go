@@ -276,39 +276,75 @@ func TestAFailingShardStopsTheJoin(t *testing.T) {
 	}
 }
 
-// The shard count was a constant, and the constant was wrong in a way that cost
-// four times the budget in memory nobody was counting.
-func TestShardCountRespectsWhatTheBuffersCost(t *testing.T) {
+// A shard is a unit of work and should be about a unit's size. The count is
+// what falls out, not what is chosen — which is the mistake the two earlier
+// versions of this made, one with a constant and one with buffer arithmetic.
+func TestShardsAreSizedNotCounted(t *testing.T) {
+	const budget = 4 << 30 // large enough that the buffers are not the binding constraint
+	const rowBytes = 4096
+
+	for _, shards := range []int64{2, 8, 32} {
+		build := shards * TargetShardBytes
+		got, batch := shardPlan(build, budget, rowBytes)
+		if got != int(shards) {
+			t.Errorf("%s of build side gave %d shards, want %d",
+				memory.FormatSize(build), got, shards)
+		}
+		if batch <= minBatchRows {
+			t.Errorf("%d shards under a 4GiB budget gave a %d-row batch, at the floor",
+				got, batch)
+		}
+	}
+}
+
+// The count and the batch are one decision under one constraint. When the
+// budget cannot keep that many shards open, the count comes down rather than
+// the batch falling through its floor.
+func TestTooManyShardsForTheBudgetBecomeFewer(t *testing.T) {
+	const rowBytes = 10 << 10 // a very wide row
 	const budget = 64 << 20
 
-	// A wide row: 128 shards of it would hold ~250MB of write buffers against a
-	// 64MiB budget, so the count has to come down.
-	wide := int64(10 << 10)
-	got := shardsFor(0, budget, wide)
-	if got >= maxParts {
-		t.Errorf("a %d-byte row gave %d shards, the maximum; the buffers alone "+
-			"would be %s", wide, got, memory.FormatSize(writeBufferBytes(got, minBatchRows, wide)))
+	// Sized purely by the target this would be 64 shards; the budget cannot
+	// hold that many open.
+	parts, batch := shardPlan(64*TargetShardBytes, budget, rowBytes)
+	if parts >= 64 {
+		t.Errorf("a 64-shard build side under a 64MiB budget kept %d shards", parts)
 	}
-	if b := writeBufferBytes(got, minBatchRows, wide); b > budget {
-		t.Errorf("%d shards of a %d-byte row cost %s of buffers against a %s budget",
-			got, wide, memory.FormatSize(b), memory.FormatSize(int64(budget)))
+	if batch < minBatchRows {
+		t.Errorf("batch of %d rows is below the floor of %d", batch, minBatchRows)
 	}
-
-	// A narrow row can afford far more shards.
-	if narrow := shardsFor(0, budget, 32); narrow <= got {
-		t.Errorf("a 32-byte row gave %d shards, no more than the %d a %d-byte row gets",
-			narrow, got, wide)
+	if b := writeBufferBytes(parts, batch, rowBytes); b > budget {
+		t.Errorf("%d shards of %d rows cost %s of buffers against a %s budget",
+			parts, batch, memory.FormatSize(b), memory.FormatSize(int64(budget)))
 	}
 
-	// A known build side that fits in few shards should not be split further.
-	if n := shardsFor(80<<20, budget, 32); n > 8 {
-		t.Errorf("an 80MB table under a 64MiB budget gave %d shards, want a handful", n)
+	// A bigger budget buys back both.
+	wide, wideBatch := shardPlan(64*TargetShardBytes, 4<<30, rowBytes)
+	if wide <= parts {
+		t.Errorf("a 4GiB budget kept %d shards, no more than the %d a 64MiB budget did",
+			wide, parts)
 	}
+	if wideBatch <= batch {
+		t.Errorf("a 4GiB budget gave a %d-row batch, no larger than the %d a 64MiB budget did",
+			wideBatch, batch)
+	}
+}
 
-	// And the floor holds however hostile the numbers.
-	for _, rb := range []int64{1, 1 << 20, 1 << 30} {
-		if n := shardsFor(0, budget, rb); n < 2 {
-			t.Errorf("a %d-byte row gave %d shards, below the floor of 2", rb, n)
+// The bounds hold however hostile the inputs.
+func TestShardPlanStaysWithinBounds(t *testing.T) {
+	for _, build := range []int64{0, 1, 1 << 20, 1 << 40} {
+		for _, rowBytes := range []int64{1, 4096, 1 << 20} {
+			for _, budget := range []int64{1 << 20, 64 << 20, 4 << 30} {
+				parts, batch := shardPlan(build, budget, rowBytes)
+				if parts < 2 || parts > maxParts {
+					t.Fatalf("build=%d rowBytes=%d budget=%d gave %d shards",
+						build, rowBytes, budget, parts)
+				}
+				if batch < minBatchRows || batch > maxBatchRows {
+					t.Fatalf("build=%d rowBytes=%d budget=%d gave a %d-row batch",
+						build, rowBytes, budget, batch)
+				}
+			}
 		}
 	}
 }
