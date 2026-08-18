@@ -871,6 +871,68 @@ three orders of magnitude under a 64MiB budget. There is room to raise the worke
 count without touching the shard count, and the rule above only becomes the
 correct one once `parts` is computed rather than maxed.
 
+### What deriving the shard count was worth
+
+The 100-column pipeline again, with the shard count computed from the write
+buffers instead of pinned at 128 — which chose **44 shards**, not 128:
+
+| | 128 shards | 44 shards | |
+|---|---:|---:|---|
+| 64MiB, 2 workers | 1648.2s | **381.9s** | 4.3× |
+| 64MiB, 8 workers | 408.2s | **370.7s** | 1.1× |
+
+The 2-worker collapse was the shard count, not the worker count. 128 shards over
+2 workers meant 64 rounds of seeking across a set of files whose write buffers
+alone came to four times the budget; at 44 shards the worker count barely
+matters, because each shard is now enough work to be worth the seek.
+
+**370.7s is the best this pipeline has run**, against 391.0s for PySpark on the
+same data with 8g of driver and two 4g executors — so on the widest schema
+measured here the two have swapped places again, narrowly.
+
+The worker-versus-memory coupling shows up plainly: 6710MiB at 2 workers against
+7676MiB at 8, for 3% of the wall clock. More workers means more shards in flight
+and each one is holding its slice of the build side.
+
+### The budget is per run and is enforced per join
+
+The honesty fix works, and immediately shows the next thing wrong. Under 64MiB:
+
+```json
+"spilled":    ["j_cust (44 shards, 2000000 build rows, held 209MiB)"],
+"overBudget": ["j_store (117MiB)", "j_cust (209MiB)", "j_prod (609MiB)",
+               "j_site (121MiB)", "j_final (432MiB)"]
+```
+
+Five joins, each admitting it held more than the whole run was allowed. That is
+the reporting doing its job — and it exposes that **`--memory` reads as a budget
+for the run and is applied as a budget for each join**. Five joins each inside a
+4GiB budget hold 7.5GiB between them.
+
+Which is exactly what the 4GiB run shows:
+
+```
+4GiB, workers 8: wall=626.7s peakRSS=7492MiB
+        spilled=None
+        overBudget=None
+```
+
+**7492MiB held under a 4GiB budget, and nothing reported.** Every individual join
+was inside 4GiB, so none of them had anything to declare. The number that was
+exceeded is one no operator can see.
+
+There is a second half to it. A join decides to shard by comparing the *table*
+against the budget, but `Held` measures the frame and the table together — so
+`j_prod` reports holding 609MiB under a 64MiB budget while never sharding,
+because its table is 40MB and fits. That is not an inconsistency to paper over:
+sharding divides the table and nothing else, so a join whose weight is in its
+frame has nothing to gain from it. The engine is right not to shard and right to
+say it could not honour the budget.
+
+Both point the same way: the budget needs to be held by the *run* and drawn down
+by the joins that are live at once, rather than handed to each of them in full.
+That is a scheduling change, and it is where this should go next.
+
 ### Crossover, end to end through the runner
 
 Everything above measures operators. This measures a *pipeline*: `etlgo run`
