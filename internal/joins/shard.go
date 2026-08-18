@@ -4,6 +4,8 @@ import (
 	"container/heap"
 	"fmt"
 	"iter"
+	"sync"
+	"sync/atomic"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 	"github.com/xogtatech/etl-engine-go/internal/memory"
@@ -354,13 +356,22 @@ func shardedOn[K comparable](
 	}
 	defer outRun.Close()
 
-	for p := 0; p <= parts; p++ {
-		if err := joinPartition(
-			p, parts, leftRun, rightRun, outRun, lIdx, rIdx, keep, width, spec, bind,
-		); err != nil {
-			yield(nil, err)
-			return
-		}
+	// Shards are joined concurrently, because they are independent by
+	// construction: equal keys hash equally, so shard p of one side can only
+	// match shard p of the other and no shard needs to know anything about
+	// another. Each worker takes whole shards, so the only state they share is
+	// the sealed input files they read and the output run's per-shard
+	// accumulators, which are indexed by the shard they belong to.
+	//
+	// This is where the probe workers were doing nothing. `--join-workers`
+	// reached the resident path and not this one, so a run that spilled was
+	// single-threaded in its join however many workers it was given.
+	if err := joinPartitions(
+		parts, workerCount(spec.Workers),
+		leftRun, rightRun, outRun, lIdx, rIdx, keep, width, spec, bind,
+	); err != nil {
+		yield(nil, err)
+		return
 	}
 	if err := outRun.Seal(); err != nil {
 		yield(nil, err)
@@ -437,4 +448,74 @@ func mergeStream(outRun *spill.Run, fields []frame.Field, batchRows int) frame.S
 			yield(batch, nil)
 		}
 	}
+}
+
+// joinPartitions joins every shard, up to workers of them at a time.
+//
+// Shards are independent by construction: equal keys hash equally, so shard p of
+// one side can only match shard p of the other and no shard needs to know
+// anything about another. Each worker takes whole shards, so the only state they
+// share is the sealed input files they read and the output run's per-shard
+// accumulators, which are indexed by the shard they belong to.
+//
+// Work is taken rather than assigned, because shards differ in size — a hash is
+// uniform over keys, not over the rows behind them — so handing each worker a
+// fixed range would leave some idle while one finished a heavy shard.
+//
+// The resident set is workers × (one shard's build table + a batch each way),
+// which is the coupling worth knowing: raising the worker count raises what a
+// spilling join holds in direct proportion, so holding a fixed budget while
+// doing it means the shard count has to rise with it. It does not have to yet,
+// because the shard count is pinned at maxParts rather than derived from the
+// budget, which leaves each shard's table far under it.
+func joinPartitions[K comparable](
+	parts, workers int,
+	leftRun, rightRun, outRun *spill.Run,
+	lIdx, rIdx, keep []int, width int,
+	spec Spec, bind keyBinder[K],
+) error {
+	total := parts + 1 // the extra shard is the null-keyed probe rows
+	if workers > total {
+		workers = total
+	}
+	if workers < 1 {
+		workers = 1
+	}
+
+	var (
+		taken int64
+		mu    sync.Mutex
+		first error
+		wg    sync.WaitGroup
+	)
+	failed := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return first != nil
+	}
+
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				p := int(atomic.AddInt64(&taken, 1)) - 1
+				if p >= total || failed() {
+					return
+				}
+				if err := joinPartition(
+					p, parts, leftRun, rightRun, outRun, lIdx, rIdx, keep, width, spec, bind,
+				); err != nil {
+					mu.Lock()
+					if first == nil {
+						first = err
+					}
+					mu.Unlock()
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return first
 }

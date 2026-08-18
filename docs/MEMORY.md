@@ -824,6 +824,53 @@ Row groups now accumulate to ~32MiB independently of the batch size, and
 `TestSmallBatchesDoNotFragmentTheParquetFile` reads the file back to check that
 200 batches do not become 200 row groups.
 
+### The probe workers were doing nothing when it mattered
+
+`--join-workers` reached `ExecuteStream`, the resident path. It did not reach the
+sharded one, which joined its shards in a plain serial loop:
+
+```go
+for p := 0; p <= parts; p++ {
+    joinPartition(p, parts, leftRun, rightRun, outRun, ...)
+}
+```
+
+So a run that spilled was single-threaded in its join however many workers it was
+given. That reframes the 100-column result above: the 64MiB run finished in
+524.6s **single-threaded**, against 637.2s for the unbounded run using every
+core. The budget was not winning despite the parallelism; it was winning without
+any.
+
+Shards are independent by construction — equal keys hash equally, so shard p of
+one side can only match shard p of the other — so they are now joined
+concurrently, work taken rather than assigned because a hash is uniform over
+keys and not over the rows behind them. Nothing is shared but the sealed input
+files and the output run's per-shard accumulators, which are indexed by the shard
+they belong to.
+
+### Do workers and shard count have to rise together?
+
+Yes in principle, no in practice, and the difference is worth stating because the
+principle is a real constraint that simply is not binding yet.
+
+A spilling join's resident set is `workers × (one shard's build table + a batch
+each way)`. For a fixed budget B and W shards in flight:
+
+```
+tableBytes / shards  ≤  B / W      →      shards  ≥  W × tableBytes / B
+```
+
+**Shard count scales linearly with workers.** And it is pulled the other way by
+the write side, where `parts × batchRows × rowBytes` is memory nobody accounted
+for — at 333 columns that is already ~82MB at 128 shards.
+
+It is not binding because the shard count is not derived from the budget at all:
+a stream does not know its own size, so `parts` is pinned at `maxParts` = 128. On
+the 100-column pipeline that made one shard's table about `80MB / 128 ≈ 625KB`,
+three orders of magnitude under a 64MiB budget. There is room to raise the worker
+count without touching the shard count, and the rule above only becomes the
+correct one once `parts` is computed rather than maxed.
+
 ### Crossover, end to end through the runner
 
 Everything above measures operators. This measures a *pipeline*: `etlgo run`

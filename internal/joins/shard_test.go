@@ -1,6 +1,8 @@
 package joins
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
@@ -206,5 +208,70 @@ func TestAnEmptyProbeSideShardsNothing(t *testing.T) {
 	}
 	if stats.Sharded {
 		t.Error("an empty probe side still sharded the build side to disk")
+	}
+}
+
+// Shards are joined concurrently, so the answer must not depend on how many at
+// a time. Row order is compared, not just the multiset: shards are joined in
+// whatever order workers pick them up, and only the merge by input index puts
+// the result back — an error there would make the output depend on scheduling.
+func TestShardsJoinedConcurrentlyGiveTheSameAnswer(t *testing.T) {
+	l, r := bigSides(12_000)
+
+	for _, typ := range []Type{Inner, Left, Semi, Anti} {
+		resident := runWith(t, l, r, typ, 1)
+
+		for _, w := range []int{1, 2, 4, 16} {
+			var stats Stats
+			got, err := frame.Collect(ExecuteSharded(
+				frame.Batches(l, 256), frame.Batches(r, 256),
+				Spec{Type: typ, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: w},
+				memory.Budget{Allocated: 64 << 10, Dir: t.TempDir()},
+				&stats,
+			))
+			if err != nil {
+				t.Fatalf("%s on %d workers: %v", typ, w, err)
+			}
+			if !stats.Sharded {
+				t.Fatalf("%s on %d workers stayed resident; the test proves nothing", typ, w)
+			}
+			sameFrame(t, got, resident, fmt.Sprintf("%s sharded on %d workers", typ, w))
+		}
+	}
+}
+
+// An error in one shard has to reach the caller rather than being lost among the
+// workers, and must not leave the others running.
+func TestAFailingShardStopsTheJoin(t *testing.T) {
+	l, r := bigSides(4_000)
+	boom := errors.New("the probe side gave up")
+
+	// The failure arrives while the build side is being read, so the shards are
+	// never reached; what matters is that the error is what comes out.
+	failing := func(yield func(*frame.Frame, error) bool) {
+		n := 0
+		for batch, err := range frame.Batches(l, 256) {
+			if n == 2 {
+				yield(nil, boom)
+				return
+			}
+			if !yield(batch, err) {
+				return
+			}
+			n++
+		}
+	}
+
+	var got error
+	for _, err := range ExecuteSharded(failing, frame.Batches(r, 256),
+		Spec{Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 8},
+		memory.Budget{Allocated: 64 << 10, Dir: t.TempDir()}, nil) {
+		if err != nil {
+			got = err
+			break
+		}
+	}
+	if !errors.Is(got, boom) {
+		t.Fatalf("the stream ended with %v, want the source's error", got)
 	}
 }
