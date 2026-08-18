@@ -66,6 +66,9 @@ type Spec struct {
 	// inside it the join spills to disk instead of holding the whole table.
 	// The zero value is unbounded, which is the behaviour that predates it.
 	Budget memory.Budget
+	// ShardBytes overrides how much build-side data one shard should hold.
+	// Zero uses TargetShardBytes.
+	ShardBytes int64
 	// BuildRows is the caller's estimate of how many rows the build side holds,
 	// used to choose a shard count. Zero means it did not say.
 	//

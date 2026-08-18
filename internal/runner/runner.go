@@ -85,6 +85,9 @@ type Options struct {
 	// divides the machine between the joins that run at once, which is the
 	// right answer often enough that the flag exists mostly for measuring.
 	JoinWorkers int
+	// ShardBytes overrides how much build-side data one shard holds when a
+	// join spills. Zero uses the default.
+	ShardBytes int64
 }
 
 // Run executes the document.
@@ -218,6 +221,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				}
 				stats := &joins.Stats{}
 				spec.Workers = joinWorkers
+				spec.ShardBytes = opts.ShardBytes
 				out = joins.ExecuteSharded(ls, rs, spec, opts.Budget, stats)
 				sharded = append(sharded, shardReport{j.Name, stats})
 			}

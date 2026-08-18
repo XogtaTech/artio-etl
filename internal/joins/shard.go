@@ -293,7 +293,8 @@ func shardedOn[K comparable](
 			buildBytes = declared
 		}
 	}
-	parts, batchRows := shardPlan(buildBytes, budget.Allocated, rowBytes)
+	parts, batchRows := shardPlan(
+		buildBytes, budget.Allocated, rowBytes, spec.ShardBytes, workerCount(spec.Workers))
 
 	rightRun, err := spill.NewRun(budget.Dir, "right", parts, buffered.Fields, batchRows)
 	if err != nil {
@@ -529,10 +530,21 @@ const bufferShare = 2
 // smallest shards the budget allowed. That was 128 shards of 625KB on a
 // 100-column pipeline, and the 4.3× that came from cutting it to 44 was the
 // clue that it should have been going the other way.
-func shardPlan(buildBytes, budget, rowBytes int64) (parts, batch int) {
+func shardPlan(buildBytes, budget, rowBytes, shardBytes int64, workers int) (parts, batch int) {
+	if shardBytes <= 0 {
+		shardBytes = TargetShardBytes
+	}
 	parts = 2
 	if buildBytes > 0 {
-		parts = int((buildBytes + TargetShardBytes - 1) / TargetShardBytes)
+		parts = int((buildBytes + shardBytes - 1) / shardBytes)
+	}
+	// A shard is also a unit of *scheduling*, and there has to be more than one
+	// per worker or the run ends waiting on whichever shard turned out heaviest.
+	// A hash is uniform over keys and not over the rows behind them, so shards
+	// differ in size and the tail matters. Two apiece is the smallest number
+	// that lets a worker that drew a heavy one be overtaken.
+	if min := workers * 2; parts < min {
+		parts = min
 	}
 	if parts > maxParts {
 		parts = maxParts

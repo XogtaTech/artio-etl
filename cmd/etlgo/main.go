@@ -40,6 +40,9 @@ func main() {
 		"memory this run may use, e.g. 4GiB; joins spill to disk rather than exceed it. "+
 			"Empty means unbounded. Must not exceed what the host has.")
 	spillDir := fs.String("spill-dir", "", "where spill files go; empty uses the OS temp dir")
+	shardSize := fs.String("shard-size", "",
+		"how much build-side data one shard holds when a join spills, e.g. 256MiB; "+
+			"empty uses the default")
 	joinWorkers := fs.Int("join-workers", 0,
 		"probe workers per streaming join; 0 divides the machine between the joins "+
 			"that run at once")
@@ -89,6 +92,15 @@ func main() {
 				fatal("MALFORMED_CATALOGS", err.Error())
 			}
 		}
+		var shardBytes int64
+		if *shardSize != "" {
+			n, err := memory.ParseSize(*shardSize)
+			if err != nil {
+				fatal("INVALID_SHARD_SIZE", err.Error())
+			}
+			shardBytes = n
+		}
+
 		budget, err := memory.Resolve(*memSize, *spillDir)
 		if err != nil {
 			fatalErr(err)
@@ -102,6 +114,7 @@ func main() {
 			DryRun:      *dryRun,
 			Budget:      budget,
 			JoinWorkers: *joinWorkers,
+			ShardBytes:  shardBytes,
 		})
 		if *manifestDir != "" {
 			if err := writeManifest(*manifestDir, res); err != nil {

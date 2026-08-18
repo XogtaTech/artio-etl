@@ -285,7 +285,7 @@ func TestShardsAreSizedNotCounted(t *testing.T) {
 
 	for _, shards := range []int64{2, 8, 32} {
 		build := shards * TargetShardBytes
-		got, batch := shardPlan(build, budget, rowBytes)
+		got, batch := shardPlan(build, budget, rowBytes, 0, 1)
 		if got != int(shards) {
 			t.Errorf("%s of build side gave %d shards, want %d",
 				memory.FormatSize(build), got, shards)
@@ -306,7 +306,7 @@ func TestTooManyShardsForTheBudgetBecomeFewer(t *testing.T) {
 
 	// Sized purely by the target this would be 64 shards; the budget cannot
 	// hold that many open.
-	parts, batch := shardPlan(64*TargetShardBytes, budget, rowBytes)
+	parts, batch := shardPlan(64*TargetShardBytes, budget, rowBytes, 0, 1)
 	if parts >= 64 {
 		t.Errorf("a 64-shard build side under a 64MiB budget kept %d shards", parts)
 	}
@@ -319,7 +319,7 @@ func TestTooManyShardsForTheBudgetBecomeFewer(t *testing.T) {
 	}
 
 	// A bigger budget buys back both.
-	wide, wideBatch := shardPlan(64*TargetShardBytes, 4<<30, rowBytes)
+	wide, wideBatch := shardPlan(64*TargetShardBytes, 4<<30, rowBytes, 0, 1)
 	if wide <= parts {
 		t.Errorf("a 4GiB budget kept %d shards, no more than the %d a 64MiB budget did",
 			wide, parts)
@@ -335,7 +335,7 @@ func TestShardPlanStaysWithinBounds(t *testing.T) {
 	for _, build := range []int64{0, 1, 1 << 20, 1 << 40} {
 		for _, rowBytes := range []int64{1, 4096, 1 << 20} {
 			for _, budget := range []int64{1 << 20, 64 << 20, 4 << 30} {
-				parts, batch := shardPlan(build, budget, rowBytes)
+				parts, batch := shardPlan(build, budget, rowBytes, 0, 1)
 				if parts < 2 || parts > maxParts {
 					t.Fatalf("build=%d rowBytes=%d budget=%d gave %d shards",
 						build, rowBytes, budget, parts)
@@ -386,5 +386,30 @@ func TestAShardedJoinReportsWhatItHeld(t *testing.T) {
 	}
 	if resident.OverBudget {
 		t.Errorf("holding %s was called over a 1GiB budget", memory.FormatSize(resident.Held))
+	}
+}
+
+// A shard is a unit of scheduling as well as of work. Sized alone, a large
+// target can leave fewer shards than there are workers, and the run ends
+// waiting on whichever one turned out heaviest.
+func TestThereAreAlwaysMoreShardsThanWorkers(t *testing.T) {
+	const budget = 4 << 30
+	const rowBytes = 4096
+
+	// A build side that would be two shards at the target, against eight
+	// workers.
+	for _, workers := range []int{1, 2, 8, 16} {
+		parts, _ := shardPlan(2*TargetShardBytes, budget, rowBytes, 0, workers)
+		if parts < workers*2 {
+			t.Errorf("%d workers got %d shards, fewer than two apiece", workers, parts)
+		}
+	}
+
+	// And the override is honoured where it does not collide with that.
+	few, _ := shardPlan(8*TargetShardBytes, budget, rowBytes, 256<<20, 1)
+	many, _ := shardPlan(8*TargetShardBytes, budget, rowBytes, 64<<20, 1)
+	if few >= many {
+		t.Errorf("a 256MiB shard gave %d shards, no fewer than the %d a 64MiB shard gives",
+			few, many)
 	}
 }
