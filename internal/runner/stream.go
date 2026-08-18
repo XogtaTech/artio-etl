@@ -1,0 +1,423 @@
+package runner
+
+import (
+	"fmt"
+
+	"github.com/xogtatech/etl-engine-go/internal/contract"
+	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/etl-engine-go/internal/guards"
+	"github.com/xogtatech/etl-engine-go/internal/joins"
+	"github.com/xogtatech/etl-engine-go/internal/predicate"
+	"github.com/xogtatech/etl-engine-go/internal/transforms"
+)
+
+// node is a named intermediate in a run: a block's output or a join's.
+//
+// It is either a materialised frame or a stream that can be consumed once. The
+// distinction is decided before the run starts, by plan(), because a stream can
+// only be handed to one consumer and only where that consumer can take one.
+type node struct {
+	fields []frame.Field
+	frame  *frame.Frame
+	stream frame.Stream
+	taken  bool
+	rows   int
+}
+
+func materialised(f *frame.Frame) *node {
+	return &node{fields: f.Fields, frame: f, rows: f.NumRows()}
+}
+
+// streaming wraps a stream so the node counts its rows as they pass. That is
+// what lets a node that was never materialised still report a row count on the
+// result, without the count being the reason it had to be materialised.
+func streaming(fields []frame.Field, s frame.Stream) *node {
+	n := &node{fields: fields}
+	n.stream = func(yield func(*frame.Frame, error) bool) {
+		for batch, err := range s {
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			n.rows += batch.NumRows()
+			if !yield(batch, nil) {
+				return
+			}
+		}
+	}
+	return n
+}
+
+// streams reports whether this node has not been materialised.
+func (n *node) streams() bool { return n.frame == nil }
+
+// take returns the node's batches. A materialised node can be taken any number
+// of times; a streaming one exactly once, and taking it twice is a planning
+// bug rather than a user error.
+func (n *node) take() (frame.Stream, error) {
+	if n.frame != nil {
+		return frame.Of(n.frame), nil
+	}
+	if n.taken {
+		return nil, fmt.Errorf(
+			"INTERNAL: a streamed node was consumed twice; it should have been materialised")
+	}
+	n.taken = true
+	return n.stream, nil
+}
+
+// collect materialises the node, caching the result.
+func (n *node) collect() (*frame.Frame, error) {
+	if n.frame != nil {
+		return n.frame, nil
+	}
+	s, err := n.take()
+	if err != nil {
+		return nil, err
+	}
+	f, err := frame.Collect(s)
+	if err != nil {
+		return nil, err
+	}
+	if f == nil {
+		// An empty stream is still a result with a schema.
+		f = frame.New(n.fields)
+	}
+	n.frame = f
+	return f, nil
+}
+
+// projection is a block's declared columns, resolved against a schema once so
+// that every batch does not repeat the work.
+type projection struct {
+	fields []frame.Field
+	kept   []contract.Column
+	index  map[string]int
+	src    []int
+}
+
+func newProjection(in []frame.Field, cols []contract.Column) (*projection, error) {
+	index := map[string]int{}
+	for i, fl := range in {
+		index[fl.Name] = i
+	}
+
+	kept := make([]contract.Column, 0, len(cols))
+	for _, c := range cols {
+		if c.Keep {
+			kept = append(kept, c)
+		}
+	}
+	if len(kept) == 0 {
+		kept = cols
+	}
+
+	fields, err := projectedFields(cols)
+	if err != nil {
+		return nil, err
+	}
+	p := &projection{kept: kept, index: index, fields: fields, src: make([]int, len(kept))}
+	for i, c := range kept {
+		j, ok := index[c.Name]
+		if !ok {
+			return nil, fmt.Errorf("COLUMN_NOT_FOUND: %q is not in the source", c.Name)
+		}
+		p.src[i] = j
+	}
+	return p, nil
+}
+
+// apply projects one batch.
+func (p *projection) apply(in *frame.Frame) (*frame.Frame, error) {
+	out := frame.NewSized(p.fields, in.NumRows())
+	row := make([]frame.Value, len(p.kept))
+	for _, src := range in.Rows() {
+		for i, c := range p.kept {
+			v := src[p.src[i]]
+			if c.Transform != nil {
+				call := transforms.Call{Fn: c.Transform.Fn}
+				for _, a := range c.Transform.Args {
+					call.Args = append(call.Args, transforms.Arg{
+						Kind:  transforms.ArgKind(a.Kind),
+						Value: a.Value,
+					})
+				}
+				tv, err := transforms.Apply(call, v, src, p.index)
+				if err != nil {
+					return nil, err
+				}
+				v = tv
+			}
+			row[i] = v
+		}
+		if err := out.Append(row); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// projectedFields is a block's output schema, from its declared columns alone.
+//
+// Nothing here consults a source, and it does not have to: the declared type
+// wins over whatever a driver or an Arrow schema reports — that rule is what
+// makes the two engines agree about a column whose database type is vague — so
+// the shape of a block's output is a property of the document.
+func projectedFields(cols []contract.Column) ([]frame.Field, error) {
+	kept := make([]contract.Column, 0, len(cols))
+	for _, c := range cols {
+		if c.Keep {
+			kept = append(kept, c)
+		}
+	}
+	if len(kept) == 0 {
+		kept = cols
+	}
+	fields := make([]frame.Field, len(kept))
+	for i, c := range kept {
+		kind := frame.KindFromContract(c.Type)
+		if c.Transform != nil {
+			k, ok := transforms.ResultKind(c.Transform.Fn)
+			if !ok {
+				return nil, fmt.Errorf("TRANSFORM_NOT_FOUND: %q", c.Transform.Fn)
+			}
+			kind = k
+		}
+		fields[i] = frame.Field{Name: c.Output(), Kind: kind}
+	}
+	return fields, nil
+}
+
+// projectStream applies a block's columns to every batch.
+func projectStream(
+	in []frame.Field, s frame.Stream, cols []contract.Column,
+) ([]frame.Field, frame.Stream, error) {
+	p, err := newProjection(in, cols)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := func(yield func(*frame.Frame, error) bool) {
+		for batch, err := range s {
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			projected, err := p.apply(batch)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if !yield(projected, nil) {
+				return
+			}
+		}
+	}
+	return p.fields, out, nil
+}
+
+// filterStream applies a node's filters to every batch.
+//
+// The expressions are compiled and their columns checked once, before a row is
+// read, so a filter naming a column that does not exist fails the run rather
+// than the tenth batch.
+func filterStream(fields []frame.Field, s frame.Stream, filters []string) (frame.Stream, error) {
+	if len(filters) == 0 {
+		return s, nil
+	}
+	index := map[string]int{}
+	for i, fl := range fields {
+		index[fl.Name] = i
+	}
+	exprs := make([]*predicate.Expr, len(filters))
+	for i, raw := range filters {
+		e, err := predicate.Compile(raw)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range e.Columns() {
+			if _, ok := index[c]; !ok {
+				return nil, fmt.Errorf("COLUMN_NOT_FOUND: filter references unknown column %q", c)
+			}
+		}
+		exprs[i] = e
+	}
+
+	return func(yield func(*frame.Frame, error) bool) {
+		for batch, err := range s {
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			out := frame.NewSized(fields, batch.NumRows())
+			for i, row := range batch.Rows() {
+				keep := true
+				for _, e := range exprs {
+					ok, err := e.Eval(row, index)
+					if err != nil {
+						yield(nil, err)
+						return
+					}
+					if !ok {
+						keep = false
+						break
+					}
+				}
+				if keep {
+					out.AppendCells(0, batch, i, nil)
+				}
+			}
+			if !yield(out, nil) {
+				return
+			}
+		}
+	}, nil
+}
+
+// plan decides, before a row is read, which nodes have to be materialised.
+//
+// A stream can be handed to exactly one consumer and only where that consumer
+// can take one, so the decision cannot be made as the run goes: by the time a
+// second consumer appears the first has already drained it. Deciding up front
+// also means a pipeline that cannot stream fails no differently from before —
+// it simply runs the path it always ran.
+//
+// A node must be materialised when:
+//
+//   - a rowCount guard names it, because a guard is evaluated before the node
+//     is consumed and a stream does not know its own size until afterwards;
+//   - more than one thing reads it;
+//   - nothing reads it, since an unconsumed stream leaves a database cursor
+//     open and draining it is the simplest way to be sure it closes;
+//   - it feeds a join type that has no streaming form, or a target with a
+//     quality gate, or a dry run — all of which need the whole thing;
+//   - it is a join that groups, because an aggregate cannot emit its first row
+//     until it has seen the last one.
+//
+// The plan also carries every node's schema, derived from the document before
+// anything is opened.
+//
+// A pipeline is a declaration, so its shape is knowable without its data: a
+// block's columns are declared, and a join's output follows from its inputs and
+// its type. Deriving it up front is worth more than the convenience — a target
+// that streams has to commit to a CSV header or a Parquet schema before the
+// first batch, and an ambiguous join column or a transform that does not exist
+// becomes an error before a database is touched rather than part-way through
+// reading it.
+type plan struct {
+	materialise map[string]bool
+	schema      map[string][]frame.Field
+}
+
+func planRun(doc *contract.Document, dryRun bool) (plan, error) {
+	p := plan{materialise: map[string]bool{}, schema: map[string][]frame.Field{}}
+	uses := map[string]int{}
+
+	counted := func(g *guards.Guard) {
+		if g != nil && g.Kind == "rowCount" {
+			p.materialise[g.Dataframe] = true
+		}
+	}
+
+	for _, b := range doc.Pipeline.Blocks {
+		counted(b.When)
+		if b.Quality != nil {
+			p.materialise[b.Name] = true
+		}
+		fields, err := projectedFields(b.Columns)
+		if err != nil {
+			return p, fmt.Errorf("%s: %w", b.Name, err)
+		}
+		p.schema[b.Name] = fields
+	}
+	for _, j := range doc.Pipeline.Joins {
+		counted(j.When)
+		uses[j.Left]++
+		if j.Right != "" {
+			uses[j.Right]++
+		}
+		if !streamableJoin(j.Type) {
+			p.materialise[j.Left] = true
+			if j.Right != "" {
+				p.materialise[j.Right] = true
+			}
+		}
+		if j.Grouping() {
+			// An aggregate cannot emit its first row until it has seen the
+			// last, so its output is a frame and its schema is the aggregate's
+			// rather than the join's. Deriving that statically is possible and
+			// is not done here; a grouped join is materialised anyway.
+			p.materialise[j.Name] = true
+			continue
+		}
+		left, ok := p.schema[j.Left]
+		if !ok {
+			return p, fmt.Errorf("UNKNOWN_INPUT: %q reads %q, which is not produced", j.Name, j.Left)
+		}
+		var right []frame.Field
+		if j.Right != "" {
+			if right, ok = p.schema[j.Right]; !ok {
+				return p, fmt.Errorf(
+					"UNKNOWN_INPUT: %q reads %q, which is not produced", j.Name, j.Right)
+			}
+		}
+		aliases := map[string]string{}
+		for _, a := range j.Aliases {
+			aliases[a.Column] = a.As
+		}
+		fields, err := joins.OutputFields(left, right, joins.Spec{
+			Type: joins.Type(j.Type), LeftKeys: j.Using, RightKeys: j.Using, Aliases: aliases,
+		})
+		if err != nil {
+			return p, fmt.Errorf("%s: %w", j.Name, err)
+		}
+		p.schema[j.Name] = fields
+	}
+	for _, t := range doc.Pipeline.Targets {
+		counted(t.When)
+		uses[t.Block]++
+		if t.Quality != nil || dryRun {
+			p.materialise[t.Block] = true
+		}
+	}
+
+	for name, n := range uses {
+		if n > 1 {
+			p.materialise[name] = true
+		}
+	}
+	for _, b := range doc.Pipeline.Blocks {
+		if uses[b.Name] == 0 {
+			p.materialise[b.Name] = true
+		}
+	}
+	for _, j := range doc.Pipeline.Joins {
+		if uses[j.Name] == 0 {
+			p.materialise[j.Name] = true
+		}
+	}
+	return p, nil
+}
+
+// streamableJoin reports whether a join type has a streaming form. Passthrough
+// is one input renamed, which streams trivially; the rest is the probe-driven
+// set the joins package answers for.
+func streamableJoin(t string) bool {
+	return t == "passthrough" || joins.CanStream(joins.Type(t))
+}
+
+// passthroughStream renames a node's columns without copying its rows. A frame
+// clone shares its columns and clips them, so this is a handful of slice
+// headers per batch rather than a copy of the data.
+func passthroughStream(s frame.Stream, fields []frame.Field) frame.Stream {
+	return func(yield func(*frame.Frame, error) bool) {
+		for batch, err := range s {
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if !yield(batch.Clone(fields), nil) {
+				return
+			}
+		}
+	}
+}

@@ -256,6 +256,38 @@ Two details make it usable by default rather than a mode to opt into:
   under-partitioning costs the guarantee the budget was set to obtain, and
   erring toward the guarantee is the same choice made everywhere else here.
 
+### 3c. Wiring it into a pipeline
+
+A seam that only a hand-assembled caller can reach is a demonstration, not a
+feature. The runner now plans a run before it opens anything.
+
+**Every node's schema comes from the document.** A pipeline is a declaration, and
+the declared column type already wins over whatever a driver or an Arrow schema
+reports — that rule is what makes the two engines agree about a column whose
+database type is vague. So a block's output shape follows from its columns, a
+join's from its inputs and its type, and the whole pipeline's schema is known
+before a connection is opened. That is not only convenient: a streaming target
+has to commit to a CSV header or a Parquet schema before the first batch, and an
+ambiguous join column or a transform that does not exist becomes a refusal
+rather than a failure part-way through reading a database.
+
+**A node is materialised only when it has to be**, and each rule is a thing that
+genuinely cannot be answered a batch at a time:
+
+| a node is held whole when | because |
+|---|---|
+| a `rowCount` guard names it | the guard runs before the node is consumed, and a stream does not know its size until after |
+| more than one thing reads it | a stream can be handed over once |
+| nothing reads it | nothing would close the cursor it holds |
+| it feeds a full or right join | those owe the build rows nothing matched, known only after the last probe row |
+| its target has a quality gate | uniqueness and a failing fraction are questions about the whole dataset |
+| it is a grouped join | an aggregate cannot emit its first row until it has seen the last |
+| the run is a dry run | it reports a row count without writing |
+
+Everything else streams from the source, through projection, transforms and
+filters, through the join, to the file. `planRun` is where those rules live and
+`plan_test.go` states each of them as the reason it exists.
+
 ## 4. What the budget does not bound
 
 This is the honest list, and it is where the next work is.
@@ -287,14 +319,13 @@ batch at a time, so a join's residency is its build table plus one batch in and
 one batch out. Measured in §5: 4.68GiB to 213MiB on the shape the budget could
 not touch.
 
-**Sources do not stream yet, and the runner does not use the seam.** The
-operators and the writers do; `sources.Read` still materialises a whole table,
-and `runner` still passes frames between blocks, quality gates, aggregates and
-targets. So the seam is proven and exercised but not yet wired into a pipeline
-run — a caller assembling source → join → target by hand gets the bound today,
-and a declared pipeline does not. Converting the source layer is the next step
-and is mechanical: `readJDBC` already loops over `rows.Next()` and only
-materialises at the end.
+**A declared pipeline now uses all of it.** `sources.Open` streams both the
+JDBC and Iceberg readers — `sources.Read` is that drained into one frame, so
+there is a single implementation — and the runner plans each node as either
+streamed or materialised before a row is read. §3c has the rules. What is left
+materialised is what genuinely cannot stream: a grouped join, a quality gate, a
+dry run, a node two things read, and the join types that owe rows nothing has
+matched yet.
 
 **A spilling join does not also run in parallel.** Both paths partition, but for
 different reasons, and only one is a correctness matter: exceeding the budget is
@@ -551,6 +582,26 @@ So the three mechanisms compose, and each covers what the others cannot:
 | the streaming seam (§3a) | the probe side and the output |
 | co-partitioning on arrival (§3b) | the build side |
 | the budget (§1) | how large a shard's table is allowed to get |
+
+### The pipelines themselves
+
+Verified against the 25 published e2e pipelines, reading live Postgres, MySQL
+and a governed Iceberg table. 23 run — the two refusals are the intentional
+`scd2` and `cdc` load modes — and every one of them produces **byte-identical
+output to the previous engine**, with the sole exception of the dead-letter rows
+in the two pipelines that have quality gates, which carry a run id and a
+timestamp that differ by construction between any two runs.
+
+The sharded path is reached by a declared pipeline rather than only by a test:
+
+```
+$ etlgo run --file join_inner.pipeline.json --memory 1 ...
+{ "spilled": ["df_j (128 shards, 5 build rows)"] }
+```
+
+Five build rows over 128 shards is a silly thing to do, and doing it on purpose
+is the point — a one-byte budget is the smallest statement that the path is
+live, the co-partitioning is real, and the answer does not change.
 
 ### Crossover against PySpark
 

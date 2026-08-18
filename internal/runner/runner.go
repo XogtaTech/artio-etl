@@ -100,7 +100,23 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		return fail(res, started, "UNSUPPORTED_FEATURE", "", err)
 	}
 
-	frames := map[string]*frame.Frame{}
+	// The plan is made before anything is opened: which nodes have to be whole,
+	// and what shape every node will be. A schema error is then a refusal
+	// rather than a failure part-way through reading a database.
+	pl, err := planRun(doc, opts.DryRun)
+	if err != nil {
+		return fail(res, started, "SCHEMA_INVALID", "", err)
+	}
+	nodes := map[string]*node{}
+
+	// Streamed joins report what they did only once their stream has been
+	// drained, which happens at the target. The order is kept so two runs of
+	// one pipeline report in the same order.
+	type shardReport struct {
+		name  string
+		stats *joins.Stats
+	}
+	var sharded []shardReport
 
 	// --- blocks -----------------------------------------------------------
 	for _, b := range doc.Pipeline.Blocks {
@@ -110,18 +126,27 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			res.Skipped = append(res.Skipped, b.Name)
 			continue
 		}
-		f, ds, err := sources.Read(b.Source, b.Columns, opts.Connections, opts.Catalogs)
+		src, err := sources.Open(b.Source, b.Columns, opts.Connections, opts.Catalogs, 0)
 		if err != nil {
 			return fail(res, started, "READ_FAILED", "", err)
 		}
-		res.Inputs = append(res.Inputs, fmt.Sprintf("%s/%s", ds.Namespace, ds.Name))
+		res.Inputs = append(res.Inputs,
+			fmt.Sprintf("%s/%s", src.Dataset.Namespace, src.Dataset.Name))
 
-		projected, err := project(f, b.Columns)
+		fields, batches, err := projectStream(src.Fields, src.Batches, b.Columns)
 		if err != nil {
 			return fail(res, started, "PROJECTION_FAILED", "", err)
 		}
-		frames[b.Name] = projected
-		res.Nodes[b.Name] = projected.NumRows()
+		n := streaming(fields, batches)
+		nodes[b.Name] = n
+
+		if pl.materialise[b.Name] {
+			f, err := n.collect()
+			if err != nil {
+				return fail(res, started, "READ_FAILED", "", err)
+			}
+			res.Nodes[b.Name] = f.NumRows()
+		}
 	}
 
 	// --- joins ------------------------------------------------------------
@@ -132,14 +157,13 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			res.Skipped = append(res.Skipped, j.Name)
 			continue
 		}
-		left, ok := frames[j.Left]
+		left, ok := nodes[j.Left]
 		if !ok {
 			return fail(res, started, "UNKNOWN_INPUT", "", fmt.Errorf("%q was not produced", j.Left))
 		}
-		var right *frame.Frame
+		var right *node
 		if j.Type != "passthrough" {
-			right, ok = frames[j.Right]
-			if !ok {
+			if right, ok = nodes[j.Right]; !ok {
 				return fail(res, started, "UNKNOWN_INPUT", "", fmt.Errorf("%q was not produced", j.Right))
 			}
 		}
@@ -148,14 +172,54 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		for _, a := range j.Aliases {
 			aliases[a.Column] = a.As
 		}
-
-		out, err := joins.Execute(left, right, joins.Spec{
+		spec := joins.Spec{
 			Type:      joins.Type(j.Type),
 			LeftKeys:  j.Using,
 			RightKeys: j.Using,
 			Aliases:   aliases,
 			Budget:    opts.Budget,
-		})
+		}
+
+		// --- the streaming path --------------------------------------------
+		if !pl.materialise[j.Name] && streamableJoin(j.Type) {
+			ls, err := left.take()
+			if err != nil {
+				return fail(res, started, "JOIN_FAILED", "", err)
+			}
+			fields := pl.schema[j.Name]
+
+			var out frame.Stream
+			if j.Type == "passthrough" {
+				out = passthroughStream(ls, fields)
+			} else {
+				rs, err := right.take()
+				if err != nil {
+					return fail(res, started, "JOIN_FAILED", "", err)
+				}
+				stats := &joins.Stats{}
+				out = joins.ExecuteSharded(ls, rs, spec, opts.Budget, stats)
+				sharded = append(sharded, shardReport{j.Name, stats})
+			}
+			if out, err = filterStream(fields, out, j.Filters); err != nil {
+				return fail(res, started, "FILTER_FAILED", "", err)
+			}
+			nodes[j.Name] = streaming(fields, out)
+			continue
+		}
+
+		// --- the materialised path -----------------------------------------
+		lf, err := left.collect()
+		if err != nil {
+			return fail(res, started, "READ_FAILED", "", err)
+		}
+		var rf *frame.Frame
+		if right != nil {
+			if rf, err = right.collect(); err != nil {
+				return fail(res, started, "READ_FAILED", "", err)
+			}
+		}
+
+		out, err := joins.Execute(lf, rf, spec)
 		if err != nil {
 			return fail(res, started, "JOIN_FAILED", "", err)
 		}
@@ -200,7 +264,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			return fail(res, started, "HAVING_WITHOUT_GROUPING", "",
 				fmt.Errorf("%q declares `having` but does not group", j.Name))
 		}
-		frames[j.Name] = result
+		nodes[j.Name] = materialised(result)
 		res.Nodes[j.Name] = result.NumRows()
 	}
 
@@ -214,18 +278,31 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			res.Skipped = append(res.Skipped, t.Table)
 			continue
 		}
-		f, ok := frames[t.Block]
+		n, ok := nodes[t.Block]
 		if !ok {
 			return fail(res, started, "UNKNOWN_INPUT", "", fmt.Errorf("%q was not produced", t.Block))
 		}
+		opt := targets.Options{Warehouse: opts.Warehouse, Format: opts.Format}
+
 		if opts.DryRun {
+			f, err := n.collect()
+			if err != nil {
+				return fail(res, started, "READ_FAILED", "", err)
+			}
 			res.Targets = append(res.Targets, targets.Written{
 				Table: t.Table, Format: "(dry-run)", Mode: t.Load.Mode, RowCount: f.NumRows(),
 			})
 			continue
 		}
-		toWrite := f
+
+		// A quality gate is a question about the whole dataset — uniqueness,
+		// and a failing fraction against a tolerance — so it cannot be answered
+		// a batch at a time and its input is materialised by the plan.
 		if t.Quality != nil {
+			f, err := n.collect()
+			if err != nil {
+				return fail(res, started, "READ_FAILED", "", err)
+			}
 			q, err := quality.Apply(f, t.Quality, t.Block, res.RunID, started)
 			if err != nil {
 				return fail(res, started, "QUALITY_FAILED", "", err)
@@ -237,14 +314,14 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			// halts because a rule failed is exactly the run whose rejected
 			// rows someone needs to look at.
 			if q.Rejected.NumRows() > 0 {
-				dl, err := targets.Write(q.Rejected, t.Quality.DeadLetter.Table, "append",
-					targets.Options{Warehouse: opts.Warehouse, Format: opts.Format})
+				dl, err := targets.Write(q.Rejected, t.Quality.DeadLetter.Table, "append", opt)
 				if err != nil {
 					return fail(res, started, "WRITE_FAILED", "", err)
 				}
 				res.DeadLetter = append(res.DeadLetter, *dl)
 			}
 
+			toWrite := f
 			switch t.Quality.OnFailure {
 			case "warn":
 				// Write everything; the violations are recorded on the result.
@@ -257,16 +334,42 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			default: // quarantine
 				toWrite = q.Passing
 			}
+
+			w, err := targets.Write(toWrite, t.Table, t.Load.Mode, opt)
+			if err != nil {
+				return fail(res, started, "WRITE_FAILED", "", err)
+			}
+			res.Targets = append(res.Targets, *w)
+			continue
 		}
 
-		w, err := targets.Write(toWrite, t.Table, t.Load.Mode, targets.Options{
-			Warehouse: opts.Warehouse,
-			Format:    opts.Format,
-		})
+		// No gate: the rows go from the source to the file without the run
+		// ever holding them.
+		batches, err := n.take()
+		if err != nil {
+			return fail(res, started, "WRITE_FAILED", "", err)
+		}
+		w, err := targets.WriteStream(batches, n.fields, t.Table, t.Load.Mode, opt)
 		if err != nil {
 			return fail(res, started, "WRITE_FAILED", "", err)
 		}
 		res.Targets = append(res.Targets, *w)
+	}
+
+	// A node that streamed counted its rows as they went past, so it can still
+	// report a count — it just could not report one early enough for a guard,
+	// which is why a counted node is materialised.
+	for name, n := range nodes {
+		if _, known := res.Nodes[name]; !known {
+			res.Nodes[name] = n.rows
+		}
+	}
+	for _, r := range sharded {
+		if r.stats.Sharded {
+			res.Spilled = append(res.Spilled,
+				fmt.Sprintf("%s (%d shards, %d build rows)",
+					r.name, r.stats.Partitions, r.stats.BuildRows))
+		}
 	}
 
 	res.Duration = fmt.Sprintf("%d", time.Since(started).Milliseconds())

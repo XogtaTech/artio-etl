@@ -30,16 +30,65 @@ type Dataset struct {
 	Name      string
 }
 
-// Read materialises a block's source.
-func Read(src contract.Source, cols []contract.Column, conns *contract.Connections, cats Catalogs) (*frame.Frame, Dataset, error) {
+// Streamed is a source opened for reading: its schema and lineage name, known
+// before a row is fetched, and the batches themselves.
+//
+// The schema comes first because a caller has to plan against it — which
+// columns a join keys on, what an output file's header is — and because a
+// stream that had to be started to answer that would have to be restarted.
+type Streamed struct {
+	Fields  []frame.Field
+	Dataset Dataset
+	// Batches must be consumed, once. It holds a database cursor or an open
+	// file until it is drained or the consumer stops early, both of which
+	// release it; abandoning it without ranging over it does not.
+	Batches frame.Stream
+}
+
+// DefaultBatchRows is the batch size a source uses when the caller does not
+// choose one. It is large enough that the per-batch work disappears against
+// the per-row work, and small enough that a batch is not itself a memory
+// problem on a wide table.
+const DefaultBatchRows = 8192
+
+// Open prepares a block's source for streaming.
+func Open(
+	src contract.Source, cols []contract.Column,
+	conns *contract.Connections, cats Catalogs, batchRows int,
+) (*Streamed, error) {
+	if batchRows < 1 {
+		batchRows = DefaultBatchRows
+	}
 	switch src.Kind {
 	case "jdbc", "odbc":
-		return readJDBC(src, cols, conns)
+		return openJDBC(src, cols, conns, batchRows)
 	case "iceberg":
-		return readIceberg(src, cols, cats)
+		return openIceberg(src, cols, cats)
 	default:
-		return nil, Dataset{}, fmt.Errorf("UNSUPPORTED_SOURCE: %q is not implemented by the Go engine yet", src.Kind)
+		return nil, fmt.Errorf(
+			"UNSUPPORTED_SOURCE: %q is not implemented by the Go engine yet", src.Kind)
 	}
+}
+
+// Read materialises a block's source.
+//
+// It is Open drained into one frame, so the streaming path is the only
+// implementation and the two cannot disagree about a type coercion or a null.
+func Read(src contract.Source, cols []contract.Column, conns *contract.Connections, cats Catalogs) (*frame.Frame, Dataset, error) {
+	s, err := Open(src, cols, conns, cats, 0)
+	if err != nil {
+		return nil, Dataset{}, err
+	}
+	f, err := frame.Collect(s.Batches)
+	if err != nil {
+		return nil, s.Dataset, err
+	}
+	if f == nil {
+		// An empty source is still a frame with a schema; a nil one would make
+		// every downstream operator special-case it.
+		f = frame.New(s.Fields)
+	}
+	return f, s.Dataset, nil
 }
 
 // dsn converts a JDBC URL and its properties into a Go driver name and DSN.
@@ -81,34 +130,40 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 	}
 }
 
-func readJDBC(src contract.Source, cols []contract.Column, conns *contract.Connections) (*frame.Frame, Dataset, error) {
+func openJDBC(
+	src contract.Source, cols []contract.Column, conns *contract.Connections, batchRows int,
+) (*Streamed, error) {
 	conn, ok := conns.Connections[src.Connection]
 	if !ok {
-		return nil, Dataset{}, fmt.Errorf("CONNECTION_UNAVAILABLE: no connection named %q", src.Connection)
+		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: no connection named %q", src.Connection)
 	}
 	driver, target, err := dsn(conn)
 	if err != nil {
-		return nil, Dataset{}, err
+		return nil, err
 	}
 
 	db, err := sql.Open(driver, target)
 	if err != nil {
-		return nil, Dataset{}, fmt.Errorf("CONNECTION_UNAVAILABLE: %v", err)
+		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: %v", err)
 	}
-	defer db.Close()
 	db.SetMaxOpenConns(4)
 
 	query, ds := buildQuery(src, cols, conn)
 
+	// The query runs here rather than inside the stream so that a failure to
+	// connect or a malformed SQL statement is an error the caller gets back
+	// immediately, and so the schema is known before the first batch.
 	rows, err := db.Query(query)
 	if err != nil {
-		return nil, ds, fmt.Errorf("READ_FAILED: %v", err)
+		db.Close()
+		return nil, fmt.Errorf("READ_FAILED: %v", err)
 	}
-	defer rows.Close()
 
 	names, err := rows.Columns()
 	if err != nil {
-		return nil, ds, fmt.Errorf("READ_FAILED: %v", err)
+		rows.Close()
+		db.Close()
+		return nil, fmt.Errorf("READ_FAILED: %v", err)
 	}
 
 	// The declared type wins over whatever the driver guesses, so the two
@@ -128,27 +183,45 @@ func readJDBC(src contract.Source, cols []contract.Column, conns *contract.Conne
 		fields[i] = frame.Field{Name: n, Kind: k}
 	}
 
-	out := frame.New(fields)
-	for rows.Next() {
+	batches := func(yield func(*frame.Frame, error) bool) {
+		defer db.Close()
+		defer rows.Close()
+
+		batch := frame.NewSized(fields, batchRows)
 		holders := make([]any, len(names))
+		row := make([]frame.Value, len(names))
 		for i := range holders {
 			holders[i] = new(any)
 		}
-		if err := rows.Scan(holders...); err != nil {
-			return nil, ds, fmt.Errorf("READ_FAILED: %v", err)
+		for rows.Next() {
+			if err := rows.Scan(holders...); err != nil {
+				yield(nil, fmt.Errorf("READ_FAILED: %v", err))
+				return
+			}
+			for i, h := range holders {
+				row[i] = convert(*(h.(*any)), kinds[i])
+			}
+			if err := batch.Append(row); err != nil {
+				yield(nil, err)
+				return
+			}
+			if batch.NumRows() >= batchRows {
+				if !yield(batch, nil) {
+					return
+				}
+				batch = frame.NewSized(fields, batchRows)
+			}
 		}
-		row := make([]frame.Value, len(names))
-		for i, h := range holders {
-			row[i] = convert(*(h.(*any)), kinds[i])
+		if err := rows.Err(); err != nil {
+			yield(nil, fmt.Errorf("READ_FAILED: %v", err))
+			return
 		}
-		if err := out.Append(row); err != nil {
-			return nil, ds, err
+		if batch.NumRows() > 0 {
+			yield(batch, nil)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, ds, fmt.Errorf("READ_FAILED: %v", err)
-	}
-	return out, ds, nil
+
+	return &Streamed{Fields: fields, Dataset: ds, Batches: batches}, nil
 }
 
 // buildQuery pushes the projection down. In "sql" mode the declared query is

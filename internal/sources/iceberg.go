@@ -39,35 +39,35 @@ type CatalogDef struct {
 }
 
 // readIceberg materialises a governed table through its catalog.
-func readIceberg(src contract.Source, cols []contract.Column, cats Catalogs) (*frame.Frame, Dataset, error) {
+func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs) (*Streamed, error) {
 	ds := Dataset{Namespace: "iceberg://" + src.Catalog, Name: src.Table}
 
 	def, ok := cats[src.Catalog]
 	if !ok {
-		return nil, ds, fmt.Errorf("CONNECTION_UNAVAILABLE: no catalog named %q", src.Catalog)
+		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: no catalog named %q", src.Catalog)
 	}
 	if def.Kind != "iceberg-hadoop" && def.Kind != "hadoop" {
-		return nil, ds, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"UNSUPPORTED_CATALOG: %q is %q; this engine reads iceberg-hadoop catalogs", src.Catalog, def.Kind)
 	}
 
 	parts := strings.Split(src.Table, ".")
 	if len(parts) < 2 {
-		return nil, ds, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"MALFORMED_TABLE: %q needs a namespace and a table name", src.Table)
 	}
 
 	ctx := context.Background()
 	cat, err := icebergcat.NewCatalog(src.Catalog, def.Warehouse, nil)
 	if err != nil {
-		return nil, ds, fmt.Errorf("CONNECTION_UNAVAILABLE: %v", err)
+		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: %v", err)
 	}
 
 	tbl, err := cat.LoadTable(ctx, icetable.Identifier(parts))
 	if err != nil {
 		// The usual cause is an upstream step that has not run yet, which is
 		// worth saying rather than leaving as a bare "not found".
-		return nil, ds, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"CONNECTION_UNAVAILABLE: cannot load %s — has the upstream pipeline run? (%v)", src.Table, err)
 	}
 
@@ -82,12 +82,12 @@ func readIceberg(src contract.Source, cols []contract.Column, cats Catalogs) (*f
 	// that quietly returns nothing.
 	selected, err := selectedFields(tbl.Schema(), cols)
 	if err != nil {
-		return nil, ds, err
+		return nil, err
 	}
 
-	schema, batches, err := tbl.Scan(icetable.WithSelectedFields(selected...)).ToArrowRecords(ctx)
+	schema, records, err := tbl.Scan(icetable.WithSelectedFields(selected...)).ToArrowRecords(ctx)
 	if err != nil {
-		return nil, ds, fmt.Errorf("READ_FAILED: %v", err)
+		return nil, fmt.Errorf("READ_FAILED: %v", err)
 	}
 
 	// The declared column type wins, exactly as it does for a JDBC read, so the
@@ -106,30 +106,28 @@ func readIceberg(src contract.Source, cols []contract.Column, cats Catalogs) (*f
 		fields[i] = frame.Field{Name: f.Name, Kind: k}
 	}
 
-	out := frame.New(fields)
-	var scanErr error
-	batches(func(rec arrow.RecordBatch, err error) bool {
-		if err != nil {
-			scanErr = err
-			return false
-		}
-		n := int(rec.NumRows())
-		for r := 0; r < n; r++ {
-			row := make([]frame.Value, len(fields))
-			for c := range fields {
-				row[c] = valueFromArrow(rec.Column(c), r, fields[c].Kind)
-			}
-			if err := out.Append(row); err != nil {
-				scanErr = err
+	// An Arrow record is already a batch of columns, so it is the natural unit
+	// to hand on: no batch size to choose, and the boundaries are the ones the
+	// Parquet files were written with.
+	batches := func(yield func(*frame.Frame, error) bool) {
+		records(func(rec arrow.RecordBatch, err error) bool {
+			if err != nil {
+				yield(nil, fmt.Errorf("READ_FAILED: %v", err))
 				return false
 			}
-		}
-		return true
-	})
-	if scanErr != nil {
-		return nil, ds, fmt.Errorf("READ_FAILED: %v", scanErr)
+			n := int(rec.NumRows())
+			b := frame.NewSized(fields, n)
+			for c := range fields {
+				col := rec.Column(c)
+				for r := 0; r < n; r++ {
+					b.Col(c).Append(valueFromArrow(col, r, fields[c].Kind))
+				}
+			}
+			return yield(b, nil)
+		})
 	}
-	return out, ds, nil
+
+	return &Streamed{Fields: fields, Dataset: ds, Batches: batches}, nil
 }
 
 func kindFromArrow(t arrow.DataType) frame.Kind {

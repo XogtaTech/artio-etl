@@ -323,15 +323,77 @@ func execute(left, right *frame.Frame, spec Spec) (*Result, error) {
 // outputSchema builds the joined schema: every left column, then every right
 // column except the ones consumed as keys (USING semantics).
 func outputSchema(left, right *frame.Frame, rIdx []int) ([]frame.Field, []int, error) {
+	return joinedFields(left.Fields, right.Fields, rIdx)
+}
+
+// OutputFields is the schema a join will produce, from the two input schemas
+// alone.
+//
+// A streaming join cannot wait for its first batch to say what it will emit: a
+// target has to commit to a CSV header or a Parquet schema before any data is
+// written, and a caller has to plan against the shape. Nothing here reads a row.
+func OutputFields(left, right []frame.Field, spec Spec) ([]frame.Field, error) {
+	if !Valid(spec.Type) {
+		return nil, fmt.Errorf("UNSUPPORTED_JOIN: %q", spec.Type)
+	}
+	switch spec.Type {
+	case Passthrough, Semi, Anti:
+		// One input's columns, possibly renamed. Semi and anti answer a
+		// question about the other side rather than reading from it.
+		return aliasFields(append([]frame.Field{}, left...), spec.Aliases), nil
+	case Cross:
+		fields := aliasFields(append(append([]frame.Field{}, left...), right...), spec.Aliases)
+		if err := checkDuplicates(fields); err != nil {
+			return nil, err
+		}
+		return fields, nil
+	}
+	if len(spec.LeftKeys) == 0 || len(spec.LeftKeys) != len(spec.RightKeys) {
+		return nil, fmt.Errorf(
+			"JOIN_KEYS_INVALID: %s join needs matching left and right keys", spec.Type)
+	}
+	rIdx, err := indexFields(right, spec.RightKeys, "right")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := indexFields(left, spec.LeftKeys, "left"); err != nil {
+		return nil, err
+	}
+	fields, _, err := joinedFields(left, right, rIdx)
+	if err != nil {
+		return nil, err
+	}
+	return aliasFields(fields, spec.Aliases), nil
+}
+
+// indexFields resolves key names against a schema.
+func indexFields(fields []frame.Field, names []string, side string) ([]int, error) {
+	idx := make([]int, len(names))
+	for i, n := range names {
+		idx[i] = -1
+		for j, fl := range fields {
+			if fl.Name == n {
+				idx[i] = j
+				break
+			}
+		}
+		if idx[i] < 0 {
+			return nil, fmt.Errorf("COLUMN_NOT_FOUND: %s side has no column %q", side, n)
+		}
+	}
+	return idx, nil
+}
+
+func joinedFields(left, right []frame.Field, rIdx []int) ([]frame.Field, []int, error) {
 	drop := make(map[int]bool, len(rIdx))
 	for _, i := range rIdx {
 		drop[i] = true
 	}
-	fields := make([]frame.Field, 0, len(left.Fields)+len(right.Fields))
-	fields = append(fields, left.Fields...)
+	fields := make([]frame.Field, 0, len(left)+len(right))
+	fields = append(fields, left...)
 
-	keep := make([]int, 0, len(right.Fields))
-	for i, fl := range right.Fields {
+	keep := make([]int, 0, len(right))
+	for i, fl := range right {
 		if drop[i] {
 			continue
 		}
