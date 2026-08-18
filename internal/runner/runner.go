@@ -210,6 +210,12 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				if err != nil {
 					return fail(res, started, "JOIN_FAILED", "", err)
 				}
+				// A materialised build side knows exactly how many rows it
+				// holds, which is what the shard count wants and what a stream
+				// cannot say about itself.
+				if right != nil && !right.streams() {
+					spec.BuildRows = int64(right.rows)
+				}
 				stats := &joins.Stats{}
 				spec.Workers = joinWorkers
 				out = joins.ExecuteSharded(ls, rs, spec, opts.Budget, stats)
@@ -382,8 +388,13 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	for _, r := range sharded {
 		if r.stats.Sharded {
 			res.Spilled = append(res.Spilled,
-				fmt.Sprintf("%s (%d shards, %d build rows)",
-					r.name, r.stats.Partitions, r.stats.BuildRows))
+				fmt.Sprintf("%s (%d shards, %d build rows, held %s)",
+					r.name, r.stats.Partitions, r.stats.BuildRows,
+					memory.FormatSize(r.stats.Held)))
+		}
+		if r.stats.OverBudget {
+			res.OverBudget = append(res.OverBudget,
+				fmt.Sprintf("%s (held %s)", r.name, memory.FormatSize(r.stats.Held)))
 		}
 	}
 

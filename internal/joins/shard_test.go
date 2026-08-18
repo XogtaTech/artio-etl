@@ -275,3 +275,80 @@ func TestAFailingShardStopsTheJoin(t *testing.T) {
 		t.Fatalf("the stream ended with %v, want the source's error", got)
 	}
 }
+
+// The shard count was a constant, and the constant was wrong in a way that cost
+// four times the budget in memory nobody was counting.
+func TestShardCountRespectsWhatTheBuffersCost(t *testing.T) {
+	const budget = 64 << 20
+
+	// A wide row: 128 shards of it would hold ~250MB of write buffers against a
+	// 64MiB budget, so the count has to come down.
+	wide := int64(10 << 10)
+	got := shardsFor(0, budget, wide)
+	if got >= maxParts {
+		t.Errorf("a %d-byte row gave %d shards, the maximum; the buffers alone "+
+			"would be %s", wide, got, memory.FormatSize(writeBufferBytes(got, minBatchRows, wide)))
+	}
+	if b := writeBufferBytes(got, minBatchRows, wide); b > budget {
+		t.Errorf("%d shards of a %d-byte row cost %s of buffers against a %s budget",
+			got, wide, memory.FormatSize(b), memory.FormatSize(int64(budget)))
+	}
+
+	// A narrow row can afford far more shards.
+	if narrow := shardsFor(0, budget, 32); narrow <= got {
+		t.Errorf("a 32-byte row gave %d shards, no more than the %d a %d-byte row gets",
+			narrow, got, wide)
+	}
+
+	// A known build side that fits in few shards should not be split further.
+	if n := shardsFor(80<<20, budget, 32); n > 8 {
+		t.Errorf("an 80MB table under a 64MiB budget gave %d shards, want a handful", n)
+	}
+
+	// And the floor holds however hostile the numbers.
+	for _, rb := range []int64{1, 1 << 20, 1 << 30} {
+		if n := shardsFor(0, budget, rb); n < 2 {
+			t.Errorf("a %d-byte row gave %d shards, below the floor of 2", rb, n)
+		}
+	}
+}
+
+// A sharded join has to say what it held, or a budget it could not honour looks
+// like one it did.
+func TestAShardedJoinReportsWhatItHeld(t *testing.T) {
+	l, r := bigSides(12_000)
+
+	var stats Stats
+	if _, err := frame.Collect(ExecuteSharded(
+		frame.Batches(l, 256), frame.Batches(r, 256),
+		Spec{Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 4},
+		memory.Budget{Allocated: 64 << 10, Dir: t.TempDir()}, &stats,
+	)); err != nil {
+		t.Fatal(err)
+	}
+	if !stats.Sharded {
+		t.Fatal("the fixture did not shard")
+	}
+	if stats.Held <= 0 {
+		t.Error("a sharded join reported holding nothing")
+	}
+
+	// The resident path reports too.
+	var resident Stats
+	if _, err := frame.Collect(ExecuteSharded(
+		frame.Batches(l, 256), frame.Batches(r, 256),
+		Spec{Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}},
+		memory.Budget{Allocated: 1 << 30, Dir: t.TempDir()}, &resident,
+	)); err != nil {
+		t.Fatal(err)
+	}
+	if resident.Sharded {
+		t.Fatal("a 1GiB budget sharded")
+	}
+	if resident.Held <= 0 {
+		t.Error("the resident path reported holding nothing")
+	}
+	if resident.OverBudget {
+		t.Errorf("holding %s was called over a 1GiB budget", memory.FormatSize(resident.Held))
+	}
+}

@@ -58,6 +58,12 @@ type Stats struct {
 	// BuildRows is how many rows the build side turned out to hold, which a
 	// stream does not know until it has been consumed.
 	BuildRows int
+	// Held estimates what the join retained at its peak: the shards in flight
+	// and the write buffers behind them.
+	Held int64
+	// OverBudget records that Held exceeded the budget — that sharding was not
+	// enough, and the run held more than it was allowed to.
+	OverBudget bool
 }
 
 func (s *Stats) set(sharded bool, parts, buildRows int) {
@@ -65,6 +71,33 @@ func (s *Stats) set(sharded bool, parts, buildRows int) {
 		return
 	}
 	s.Sharded, s.Partitions, s.BuildRows = sharded, parts, buildRows
+}
+
+// hold records what the join retained at its peak, and whether that was inside
+// the budget.
+//
+// A streaming join reported nothing here for as long as it existed, which meant
+// a run holding gigabytes under a 64MiB budget said it had succeeded. The frame
+// path has carried Result.Held and Result.OverBudget since the budget was found
+// to be a promise it could not keep; this is the same admission on the path that
+// pipelines actually take.
+func (s *Stats) hold(held, budget int64) {
+	if s == nil {
+		return
+	}
+	s.Held = held
+	s.OverBudget = budget > 0 && held > budget
+}
+
+// writeBufferBytes is what the open shards cost before a row is joined.
+//
+// Every shard keeps an unwritten batch in each of the three runs — the two
+// inputs and the output — so the count multiplies. This is memory the budget
+// never accounted for, and on a wide row it is larger than the thing the budget
+// was watching: 128 shards of 64 rows at 10KB a row is about 250MB against a
+// 64MiB budget.
+func writeBufferBytes(parts, batchRows int, rowBytes int64) int64 {
+	return int64(parts+1) * int64(batchRows) * rowBytes * 3
 }
 
 // ExecuteSharded joins two streams, co-partitioning both sides by the join key
@@ -234,6 +267,9 @@ func shardedOn[K comparable](
 	// --- the build side fitted: no disk at all ------------------------------
 	if overflow == nil {
 		stats.set(false, 0, buffered.NumRows())
+		// Nothing was sharded, so what the join holds is the whole build side
+		// and its table.
+		stats.hold(buffered.Bytes()+tableBytes(buffered, rIdx, packed), budget.Allocated)
 		for batch, err := range ExecuteStream(probe, buffered, spec) {
 			if !yield(batch, err) || err != nil {
 				return
@@ -243,16 +279,9 @@ func shardedOn[K comparable](
 	}
 
 	// --- it did not: co-partition both sides --------------------------------
-	//
-	// The shard count cannot be computed from the build side's size, because a
-	// stream does not know its own size until it has been consumed and by then
-	// the shards are written. So it is the maximum. Over-partitioning costs
-	// some throughput; under-partitioning costs the guarantee the budget was
-	// set to obtain, and erring toward the guarantee is the same choice made
-	// everywhere else here.
-	parts := maxParts
 	buildRows := buffered.NumRows()
 	rowBytes := rowBytesOf(buffered) + rowBytesOf(lFirst)
+	parts := shardsFor(estimatedTable(spec, packed), budget.Allocated, rowBytes)
 	batchRows := batchRowsFor(budget.Allocated, parts, rowBytes)
 
 	rightRun, err := spill.NewRun(budget.Dir, "right", parts, buffered.Fields, batchRows)
@@ -366,13 +395,21 @@ func shardedOn[K comparable](
 	// This is where the probe workers were doing nothing. `--join-workers`
 	// reached the resident path and not this one, so a run that spilled was
 	// single-threaded in its join however many workers it was given.
-	if err := joinPartitions(
-		parts, workerCount(spec.Workers),
+	workers := workerCount(spec.Workers)
+	biggestShard, err := joinPartitions(
+		parts, workers,
 		leftRun, rightRun, outRun, lIdx, rIdx, keep, width, spec, bind,
-	); err != nil {
+	)
+	if err != nil {
 		yield(nil, err)
 		return
 	}
+	// What the join actually held: the shards in flight, plus the write buffers
+	// every open shard keeps in each of the three runs. The second term is
+	// memory the budget never accounted for, and on a wide row it is the larger
+	// of the two.
+	stats.hold(int64(workers)*biggestShard+writeBufferBytes(parts, batchRows, rowBytes),
+		budget.Allocated)
 	if err := outRun.Seal(); err != nil {
 		yield(nil, err)
 		return
@@ -450,6 +487,72 @@ func mergeStream(outRun *spill.Run, fields []frame.Field, batchRows int) frame.S
 	}
 }
 
+// shardsFor picks the shard count.
+//
+// This used to be the constant `maxParts`, on the reasoning that a stream does
+// not know its own size so nothing could be computed from it. That was true of
+// the size and false of everything else, and the constant was badly wrong: on a
+// 333-column pipeline it split an 80MB table 128 ways into shards of 625KB
+// against a 64MiB budget, while the write buffers those 128 shards implied came
+// to about 250MB — four times the budget, in memory the budget never counted.
+//
+// Two bounds decide it. The build side's table has to fit in a shard, which
+// pushes the count up and needs the size; the open shards' write buffers have to
+// fit in the budget, which pushes it down and needs only the row width. The
+// second is always computable, so it is the answer when the first is unknown —
+// a principled ceiling rather than a constant.
+//
+// When the two conflict the buffers win, because a shard slightly too large is
+// a budget overrun the caller is told about, while buffers too large is one
+// nobody is watching. Stats.OverBudget is how the caller finds out.
+func shardsFor(tableBytes, budget, rowBytes int64) int {
+	ceiling := shardsWithinBuffers(budget, rowBytes)
+	if tableBytes <= 0 {
+		return ceiling
+	}
+	if n := chooseParts(tableBytes, budget); n < ceiling {
+		return n
+	}
+	return ceiling
+}
+
+// shardsWithinBuffers is how many shards the budget can afford to keep open.
+//
+// Every open shard holds an unwritten batch in each of the three runs, and a
+// batch cannot fall below minBatchRows without the encoding becoming the cost.
+// Half the budget is left for the shard being joined.
+func shardsWithinBuffers(budget, rowBytes int64) int {
+	if budget <= 0 || rowBytes <= 0 {
+		return 2
+	}
+	per := int64(minBatchRows) * rowBytes * 3
+	n := (budget / 2) / per
+	if n < 2 {
+		return 2
+	}
+	if n > maxParts {
+		return maxParts
+	}
+	return int(n)
+}
+
+// estimatedTable is the caller's estimate of the build side's hash table, or 0
+// when it did not say.
+//
+// A stream does not know its own size, but a *caller* often does: an Iceberg
+// manifest carries per-file record counts, a database knows its table
+// statistics, and a materialised node knows exactly. Spec.BuildRows is where
+// that knowledge arrives when there is any.
+func estimatedTable(spec Spec, packed bool) int64 {
+	if spec.BuildRows <= 0 {
+		return 0
+	}
+	if packed {
+		return spec.BuildRows * packedEntryBytes
+	}
+	return spec.BuildRows * renderedEntryBytes
+}
+
 // joinPartitions joins every shard, up to workers of them at a time.
 //
 // Shards are independent by construction: equal keys hash equally, so shard p of
@@ -473,7 +576,7 @@ func joinPartitions[K comparable](
 	leftRun, rightRun, outRun *spill.Run,
 	lIdx, rIdx, keep []int, width int,
 	spec Spec, bind keyBinder[K],
-) error {
+) (int64, error) {
 	total := parts + 1 // the extra shard is the null-keyed probe rows
 	if workers > total {
 		workers = total
@@ -483,10 +586,11 @@ func joinPartitions[K comparable](
 	}
 
 	var (
-		taken int64
-		mu    sync.Mutex
-		first error
-		wg    sync.WaitGroup
+		taken   int64
+		biggest int64 // the largest shard any worker had to hold
+		mu      sync.Mutex
+		first   error
+		wg      sync.WaitGroup
 	)
 	failed := func() bool {
 		mu.Lock()
@@ -503,9 +607,17 @@ func joinPartitions[K comparable](
 				if p >= total || failed() {
 					return
 				}
-				if err := joinPartition(
+				held, err := joinPartition(
 					p, parts, leftRun, rightRun, outRun, lIdx, rIdx, keep, width, spec, bind,
-				); err != nil {
+				)
+				for {
+					// The peak is the largest shard, not the last one.
+					was := atomic.LoadInt64(&biggest)
+					if held <= was || atomic.CompareAndSwapInt64(&biggest, was, held) {
+						break
+					}
+				}
+				if err != nil {
 					mu.Lock()
 					if first == nil {
 						first = err
@@ -517,5 +629,5 @@ func joinPartitions[K comparable](
 		}()
 	}
 	wg.Wait()
-	return first
+	return atomic.LoadInt64(&biggest), first
 }

@@ -287,7 +287,7 @@ func graceJoinOn[K comparable](
 	defer outRun.Close()
 
 	for p := 0; p <= parts; p++ {
-		if err := joinPartition(
+		if _, err := joinPartition(
 			p, parts, leftRun, rightRun, outRun, lIdx, rIdx, keep, width, spec, bind,
 		); err != nil {
 			return nil, err
@@ -316,34 +316,38 @@ func joinPartition[K comparable](
 	leftRun, rightRun, outRun *spill.Run,
 	lIdx, rIdx, keep []int, width int,
 	spec Spec, bind keyBinder[K],
-) error {
+) (int64, error) {
+	var held int64
 	var build *frame.Frame
 	var t *table[K]
 	if p < parts {
 		loaded, _, err := rightRun.Load(p)
 		if err != nil {
-			return err
+			return held, err
 		}
 		build = loaded
 		// The key is recomputed from the loaded partition rather than spilled
 		// alongside it: it is derivable from the columns, and writing it would
 		// put the key column on disk twice.
 		t = newTable(nil, build.NumRows(), bind(build, rIdx))
+		// What this shard costs: the slice of the build side it holds, and the
+		// table over it. The largest shard is what the budget was meant to bound.
+		held = build.Bytes() + int64(build.NumRows())*packedEntryBytes
 	}
 
 	reader, err := leftRun.Reader(p)
 	if err != nil {
-		return err
+		return held, err
 	}
 	defer reader.Close()
 
 	for {
 		probe, index, ok, err := reader.Next()
 		if err != nil {
-			return err
+			return held, err
 		}
 		if !ok {
-			return nil
+			return held, nil
 		}
 		lkey := bind(probe, lIdx)
 
@@ -360,7 +364,7 @@ func joinPartition[K comparable](
 				if (spec.Type == Semi) == (entry != 0) {
 					outRun.AppendCells(p, 0, probe, i, nil)
 					if err := outRun.Commit(p, index[i]); err != nil {
-						return err
+						return held, err
 					}
 				}
 			default:
@@ -369,7 +373,7 @@ func joinPartition[K comparable](
 						outRun.AppendCells(p, 0, probe, i, nil)
 						outRun.AppendNulls(p, width, len(keep))
 						if err := outRun.Commit(p, index[i]); err != nil {
-							return err
+							return held, err
 						}
 					}
 					continue
@@ -378,7 +382,7 @@ func joinPartition[K comparable](
 					outRun.AppendCells(p, 0, probe, i, nil)
 					outRun.AppendCells(p, width, build, t.row(entry-1), keep)
 					if err := outRun.Commit(p, index[i]); err != nil {
-						return err
+						return held, err
 					}
 				}
 			}

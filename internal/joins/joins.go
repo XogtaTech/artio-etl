@@ -66,6 +66,15 @@ type Spec struct {
 	// inside it the join spills to disk instead of holding the whole table.
 	// The zero value is unbounded, which is the behaviour that predates it.
 	Budget memory.Budget
+	// BuildRows is the caller's estimate of how many rows the build side holds,
+	// used to choose a shard count. Zero means it did not say.
+	//
+	// A stream cannot know this about itself, but the thing that produced it
+	// usually can: an Iceberg manifest carries per-file record counts, a
+	// database keeps table statistics, and a materialised node knows exactly.
+	// Without it the shard count falls back to what the write buffers can
+	// afford, which is a ceiling rather than a fit.
+	BuildRows int64
 }
 
 // Result is the joined frame.
