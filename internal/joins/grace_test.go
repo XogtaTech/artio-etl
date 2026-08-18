@@ -1,6 +1,7 @@
 package joins
 
 import (
+	"runtime"
 	"strconv"
 	"testing"
 
@@ -142,22 +143,22 @@ func TestAnUnsetBudgetNeverSpills(t *testing.T) {
 	}
 }
 
-func TestChoosePartsScalesWithTheBuildSide(t *testing.T) {
+func TestChoosePartsScalesWithTheTable(t *testing.T) {
 	cases := []struct {
 		name             string
-		build, budget    int64
+		table, budget    int64
 		wantAtLeast, cap int
 	}{
 		{"unbounded budget never partitions", 1 << 30, 0, 1, 1},
-		{"a build side ten times the budget needs many", 10 << 20, 1 << 20, 20, maxParts},
-		{"an enormous build side is capped", 1 << 40, 1 << 20, maxParts, maxParts},
+		{"a table ten times the budget needs many", 10 << 20, 1 << 20, 10, maxParts},
+		{"an enormous table is capped", 1 << 40, 1 << 20, maxParts, maxParts},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := chooseParts(c.build, c.budget)
+			got := chooseParts(c.table, c.budget)
 			if got < c.wantAtLeast || got > c.cap {
 				t.Fatalf("chooseParts(%d, %d) = %d, want between %d and %d",
-					c.build, c.budget, got, c.wantAtLeast, c.cap)
+					c.table, c.budget, got, c.wantAtLeast, c.cap)
 			}
 		})
 	}
@@ -276,4 +277,166 @@ func TestSpillingSurvivesASingleRowBatch(t *testing.T) {
 		t.Fatal("a 4KiB budget did not spill")
 	}
 	sameFrame(t, res.Frame, inMemory, "left join at the minimum batch size")
+}
+
+// heapDelta is how much the heap grew while build ran, with the result kept
+// alive across the second reading.
+func heapDelta(build func() any) int64 {
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	keep := build()
+	runtime.ReadMemStats(&after)
+	runtime.KeepAlive(keep)
+	if after.HeapAlloc < before.HeapAlloc {
+		return 0
+	}
+	return int64(after.HeapAlloc - before.HeapAlloc)
+}
+
+// The per-row constants are measurements, so they have to be checked against
+// the thing they measure. The tolerance is wide because a heap reading is not a
+// precise instrument; it is narrow enough to catch the failure that mattered,
+// which was an estimate wrong by ninety times.
+func TestTableCostEstimateMatchesReality(t *testing.T) {
+	const n = 1 << 20
+
+	f := frame.NewSized([]frame.Field{{Name: "key", Kind: frame.KindInt}}, n)
+	for i := 0; i < n; i++ {
+		f.Col(0).Append(frame.Int(int64(i)))
+	}
+	actual := heapDelta(func() any {
+		return newTable(nil, n, bindPacked(f, []int{0}))
+	})
+	estimate := tableBytes(f, []int{0}, true)
+	if ratio := float64(actual) / float64(estimate); ratio < 0.6 || ratio > 1.8 {
+		t.Errorf("packed table: estimated %d bytes, measured %d (%.2fx)", estimate, actual, ratio)
+	}
+
+	sf := frame.NewSized([]frame.Field{{Name: "key", Kind: frame.KindString}}, n)
+	for i := 0; i < n; i++ {
+		sf.Col(0).Append(frame.Str("customer-" + strconv.Itoa(i)))
+	}
+	sActual := heapDelta(func() any {
+		return newTable(nil, n, bindString(sf, []int{0}))
+	})
+	sEstimate := tableBytes(sf, []int{0}, false)
+	if ratio := float64(sActual) / float64(sEstimate); ratio < 0.6 || ratio > 1.8 {
+		t.Errorf("rendered table: estimated %d bytes, measured %d (%.2fx)", sEstimate, sActual, ratio)
+	}
+}
+
+// wideSides builds a join whose bytes are all on one side, so the two sizing
+// mistakes can be told apart: a wide build side is not a large table, and a
+// wide probe side is not something spilling can help with.
+func wideSides(rows, leftText, rightText int) (*frame.Frame, *frame.Frame) {
+	text := func(name string, n int) []frame.Field {
+		f := []frame.Field{{Name: name, Kind: frame.KindInt}}
+		for c := 0; c < n; c++ {
+			f = append(f, frame.Field{Name: name + "_t" + strconv.Itoa(c), Kind: frame.KindString})
+		}
+		return f
+	}
+	l := frame.NewSized(text("key", leftText), rows)
+	for i := 0; i < rows; i++ {
+		l.Col(0).Append(frame.Int(int64(i)))
+		for c := 0; c < leftText; c++ {
+			l.Col(1 + c).Append(frame.Str("left-column-value-" + strconv.Itoa(i)))
+		}
+	}
+	r := frame.NewSized(text("key", rightText), rows)
+	for i := 0; i < rows; i++ {
+		r.Col(0).Append(frame.Int(int64(i)))
+		for c := 0; c < rightText; c++ {
+			r.Col(1 + c).Append(frame.Str("right-column-value-" + strconv.Itoa(i)))
+		}
+	}
+	return l, r
+}
+
+// A hash table holds keys, not rows. A build side that is wide because of
+// columns nobody joins on is not a large table, and treating the frame's bytes
+// as the table's was what made a join that fitted comfortably spill anyway —
+// and then choose the maximum partition count to do it.
+func TestAWideBuildSideIsNotMistakenForALargeTable(t *testing.T) {
+	const rows = 20_000
+	_, wide := wideSides(rows, 0, 24)
+
+	table := tableBytes(wide, []int{0}, true)
+	frameBytes := memory.SizeOfFrame(wide)
+	if table*10 > frameBytes {
+		t.Fatalf("a 25-column build side estimates a %s table against a %s frame; "+
+			"the estimate is still tracking row width",
+			memory.FormatSize(table), memory.FormatSize(frameBytes))
+	}
+
+	// A budget that comfortably holds the table but not the frame must not
+	// spill: partitioning divides the table, and the table already fits.
+	budget := table * 4
+	if budget >= frameBytes {
+		t.Fatalf("the fixture is too narrow to tell the two apart")
+	}
+	narrow := frame.NewSized([]frame.Field{{Name: "key", Kind: frame.KindInt}}, rows)
+	for i := 0; i < rows; i++ {
+		narrow.Col(0).Append(frame.Int(int64(i)))
+	}
+
+	res, err := Execute(narrow, wide, Spec{
+		Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
+		Budget: memory.Budget{Allocated: budget, Dir: t.TempDir()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Spilled {
+		t.Errorf("a join whose table fits in %s spilled over %d partitions",
+			memory.FormatSize(budget), res.Partitions)
+	}
+	if res.Frame.NumRows() != rows {
+		t.Errorf("joined %d rows, want %d", res.Frame.NumRows(), rows)
+	}
+}
+
+// The complement, and the reason the budget needed something to say. When the
+// bytes are on the probe side and in the output, the hash table is small, so
+// nothing spills and nothing can — but the run holds far more than was asked
+// for. Reporting that is the difference between a guarantee and a setting that
+// merely appears to have been accepted.
+func TestAJoinThatCannotHonourItsBudgetSaysSo(t *testing.T) {
+	const rows = 20_000
+	wide, _ := wideSides(rows, 24, 0)
+	narrow := frame.NewSized([]frame.Field{{Name: "key", Kind: frame.KindInt}}, rows)
+	for i := 0; i < rows; i++ {
+		narrow.Col(0).Append(frame.Int(int64(i)))
+	}
+
+	budget := int64(128 << 10)
+	res, err := Execute(wide, narrow, Spec{
+		Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
+		Budget: memory.Budget{Allocated: budget, Dir: t.TempDir()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Held <= budget {
+		t.Fatalf("the fixture holds only %s; it cannot exercise the report",
+			memory.FormatSize(res.Held))
+	}
+	if !res.OverBudget {
+		t.Errorf("a join holding %s under a %s budget reported no problem",
+			memory.FormatSize(res.Held), memory.FormatSize(budget))
+	}
+
+	// And a budget it can honour must not be flagged.
+	ok, err := Execute(wide, narrow, Spec{
+		Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
+		Budget: memory.Budget{Allocated: res.Held * 2, Dir: t.TempDir()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok.OverBudget {
+		t.Errorf("a join holding %s under a %s budget was flagged",
+			memory.FormatSize(ok.Held), memory.FormatSize(res.Held*2))
+	}
 }

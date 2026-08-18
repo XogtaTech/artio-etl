@@ -194,6 +194,10 @@ thing an operator asked for. It does mean the flag no longer buys a smaller
 process on ordinary work, and the honest advice is to leave it off unless the
 build side's cardinality is the thing you are afraid of.
 
+Where it cannot deliver, it now says so rather than reporting success — a join
+whose result alone exceeds the budget comes back with `overBudget` and the
+figure it actually held (§5).
+
 **Source frames are still fully materialised.** The engine reads a whole table
 into a frame before any operator sees it, so a join's inputs are resident
 whatever the budget says.
@@ -213,6 +217,13 @@ what the operator asked to avoid, while running on one core is merely slower. So
 spilling is chosen first and the parallel path is skipped. The partitioning
 schemes already agree, so doing both is a scheduling change rather than a
 redesign.
+
+**The build table is presized to the row count, not the key count.**
+`make(map[K]int32, n)` costs the same 40 bytes a row whether the build side has
+a million distinct keys or a thousand — measured, not assumed. Presizing avoids
+rehashing a large build side, so this is a trade rather than a bug, but for a
+low-cardinality join it is most of the table's cost and nothing is using it.
+Sizing it from a sampled cardinality estimate is the obvious next move.
 
 **Recursive re-partitioning is not implemented.** When the build side is so
 large that even 128 partitions do not bring a slice under the budget, the slice
@@ -266,7 +277,7 @@ The measurement is worth keeping precisely because it is negative. The budget
 was built, then the representation underneath it changed by an order of
 magnitude, and the thing it was built to bound stopped being the problem.
 
-### The wall is byte-shaped, and the trigger is looking the wrong way
+### The wall is byte-shaped, and the trigger was measuring the wrong thing
 
 The crossover below is a row count, which is the wrong unit for a memory
 question. The same join at 5M rows, widening the left side with string columns:
@@ -285,22 +296,51 @@ on speed. **This engine meets its memory limit long before it meets its CPU
 limit**, and the crossover table is a best case for a narrow synthetic join
 rather than a description of the range it can serve.
 
-Worse, the budget does not fire on exactly that shape:
+Worse, the budget did not fire on exactly that shape, and when it did fire it
+often fired for the wrong reason. Both were the same mistake: **the trigger
+measured the build side's *frame* when what partitioning divides is its
+*table*.**
 
+A hash table holds keys and row positions. It is sized by how many rows it
+indexes and how large their keys are; the columns nobody joins on never enter
+it. Measured on this machine, the chained table costs:
+
+| | per build row |
+|---|---:|
+| packed int64 key | **40 bytes** |
+| rendered string key | **57 bytes** + the key text |
+
+The old estimate was three times the build frame's bytes, calibrated against a
+`map[string][]int` and left behind when the table became a `map[K]int32` over an
+int32 chain. Against those figures it is wrong in both directions, and not
+slightly:
+
+- **A wide build side spilled when it fitted.** A 25-column build side of a
+  million rows is a 666MiB frame, so the old estimate claimed a 2.0GiB table and
+  partitioned four ways under a 512MiB budget. The table is 40MB. It fits with
+  room to spare, and the spilling was pure loss — the one measurably harmful
+  case, since partitioning something that already fits can only add.
+- **A wide probe side did not spill, and could not say why.** A join holding
+  4.74GiB reported success under a 128MiB budget, because the thing it measured
+  — the narrow build side — genuinely was small.
+
+Both are fixed. `tableBytes` estimates the table from its row count and its
+sampled key length, and both the trigger and the partition count now use it;
+`TestTableCostEstimateMatchesReality` checks the constants against a heap
+measurement so they cannot drift again, and
+`TestAWideBuildSideIsNotMistakenForALargeTable` pins the case that regressed.
+
+The second one needed more than a better estimate, because there is nothing to
+fix: when the *output* is what does not fit, partitioning the build side cannot
+help. So a join now reports it:
+
+```json
+{ "overBudget": ["orders_to_customers (result holds 2.97GiB)"] }
 ```
-128MiB|inner rows=5000000 text=16 spilled=false peak=4.74GiB
-```
 
-A join holding 4.74GiB reports itself as comfortably inside a 128MiB budget. The
-spill trigger measures the build side and nothing else — `Exceeds(SizeOfFrame(
-right) * tableOverhead)` — and here the right side is two narrow columns over a
-million rows, about 27MiB. Every byte that matters is on the probe side and in
-the output, and the check cannot see either.
-
-That is a defect in the feature as advertised, not only an architectural gap. It
-also explains the negative result above from the other direction: when the
-budget *does* fire it is because the build side is large, which is the one case
-where partitioning has least to offer.
+That is the difference between a budget that is a guarantee and a budget that is
+a setting which appears to have been accepted. `--memory` now either keeps the
+join inside, or says plainly that it could not.
 
 ### Crossover against PySpark
 
@@ -380,6 +420,12 @@ go run ./cmd/spillbench -rows 2000000 -memory 64MiB
 go run ./cmd/spillbench -rows 2000000 -memory 16MiB
 go run ./cmd/spillbench -rows 20000000 -memory 128MiB
 go run ./cmd/spillbench -rows 20000000 -type anti
+
+# Row width, and the two sizing cases: bytes on the probe side, then on the
+# build side. The first cannot be helped and says so; the second must not spill.
+go run ./cmd/spillbench -rows 5000000 -text 28
+go run ./cmd/spillbench -rows 5000000 -text 16 -memory 128MiB
+go run ./cmd/spillbench -rows 5000000 -righttext 16 -memory 512MiB
 
 # Crossover, Go side.
 go run ./cmd/joinbench -rows 50000000 -workers 12

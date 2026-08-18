@@ -3,6 +3,7 @@ package joins
 import (
 	"container/heap"
 	"fmt"
+	"strings"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 	"github.com/xogtatech/etl-engine-go/internal/memory"
@@ -58,14 +59,76 @@ import (
 // implemented here.
 const maxParts = 128
 
-// tableOverhead is how much more a hash table costs than the rows it indexes.
+// What a build-side hash table costs, per row, measured on this machine by
+// `TestTableCostEstimateMatchesReality`.
 //
-// The map holds one entry per distinct key and Go's map keeps spare bucket
-// capacity to stay below its load factor. Three is a working figure from the
-// join benchmark rather than a derivation, and it errs high: over-partitioning
-// costs some throughput, while under-partitioning costs the guarantee the flag
-// was set to obtain.
-const tableOverhead = 3
+// These replace an earlier figure of three times the build frame's bytes, which
+// was calibrated against a `map[string][]int` and became wrong in both
+// directions once the table became a `map[K]int32` over an int32 chain. The
+// error was not small: a thirty-column build side costs about 1.2KB a row as a
+// frame, so the old estimate claimed 3.6KB a row for a table that actually
+// costs 40 bytes — ninety times too much, which would spill a join that fitted
+// comfortably and then choose the maximum partition count to do it.
+//
+// The correction is not a better multiplier but a different variable. A hash
+// table is sized by how many rows it indexes and how big their keys are. It is
+// not sized by how wide the rows are, and the columns that are not part of the
+// key do not appear in it at all.
+const (
+	// packedEntryBytes covers the map entry and the chain slot for an int64
+	// key. It does not vary with cardinality, because the map is presized to
+	// the row count.
+	packedEntryBytes = 40
+	// renderedEntryBytes is the same for a string key, excluding the key text
+	// itself, which is counted separately because its length is the data's.
+	renderedEntryBytes = 57
+	// stringHeaderBytes is the pointer and length the map retains per key.
+	stringHeaderBytes = 16
+	// keySamples is how many keys are rendered to estimate their average
+	// length. Rendering all of them to decide whether to spill would cost more
+	// than the decision saves.
+	keySamples = 64
+)
+
+// tableBytes estimates what a hash table over f's rows, keyed on idx, retains.
+func tableBytes(f *frame.Frame, idx []int, packed bool) int64 {
+	rows := int64(f.NumRows())
+	if rows == 0 {
+		return 0
+	}
+	if packed {
+		return rows * packedEntryBytes
+	}
+	return rows * (renderedEntryBytes + averageKeyBytes(f, idx))
+}
+
+// averageKeyBytes samples the rendered key length, including the header the map
+// retains for it.
+//
+// Striding across the frame rather than reading the first N matters for the
+// same reason it does when sizing a spill: rows arriving from a source are
+// often ordered, and a leading sample of an ordered frame is a biased one.
+func averageKeyBytes(f *frame.Frame, idx []int) int64 {
+	n := f.NumRows()
+	stride := n / keySamples
+	if stride < 1 {
+		stride = 1
+	}
+	var b strings.Builder
+	var total, count int64
+	for i := 0; i < n; i += stride {
+		if k, ok := keyAt(f, i, idx, &b); ok {
+			total += int64(len(k))
+			count++
+		}
+	}
+	if count == 0 {
+		// Every sampled key was null. Nothing will be in the table, but the
+		// estimate should not claim the table is free either.
+		return stringHeaderBytes
+	}
+	return total/count + stringHeaderBytes
+}
 
 // The write-side batch bounds. A batch is held in memory until it is written,
 // once per partition, so these are the floor and ceiling on memory the budget
@@ -76,12 +139,16 @@ const (
 	defaultBatchRows = 4096
 )
 
-// chooseParts picks the partition count from the build side's size.
-func chooseParts(buildBytes, budget int64) int {
-	if budget <= 0 || buildBytes <= 0 {
+// chooseParts picks the partition count so that one partition's table fits.
+//
+// It takes the table's estimated size, not the frame's: partitioning the build
+// side divides the table, and dividing it enough times that a *frame* slice
+// fits would be answering a question nobody asked.
+func chooseParts(tableBytes, budget int64) int {
+	if budget <= 0 || tableBytes <= 0 {
 		return 1
 	}
-	need := (buildBytes*tableOverhead + budget - 1) / budget
+	need := (tableBytes + budget - 1) / budget
 	if need < 2 {
 		return 2
 	}
@@ -142,16 +209,16 @@ func graceJoin(
 	left, right *frame.Frame, lIdx, rIdx []int, spec Spec, budget memory.Budget,
 ) (*Result, error) {
 	if canPack(left, right, lIdx, rIdx) {
-		return graceJoinOn(left, right, lIdx, rIdx, spec, budget, bindPacked, intBucket)
+		return graceJoinOn(left, right, lIdx, rIdx, spec, budget, bindPacked, intBucket, true)
 	}
-	return graceJoinOn(left, right, lIdx, rIdx, spec, budget, bindString, stringBucket)
+	return graceJoinOn(left, right, lIdx, rIdx, spec, budget, bindString, stringBucket, false)
 }
 
 func graceJoinOn[K comparable](
 	left, right *frame.Frame, lIdx, rIdx []int, spec Spec, budget memory.Budget,
-	bind keyBinder[K], bucket func(K) uint64,
+	bind keyBinder[K], bucket func(K) uint64, packed bool,
 ) (*Result, error) {
-	parts := chooseParts(memory.SizeOfFrame(right), budget.Allocated)
+	parts := chooseParts(tableBytes(right, rIdx, packed), budget.Allocated)
 
 	// Output schema. Semi and anti emit left columns only — they answer a
 	// question about the right side rather than reading from it.

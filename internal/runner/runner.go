@@ -51,7 +51,15 @@ type Result struct {
 	// was slow because it was given too little memory" are the same observation
 	// only if the second one is written down.
 	Spilled []string `json:"spilled,omitempty"`
-	Failure *Failure `json:"error,omitempty"`
+	// OverBudget names the joins whose result alone exceeded the declared
+	// budget, with what it actually held.
+	//
+	// Spilling divides a join's hash table and nothing else, so when the output
+	// is what does not fit there is nothing the engine can do about it. Saying
+	// so is the difference between a budget that is a guarantee and a budget
+	// that is a setting which appears to have been accepted.
+	OverBudget []string `json:"overBudget,omitempty"`
+	Failure    *Failure `json:"error,omitempty"`
 }
 
 // Failure carries the typed error a run ended with.
@@ -154,6 +162,10 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		if out.Spilled {
 			res.Spilled = append(res.Spilled,
 				fmt.Sprintf("%s (%d partitions)", j.Name, out.Partitions))
+		}
+		if out.OverBudget {
+			res.OverBudget = append(res.OverBudget,
+				fmt.Sprintf("%s (result holds %s)", j.Name, memory.FormatSize(out.Held)))
 		}
 
 		result := out.Frame

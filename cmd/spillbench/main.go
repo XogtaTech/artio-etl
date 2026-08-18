@@ -26,7 +26,7 @@ import (
 // only a proxy for it: a two-column join of integers and a thirty-column join
 // carrying descriptions and codes reach the same resident size at row counts an
 // order of magnitude apart.
-func sides(n, text int) (*frame.Frame, *frame.Frame) {
+func sides(n, text, rightText int) (*frame.Frame, *frame.Frame) {
 	right := n / 5
 
 	fields := []frame.Field{
@@ -59,13 +59,22 @@ func sides(n, text int) (*frame.Frame, *frame.Frame) {
 		}
 	}
 
-	r := frame.NewSized([]frame.Field{
+	rFields := []frame.Field{
 		{Name: "key", Kind: frame.KindInt},
 		{Name: "label", Kind: frame.KindString},
-	}, right)
+	}
+	for c := 0; c < rightText; c++ {
+		rFields = append(rFields, frame.Field{
+			Name: "r" + strconv.Itoa(c), Kind: frame.KindString,
+		})
+	}
+	r := frame.NewSized(rFields, right)
 	for i := 0; i < right; i++ {
 		r.Col(0).Append(frame.Int(int64(i)))
 		r.Col(1).Append(frame.Str("label-value-" + strconv.Itoa(i)))
+		for c := 0; c < rightText; c++ {
+			r.Col(2 + c).Append(frame.Str(fmt.Sprintf("rcol%02d-value-%012d", c, i)))
+		}
 	}
 	return l, r
 }
@@ -88,7 +97,8 @@ func main() {
 	rows := flag.Int("rows", 2_000_000, "left-side row count; the right side is a fifth of it")
 	budget := flag.String("memory", "", "memory budget, e.g. 64MiB; empty is unbounded")
 	typ := flag.String("type", "inner", "join type")
-	text := flag.Int("text", 0, "extra string columns on the left side")
+	text := flag.Int("text", 0, "extra string columns on the left (probe) side")
+	rightText := flag.Int("righttext", 0, "extra string columns on the right (build) side")
 	flag.Parse()
 
 	b, err := memory.Resolve(*budget, "")
@@ -97,7 +107,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	left, right := sides(*rows, *text)
+	left, right := sides(*rows, *text, *rightText)
 	afterLoad := peakRSS()
 
 	started := time.Now()
@@ -114,8 +124,10 @@ func main() {
 	}
 	elapsed := time.Since(started)
 
-	fmt.Printf("%-12s rows=%-9d text=%-3d out=%-9d spilled=%-5v parts=%-4d inputs=%-9s out_bytes=%-9s peak=%-9s %v\n",
-		*budget+"|"+*typ, *rows, *text, res.Frame.NumRows(), res.Spilled, res.Partitions,
+	fmt.Printf("%-12s rows=%-9d L/R_text=%2d/%-2d out=%-9d spilled=%-5v parts=%-4d "+
+		"build_frame=%-9s over_budget=%-5v inputs=%-9s out_bytes=%-9s peak=%-9s %v\n",
+		*budget+"|"+*typ, *rows, *text, *rightText, res.Frame.NumRows(), res.Spilled, res.Partitions,
+		memory.FormatSize(memory.SizeOfFrame(right)), res.OverBudget,
 		memory.FormatSize(afterLoad), memory.FormatSize(res.Frame.Bytes()),
 		memory.FormatSize(peakRSS()), elapsed.Round(time.Millisecond))
 }

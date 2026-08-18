@@ -76,6 +76,18 @@ type Result struct {
 	// it spilled is a budget that needs raising.
 	Spilled    bool
 	Partitions int
+	// Held is what the returned frame retains.
+	Held int64
+	// OverBudget records that Held alone exceeds the budget, so no amount of
+	// partitioning inside the join could have honoured it.
+	//
+	// This exists because the budget was, for a while, a promise the engine
+	// could not keep and did not admit to: a join holding gigabytes would
+	// report success under a small `--memory` because the one thing being
+	// measured — the build side — was narrow. Spilling divides the hash table
+	// and nothing else, so when the *output* is what does not fit, the honest
+	// answer is to say so rather than to spill and be slower for nothing.
+	OverBudget bool
 }
 
 // keyAt builds the composite key for row r of f without materialising the row.
@@ -237,6 +249,18 @@ func resolveKeys(f *frame.Frame, names []string, side string) ([]int, error) {
 
 // Execute runs the join and returns the resulting frame.
 func Execute(left, right *frame.Frame, spec Spec) (*Result, error) {
+	res, err := execute(left, right, spec)
+	if err != nil {
+		return nil, err
+	}
+	if res.Frame != nil {
+		res.Held = res.Frame.Bytes()
+	}
+	res.OverBudget = spec.Budget.Exceeds(res.Held)
+	return res, nil
+}
+
+func execute(left, right *frame.Frame, spec Spec) (*Result, error) {
 	if !Valid(spec.Type) {
 		return nil, fmt.Errorf("UNSUPPORTED_JOIN: %q", spec.Type)
 	}
@@ -265,9 +289,14 @@ func Execute(left, right *frame.Frame, spec Spec) (*Result, error) {
 	// the budget is what the operator asked to avoid, while running on one core
 	// is merely slower. A spilling join that also ran in parallel is the right
 	// end state and is not implemented here — see docs/MEMORY.md §4.
-	if buildFits := !spec.Budget.Exceeds(
-		memory.SizeOfFrame(right) * tableOverhead,
-	); !buildFits && canSpill(spec.Type) {
+	//
+	// What is compared against the budget is the hash table, because the hash
+	// table is the only thing partitioning divides. It is not the build frame:
+	// the columns that are not part of the key never enter the table, so a wide
+	// build side is not a large table, and comparing the frame would spill a
+	// join that fitted. See tableBytes.
+	if table := tableBytes(right, rIdx, canPack(left, right, lIdx, rIdx)); spec.Budget.Exceeds(table) &&
+		canSpill(spec.Type) {
 		return graceJoin(left, right, lIdx, rIdx, spec, spec.Budget)
 	}
 
