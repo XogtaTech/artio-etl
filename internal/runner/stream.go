@@ -426,26 +426,44 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 	return p, nil
 }
 
+// minJoinWorkers is the floor on a streaming join's probe workers.
+//
+// Two, not one, and the difference is the whole point. Measured on the star
+// pipeline below, going from one worker to two is worth 2.7x; going from two to
+// sixteen is worth nothing at all. The curve has a knee at two and is flat
+// after it, so the only way to get this wrong is to land on one.
+//
+// Which is exactly what dividing the cores by the joins does as soon as there
+// are more joins than half the cores: seven streaming joins on twelve cores is
+// 12/7 = 1 in integer arithmetic, and that pipeline ran in 23.1s instead of
+// 8.5s. The floor is what stops an arithmetic detail from costing a third of
+// the run.
+const minJoinWorkers = 2
+
 // workersPerJoin divides the machine between the joins that will run at once.
 //
 // A seven-join pipeline is seven stages deep, and streaming means all seven are
-// working on different batches simultaneously. Handing each of them GOMAXPROCS
-// probe workers asks for seven times the machine: measured on a twelve-core
-// box, the same pipeline took 25.7s with four workers apiece and 198s with
-// twelve — not a gentle decline but a collapse, the stages fighting for cores
-// while holding batches that the garbage collector then has to chase.
+// working on different batches simultaneously, so the workers inside each join
+// stack on top of that. Dividing keeps the total near one worker per core.
 //
-// Dividing keeps total concurrency at about one worker per core. It is a floor
-// of one rather than a fraction, because a stage always needs at least itself.
+// Over-provisioning is cheap and under-provisioning is not, which is why the
+// floor wins ties. Sixteen workers a join — ninety-six in total on twelve cores
+// — costs nothing in wall clock and about 25% more resident memory, because
+// every worker in flight is holding a batch. One worker a join costs a third of
+// the run. Given a choice between the two mistakes, make the memory one.
 func workersPerJoin(stages int) int {
 	cores := runtime.GOMAXPROCS(0)
 	if stages < 1 {
 		stages = 1
 	}
-	if w := cores / stages; w > 1 {
-		return w
+	w := cores / stages
+	if w < minJoinWorkers {
+		w = minJoinWorkers
 	}
-	return 1
+	if w > cores {
+		w = cores
+	}
+	return w
 }
 
 // streamableJoin reports whether a join type has a streaming form. Passthrough

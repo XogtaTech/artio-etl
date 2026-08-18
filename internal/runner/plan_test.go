@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/xogtatech/etl-engine-go/internal/contract"
@@ -303,5 +304,29 @@ func TestAGroupedJoinCanFeedAnotherJoin(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("column %d is %v, want %v", i, got[i], want[i])
 		}
+	}
+}
+
+// The worker budget has one way to be wrong, and dividing the cores by the
+// joins finds it: with more joins than half the cores, integer arithmetic
+// lands on one worker apiece, which measured 2.7x slower than two.
+func TestTheJoinWorkerFloorHolds(t *testing.T) {
+	cores := runtime.GOMAXPROCS(0)
+	if cores < 4 {
+		t.Skip("needs a few cores to tell the cases apart")
+	}
+	for _, stages := range []int{1, 2, cores, cores * 4} {
+		if got := workersPerJoin(stages); got < minJoinWorkers {
+			t.Errorf("%d stages gave %d workers a join, below the floor of %d",
+				stages, got, minJoinWorkers)
+		}
+	}
+	// A single streaming join gets the machine, not a share of it.
+	if got := workersPerJoin(1); got != cores {
+		t.Errorf("one stage gave %d workers, want all %d cores", got, cores)
+	}
+	// And nothing is ever provisioned more workers than the machine has cores.
+	if got := workersPerJoin(1); got > cores {
+		t.Errorf("one stage gave %d workers on a %d-core machine", got, cores)
 	}
 }

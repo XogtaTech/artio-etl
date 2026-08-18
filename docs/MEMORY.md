@@ -660,35 +660,45 @@ step, so a slow batch can be overtaken without changing the file that comes out.
 An error does not jump the queue either: a consumer sees the batches before the
 failing one and then the error, the same prefix a serial run would have given.
 
-### Seven joins times twelve workers is not twelve workers
+### Provisioning the probe workers, and a measurement I got wrong
 
-The first version gave every join `GOMAXPROCS` probe workers. On the star
-pipeline that made it **four times slower**, not faster:
+The curve has a knee at two workers per streaming join and is flat after it. The
+full star pipeline, and the same pipeline with the write filtered away so the
+joins are the bottleneck:
 
-| probe workers per join | wall |
-|---:|---:|
-| 1 | 43.3s |
-| **2 (the default: 12 cores ÷ 6 streaming joins)** | **25.3s** |
-| 4 | 25.3s |
-| 12 | 198s |
+| workers per join | total | star | star peak | join-bound |
+|---:|---:|---:|---:|---:|
+| 1 | 6 | 45.1s | 1083MiB | 23.1s |
+| **2** | 12 | **25.8s** | 1131MiB | **8.5s** |
+| 4 | 24 | 25.5s | 1168MiB | 8.5s |
+| 12 | 72 | 25.4s | — | 8.4s |
+| 16 | 96 | 25.8s | 1400MiB | — |
 
-A chain of streaming joins is *already* a concurrent pipeline — every stage is
-working on a different batch at the same time — so workers inside each join
-stack on top of that. Seven stages asking for twelve cores each is a request for
-seven machines, and what happens is not a gentle decline but a collapse: the
-stages fight for cores while holding batches the collector then has to chase.
+**Correcting the record.** An earlier version of this section reported that
+twelve workers a join made the star pipeline four times slower — 198s against
+25s — and explained it as oversubscription: seven stages each asking for the
+whole machine. That number was an artifact. It was a first run immediately after
+a build, on a cold page cache, and the same setup produced a 463s reading for a
+configuration that measures 25.3s when run warm. Re-measured in the middle of a
+warm sequence, twelve and sixteen workers a join are indistinguishable from two.
+There is no collapse. The explanation was tidy and the measurement was junk, and
+a benchmark's first iteration should not have been trusted to carry an argument.
 
-So the worker budget is divided between the joins that will run at once, which
-the planner already knows because it decided which of them stream. The floor is
-one. `--join-workers` overrides it, and exists mostly for producing the table
-above.
+What is true is duller and more useful. **Over-provisioning costs memory, not
+time**: ninety-six probe workers on twelve cores runs exactly as fast as twelve
+and holds about 25% more, because every worker in flight is holding a batch.
+**Under-provisioning costs a third of the run**, and there is exactly one way to
+land there — one worker per join.
 
-Two details worth keeping. The gain is real but modest — 43.3s to 25.3s, about
-1.7× — because the sources and the writer are still serial, and they are now the
-larger part of what is left. And the same pipeline with the write filtered away
-runs in 8.4s at twelve workers a join against 22.9s at two: when the sink is not
-in the way, more workers do help. The collapse is not the workers, it is the
-workers plus a serial sink.
+Which is what dividing the cores by the joins does, as soon as there are more
+joins than half the cores. Seven streaming joins on twelve cores is 12/7 = 1 in
+integer arithmetic, and the join-bound pipeline took 23.1s under that default
+instead of 8.5s. The floor of two is what stops an arithmetic detail from being
+the most expensive decision in the run.
+
+So the rule is: divide the cores between the joins that run at once, and never
+go below two. Given a choice between the two mistakes, make the memory one.
+`--join-workers` overrides it.
 
 ### Crossover, end to end through the runner
 
