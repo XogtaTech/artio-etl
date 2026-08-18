@@ -21,13 +21,27 @@ import (
 	"github.com/xogtatech/etl-engine-go/internal/memory"
 )
 
-func sides(n int) (*frame.Frame, *frame.Frame) {
+// sides builds the join inputs. text adds that many string columns to the left
+// side, because the memory a run holds is shaped by bytes and the row count is
+// only a proxy for it: a two-column join of integers and a thirty-column join
+// carrying descriptions and codes reach the same resident size at row counts an
+// order of magnitude apart.
+func sides(n, text int) (*frame.Frame, *frame.Frame) {
 	right := n / 5
 
-	l := frame.NewSized([]frame.Field{
+	fields := []frame.Field{
 		{Name: "id", Kind: frame.KindInt},
 		{Name: "key", Kind: frame.KindInt},
-	}, n)
+	}
+	for c := 0; c < text; c++ {
+		fields = append(fields, frame.Field{
+			Name: "t" + strconv.Itoa(c), Kind: frame.KindString,
+		})
+	}
+	l := frame.NewSized(fields, n)
+
+	// Distinct per row, so the strings are real bytes rather than one shared
+	// backing array a benchmark would flatter itself with.
 	for i := 0; i < n; i++ {
 		var k frame.Value
 		switch {
@@ -40,6 +54,9 @@ func sides(n int) (*frame.Frame, *frame.Frame) {
 		}
 		l.Col(0).Append(frame.Int(int64(i)))
 		l.Col(1).Append(k)
+		for c := 0; c < text; c++ {
+			l.Col(2 + c).Append(frame.Str(fmt.Sprintf("col%02d-value-%012d", c, i)))
+		}
 	}
 
 	r := frame.NewSized([]frame.Field{
@@ -71,6 +88,7 @@ func main() {
 	rows := flag.Int("rows", 2_000_000, "left-side row count; the right side is a fifth of it")
 	budget := flag.String("memory", "", "memory budget, e.g. 64MiB; empty is unbounded")
 	typ := flag.String("type", "inner", "join type")
+	text := flag.Int("text", 0, "extra string columns on the left side")
 	flag.Parse()
 
 	b, err := memory.Resolve(*budget, "")
@@ -79,7 +97,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	left, right := sides(*rows)
+	left, right := sides(*rows, *text)
 	afterLoad := peakRSS()
 
 	started := time.Now()
@@ -96,7 +114,8 @@ func main() {
 	}
 	elapsed := time.Since(started)
 
-	fmt.Printf("%-10s rows=%-9d out=%-9d spilled=%-5v parts=%-4d inputs=%-9s peak=%-9s %v\n",
-		*budget+"|"+*typ, *rows, res.Frame.NumRows(), res.Spilled, res.Partitions,
-		memory.FormatSize(afterLoad), memory.FormatSize(peakRSS()), elapsed.Round(time.Millisecond))
+	fmt.Printf("%-12s rows=%-9d text=%-3d out=%-9d spilled=%-5v parts=%-4d inputs=%-9s out_bytes=%-9s peak=%-9s %v\n",
+		*budget+"|"+*typ, *rows, *text, res.Frame.NumRows(), res.Spilled, res.Partitions,
+		memory.FormatSize(afterLoad), memory.FormatSize(res.Frame.Bytes()),
+		memory.FormatSize(peakRSS()), elapsed.Round(time.Millisecond))
 }

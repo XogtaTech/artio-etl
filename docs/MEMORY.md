@@ -266,6 +266,42 @@ The measurement is worth keeping precisely because it is negative. The budget
 was built, then the representation underneath it changed by an order of
 magnitude, and the thing it was built to bound stopped being the problem.
 
+### The wall is byte-shaped, and the trigger is looking the wrong way
+
+The crossover below is a row count, which is the wrong unit for a memory
+question. The same join at 5M rows, widening the left side with string columns:
+
+| left columns | input frames | peak RSS | elapsed |
+|---|---:|---:|---:|
+| 2 (int, int) | 137MiB | 320MiB | 519ms |
+| 10 (+8 text) | 1.85GiB | 2.58GiB | 820ms |
+| 18 (+16 text) | 3.47GiB | 4.16GiB | 1.18s |
+| 30 (+28 text) | 5.89GiB | **6.1GiB** | 1.80s |
+
+A thirty-column row costs about **1.2KB**, against 29 bytes for a two-column
+one. So a realistic wide table exhausts an 8GiB container at roughly **6 million
+rows** — twenty times sooner than the ~125M-row point where Spark starts winning
+on speed. **This engine meets its memory limit long before it meets its CPU
+limit**, and the crossover table is a best case for a narrow synthetic join
+rather than a description of the range it can serve.
+
+Worse, the budget does not fire on exactly that shape:
+
+```
+128MiB|inner rows=5000000 text=16 spilled=false peak=4.74GiB
+```
+
+A join holding 4.74GiB reports itself as comfortably inside a 128MiB budget. The
+spill trigger measures the build side and nothing else — `Exceeds(SizeOfFrame(
+right) * tableOverhead)` — and here the right side is two narrow columns over a
+million rows, about 27MiB. Every byte that matters is on the probe side and in
+the output, and the check cannot see either.
+
+That is a defect in the feature as advertised, not only an architectural gap. It
+also explains the negative result above from the other direction: when the
+budget *does* fire it is because the build side is large, which is the one case
+where partitioning has least to offer.
+
 ### Crossover against PySpark
 
 Both engines on the same 12 cores, same problem, wall clock from process start —
