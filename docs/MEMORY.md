@@ -967,6 +967,59 @@ That is the constraint derived earlier, arriving as a measurement rather than an
 argument, and it is the reason the budget has to be drawn down by the joins that
 are live rather than handed to each of them whole.
 
+### The writer, and what it was hiding
+
+Everything above this point tuned the joins. Decomposing the 100-column pipeline
+put that in proportion: with the output filtered away it runs in **152.5s**, and
+whole it runs in **356.0s**. Writing 7.5GB of Parquet cost **203.5s — 57% of the
+run**, more than eight JDBC reads and seven joins together, and it was the reason
+the process averaged 2.27 cores against eight probe workers. Over half the run
+was one goroutine.
+
+Benchmarking split that into two independent defects:
+
+| building a record | ms per 4096×333 batch | cells/s |
+|---|---:|---:|
+| walking the rows, doing nothing | 9.60 | 142M |
+| **`Rows()` + `appendValue` per cell** | **35.00** | **39M** |
+| **column-wise `AppendValues`** | **9.70** | **141M** |
+
+The per-cell path pays a type switch and an interface assertion for every value
+— 2.5 billion of them here — and the column-wise path costs no more than merely
+walking the rows, so the whole of the difference was dispatch. It was the last
+row-oriented thing in the engine, doing precisely what the columnar rewrite
+existed to stop, and it survived because nothing measured the writer until it
+became the bottleneck.
+
+Building is 26% of the Parquet write and encoding plus compression is 74%, so
+the two fixes are complementary. `appendColumn` hands Arrow the array the column
+already holds; `--target-writers` deals batches to writers owning a part file
+each. A table is a directory of part files, so the second was never a
+constraint, only a habit — it costs the output's global row order, which nothing
+downstream can observe, and is opt-in for that reason.
+
+| | wall | CPU | parallelism |
+|---|---:|---:|---:|
+| before both | 356.0s | 808.3s | 2.27× |
+| column writer, one file | 338.2s | 880.2s | 2.60× |
+| **column writer, four files** | **196.0s** | 939.5s | **4.79×** |
+
+**A caveat on that 196.0s.** A later sequence measured the same configuration at
+275.6s, and eight writers at 266.5s — with CPU time up from 939s to 1370s for
+identical work, which is the signature of a machine that has been running heavy
+benchmarks for hours and is now clocking down. The *within-sequence* comparisons
+hold, and every one of them says the same thing: parallel writing roughly halves
+the run and takes parallelism from 2.3× to about 5×. The absolute figure depends
+on the state of the machine, so 196.0s is the best measured and not a number to
+quote out of its sequence. Four writers and eight are within 3% of each other.
+
+One reading in that first sequence was 2375.1s at eight writers, with
+parallelism of **0.51×** — a process using less CPU than wall clock, meaning it
+was mostly not running. That is the same host-suspend signature as the 512MiB
+reading discarded earlier, and the re-check of 266.5s confirms it. Recording CPU
+alongside wall clock is what makes those visible in one glance instead of an
+hour of forensics, and it should have been in the harness from the beginning.
+
 ### Crossover, end to end through the runner
 
 Everything above measures operators. This measures a *pipeline*: `etlgo run`
