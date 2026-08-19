@@ -3,7 +3,6 @@ package frame
 import (
 	"bytes"
 	"encoding/gob"
-	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -482,102 +481,5 @@ func TestRowBytesTracksWidthNotColumnCount(t *testing.T) {
 	}
 	if RowBytes(nil) <= 0 {
 		t.Error("an empty schema must still have a positive row size")
-	}
-}
-
-// Reading ahead must change when batches are produced and nothing else: same
-// batches, same order, same contents.
-func TestPrefetchChangesNothingButTiming(t *testing.T) {
-	f := NewSized(sampleFields(), 8)
-	for i := 0; i < 500; i++ {
-		if err := f.Append(sample(i)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, ahead := range []int{0, 1, 2, 8} {
-		for _, batch := range []int{1, 17, 1000} {
-			got, err := Collect(Prefetch(Batches(f, batch), ahead))
-			if err != nil {
-				t.Fatalf("ahead=%d batch=%d: %v", ahead, batch, err)
-			}
-			if got.NumRows() != f.NumRows() {
-				t.Fatalf("ahead=%d batch=%d: %d rows, want %d",
-					ahead, batch, got.NumRows(), f.NumRows())
-			}
-			for i := 0; i < f.NumRows(); i++ {
-				for c := range f.Fields {
-					a, b := got.At(i, c), f.At(i, c)
-					if a.Null != b.Null || a.String() != b.String() {
-						t.Fatalf("ahead=%d batch=%d row %d col %d: %q, want %q",
-							ahead, batch, i, c, a.String(), b.String())
-					}
-				}
-			}
-		}
-	}
-}
-
-// An error has to reach the consumer, and the batches before it must still
-// arrive — a prefetched stream is a prefix then a failure, like any other.
-func TestPrefetchSurfacesAnErrorAfterTheBatchesBeforeIt(t *testing.T) {
-	f := NewSized(sampleFields(), 4)
-	for i := 0; i < 100; i++ {
-		if err := f.Append(sample(i)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	boom := errors.New("the source gave up")
-	failing := func(yield func(*Frame, error) bool) {
-		n := 0
-		for batch, err := range Batches(f, 10) {
-			if n == 4 {
-				yield(nil, boom)
-				return
-			}
-			if !yield(batch, err) {
-				return
-			}
-			n++
-		}
-	}
-
-	var seen int
-	var got error
-	for batch, err := range Prefetch(failing, 4) {
-		if err != nil {
-			got = err
-			break
-		}
-		seen += batch.NumRows()
-	}
-	if !errors.Is(got, boom) {
-		t.Fatalf("ended with %v, want the source's error", got)
-	}
-	if seen != 40 {
-		t.Errorf("saw %d rows before the error, want 40", seen)
-	}
-}
-
-// A consumer that stops early must not leave the producer blocked on a channel
-// nobody will read.
-func TestPrefetchStopsWhenTheConsumerDoes(t *testing.T) {
-	f := NewSized(sampleFields(), 4)
-	for i := 0; i < 10_000; i++ {
-		if err := f.Append(sample(i)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var seen int
-	for batch, err := range Prefetch(Batches(f, 10), 2) {
-		if err != nil {
-			t.Fatal(err)
-		}
-		seen += batch.NumRows()
-		if seen >= 100 {
-			break
-		}
-	}
-	if seen < 100 {
-		t.Fatalf("stopped after %d rows", seen)
 	}
 }

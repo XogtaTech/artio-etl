@@ -1020,6 +1020,73 @@ reading discarded earlier, and the re-check of 266.5s confirms it. Recording CPU
 alongside wall clock is what makes those visible in one glance instead of an
 hour of forensics, and it should have been in the harness from the beginning.
 
+### Giving Spark the tuning Go got
+
+Every measurement above tuned one engine. Spark ran on defaults throughout,
+which is not a comparison. Both engines were therefore run back to back in a
+single sequence, so that machine state — which had already been caught inflating
+one reading by six hours and drifting another by 40% — could not favour either.
+
+| | wall |
+|---|---:|
+| **Go**, tuned across this document | **233.6s** |
+| PySpark, 200 shuffle partitions (the default) | 367.1s |
+| PySpark, 16 partitions + CBO | **820.9s** |
+| PySpark, 32 partitions + CBO | 349.9s |
+
+**Cost-based optimisation makes no difference here, and cannot.** Enabling it
+leaves the plan identical — seven sort-merge joins, fourteen exchanges, no
+broadcasts — because CBO needs table statistics and `ANALYZE TABLE` cannot run
+against a JDBC relation. The only lever is `spark.sql.defaultSizeInBytes`, one
+value for every source, so nothing can make a 100-row dimension broadcastable
+without also making an 8M-row fact table broadcastable. It is not a setting
+anyone forgot; it is inapplicable to this shape of pipeline.
+
+**And the shuffle-partition default was already close to right.** The prediction
+was that 200 partitions across fourteen exchanges on eight executor cores was
+far too many. Cutting it to 16 made Spark **2.2× slower** — 7.6M wide rows over
+16 partitions is nearly half a million rows apiece, enough to spill inside a 4g
+executor. 32 is 5% better than the default and that is the whole of it.
+
+So Spark's best here is 349.9s against 233.6s, and the honest finding is that
+there was no easy configuration win waiting on its side. The one advantage it
+still has and has not been given is a partitioned JDBC read: every scan is
+`numPartitions=1`, so it reads each source single-threaded exactly as this
+engine does.
+
+### Reading the sources concurrently: a change that bought nothing
+
+The sources are read strictly in sequence. A join drains its build side before
+touching its probe side and the graph is walked depth-first, so on the
+eight-source star schema the order is currencies, promos, channels, regions,
+stores, products, customers — each to completion — and only then does the fact
+table begin to stream. Seven sources finish before the eighth starts, and there
+was not one goroutine in the source or runner path.
+
+That looked like an obvious win. It was not. Prefetching each source a couple of
+batches ahead, measured A/B/A/B against the same binary without it:
+
+| | wall | CPU |
+|---|---:|---:|
+| sequential reads | 195.9s / 194.3s | 946.8s / 940.4s |
+| prefetched reads | 195.4s / 195.8s | 955.0s / 951.8s |
+
+Within one percent, for slightly more memory. It was reverted.
+
+Two reasons, and the second is the one worth keeping. First, the implementation
+read ahead *within* a source rather than starting sources early — the producer
+goroutine begins when the stream is first ranged, which is the same depth-first
+moment it would have been read anyway. Second, and fatally, making it eager
+would not have helped either: with a two-batch buffer a source reads two batches
+and blocks, so a two-million-row dimension is still read serially when its turn
+comes. Buffering enough to change that is materialising it.
+
+**The serialisation is structural.** A hash join cannot start until its whole
+build side is in hand, so build sides genuinely precede probes; the only
+concurrency available is running *independent branches* at the same time, and
+that is a scheduler with its own memory accounting, not a buffer. Worth doing,
+and not what was done here.
+
 ### Crossover, end to end through the runner
 
 Everything above measures operators. This measures a *pipeline*: `etlgo run`
