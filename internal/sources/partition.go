@@ -1,0 +1,89 @@
+package sources
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+
+	"github.com/xogtatech/etl-engine-go/internal/contract"
+)
+
+// A table read is one connection, one server backend and one core on each side,
+// and measuring it showed that is the whole of the cost: decoding 2M rows of a
+// 100-column table took 15.4s through database/sql and 15.4s through pgx's
+// native API, while the server produced the same bytes in 5.7s. The client was
+// never the constraint — the single connection was.
+//
+// Splitting the read needs a way to cut a table into disjoint pieces. The usual
+// one, a numeric key with min/max bounds, needs an indexed column, a prior pass
+// to find the bounds, and a special case for rows whose key is null. Postgres
+// gives every row a ctid instead — its physical (page, slot) address — so a
+// table divides into page ranges that are disjoint by construction, cover every
+// row including null-keyed ones, and let each reader scan only its own pages.
+const (
+	// Below this the connections cost more than the split saves.
+	minPagesToSplit = 1024 // 8MiB at the default 8KiB page
+	// The read saturated at 4 connections in benchmarking and 8 gave nothing
+	// more, so this is where the server, not the client, becomes the limit.
+	maxReaders = 8
+)
+
+// planPartitions returns one WHERE clause per reader, or nil when the source
+// should be read on a single connection.
+//
+// A nil result is the normal answer for most sources, not a failure: only a
+// Postgres table large enough to be worth splitting qualifies. "sql" mode never
+// does, because that query is the caller's and appending to it would change
+// what it means.
+func planPartitions(
+	ctx context.Context, db *sql.DB, driver string, src contract.Source, readers int,
+) []string {
+	if readers <= 1 || driver != "pgx" || src.Mode == "sql" || src.Table == "" {
+		return nil
+	}
+	if readers > maxReaders {
+		readers = maxReaders
+	}
+
+	// relpages is maintained by VACUUM and ANALYZE, so it is an estimate. That
+	// only affects how evenly the work divides: the last range is left open
+	// above, so pages added since the last analyze are still read.
+	var pages int64
+	err := db.QueryRowContext(ctx,
+		`SELECT relpages FROM pg_class WHERE oid = to_regclass($1)`, src.Table).Scan(&pages)
+	if err != nil || pages < minPagesToSplit {
+		return nil
+	}
+
+	return pageRanges(pages, readers)
+}
+
+// pageRanges cuts a table of the given page count into one predicate per
+// reader. The ranges are contiguous and half-open, the first is unbounded
+// below and the last unbounded above, so together they select every row of the
+// table whatever the page count turns out to be.
+func pageRanges(pages int64, readers int) []string {
+	parts := make([]string, 0, readers)
+	for p := 0; p < readers; p++ {
+		lo := int64(p) * pages / int64(readers)
+		hi := int64(p+1) * pages / int64(readers)
+		if lo == hi {
+			// More readers than pages to give them; the ones that would get
+			// nothing are dropped rather than made to run empty queries.
+			continue
+		}
+		switch {
+		case len(parts) == 0:
+			parts = append(parts, fmt.Sprintf("ctid < '(%d,0)'::tid", hi))
+		case p == readers-1:
+			parts = append(parts, fmt.Sprintf("ctid >= '(%d,0)'::tid", lo))
+		default:
+			parts = append(parts, fmt.Sprintf(
+				"ctid >= '(%d,0)'::tid AND ctid < '(%d,0)'::tid", lo, hi))
+		}
+	}
+	if len(parts) < 2 {
+		return nil
+	}
+	return parts
+}

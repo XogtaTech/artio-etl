@@ -88,6 +88,10 @@ type Options struct {
 	// ShardBytes overrides how much build-side data one shard holds when a
 	// join spills. Zero uses the default.
 	ShardBytes int64
+	// SourceReaders is how many connections one table is read over. Zero or
+	// one keeps the single connection, which is the default because splitting
+	// a read gives up the order its rows arrive in.
+	SourceReaders int
 	// TargetWriters is how many part files a streaming target writes at once.
 	// Zero or one keeps the single file, which is the default because writing
 	// several trades the output's global row order for the parallelism.
@@ -147,7 +151,10 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		// A source's batches are bounded in bytes only when the run declared a
 		// budget; otherwise a row count is left to give the throughput.
 		src, err := sources.Open(b.Source, b.Columns, opts.Connections, opts.Catalogs,
-			0, opts.Budget.Allocated > 0)
+			sources.ReadOptions{
+				Bounded: opts.Budget.Allocated > 0,
+				Readers: opts.SourceReaders,
+			})
 		if err != nil {
 			return fail(res, started, "READ_FAILED", "", err)
 		}

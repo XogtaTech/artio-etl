@@ -43,6 +43,9 @@ func main() {
 	shardSize := fs.String("shard-size", "",
 		"how much build-side data one shard holds when a join spills, e.g. 256MiB; "+
 			"empty uses the default")
+	sourceReaders := fs.Int("source-readers", 0,
+		"connections one table is read over; 0 or 1 keeps one connection. Reading "+
+			"over several parallelises the read and gives up the order rows arrive in")
 	targetWriters := fs.Int("target-writers", 0,
 		"part files a target writes at once; 0 or 1 keeps one file. Writing several "+
 			"parallelises the encoding and gives up the output's global row order")
@@ -117,6 +120,7 @@ func main() {
 			DryRun:        *dryRun,
 			Budget:        budget,
 			JoinWorkers:   *joinWorkers,
+			SourceReaders: *sourceReaders,
 			TargetWriters: *targetWriters,
 			ShardBytes:    shardBytes,
 		})

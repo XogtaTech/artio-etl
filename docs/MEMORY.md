@@ -1292,6 +1292,93 @@ at the bottom of the table are floors, not measurements.
 
 ---
 
+### The read is one connection, and that was the whole of it
+
+The writer having been fixed, the reads were the next largest thing left. The
+obvious suspect was our own decode loop: `database/sql` hands every cell back as
+an `any`, so a 100-column row costs a hundred interface boxes and a hundred type
+switches before it reaches a column. Benchmarking it said otherwise — over 2M
+rows of a 100-column table, the full decode took **15.51s** against **15.40s**
+for the driver's `Scan` doing nothing with the values. Our code was 0.7% of it.
+
+That left the driver interface. pgx's native API reads the binary protocol into
+typed destinations with no `any` anywhere in the path, which is precisely what
+`database/sql` cannot do. Three variants of it, against the same table:
+
+| reading 2M × 100 columns | wall |
+|---|---:|
+| `database/sql` + pgx stdlib (what we ship) | 15.93s |
+| pgx native, `Values()` | 15.44s |
+| pgx native, typed `Scan` into `pgtype` | 15.75s |
+| pgx native, `RawValues()` — no decode at all | 20.15s |
+
+All four are the same number. The variant that does no decoding whatsoever is
+not faster than the one that decodes every cell, which is only possible if
+decoding was never the cost. Two server-side timings said where the cost is:
+
+| | wall |
+|---|---:|
+| server scans the table, sends nothing (`EXPLAIN ANALYZE`) | 0.31s |
+| server formats it to `/dev/null` (`COPY TO PROGRAM`), no network | 5.70s |
+| any client reading it over a socket | ~15.5s |
+
+Reading the pages is nothing. Formatting 200M values costs the server ~5.4s, and
+the socket and its single client backend cost another ~9.8s. 1584MB in 15.5s is
+102MB/s over loopback, which will do gigabytes. Nothing was saturated: the read
+was one connection, one server backend and one core at each end.
+
+Splitting it is the entire fix:
+
+| connections | wall |
+|---|---:|
+| 1 | 14.72s |
+| 4 | **5.75s** |
+| 8 | 5.73s |
+
+4 connections give 2.56×, 8 give nothing more, and 5.73s is the server's own
+5.70s floor — so the split takes the read to the point where the server, not the
+client, is the constraint, and stops exactly there. `maxReaders` is 8 for that
+reason.
+
+The usual way to divide a table is a numeric key with min/max bounds, which
+needs an indexed column, a prior pass to find the bounds, and a special case for
+rows whose key is null. Postgres has something better: `ctid`, every row's
+physical (page, slot) address. Page ranges are disjoint by construction, cover
+null-keyed rows like any other, need no index and no bounds query, and each
+reader scans only its own pages. `relpages` is a stale estimate maintained by
+VACUUM, which affects only how evenly the work divides — the last range is left
+unbounded above, so rows written since the last analyze are still read.
+
+Through the whole 333-column pipeline, where the reads compete with the joins
+and the writes rather than running alone:
+
+| 333-column pipeline | wall | cpu | par |
+|---|---:|---:|---:|
+| control | 186.3s | 943.3s | 5.06× |
+| `--source-readers 4` | 175.4s | 972.6s | 5.55× |
+| **`--source-readers 8`** | **152.2s** | 986.0s | **6.48×** |
+| control, repeated | 198.8s | 952.9s | 4.79× |
+
+The two controls bracket 186.3–198.8s, so a single run is worth about ±12s and
+the 4-reader figure sits inside that — it is not a result. 8 readers at 152.2s
+are 21% below the control mean and well outside it, with CPU time up and
+parallelism up from 4.79× to 6.48×, which is the machine doing more at once
+rather than a lucky run. All five produced the same 7.7M output rows.
+
+8 beats 4 here although they tied in isolation, because the pipeline reads its
+sources one table at a time: each table gets the whole split to itself, and the
+server has the headroom for it while the previous table's rows are still being
+joined and written.
+
+It is opt-in as `--source-readers`, for the same reason `--target-writers` is:
+batches arrive in whatever order the readers produce them. Deterministic order
+and parallel reads cannot both be had — holding partition 0's output back until
+it is complete means buffering the whole partition — so the ordering is the
+price, and the flag is where the choice is made. A partitioned read is otherwise
+invisible: reading the same table over 2, 4 and 8 connections returns the same
+row count and the same order-independent checksum as one.
+
+
 ## 6. Reproducing it
 
 ```sh
@@ -1335,4 +1422,13 @@ go run ./cmd/joinbench -rows 50000000 -workers 12
 PYTHONPATH=~/Desktop/etl-engine/engine/src \
   ~/Desktop/etl-engine/.venv/bin/python scripts/spark_joinbench.py \
   --rows 50000000 --sink noop
+
+# What the read costs, and what splitting it buys. Needs a connections file
+# with `finance_pg` and the bench tables; the partitioned read is Postgres only.
+ETLGO_BENCH_CONNECTIONS=.../connections.json go test ./internal/sources/ \
+  -run XXX -bench 'DecodeWide|DriverScanOnly|Pgx|ParallelRead' -benchtime 1x
+
+# And that splitting it changes nothing but the order.
+ETLGO_BENCH_CONNECTIONS=.../connections.json go test ./internal/sources/ \
+  -run PartitionedRead
 ```

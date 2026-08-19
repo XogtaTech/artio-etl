@@ -11,10 +11,12 @@
 package sources
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -90,14 +92,28 @@ func BatchRowsFor(fields []frame.Field) int {
 	return int(n)
 }
 
+// ReadOptions shapes how a source is read. The zero value is the default: one
+// connection, a row-counted batch size, no byte ceiling.
+type ReadOptions struct {
+	// BatchRows fixes the rows per batch. Zero lets the reader choose.
+	BatchRows int
+	// Bounded sizes batches by bytes rather than rows, which is what a run
+	// with a memory budget wants.
+	Bounded bool
+	// Readers is how many connections read one table at once. Zero or one
+	// keeps the single connection, which is the default because splitting
+	// gives up the order rows arrive in. Only Postgres tables can be split.
+	Readers int
+}
+
 // Open prepares a block's source for streaming.
 func Open(
 	src contract.Source, cols []contract.Column,
-	conns *contract.Connections, cats Catalogs, batchRows int, bounded bool,
+	conns *contract.Connections, cats Catalogs, opt ReadOptions,
 ) (*Streamed, error) {
 	switch src.Kind {
 	case "jdbc", "odbc":
-		return openJDBC(src, cols, conns, batchRows, bounded)
+		return openJDBC(src, cols, conns, opt)
 	case "iceberg":
 		return openIceberg(src, cols, cats)
 	default:
@@ -111,7 +127,7 @@ func Open(
 // It is Open drained into one frame, so the streaming path is the only
 // implementation and the two cannot disagree about a type coercion or a null.
 func Read(src contract.Source, cols []contract.Column, conns *contract.Connections, cats Catalogs) (*frame.Frame, Dataset, error) {
-	s, err := Open(src, cols, conns, cats, 0, false)
+	s, err := Open(src, cols, conns, cats, ReadOptions{})
 	if err != nil {
 		return nil, Dataset{}, err
 	}
@@ -168,7 +184,7 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 
 func openJDBC(
 	src contract.Source, cols []contract.Column, conns *contract.Connections,
-	batchRows int, bounded bool,
+	opt ReadOptions,
 ) (*Streamed, error) {
 	conn, ok := conns.Connections[src.Connection]
 	if !ok {
@@ -183,14 +199,21 @@ func openJDBC(
 	if err != nil {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: %v", err)
 	}
-	db.SetMaxOpenConns(4)
-
 	query, ds := buildQuery(src, cols, conn)
+
+	parts := planPartitions(context.Background(), db, driver, src, opt.Readers)
+	db.SetMaxOpenConns(max(4, len(parts)))
 
 	// The query runs here rather than inside the stream so that a failure to
 	// connect or a malformed SQL statement is an error the caller gets back
-	// immediately, and so the schema is known before the first batch.
-	rows, err := db.Query(query)
+	// immediately, and so the schema is known before the first batch. A
+	// partitioned read describes the query without running it, because its
+	// real queries belong to the readers.
+	describe := query
+	if parts != nil {
+		describe += " WHERE false"
+	}
+	rows, err := db.Query(describe)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("READ_FAILED: %v", err)
@@ -220,10 +243,11 @@ func openJDBC(
 		fields[i] = frame.Field{Name: n, Kind: k}
 	}
 
+	batchRows := opt.BatchRows
 	switch {
 	case batchRows > 0:
 		// The caller chose.
-	case bounded:
+	case opt.Bounded:
 		// Sized here rather than by the caller, because the schema is only
 		// known once the query has been described.
 		batchRows = BatchRowsFor(fields)
@@ -231,45 +255,120 @@ func openJDBC(
 		batchRows = DefaultBatchRows
 	}
 
-	batches := func(yield func(*frame.Frame, error) bool) {
-		defer db.Close()
-		defer rows.Close()
-
-		batch := frame.NewSized(fields, batchRows)
-		holders := make([]any, len(names))
-		row := make([]frame.Value, len(names))
-		for i := range holders {
-			holders[i] = new(any)
+	if parts == nil {
+		batches := func(yield func(*frame.Frame, error) bool) {
+			defer db.Close()
+			scanRows(rows, fields, kinds, batchRows, yield)
 		}
-		for rows.Next() {
-			if err := rows.Scan(holders...); err != nil {
-				yield(nil, fmt.Errorf("READ_FAILED: %v", err))
-				return
-			}
-			for i, h := range holders {
-				row[i] = convert(*(h.(*any)), kinds[i])
-			}
-			if err := batch.Append(row); err != nil {
-				yield(nil, err)
-				return
-			}
-			if batch.NumRows() >= batchRows {
-				if !yield(batch, nil) {
-					return
-				}
-				batch = frame.NewSized(fields, batchRows)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			yield(nil, fmt.Errorf("READ_FAILED: %v", err))
-			return
-		}
-		if batch.NumRows() > 0 {
-			yield(batch, nil)
-		}
+		return &Streamed{Fields: fields, Dataset: ds, Batches: batches}, nil
 	}
 
+	rows.Close()
+	batches := readParts(db, query, parts, fields, kinds, batchRows)
 	return &Streamed{Fields: fields, Dataset: ds, Batches: batches}, nil
+}
+
+// scanRows drains a result set into batches and hands each to emit. It is the
+// only place a JDBC row becomes a frame, so the single-connection and
+// partitioned reads cannot disagree about a coercion or a null.
+func scanRows(
+	rows *sql.Rows, fields []frame.Field, kinds []frame.Kind, batchRows int,
+	emit func(*frame.Frame, error) bool,
+) {
+	defer rows.Close()
+
+	batch := frame.NewSized(fields, batchRows)
+	holders := make([]any, len(fields))
+	row := make([]frame.Value, len(fields))
+	for i := range holders {
+		holders[i] = new(any)
+	}
+	for rows.Next() {
+		if err := rows.Scan(holders...); err != nil {
+			emit(nil, fmt.Errorf("READ_FAILED: %v", err))
+			return
+		}
+		for i, h := range holders {
+			row[i] = convert(*(h.(*any)), kinds[i])
+		}
+		if err := batch.Append(row); err != nil {
+			emit(nil, err)
+			return
+		}
+		if batch.NumRows() >= batchRows {
+			if !emit(batch, nil) {
+				return
+			}
+			batch = frame.NewSized(fields, batchRows)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		emit(nil, fmt.Errorf("READ_FAILED: %v", err))
+		return
+	}
+	if batch.NumRows() > 0 {
+		emit(batch, nil)
+	}
+}
+
+// readParts streams one query per partition, concurrently, into a single
+// sequence. Batches arrive in whatever order the readers produce them, which is
+// the price of the parallelism and the reason it is opt-in.
+func readParts(
+	db *sql.DB, query string, parts []string,
+	fields []frame.Field, kinds []frame.Kind, batchRows int,
+) frame.Stream {
+	return func(yield func(*frame.Frame, error) bool) {
+		defer db.Close()
+
+		type batch struct {
+			f   *frame.Frame
+			err error
+		}
+		ch := make(chan batch, len(parts))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		var wg sync.WaitGroup
+		for _, where := range parts {
+			wg.Add(1)
+			go func(where string) {
+				defer wg.Done()
+				send := func(f *frame.Frame, err error) bool {
+					select {
+					case ch <- batch{f, err}:
+						return err == nil
+					case <-ctx.Done():
+						return false
+					}
+				}
+				rows, err := db.QueryContext(ctx, query+" WHERE "+where)
+				if err != nil {
+					// A cancelled read is the consumer stopping, not a failure.
+					if ctx.Err() == nil {
+						send(nil, fmt.Errorf("READ_FAILED: %v", err))
+					}
+					return
+				}
+				scanRows(rows, fields, kinds, batchRows, send)
+			}(where)
+		}
+		go func() {
+			wg.Wait()
+			close(ch)
+		}()
+
+		for b := range ch {
+			if !yield(b.f, b.err) || b.err != nil {
+				// Stop the readers and let them unwind before the deferred
+				// Close takes the pool out from under them.
+				cancel()
+				for range ch {
+				}
+				return
+			}
+		}
+	}
 }
 
 // buildQuery pushes the projection down. In "sql" mode the declared query is
