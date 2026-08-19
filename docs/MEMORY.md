@@ -1083,9 +1083,39 @@ comes. Buffering enough to change that is materialising it.
 
 **The serialisation is structural.** A hash join cannot start until its whole
 build side is in hand, so build sides genuinely precede probes; the only
-concurrency available is running *independent branches* at the same time, and
-that is a scheduler with its own memory accounting, not a buffer. Worth doing,
-and not what was done here.
+concurrency available is running *independent branches* at the same time.
+
+### Running the branches concurrently: also nothing
+
+So that was tried too. Each streaming join was started at construction rather
+than when something first pulled it, which makes the independent branches —
+`j_geo`/`j_store`, `j_promo`, `j_cust` — build at the same time instead of in
+document order. The handoff stayed at two batches, so it pipelined the work
+rather than caching the read, and the build sides were already all resident
+anyway: a join holds its build side from the moment it drains until the run
+ends, so depth-first was building them in turn and then keeping all of them.
+
+| | wall | CPU | parallelism |
+|---|---:|---:|---:|
+| depth-first branches | 193.4s / 195.2s | 923.7s / 954.4s | 4.78× / 4.89× |
+| concurrent branches | 200.5s / 197.5s | 954.8s / 959.2s | 4.76× / 4.86× |
+
+**2.4% slower, consistently** — both concurrent runs slower than both depth-first
+runs, with slightly more CPU. Reverted.
+
+The reason both attempts failed is the same and it is worth more than either
+change would have been: **the read-and-build phase is compute-bound, not
+latency-bound.** Parallelism sits at about 4.8× whichever way the work is
+ordered, so there is no idle waiting for a concurrent branch to fill. JDBC
+decode and frame building keep the cores busy already, and overlapping them adds
+scheduling without adding throughput.
+
+Which says something about where the remaining wins are. Reads, joins and writes
+already overlap once the fact table is streaming — that is what the streaming
+seam bought, and it is why parallelism went from 2.27× to 4.8× when the writer
+stopped being serial. What is left is not sequencing. It is doing less work per
+row: the JDBC decode path still builds a `Value` per cell on the way in, which
+is the same mistake the writer had on the way out, and nobody has measured it.
 
 ### Crossover, end to end through the runner
 
