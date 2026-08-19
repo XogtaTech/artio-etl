@@ -1113,9 +1113,39 @@ scheduling without adding throughput.
 Which says something about where the remaining wins are. Reads, joins and writes
 already overlap once the fact table is streaming — that is what the streaming
 seam bought, and it is why parallelism went from 2.27× to 4.8× when the writer
-stopped being serial. What is left is not sequencing. It is doing less work per
-row: the JDBC decode path still builds a `Value` per cell on the way in, which
-is the same mistake the writer had on the way out, and nobody has measured it.
+stopped being serial. What is left is not sequencing but work per row.
+
+### The decode path is not ours to fix
+
+The obvious candidate was the JDBC reader, which builds a `frame.Value` per cell
+on the way in — the same shape as the defect the Parquet writer had on the way
+out, where fixing it was worth 3.6× on that stage. Reading 2M rows of 100
+columns takes 15.5s, or 12.9M cells a second, against the writer's 39M before it
+was fixed. It looked like the same bug twice.
+
+It is not. Scanning the same query into holders and doing nothing else — no
+conversion, no frame — takes **15.40s against 15.51s**:
+
+| | wall |
+|---|---:|
+| full decode: `Scan`, convert, build the frame | 15.51s |
+| the driver's `Scan` alone | 15.40s |
+
+**Everything this engine does with a row costs 0.7% of reading it.** Making the
+decode columnar would optimise seven-tenths of one percent. The remaining 99.3%
+is the driver: the Postgres wire protocol in text mode, and `database/sql`
+boxing every cell into an `any` before this package ever sees it.
+
+The lever is therefore not our code but the driver interface — pgx's native API
+reads binary results into typed values with no `any` in the path, where the
+`database/sql` shim we use cannot. That is a Postgres-specific change and real
+work, and it is the only thing left between here and the wire.
+
+Worth noting how that was established: two benchmarks and half a minute, against
+the hour it would have taken to write the columnar decoder and the day it would
+have taken to notice it had achieved nothing. `BenchmarkDecodeWide` and
+`BenchmarkDriverScanOnly` are kept for that reason and skip unless
+`ETLGO_BENCH_CONNECTIONS` names a connections file.
 
 ### Crossover, end to end through the runner
 
