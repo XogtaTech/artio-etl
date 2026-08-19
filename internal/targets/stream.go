@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -57,6 +58,10 @@ type Writer struct {
 	// row is reused across batches for the formats that render a row at a time.
 	row []string
 }
+
+// partSeq numbers part files within a process so that writers opening at the
+// same instant cannot choose the same name.
+var partSeq uint64
 
 // bufferSize is the write buffer under the text formats. Parquet does its own
 // buffering by row group.
@@ -110,8 +115,10 @@ func Open(fields []frame.Field, table, mode string, opts Options) (*Writer, erro
 	if format == "" {
 		format = "csv"
 	}
-	path := filepath.Join(dir,
-		fmt.Sprintf("part-%d.%s", time.Now().UTC().UnixNano(), format))
+	// The sequence number is what makes several writers safe: a nanosecond is
+	// not fine enough to separate files opened in the same instant.
+	path := filepath.Join(dir, fmt.Sprintf("part-%d-%05d.%s",
+		time.Now().UTC().UnixNano(), atomic.AddUint64(&partSeq, 1), format))
 
 	fh, err := os.Create(path)
 	if err != nil {
@@ -218,10 +225,8 @@ func (w *Writer) writeJSONBatch(f *frame.Frame) error {
 // writeParquetBatch adds a batch to the row group being built, flushing it when
 // it is large enough.
 func (w *Writer) writeParquetBatch(f *frame.Frame) error {
-	for _, row := range f.Rows() {
-		for i, v := range row {
-			appendValue(w.arrow.Field(i), v, w.fields[i].Kind)
-		}
+	for i := range w.fields {
+		appendColumn(w.arrow.Field(i), f.Col(i), w.fields[i].Kind)
 	}
 	w.buffered += f.NumRows()
 	w.rows += f.NumRows()

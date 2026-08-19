@@ -88,6 +88,10 @@ type Options struct {
 	// ShardBytes overrides how much build-side data one shard holds when a
 	// join spills. Zero uses the default.
 	ShardBytes int64
+	// TargetWriters is how many part files a streaming target writes at once.
+	// Zero or one keeps the single file, which is the default because writing
+	// several trades the output's global row order for the parallelism.
+	TargetWriters int
 }
 
 // Run executes the document.
@@ -374,7 +378,8 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		if err != nil {
 			return fail(res, started, "WRITE_FAILED", "", err)
 		}
-		w, err := targets.WriteStream(batches, n.fields, t.Table, t.Load.Mode, opt)
+		w, err := targets.WriteStreamParallel(
+			batches, n.fields, t.Table, t.Load.Mode, opt, opts.TargetWriters)
 		if err != nil {
 			return fail(res, started, "WRITE_FAILED", "", err)
 		}

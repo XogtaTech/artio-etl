@@ -43,6 +43,9 @@ func main() {
 	shardSize := fs.String("shard-size", "",
 		"how much build-side data one shard holds when a join spills, e.g. 256MiB; "+
 			"empty uses the default")
+	targetWriters := fs.Int("target-writers", 0,
+		"part files a target writes at once; 0 or 1 keeps one file. Writing several "+
+			"parallelises the encoding and gives up the output's global row order")
 	joinWorkers := fs.Int("join-workers", 0,
 		"probe workers per streaming join; 0 divides the machine between the joins "+
 			"that run at once")
@@ -106,15 +109,16 @@ func main() {
 			fatalErr(err)
 		}
 		res, runErr := runner.Run(doc, runner.Options{
-			Connections: conns,
-			Catalogs:    cats,
-			Params:      guards.Params(params),
-			Warehouse:   wh,
-			Format:      *format,
-			DryRun:      *dryRun,
-			Budget:      budget,
-			JoinWorkers: *joinWorkers,
-			ShardBytes:  shardBytes,
+			Connections:   conns,
+			Catalogs:      cats,
+			Params:        guards.Params(params),
+			Warehouse:     wh,
+			Format:        *format,
+			DryRun:        *dryRun,
+			Budget:        budget,
+			JoinWorkers:   *joinWorkers,
+			TargetWriters: *targetWriters,
+			ShardBytes:    shardBytes,
 		})
 		if *manifestDir != "" {
 			if err := writeManifest(*manifestDir, res); err != nil {
