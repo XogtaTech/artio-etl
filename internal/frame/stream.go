@@ -1,6 +1,9 @@
 package frame
 
-import "iter"
+import (
+	"iter"
+	"sync"
+)
 
 // Stream is a sequence of frames, each a batch of rows, ending at the first
 // error.
@@ -106,4 +109,74 @@ func Rows(s Stream) (int, error) {
 		n += batch.NumRows()
 	}
 	return n, nil
+}
+
+// PrefetchAhead is how many batches a prefetched source may run in front of its
+// consumer.
+//
+// One would be enough to decouple them — the producer fills the next batch
+// while the consumer works on this one — and two lets a brief stall on either
+// side be absorbed. It is deliberately small: every prefetched stream holds
+// this many batches, and a pipeline reading eight sources at once multiplies it.
+const PrefetchAhead = 2
+
+// Prefetch runs a stream's producer on its own goroutine, a few batches ahead
+// of whoever is reading it.
+//
+// A stream is pull-based, so nothing happens until someone asks — which meant
+// this engine read its sources strictly one after another. A join drains its
+// build side before touching its probe side, and the whole graph is walked
+// depth-first, so on an eight-source pipeline seven sources were read to
+// completion before the eighth began. Nothing was concurrent that did not have
+// to be sequential.
+//
+// Wrapping a source in this changes none of that ordering — the batches arrive
+// in the same order, the joins see the same thing — but the reading now happens
+// while something else is being joined.
+//
+// The producer goroutine owns the underlying stream for its whole life and this
+// function does not return until that goroutine has finished. That is not
+// tidiness: a Stream may be an iter.Pull2 over another stream, whose next and
+// stop are safe only on one goroutine, and returning early would let a caller's
+// deferred stop run while the producer was still pulling.
+func Prefetch(s Stream, ahead int) Stream {
+	if ahead < 1 {
+		ahead = PrefetchAhead
+	}
+	return func(yield func(*Frame, error) bool) {
+		type item struct {
+			batch *Frame
+			err   error
+		}
+		ch := make(chan item, ahead)
+		quit := make(chan struct{})
+		done := make(chan struct{})
+
+		go func() {
+			defer close(done)
+			defer close(ch)
+			for batch, err := range s {
+				select {
+				case ch <- item{batch, err}:
+				case <-quit:
+					return
+				}
+				if err != nil {
+					return
+				}
+			}
+		}()
+
+		var once sync.Once
+		defer func() {
+			once.Do(func() { close(quit) })
+			<-done
+		}()
+
+		for it := range ch {
+			if !yield(it.batch, it.err) || it.err != nil {
+				return
+			}
+		}
+	}
 }

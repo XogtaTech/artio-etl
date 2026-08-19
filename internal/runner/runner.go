@@ -158,7 +158,10 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		if err != nil {
 			return fail(res, started, "PROJECTION_FAILED", "", err)
 		}
-		n := streaming(fields, batches)
+		// Read ahead of the consumer. Without this the graph is walked
+		// depth-first and the sources are read one after another: on this
+		// pipeline seven of eight finished before the eighth started.
+		n := streaming(fields, frame.Prefetch(batches, 0))
 		nodes[b.Name] = n
 
 		if pl.materialise[b.Name] {
