@@ -53,6 +53,10 @@ func main() {
 	workers := flag.Int("workers", 0, "join goroutines; 0 = GOMAXPROCS, 1 = serial")
 	flag.Parse()
 
+	if *ratio < 1 {
+		fmt.Fprintln(os.Stderr, "--ratio must be at least 1")
+		os.Exit(2)
+	}
 	right := *n / *ratio
 	if right < 1 {
 		right = 1

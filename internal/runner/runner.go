@@ -198,7 +198,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				return fail(res, started, "READ_FAILED", "", err)
 			}
 			gated, err := runQualityGate(f, b.Quality, b.Name, res.RunID, started,
-				targets.Options{Warehouse: opts.Warehouse, Format: opts.Format}, res)
+				targets.Options{Warehouse: opts.Warehouse, Format: opts.Format}, res, opts.DryRun)
 			if err != nil {
 				return failGate(res, started, err)
 			}
@@ -355,33 +355,45 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		if !ok {
 			return fail(res, started, "UNKNOWN_INPUT", "", fmt.Errorf("%q was not produced", t.Block))
 		}
-		opt := targets.Options{Warehouse: opts.Warehouse, Format: opts.Format}
-
-		if opts.DryRun {
-			f, err := n.collect()
-			if err != nil {
-				return fail(res, started, "READ_FAILED", "", err)
-			}
-			res.Targets = append(res.Targets, targets.Written{
-				Table: t.Table, Format: "(dry-run)", Mode: t.Load.Mode, RowCount: f.NumRows(),
-			})
-			continue
+		// A target may declare its own format, which wins over the run's
+		// --format default; the flag is a default, not an override.
+		format := t.Format
+		if format == "" {
+			format = opts.Format
 		}
+		opt := targets.Options{Warehouse: opts.Warehouse, Format: format}
 
 		// A quality gate is a question about the whole dataset — uniqueness,
 		// and a failing fraction against a tolerance — so it cannot be answered
-		// a batch at a time and its input is materialised by the plan.
+		// a batch at a time and its input is materialised by the plan. It runs
+		// in dry-run mode too: "resolve and compute but write nothing" still
+		// answers whether the gate would fail, or a dry run would report
+		// success where the real run fails QUALITY_VIOLATION.
+		var gated *frame.Frame // non-nil once a gate has spoken
+		rowsForDryRun := 0
 		if t.Quality != nil {
 			f, err := n.collect()
 			if err != nil {
 				return fail(res, started, "READ_FAILED", "", err)
 			}
-			toWrite, err := runQualityGate(f, t.Quality, t.Block, res.RunID, started, opt, res)
+			toWrite, err := runQualityGate(f, t.Quality, t.Block, res.RunID, started,
+				opt, res, opts.DryRun)
 			if err != nil {
 				return failGate(res, started, err)
 			}
+			gated = toWrite
+			rowsForDryRun = toWrite.NumRows()
+		}
 
-			w, err := targets.Write(toWrite, t.Table, t.Load.Mode, opt)
+		if opts.DryRun {
+			res.Targets = append(res.Targets, targets.Written{
+				Table: t.Table, Format: "(dry-run)", Mode: t.Load.Mode, RowCount: rowsForDryRun,
+			})
+			continue
+		}
+
+		if gated != nil {
+			w, err := targets.Write(gated, t.Table, t.Load.Mode, opt)
 			if err != nil {
 				return fail(res, started, "WRITE_FAILED", "", err)
 			}
@@ -460,12 +472,14 @@ func failGate(res *Result, started time.Time, err error) (*Result, error) {
 //
 // The dead-letter is written first and always, whatever the policy. Even `fail`
 // stops *after* the evidence has landed: a run that halts because a rule failed
-// is exactly the run whose rejected rows someone needs to look at.
+// is exactly the run whose rejected rows someone needs to look at. A dry run
+// evaluates every rule and reports every violation but writes nothing — "dry"
+// would otherwise be a lie told only where rejected rows exist.
 //
 // It returns the rows that may continue downstream: everything under `warn`,
 // only the passing rows under quarantine.
 func runQualityGate(f *frame.Frame, spec *quality.Spec, node, runID string,
-	started time.Time, opt targets.Options, res *Result,
+	started time.Time, opt targets.Options, res *Result, dryRun bool,
 ) (*frame.Frame, error) {
 	q, err := quality.Apply(f, spec, node, runID, started)
 	if err != nil {
@@ -473,8 +487,14 @@ func runQualityGate(f *frame.Frame, spec *quality.Spec, node, runID string,
 	}
 	res.Violations = append(res.Violations, q.Violations...)
 
-	if q.Rejected.NumRows() > 0 {
-		dl, err := targets.Write(q.Rejected, spec.DeadLetter.Table, "append", opt)
+	if q.Rejected.NumRows() > 0 && !dryRun {
+		dlFormat := spec.DeadLetter.Format
+		if dlFormat == "" {
+			dlFormat = opt.Format
+		}
+		dlOpt := opt
+		dlOpt.Format = dlFormat
+		dl, err := targets.Write(q.Rejected, spec.DeadLetter.Table, "append", dlOpt)
 		if err != nil {
 			return nil, &gateFailure{"WRITE_FAILED", err}
 		}

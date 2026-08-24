@@ -36,7 +36,7 @@ func main() {
 	connFile := fs.String("connections-file", "", "connections file")
 	catFile := fs.String("catalogs-file", "", "catalogs file, needed for iceberg sources")
 	warehouse := fs.String("warehouse", "", "output root for landed files")
-	format := fs.String("format", "csv", "landed file format: csv or jsonl")
+	format := fs.String("format", "csv", "default landed file format: csv, jsonl or parquet; a target may declare its own")
 	manifestDir := fs.String("manifest-dir", "", "where to write the run manifest")
 	dryRun := fs.Bool("dry-run", false, "resolve and compute but write nothing")
 	memSize := fs.String("memory", "",
@@ -70,6 +70,13 @@ func main() {
 
 	switch cmd {
 	case "validate":
+		// Structural validity and runnability are different questions: a
+		// document can parse clean and still declare something this engine
+		// cannot honour. Answering only the first would send an operator to
+		// `run` for the same answer `validate` already had.
+		if err := runner.Check(doc); err != nil {
+			fatalErr(err)
+		}
 		fmt.Printf("%s is valid\n", doc.Pipeline.Name)
 
 	case "plan":
@@ -82,6 +89,12 @@ func main() {
 	case "run":
 		if *connFile == "" {
 			fatal("MISSING_ARGUMENT", "--connections-file is required to run")
+		}
+		switch *format {
+		case "csv", "jsonl", "parquet":
+		default:
+			fatal("INVALID_FORMAT", fmt.Sprintf(
+				"%q is not a landed file format; it is csv, jsonl or parquet", *format))
 		}
 		conns, err := contract.LoadConnections(*connFile)
 		if err != nil {
@@ -108,6 +121,12 @@ func main() {
 				fatal("INVALID_SHARD_SIZE", err.Error())
 			}
 			shardBytes = n
+			if strings.TrimSpace(*memSize) == "" {
+				// Without a budget nothing ever spills, so the shard size
+				// would be read carefully and never used.
+				fmt.Fprintln(os.Stderr,
+					"warning: --shard-size does nothing without --memory; joins hold everything")
+			}
 		}
 
 		budget, err := memory.Resolve(*memSize, *spillDir)

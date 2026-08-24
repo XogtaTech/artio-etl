@@ -200,21 +200,22 @@ func Apply(f *frame.Frame, spec *Spec, node, runID string, now time.Time) (*Resu
 	// default tolerance of 0 means a single bad row fails the rule.
 	total := f.NumRows()
 	var violations []Violation
-	tolerances := map[string]float64{}
+	// Violations are reported in the spec's declaration order, not in map
+	// order: two runs of one input produce byte-identical reports, and a diff
+	// between them means something.
 	for _, r := range spec.Columns {
-		tolerances[r.Name()] = r.Tolerance
+		if failed := counts[r.Name()]; failed > 0 && total > 0 &&
+			float64(failed)/float64(total) > r.Tolerance {
+			violations = append(violations, Violation{
+				Rule: r.Name(), FailedRows: failed, TotalRows: total, Tolerance: r.Tolerance,
+			})
+		}
 	}
 	for _, r := range spec.Rows {
-		tolerances[r.RuleName] = r.Tolerance
-	}
-	for name, failed := range counts {
-		tol := tolerances[name]
-		if total == 0 {
-			continue
-		}
-		if float64(failed)/float64(total) > tol {
+		if failed := counts[r.RuleName]; failed > 0 && total > 0 &&
+			float64(failed)/float64(total) > r.Tolerance {
 			violations = append(violations, Violation{
-				Rule: name, FailedRows: failed, TotalRows: total, Tolerance: tol,
+				Rule: r.RuleName, FailedRows: failed, TotalRows: total, Tolerance: r.Tolerance,
 			})
 		}
 	}
