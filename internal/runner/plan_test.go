@@ -254,7 +254,7 @@ func TestAGroupingThatCannotWorkIsRefusedAtPlanTime(t *testing.T) {
 		}},
 		{"an aggregate that is not registered", func(d *contract.Document) {
 			d.Pipeline.Joins[0].GroupBy = []string{"cust_id"}
-			d.Pipeline.Joins[0].Aggregates = []contract.Aggregate{{Column: "order_id", Fn: "median"}}
+			d.Pipeline.Joins[0].Aggregates = []contract.Aggregate{{Column: "order_id", Fn: "percentile"}}
 		}},
 		{"an aggregate colliding with a group key", func(d *contract.Document) {
 			d.Pipeline.Joins[0].GroupBy = []string{"cust_id"}

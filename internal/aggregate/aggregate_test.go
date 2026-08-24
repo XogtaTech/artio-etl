@@ -223,7 +223,7 @@ func TestCollidingOutputNameIsRejected(t *testing.T) {
 }
 
 func TestUnknownAggregateIsATypedError(t *testing.T) {
-	_, err := Apply(customers(), []string{"region"}, []Spec{{Column: "balance", Fn: "median"}})
+	_, err := Apply(customers(), []string{"region"}, []Spec{{Column: "balance", Fn: "percentile"}})
 	if err == nil {
 		t.Fatal("expected UNKNOWN_AGGREGATE")
 	}
@@ -277,5 +277,246 @@ func TestTheDerivedSchemaMatchesWhatApplyProduces(t *testing.T) {
 				t.Errorf("%v column %d: applied %v, derived %v", specs, i, out.Fields[i], want[i])
 			}
 		}
+	}
+}
+
+// The population forms divide by n where the sample forms Spark registers as
+// variance/stddev divide by n-1. Same data, both answers pinned.
+func TestPopulationVarianceAndStddev(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "v", Kind: frame.KindFloat},
+	})
+	for _, v := range []float64{2, 4, 4, 4, 5, 5, 7, 9} {
+		if err := f.Append([]frame.Value{frame.Str("g"), frame.Float(v)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := Apply(f, []string{"g"}, []Spec{
+		{Column: "v", Fn: "var_pop"},
+		{Column: "v", Fn: "stddev_pop"},
+		{Column: "v", Fn: "var_samp"},
+		{Column: "v", Fn: "stddev_samp"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.At(0, 1).F; math.Abs(got-4.0) > 1e-9 {
+		t.Errorf("var_pop = %v, want exactly 4", got)
+	}
+	if got := out.At(0, 2).F; math.Abs(got-2.0) > 1e-9 {
+		t.Errorf("stddev_pop = %v, want exactly 2", got)
+	}
+	if got := out.At(0, 3).F; math.Abs(got-32.0/7.0) > 1e-9 {
+		t.Errorf("var_samp = %v, want %v (matches the sample form)", got, 32.0/7.0)
+	}
+}
+
+func TestMedianSplitsTheSortedValuesAndAveragesTheMiddlePair(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "v", Kind: frame.KindFloat},
+	})
+	rows := [][]frame.Value{}
+	for _, v := range []float64{10, 30, 20} { // odd count
+		rows = append(rows, []frame.Value{frame.Str("odd"), frame.Float(v)})
+	}
+	for _, v := range []float64{1, 2, 3, 4} { // even count
+		rows = append(rows, []frame.Value{frame.Str("even"), frame.Float(v)})
+	}
+	mustSet(f, rows)
+	out, err := Apply(f, []string{"g"}, []Spec{{Column: "v", Fn: "median"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := out.Index("g")
+	var odd, even float64
+	for i, row := range out.Rows() {
+		if row[idx].String() == "odd" {
+			odd = out.At(i, 1).F
+		} else {
+			even = out.At(i, 1).F
+		}
+	}
+	if odd != 20 {
+		t.Errorf("median of an odd group = %v, want 20 (the middle value)", odd)
+	}
+	if even != 2.5 {
+		t.Errorf("median of an even group = %v, want 2.5 (mean of the middle pair)", even)
+	}
+}
+
+func TestModeReturnsTheMostFrequentValueDeterministically(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "r", Kind: frame.KindString},
+	})
+	mustSet(f, [][]frame.Value{
+		{frame.Str("g"), frame.Str("US")},
+		{frame.Str("g"), frame.Str("EU")},
+		{frame.Str("g"), frame.Str("US")},
+	})
+	out, err := Apply(f, []string{"g"}, []Spec{{Column: "r", Fn: "mode"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.At(0, 1).String(); got != "US" {
+		t.Errorf("mode = %q, want US", got)
+	}
+}
+
+func TestFirstAndLastTakeTheNonNullEnds(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "v", Kind: frame.KindFloat},
+	})
+	mustSet(f, [][]frame.Value{
+		{frame.Str("g"), frame.Float(3)},
+		{frame.Str("g"), frame.NullOf(frame.KindFloat)},
+		{frame.Str("g"), frame.Float(9)},
+	})
+	out, err := Apply(f, []string{"g"}, []Spec{
+		{Column: "v", Fn: "first"}, {Column: "v", Fn: "last"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.At(0, 1).F; got != 3 {
+		t.Errorf("first = %v, want 3", got)
+	}
+	if got := out.At(0, 2).F; got != 9 {
+		t.Errorf("last = %v, want 9 (the null in the middle is skipped)", got)
+	}
+}
+
+func TestBitAggregatesCombineTheIntegerBits(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "v", Kind: frame.KindInt},
+	})
+	mustSet(f, [][]frame.Value{
+		{frame.Str("g"), frame.Int(6)}, // 110
+		{frame.Str("g"), frame.Int(3)}, // 011
+	})
+	out, err := Apply(f, []string{"g"}, []Spec{
+		{Column: "v", Fn: "bit_and"}, {Column: "v", Fn: "bit_or"}, {Column: "v", Fn: "bit_xor"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.At(0, 1).I; got != 2 {
+		t.Errorf("bit_and(6, 3) = %d, want 2", got)
+	}
+	if got := out.At(0, 2).I; got != 7 {
+		t.Errorf("bit_or(6, 3) = %d, want 7", got)
+	}
+	if got := out.At(0, 3).I; got != 5 {
+		t.Errorf("bit_xor(6, 3) = %d, want 5", got)
+	}
+}
+
+func TestBooleanAggregatesJudgeTheWholeGroupAndSkipNulls(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "ok", Kind: frame.KindBool},
+	})
+	mustSet(f, [][]frame.Value{
+		{frame.Str("all_true"), frame.Bool(true)},
+		{frame.Str("all_true"), frame.Bool(true)},
+		{frame.Str("mixed"), frame.Bool(true)},
+		{frame.Str("mixed"), frame.Bool(false)},
+		{frame.Str("nulls_only"), frame.NullOf(frame.KindBool)},
+	})
+	out, err := Apply(f, []string{"g"}, []Spec{
+		{Column: "ok", Fn: "every"}, {Column: "ok", Fn: "any"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := out.Index("g")
+	for i, row := range out.Rows() {
+		g, every, any := row[idx].String(), out.At(i, 1), out.At(i, 2)
+		switch g {
+		case "all_true":
+			if !every.B || !any.B {
+				t.Errorf("%s: every=%v any=%v, want true true", g, every.B, any.B)
+			}
+		case "mixed":
+			if every.B || !any.B {
+				t.Errorf("%s: every=%v any=%v, want false true", g, every.B, any.B)
+			}
+		case "nulls_only":
+			// A group with no non-null boolean answers null rather than
+			// claiming the question was decided.
+			if !every.Null || !any.Null {
+				t.Errorf("%s: every=%v any=%v, want nulls", g, every.String(), any.String())
+			}
+		}
+	}
+}
+
+func TestApproxCountDistinctCountsExactly(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "email", Kind: frame.KindString},
+	})
+	mustSet(f, [][]frame.Value{
+		{frame.Str("g"), frame.Str("a@x.com")},
+		{frame.Str("g"), frame.Str("b@x.com")},
+		{frame.Str("g"), frame.Str("a@x.com")}, // duplicate
+	})
+	out, err := Apply(f, []string{"g"}, []Spec{{Column: "email", Fn: "approx_count_distinct"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.At(0, 1).I; got != 2 {
+		t.Errorf("approx_count_distinct = %d, want the exact 2 distinct values", got)
+	}
+}
+
+// Skewness and kurtosis carry the third and fourth central moments through
+// the same single pass as variance, with Spark's size-adjusted forms at the
+// end. Values pinned against hand computation on 2,4,4,4,5,5,7,9.
+func TestSkewnessAndKurtosisMatchTheAdjustedForms(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "v", Kind: frame.KindFloat},
+	})
+	for _, v := range []float64{2, 4, 4, 4, 5, 5, 7, 9} {
+		if err := f.Append([]frame.Value{frame.Str("g"), frame.Float(v)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := Apply(f, []string{"g"}, []Spec{
+		{Column: "v", Fn: "skewness"}, {Column: "v", Fn: "kurtosis"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.At(0, 1).F; math.Abs(got-0.8184875533568) > 1e-8 {
+		t.Errorf("skewness = %v, want ~0.81849", got)
+	}
+	if got := out.At(0, 2).F; math.Abs(got-0.940625) > 1e-8 {
+		t.Errorf("kurtosis = %v, want ~0.94063", got)
+	}
+}
+
+// A group too small for the statistic answers null rather than a division by
+// a zero degree of freedom.
+func TestSkewnessAndKurtosisOfATinyGroupAreNull(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "v", Kind: frame.KindFloat},
+	})
+	mustSet(f, [][]frame.Value{{frame.Str("g"), frame.Float(1)}})
+	out, err := Apply(f, []string{"g"}, []Spec{
+		{Column: "v", Fn: "skewness"}, {Column: "v", Fn: "kurtosis"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.At(0, 1).Null || !out.At(0, 2).Null {
+		t.Errorf("one observation: skewness=%v kurtosis=%v, want nulls",
+			out.At(0, 1).String(), out.At(0, 2).String())
 	}
 }
