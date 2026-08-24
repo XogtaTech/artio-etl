@@ -163,6 +163,32 @@ func TestSampleVarianceUsesNMinusOne(t *testing.T) {
 	}
 }
 
+// The textbook `sumSq − n·mean²` form subtracts two nearly equal numbers, and
+// for values around 1e8 the float64 mantissa cannot hold the difference: a
+// genuinely spread column came back with a zero or negative variance. Welford
+// must not.
+func TestVarianceSurvivesLargeMagnitudes(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "v", Kind: frame.KindFloat},
+	})
+	// 1e8 plus the same spread as the small case above; the exact answer is
+	// identical up to the shift.
+	for _, v := range []float64{2, 4, 4, 4, 5, 5, 7, 9} {
+		if err := f.Append([]frame.Value{frame.Str("g"), frame.Float(1e8 + v)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := Apply(f, []string{"g"}, []Spec{{Column: "v", Fn: "variance"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := out.At(0, 1).F
+	if got <= 0 || math.Abs(got-32.0/7.0) > 1e-4 {
+		t.Errorf("variance at magnitude 1e8 = %v, want ~%v; the deviations were cancelled away", got, 32.0/7.0)
+	}
+}
+
 func TestSingleRowGroupHasNoSampleVariance(t *testing.T) {
 	f := frame.New([]frame.Field{
 		{Name: "g", Kind: frame.KindString},
