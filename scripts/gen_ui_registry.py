@@ -28,6 +28,13 @@ REGISTRY_OUT = "schemas/transform-registry.json"
 # Descriptions match the behaviour implemented in internal/transforms, not a
 # reading of Spark's docs.
 EXTRA = [
+    {"name": "get_json_object", "group": "json",
+     "description": "Extracts a value from a JSON payload by path ($.a.b, $.list[0], $.list[*]). Strings render bare; missing paths answer null.",
+     "returnType": "string",
+     "arguments": [{"name": "path", "kind": "literal", "types": ["string"], "required": True}]},
+    {"name": "json_array_length", "group": "json",
+     "description": "Length of the payload's top-level JSON array; -1 when the payload is not an array.",
+     "returnType": "integer", "arguments": []},
     {"name": "hash", "group": "hash",
      "description": "Spark's keyed Murmur3 hash: seed 42, each argument folded in turn. Bit-exact with Spark for strings and BIGINT columns.",
      "returnType": "integer",

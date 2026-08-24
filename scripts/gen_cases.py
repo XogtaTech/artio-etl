@@ -213,6 +213,37 @@ CASES = {
                  ("", []),
                  (446744073709551616, []),
                  (-9223372036854775807, [])],
+
+    # --- JSON extraction ------------------------------------------------------
+    # get_json_object answers the document's own rendering: strings keep
+    # their quotes, missing paths answer null.
+    "get_json_object": [
+        ('{"name":"Acme","open":true}', ["$.name"]),
+        ('{"name":"Acme"}', ["$['name']"]),
+        ('{"n": 5}', ["$.n"]),
+        ('{"flag": true}', ["$.flag"]),
+        ('{"a":{"b":{"c":"deep"}}}', ["$.a.b.c"]),
+        ('{"list":[1,2,3]}', ["$.list[1]"]),
+        ('{"list":[1,2,3]}', ["$.list[*]"]),
+        ('{"a":1,"b":2}', ["$.*"]),
+        ('{"missing":"no"}', ["$.absent"]),
+        ('{"a":null}', ["$.a"]),
+        ('{not json', ["$.a"]),
+        ('{"x":"y"}', ["$"]),
+    ],
+    "json_array_length": [
+        ('{"list":[1,2,3]}', ["$.list"]),
+        ('{"list":[1,2,3]}', ["$"]),
+        ('{"s":"text"}', ["$.s"]),
+        ('[10,20]', ["$"]),
+    ],
+    "from_json": [
+        ('{"amount": 42.5}', ['amount double']),
+        ('{"count": 7}', ['count bigint']),
+        ('{"region": "US"}', ['region string']),
+        ('{"ok": true}', ['ok boolean']),
+        ('{"a":1,"b":2}', ['a int']),
+    ],
 }
 
 
