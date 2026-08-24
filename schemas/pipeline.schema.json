@@ -798,6 +798,43 @@
               "items": {
                 "$ref": "#/$defs/transformArg"
               }
+            },
+            "window": {
+              "type": "object",
+              "description": "OVER clause for a window function (row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, nth_value). Ordering is required; partitioning is optional.",
+              "required": [
+                "orderBy"
+              ],
+              "properties": {
+                "partitionBy": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "orderBy": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "column"
+                    ],
+                    "properties": {
+                      "column": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "desc": {
+                        "type": "boolean",
+                        "default": false
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false

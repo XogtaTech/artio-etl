@@ -170,9 +170,6 @@ func register(name, group string, kind frame.Kind, nullSafe bool, fn Fn) {
 	registry[name] = entry{fn: fn, kind: kind, nullSafe: nullSafe, group: group}
 }
 
-// Known reports whether a function name is in the registry.
-func Known(name string) bool { _, ok := registry[name]; return ok }
-
 // Names lists the registered functions.
 func Names() []string {
 	out := make([]string, 0, len(registry))
@@ -189,6 +186,25 @@ func ResultKind(name string) (frame.Kind, bool) {
 		return frame.KindString, false
 	}
 	return e.kind, true
+}
+
+// KindFor resolves a declared column's output kind, covering both registries:
+// scalar functions by their own result kind, window functions relative to the
+// column they run on (the navigational three carry the input's kind through).
+func KindFor(fn string, input frame.Kind) (frame.Kind, bool) {
+	if WindowKnown(fn) {
+		return WindowResultKind(fn, input), true
+	}
+	return ResultKind(fn)
+}
+
+// Known reports whether fn is runnable at all: a registered scalar function
+// or a window function. The per-row Apply rejects window functions — they
+// need ComputeWindow and a whole partition — so callers that evaluate row by
+// row must consult WindowKnown before choosing how to run.
+func Known(name string) bool {
+	_, ok := registry[name]
+	return ok || WindowKnown(name)
 }
 
 // Apply evaluates a call against one row.

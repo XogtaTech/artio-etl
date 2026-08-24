@@ -153,13 +153,35 @@ func newProjection(in []frame.Field, cols []contract.Column) (*projection, error
 }
 
 // apply projects one batch.
+//
+// A column carrying a window function is computed first, across the whole
+// batch-frame — its value depends on the row's position among peers, so it
+// cannot be answered row by row like every other column. The planner only
+// hands this path whole frames when a window is present; per-batch calls see
+// batches small enough to make the position question meaningless.
 func (p *projection) apply(in *frame.Frame) (*frame.Frame, error) {
 	out := frame.NewSized(p.fields, in.NumRows())
+	windowVals := make([][]frame.Value, len(p.kept))
+	for i, c := range p.kept {
+		if c.Transform == nil || c.Transform.Window == nil {
+			continue
+		}
+		vals, err := transforms.ComputeWindow(transforms.Call{
+			Fn:   c.Transform.Fn,
+			Args: literalArgs(c.Transform.Args),
+		}, *c.Transform.Window, p.src[i], in, p.index)
+		if err != nil {
+			return nil, err
+		}
+		windowVals[i] = vals
+	}
 	row := make([]frame.Value, len(p.kept))
-	for _, src := range in.Rows() {
+	for r, src := range in.Rows() {
 		for i, c := range p.kept {
 			v := src[p.src[i]]
-			if c.Transform != nil {
+			if windowVals[i] != nil {
+				v = windowVals[i][r]
+			} else if c.Transform != nil {
 				call := transforms.Call{Fn: c.Transform.Fn}
 				for _, a := range c.Transform.Args {
 					call.Args = append(call.Args, transforms.Arg{
@@ -200,9 +222,10 @@ func projectedFields(cols []contract.Column) ([]frame.Field, error) {
 	}
 	fields := make([]frame.Field, len(kept))
 	for i, c := range kept {
-		kind := frame.KindFromContract(c.Type)
+		input := frame.KindFromContract(c.Type)
+		kind := input
 		if c.Transform != nil {
-			k, ok := transforms.ResultKind(c.Transform.Fn)
+			k, ok := transforms.KindFor(c.Transform.Fn, input)
 			if !ok {
 				return nil, fmt.Errorf("TRANSFORM_NOT_FOUND: %q", c.Transform.Fn)
 			}
@@ -330,7 +353,10 @@ func filterStream(fields []frame.Field, s frame.Stream, filters []string) (frame
 // reading it.
 type plan struct {
 	materialise map[string]bool
-	schema      map[string][]frame.Field
+	// window names the blocks whose projection carries a window function;
+	// they read whole-frame, after their source is fully collected.
+	window  map[string]bool
+	schema  map[string][]frame.Field
 	// streaming is how many joins will run as streams. A chain of streaming
 	// joins is already a concurrent pipeline — every stage runs at the same
 	// time on a different batch — so the workers *inside* each join stack on
@@ -340,7 +366,9 @@ type plan struct {
 }
 
 func planRun(doc *contract.Document, dryRun bool) (plan, error) {
-	p := plan{materialise: map[string]bool{}, schema: map[string][]frame.Field{}}
+	p := plan{
+		materialise: map[string]bool{}, window: map[string]bool{}, schema: map[string][]frame.Field{},
+	}
 	uses := map[string]int{}
 
 	counted := func(g *guards.Guard) {
@@ -352,6 +380,15 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 	for _, b := range doc.Pipeline.Blocks {
 		counted(b.When)
 		if b.Quality != nil {
+			p.materialise[b.Name] = true
+		}
+		for _, c := range b.Columns {
+			if c.Transform == nil || c.Transform.Window == nil {
+				continue
+			}
+			// A window function needs the whole partition in hand before its
+			// first answer exists, so its block reads whole-frame.
+			p.window[b.Name] = true
 			p.materialise[b.Name] = true
 		}
 		fields, err := projectedFields(b.Columns)
@@ -510,4 +547,17 @@ func passthroughStream(s frame.Stream, fields []frame.Field) frame.Stream {
 			}
 		}
 	}
+}
+
+// literalArgs converts declared transform arguments for the window path,
+// which builds its Call once rather than per row.
+func literalArgs(args []contract.Arg) []transforms.Arg {
+	if len(args) == 0 {
+		return nil
+	}
+	out := make([]transforms.Arg, len(args))
+	for i, a := range args {
+		out[i] = transforms.Arg{Kind: transforms.ArgKind(a.Kind), Value: a.Value}
+	}
+	return out
 }

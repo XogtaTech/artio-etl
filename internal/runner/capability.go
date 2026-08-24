@@ -55,8 +55,27 @@ func Check(doc *contract.Document) error {
 			bad = append(bad, fmt.Sprintf("source kind %q at %s", b.Source.Kind, where))
 		}
 		for j, c := range b.Columns {
-			if c.Transform != nil && !transforms.Known(c.Transform.Fn) {
+			if c.Transform == nil {
+				continue
+			}
+			if !transforms.Known(c.Transform.Fn) {
 				bad = append(bad, fmt.Sprintf("transform %q at %s/columns/%d",
+					c.Transform.Fn, where, j))
+				continue
+			}
+			// The window clause and the window functions are two halves of
+			// one feature: an OVER on a scalar function means nothing, and a
+			// window function without its OVER has no position to answer
+			// from. Either half alone is refused here rather than discovered
+			// mid-run.
+			switch {
+			case c.Transform.Window != nil && !transforms.WindowKnown(c.Transform.Fn):
+				bad = append(bad, fmt.Sprintf(
+					"window clause on non-window function %q at %s/columns/%d",
+					c.Transform.Fn, where, j))
+			case c.Transform.Window == nil && transforms.WindowKnown(c.Transform.Fn):
+				bad = append(bad, fmt.Sprintf(
+					"window function %q without a window clause at %s/columns/%d",
 					c.Transform.Fn, where, j))
 			}
 		}

@@ -303,3 +303,91 @@ func TestTryArithmeticNullsTheEdgeCases(t *testing.T) {
 		t.Errorf("current_timezone = %q, want UTC (the pinned session zone)", got)
 	}
 }
+
+// ---- tier one -------------------------------------------------------------
+
+func TestCastRoutesToTheNamedTypeConversion(t *testing.T) {
+	if got := apply(t, "cast", frame.Str("42"), lit("bigint")).I; got != 42 {
+		t.Errorf("cast('42', 'bigint') = %v", got)
+	}
+	if got := apply(t, "cast", frame.Int(7), lit("string")).String(); got != "7" {
+		t.Errorf("cast(7, 'string') = %q", got)
+	}
+	// An unknown type is a typed refusal naming the type, not a silent string.
+	if _, err := Apply(Call{Fn: "cast", Args: []Arg{lit("wibble")}},
+		frame.Str("x"), nil, map[string]int{}); err == nil ||
+		!strings.Contains(err.Error(), "UNKNOWN_TYPE") {
+		t.Errorf("expected UNKNOWN_TYPE, got %v", err)
+	}
+}
+
+func TestDateAndMonthNamesAreShortForms(t *testing.T) {
+	mon := d("2026-08-24T00:00:00Z")
+	if got := apply(t, "dayname", mon).String(); got != "Mon" {
+		t.Errorf("dayname(Monday) = %q, want Mon", got)
+	}
+	if got := apply(t, "monthname", mon).String(); got != "Aug" {
+		t.Errorf("monthname(August) = %q, want Aug", got)
+	}
+}
+
+func TestDateTruncTruncatesDownToEachUnit(t *testing.T) {
+	at := ts("2026-08-24T13:14:15Z")
+	cases := []struct{ unit, want string }{
+		{"YEAR", "2026-01-01"}, {"QUARTER", "2026-07-01"},
+		{"MONTH", "2026-08-01"}, {"WEEK", "2026-08-24"},
+		{"DAY", "2026-08-24"},
+	}
+	for _, c := range cases {
+		got := apply(t, "date_trunc", at, lit(c.unit)).String()
+		if !strings.HasPrefix(got, c.want) {
+			t.Errorf("date_trunc(%s) = %s, want %s", c.unit, got, c.want)
+		}
+	}
+	// The week containing Monday 24 Aug starts that day.
+	hourly := apply(t, "date_trunc", at, lit("HOUR")).String()
+	if !strings.Contains(hourly, "13:00") {
+		t.Errorf("date_trunc(HOUR) = %s, want the hour floor", hourly)
+	}
+}
+
+func TestRegexpLikeFamilyAnswersBooleanPresence(t *testing.T) {
+	s := frame.Str("order 12345")
+	for _, fn := range []string{"regexp_like", "rlike", "regexp"} {
+		if !apply(t, fn, s, lit("[0-9]+")).B {
+			t.Errorf("%s did not match digits", fn)
+		}
+		if apply(t, fn, frame.Str("none"), lit("[0-9]+")).B {
+			t.Errorf("%s matched where there was nothing to match", fn)
+		}
+	}
+}
+
+func TestConvertTimezoneBothArgumentForms(t *testing.T) {
+	at := ts("2026-06-01T12:00:00Z")
+	// Two-argument form: the timestamp reads as UTC, answered in the target.
+	got := apply(t, "convert_timezone", at, lit("America/New_York")).String()
+	if !strings.HasPrefix(got, "2026-06-01T08:00") {
+		t.Errorf("convert_timezone(noon UTC → New York) = %s, want 08:00", got)
+	}
+	// Three-argument form: the wall clock reads as being in the source zone.
+	local := frame.Str("2026-06-01 12:00:00")
+	got = apply(t, "convert_timezone", local, lit("America/New_York"), lit("UTC")).String()
+	if !strings.HasPrefix(got, "2026-06-01T16:00") {
+		t.Errorf("convert_timezone(noon NY → UTC) = %s, want 16:00", got)
+	}
+}
+
+func TestAssertTrueAndRaiseErrorStopTheRunOnDemand(t *testing.T) {
+	if got := apply(t, "assert_true", frame.Bool(true)); !got.Null {
+		t.Error("assert_true(true) should answer null")
+	}
+	if _, err := Apply(Call{Fn: "assert_true"}, frame.Bool(false), nil, map[string]int{}); err == nil ||
+		!strings.Contains(err.Error(), "ASSERT_FAILED") {
+		t.Errorf("assert_true(false): expected ASSERT_FAILED, got %v", err)
+	}
+	if _, err := Apply(Call{Fn: "raise_error"}, frame.Str("bad row"), nil, map[string]int{}); err == nil ||
+		!strings.Contains(err.Error(), "bad row") {
+		t.Errorf("raise_error should carry its message, got %v", err)
+	}
+}

@@ -94,6 +94,27 @@ func (c Column) Output() string {
 type Transform struct {
 	Fn   string `json:"fn"`
 	Args []Arg  `json:"args,omitempty"`
+	// Window is the OVER clause a window function runs under. Present only on
+	// the window functions — row_number, rank, dense_rank, percent_rank,
+	// cume_dist, ntile, lag, lead, nth_value — and refused on anything else,
+	// because a window on a scalar function does not mean anything.
+	Window *Window `json:"window,omitempty"`
+}
+
+// Window declares how a window function partitions and orders the rows it
+// sees. Partitioning is optional — absent, every row is one partition;
+// ordering is required, because every window function this engine implements
+// answers a question about position among peers.
+type Window struct {
+	PartitionBy []string      `json:"partitionBy,omitempty"`
+	OrderBy     []WindowOrder `json:"orderBy,omitempty"`
+}
+
+// WindowOrder orders one column inside a partition. Ties keep their input
+// order, so two runs of one input produce identical output.
+type WindowOrder struct {
+	Column string `json:"column"`
+	Desc   bool   `json:"desc,omitempty"`
 }
 
 // Arg is a tagged argument: a literal value or a reference to another column.

@@ -32,7 +32,6 @@ import (
 	"github.com/xogtatech/etl-engine-go/internal/quality"
 	"github.com/xogtatech/etl-engine-go/internal/sources"
 	"github.com/xogtatech/etl-engine-go/internal/targets"
-	"github.com/xogtatech/etl-engine-go/internal/transforms"
 )
 
 // Result is everything a run produced.
@@ -182,11 +181,39 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		res.Inputs = append(res.Inputs,
 			fmt.Sprintf("%s/%s", src.Dataset.Namespace, src.Dataset.Name))
 
-		fields, batches, err := projectStream(src.Fields, src.Batches, b.Columns)
-		if err != nil {
-			return fail(res, started, "PROJECTION_FAILED", "", err)
+		// A block carrying a window function reads whole-frame: its values
+		// answer questions about position among peers, which no batch can
+		// answer alone. The source is collected raw, then the projection runs
+		// once over everything.
+		var n *node
+		if pl.window[b.Name] {
+			raw, err := frame.Collect(src.Batches)
+			if err != nil {
+				return fail(res, started, "READ_FAILED", "", err)
+			}
+			if raw == nil {
+				raw = frame.New(src.Fields)
+			}
+			p, err := newProjection(src.Fields, b.Columns)
+			if err != nil {
+				return fail(res, started, "PROJECTION_FAILED", "", err)
+			}
+			out, err := p.apply(raw)
+			if err != nil {
+				return fail(res, started, "PROJECTION_FAILED", "", err)
+			}
+			n = materialised(out)
+		} else {
+			fields, batches, err := projectStream(src.Fields, src.Batches, b.Columns)
+			if err != nil {
+				return fail(res, started, "PROJECTION_FAILED", "", err)
+			}
+			n = streaming(fields, batches)
 		}
-		n := streaming(fields, batches)
+
+		if n == nil {
+			return fail(res, started, "INTERNAL", "", fmt.Errorf("block %q produced no node", b.Name))
+		}
 
 		// A block can carry its own quality gate, and it applies here — before
 		// anything downstream reads the node, so quarantined rows never reach
@@ -529,68 +556,6 @@ func fail(res *Result, started time.Time, code, pointer string, err error) (*Res
 		Retryable: code == "READ_FAILED" || code == "WRITE_FAILED",
 	}
 	return res, err
-}
-
-// project applies keep, transforms and aliases, in that order.
-func project(f *frame.Frame, cols []contract.Column) (*frame.Frame, error) {
-	index := map[string]int{}
-	for i, fl := range f.Fields {
-		index[fl.Name] = i
-	}
-
-	kept := make([]contract.Column, 0, len(cols))
-	for _, c := range cols {
-		if c.Keep {
-			kept = append(kept, c)
-		}
-	}
-	if len(kept) == 0 {
-		kept = cols
-	}
-
-	fields := make([]frame.Field, len(kept))
-	for i, c := range kept {
-		kind := frame.KindFromContract(c.Type)
-		if c.Transform != nil {
-			if k, ok := transforms.ResultKind(c.Transform.Fn); ok {
-				kind = k
-			} else {
-				return nil, fmt.Errorf("TRANSFORM_NOT_FOUND: %q", c.Transform.Fn)
-			}
-		}
-		fields[i] = frame.Field{Name: c.Output(), Kind: kind}
-	}
-
-	out := frame.New(fields)
-	for _, row := range f.Rows() {
-		newRow := make([]frame.Value, len(kept))
-		for i, c := range kept {
-			src, ok := index[c.Name]
-			if !ok {
-				return nil, fmt.Errorf("COLUMN_NOT_FOUND: %q is not in the source", c.Name)
-			}
-			v := row[src]
-			if c.Transform != nil {
-				call := transforms.Call{Fn: c.Transform.Fn}
-				for _, a := range c.Transform.Args {
-					call.Args = append(call.Args, transforms.Arg{
-						Kind:  transforms.ArgKind(a.Kind),
-						Value: a.Value,
-					})
-				}
-				tv, err := transforms.Apply(call, v, row, index)
-				if err != nil {
-					return nil, err
-				}
-				v = tv
-			}
-			newRow[i] = v
-		}
-		if err := out.Append(newRow); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
 }
 
 func applyFilters(f *frame.Frame, filters []string) (*frame.Frame, error) {
