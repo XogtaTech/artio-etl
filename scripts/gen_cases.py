@@ -199,6 +199,20 @@ CASES = {
     "try_multiply": [(3, [2])],
     "try_divide": [(1, [4]), (1, [0])],
     "try_to_timestamp": [("2026-08-31", []), ("not a date", [])],
+
+    # --- Spark keyed hashing ------------------------------------------------
+    # Strings are the common bucketing/keying case and must be bit-exact.
+    # Integer owners are chosen beyond INT range so Spark itself treats them
+    # as BIGINT — this engine's ints are always 64-bit, and a Spark INT column
+    # hashes as 4 bytes where this engine uses 8 (documented divergence).
+    "hash": [("abc", []), ("hello world", [""]),
+             ("", []),
+             (446744073709551616, []),
+             (-9223372036854775807, [])],
+    "xxhash64": [("abc", []), ("hello world", [""]),
+                 ("", []),
+                 (446744073709551616, []),
+                 (-9223372036854775807, [])],
 }
 
 

@@ -28,6 +28,14 @@ REGISTRY_OUT = "schemas/transform-registry.json"
 # Descriptions match the behaviour implemented in internal/transforms, not a
 # reading of Spark's docs.
 EXTRA = [
+    {"name": "hash", "group": "hash",
+     "description": "Spark's keyed Murmur3 hash: seed 42, each argument folded in turn. Bit-exact with Spark for strings and BIGINT columns.",
+     "returnType": "integer",
+     "arguments": [{"name": "more", "kind": "literal-or-column", "types": ["any"], "required": False, "variadic": True}]},
+    {"name": "xxhash64", "group": "hash",
+     "description": "Spark's keyed XXH64 hash: seed 42, each argument folded in turn. Bit-exact with Spark for strings and BIGINT columns.",
+     "returnType": "integer",
+     "arguments": [{"name": "more", "kind": "literal-or-column", "types": ["any"], "required": False, "variadic": True}]},
     {"name": "convert_tz", "group": "datetime",
      "description": "Converts a timestamp from one named zone to another.",
      "returnType": "timestamp",

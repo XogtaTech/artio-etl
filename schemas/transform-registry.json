@@ -87,6 +87,18 @@
       "signature": "asinh(expr)"
     },
     {
+      "name": "assert_true",
+      "group": "custom",
+      "description": "Throws an exception if `expr` is not true.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "assert_true(expr [, message])"
+    },
+    {
       "name": "atan",
       "group": "custom",
       "description": "Returns the inverse tangent (a.k.a. arc tangent) of `expr`, as if computed by `java.lang.Math.atan`.",
@@ -229,6 +241,18 @@
       "enabled": true,
       "curated": false,
       "signature": "btrim(str)"
+    },
+    {
+      "name": "cast",
+      "group": "custom",
+      "description": "Casts the value `expr` to the target data type `type`. `expr` :: `type` alternative casting syntax is also supported.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "cast(expr AS type)"
     },
     {
       "name": "cbrt",
@@ -396,6 +420,18 @@
       "signature": "conv(num, from_base, to_base)"
     },
     {
+      "name": "convert_timezone",
+      "group": "custom",
+      "description": "Converts the timestamp without time zone `sourceTs` from the `sourceTz` time zone to `targetTz`.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "convert_timezone([sourceTz, ]targetTz, sourceTs)"
+    },
+    {
       "name": "convert_tz",
       "group": "datetime",
       "description": "Converts a timestamp from one named zone to another.",
@@ -480,6 +516,18 @@
       "signature": "csc(expr)"
     },
     {
+      "name": "curdate",
+      "group": "custom",
+      "description": "Returns the current date at the start of query evaluation. All calls of curdate within the same query return the same value.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "curdate()"
+    },
+    {
       "name": "current_date",
       "group": "datetime",
       "description": "Today's date in the run's pinned UTC session. Nondeterministic across runs by nature.",
@@ -525,6 +573,18 @@
         "timestamp"
       ],
       "enabled": true
+    },
+    {
+      "name": "date_diff",
+      "group": "custom",
+      "description": "Returns the number of days from `startDate` to `endDate`.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "date_diff(endDate, startDate)"
     },
     {
       "name": "date_format",
@@ -593,6 +653,30 @@
       "enabled": true
     },
     {
+      "name": "date_trunc",
+      "group": "custom",
+      "description": "Returns timestamp `ts` truncated to the unit specified by the format model `fmt`.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "date_trunc(fmt, ts)"
+    },
+    {
+      "name": "dateadd",
+      "group": "custom",
+      "description": "Returns the date that is `num_days` after `start_date`.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "dateadd(start_date, num_days)"
+    },
+    {
       "name": "datediff",
       "group": "datetime",
       "description": "Returns the number of days between the column and another date column.",
@@ -624,6 +708,30 @@
       "enabled": true,
       "curated": false,
       "signature": "datepart(field, source)"
+    },
+    {
+      "name": "day",
+      "group": "custom",
+      "description": "Returns the day of month of the date/timestamp.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "day(date)"
+    },
+    {
+      "name": "dayname",
+      "group": "custom",
+      "description": "Returns the three-letter abbreviated day name from the given date.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "dayname(date)"
     },
     {
       "name": "dayofmonth",
@@ -922,6 +1030,18 @@
         "any"
       ],
       "enabled": true
+    },
+    {
+      "name": "hash",
+      "group": "custom",
+      "description": "Returns a hash value of the arguments.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "hash(expr1, expr2, ...)"
     },
     {
       "name": "hex",
@@ -1362,6 +1482,18 @@
       "enabled": true
     },
     {
+      "name": "monthname",
+      "group": "custom",
+      "description": "Returns the three-letter abbreviated month name from the given date.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "monthname(date)"
+    },
+    {
       "name": "months_between",
       "group": "custom",
       "description": "If `timestamp1` is later than `timestamp2`, then the result is positive. If `timestamp1` and `timestamp2` are on the same day of month, or both are the last day of month, time of day will be ignored. Otherwise, the difference is calculated based on 31 days per month, and rounded to 8 digits unless roundOff=false.",
@@ -1572,6 +1704,18 @@
       "signature": "power(expr1, expr2)"
     },
     {
+      "name": "printf",
+      "group": "custom",
+      "description": "Returns a formatted string from printf-style format strings.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "printf(strfmt, obj, ...)"
+    },
+    {
       "name": "quarter",
       "group": "custom",
       "description": "Returns the quarter of the year for date, in the range 1 to 4.",
@@ -1608,6 +1752,18 @@
       "signature": "radians(expr)"
     },
     {
+      "name": "raise_error",
+      "group": "custom",
+      "description": "Throws a USER_RAISED_EXCEPTION with `expr` as message.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "raise_error( expr )"
+    },
+    {
       "name": "rand",
       "group": "generator",
       "description": "Uniform random in [0, 1). Nondeterministic across runs by design.",
@@ -1620,6 +1776,18 @@
       "description": "Standard normal random draw. Nondeterministic across runs by design.",
       "returnType": "number",
       "arguments": []
+    },
+    {
+      "name": "regexp",
+      "group": "custom",
+      "description": "Returns true if `str` matches `regexp`, or false otherwise.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "regexp(str, regexp)"
     },
     {
       "name": "regexp_count",
@@ -1656,6 +1824,18 @@
       "enabled": true,
       "curated": false,
       "signature": "regexp_instr(str, regexp)"
+    },
+    {
+      "name": "regexp_like",
+      "group": "custom",
+      "description": "Returns true if `str` matches `regexp`, or false otherwise.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "regexp_like(str, regexp)"
     },
     {
       "name": "regexp_replace",
@@ -1773,6 +1953,18 @@
       "enabled": true,
       "curated": false,
       "signature": "rint(expr)"
+    },
+    {
+      "name": "rlike",
+      "group": "custom",
+      "description": "Returns true if `str` matches `regexp`, or false otherwise.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "rlike(str, regexp)"
     },
     {
       "name": "round",
@@ -2266,6 +2458,18 @@
       "enabled": true
     },
     {
+      "name": "to_unix_timestamp",
+      "group": "custom",
+      "description": "Returns the UNIX timestamp of the given time.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "to_unix_timestamp(timeExp[, fmt])"
+    },
+    {
       "name": "to_utc_timestamp",
       "group": "custom",
       "description": "Given a timestamp like '2017-07-14 02:40:00.0', interprets it as a time in the given time zone, and renders that time as a timestamp in UTC. For example, 'GMT+1' would yield '2017-07-14 01:40:00.0'.",
@@ -2356,6 +2560,18 @@
       "signature": "try_divide(dividend, divisor)"
     },
     {
+      "name": "try_mod",
+      "group": "custom",
+      "description": "Returns the remainder after `expr1`/`expr2`. `dividend` must be a numeric. `divisor` must be a numeric.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "try_mod(dividend, divisor)"
+    },
+    {
       "name": "try_multiply",
       "group": "custom",
       "description": "Returns `expr1`*`expr2` and the result is null on overflow. The acceptable input types are the same with the `*` operator.",
@@ -2378,6 +2594,18 @@
       "enabled": true,
       "curated": false,
       "signature": "try_subtract(expr1, expr2)"
+    },
+    {
+      "name": "try_to_date",
+      "group": "custom",
+      "description": "Parses the `date_str` expression with the `fmt` expression to a date. The function always returns null on an invalid input with/without ANSI SQL mode enabled. By default, it follows casting rules to a date if the `fmt` is omitted.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "try_to_date(date_str[, fmt])"
     },
     {
       "name": "try_to_timestamp",
@@ -2564,6 +2792,18 @@
       "enabled": true,
       "curated": false,
       "signature": "weekofyear(date)"
+    },
+    {
+      "name": "xxhash64",
+      "group": "custom",
+      "description": "Returns a 64-bit hash value of the arguments. Hash seed is 42.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "xxhash64(expr1, expr2, ...)"
     },
     {
       "name": "year",
