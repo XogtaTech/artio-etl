@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Generate the UI's transform registry from what the Go engine actually runs.
+
+The registry was written for the PySpark engine and listed all 410 functions
+its JVM offers. This engine executes 197 of them; offering the rest in the
+picker produced documents that pass every client-side check and then fail at
+run time with UNKNOWN_TRANSFORM — the exact failure a designer exists to
+prevent. So the catalog is generated: the Spark metadata (descriptions, argument
+shapes) is kept for the functions this engine implements, and everything else
+is dropped rather than offered.
+
+Usage:
+    DUMP_TRANSFORMS=/tmp/go_functions.txt \
+        go test ./internal/transforms/ -run TestDumpNames > /dev/null
+    python3 scripts/gen_ui_registry.py /tmp/go_functions.txt
+
+The dump step is why this is a script and not a build-time filter: the list
+comes from the binary, not from grepping register( calls, which cannot see the
+loop registrations.
+"""
+import json
+import sys
+
+REGISTRY_IN = "schemas/transform-registry.spark.json"
+REGISTRY_OUT = "schemas/transform-registry.json"
+
+# Functions this engine registers but the Spark metadata has no entry for.
+# Descriptions match the behaviour implemented in internal/transforms, not a
+# reading of Spark's docs.
+EXTRA = [
+    {"name": "convert_tz", "group": "datetime",
+     "description": "Converts a timestamp from one named zone to another.",
+     "returnType": "timestamp",
+     "arguments": [{"name": "fromTz", "kind": "literal", "types": ["string"], "required": True},
+                   {"name": "toTz", "kind": "literal", "types": ["string"], "required": True}]},
+    {"name": "current_date", "group": "datetime",
+     "description": "Today's date in the run's pinned UTC session. Nondeterministic across runs by nature.",
+     "returnType": "date", "arguments": []},
+    {"name": "current_timestamp", "group": "datetime",
+     "description": "Now, in the run's pinned UTC session. Nondeterministic across runs by nature.",
+     "returnType": "timestamp", "arguments": []},
+    {"name": "mod", "group": "math",
+     "description": "Remainder following the dividend's sign; null for a zero divisor.",
+     "returnType": "integer",
+     "arguments": [{"name": "divisor", "kind": "literal-or-column", "types": ["integer", "number"], "required": True}]},
+    {"name": "now", "group": "datetime",
+     "description": "Alias of current_timestamp.", "returnType": "timestamp", "arguments": []},
+    {"name": "rand", "group": "generator",
+     "description": "Uniform random in [0, 1). Nondeterministic across runs by design.",
+     "returnType": "number", "arguments": []},
+    {"name": "randn", "group": "generator",
+     "description": "Standard normal random draw. Nondeterministic across runs by design.",
+     "returnType": "number", "arguments": []},
+    {"name": "sha256", "group": "hash",
+     "description": "SHA-256 digest as hex. Spell it sha2(expr, 256) for documents both engines read.",
+     "returnType": "string", "arguments": []},
+    {"name": "shiftleft", "group": "math",
+     "description": "Bitwise left shift of the column by the given positions.",
+     "returnType": "integer",
+     "arguments": [{"name": "positions", "kind": "literal-or-column", "types": ["integer"], "required": True}]},
+    {"name": "shiftright", "group": "math",
+     "description": "Arithmetic right shift of the column by the given positions.",
+     "returnType": "integer",
+     "arguments": [{"name": "positions", "kind": "literal-or-column", "types": ["integer"], "required": True}]},
+    {"name": "shiftrightunsigned", "group": "math",
+     "description": "Logical right shift: the sign bit moves like any other.",
+     "returnType": "integer",
+     "arguments": [{"name": "positions", "kind": "literal-or-column", "types": ["integer"], "required": True}]},
+    {"name": "uuid", "group": "generator",
+     "description": "Random v4 UUID per row. Nondeterministic across runs by design.",
+     "returnType": "string", "arguments": []},
+]
+
+AGGREGATES = [
+    ("any", "True when any non-null value in the group is true.", "boolean", ["any"]),
+    ("approx_count_distinct", "Exact count of distinct values — an honest superset of the estimate its name promises.", "integer", ["any"]),
+    ("avg", "Mean of the column across each group, ignoring nulls.", "number", ["integer", "number"]),
+    ("bit_and", "Bitwise AND of the group's integer values.", "integer", ["integer"]),
+    ("bit_or", "Bitwise OR of the group's integer values.", "integer", ["integer"]),
+    ("bit_xor", "Bitwise XOR of the group's integer values.", "integer", ["integer"]),
+    ("bool_and", "True only when every non-null value in the group is true.", "boolean", ["boolean"]),
+    ("bool_or", "True when any non-null value in the group is true.", "boolean", ["boolean"]),
+    ("count", "Counts the rows in each group where the column is not null.", "integer", ["any"]),
+    ("every", "True only when every non-null value in the group is true.", "boolean", ["boolean"]),
+    ("first", "The group's first non-null value.", "any", ["any"]),
+    ("kurtosis", "Excess kurtosis with the sample-size correction; null below four observations.", "number", ["integer", "number"]),
+    ("last", "The group's last non-null value.", "any", ["any"]),
+    ("max", "Largest value of the column in each group.", "any", ["any"]),
+    ("median", "Middle value after sorting, or the mean of the middle pair.", "number", ["integer", "number"]),
+    ("min", "Smallest value of the column in each group.", "any", ["any"]),
+    ("mode", "Most frequent value in the group; ties resolve to the first value that reached the winning count.", "any", ["any"]),
+    ("skewness", "Size-adjusted skewness; null below three observations.", "number", ["integer", "number"]),
+    ("stddev", "Sample standard deviation across each group.", "number", ["integer", "number"]),
+    ("stddev_pop", "Population standard deviation across each group.", "number", ["integer", "number"]),
+    ("stddev_samp", "Sample standard deviation across each group.", "number", ["integer", "number"]),
+    ("sum", "Adds the column across each group.", "number", ["integer", "number"]),
+    ("variance", "Sample variance across each group.", "number", ["integer", "number"]),
+    ("var_pop", "Population variance across each group.", "number", ["integer", "number"]),
+    ("var_samp", "Sample variance across each group.", "number", ["integer", "number"]),
+]
+
+
+def main() -> None:
+    names_file = sys.argv[1]
+    go_names = {line.strip() for line in open(names_file) if line.strip()}
+
+    spark = json.load(open(REGISTRY_IN))
+    by_name = {f["name"]: f for f in spark["functions"]}
+
+    kept, dropped = [], []
+    for name in sorted(go_names):
+        if name in by_name:
+            kept.append(by_name[name])
+            continue
+        extra = [e for e in EXTRA if e["name"] == name]
+        if extra:
+            kept.append(extra[0])
+        else:
+            dropped.append(name)
+
+    out = {
+        "version": spark.get("version"),
+        "engine": "etl-engine-go",
+        "note": (
+            "Generated by scripts/gen_ui_registry.py from the Go engine's own "
+            "registry dump. Function entries carry the shared metadata where it "
+            "exists; aggregates are this engine's own list."
+        ),
+        "functions": kept,
+        "aggregates": [
+            {"name": n, "description": d, "returnType": rt,
+             "inputTypes": it, "enabled": True}
+            for n, d, rt, it in AGGREGATES
+        ],
+    }
+    json.dump(out, open(REGISTRY_OUT, "w"), indent=2)
+    open(REGISTRY_OUT, "a").write("\n")
+
+    print(f"kept {len(kept)} of {len(go_names)} registered functions")
+    if dropped:
+        print("no metadata for (added nothing — fix gen_ui_registry.py):")
+        for name in dropped:
+            print(f"  - {name}")
+
+
+if __name__ == "__main__":
+    main()

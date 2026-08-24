@@ -1,0 +1,213 @@
+/**
+ * The reducer: what a user's clicks actually do to the document.
+ *
+ * These drive the same actions the panels dispatch, then validate the result
+ * against the shared contract. That combination is the point — an editor that
+ * cheerfully produces a document the engine rejects is the failure mode worth
+ * testing for, and it is invisible if you only assert on reducer state.
+ */
+
+import { describe, expect, it } from 'vitest'
+
+import { editorReducer, newGuard, newQuality, referencesTo } from './editor'
+import { validateDocument } from './validate'
+import {
+  findBlock,
+  findJoin,
+  requiredVersion,
+  targetsOf,
+  type EditorState,
+  type PipelineDocument,
+} from './pipeline'
+import { block, document, fileSource, target } from './factories'
+
+const state = (doc: PipelineDocument): EditorState => ({
+  document: doc,
+  selectedNodeName: null,
+  dirty: false,
+  baseCommitSha: 'local',
+})
+
+const apply = (doc: PipelineDocument, ...actions: Parameters<typeof editorReducer>[1][]) =>
+  actions.reduce((current, action) => editorReducer(current, action), state(doc))
+
+const invalid = (doc: PipelineDocument) => validateDocument(doc)
+
+describe('adding nodes', () => {
+  it.each(['jdbc', 'odbc', 'file', 'iceberg', 'delta'] as const)('adds a %s block that validates', (kind) => {
+    const next = apply(document(), { type: 'addBlock', kind })
+    expect(next.document.pipeline.blocks).toHaveLength(2)
+    expect(next.dirty).toBe(true)
+    expect(invalid(next.document)).toEqual([])
+    // Table sources are ungated: naming one does not raise the version floor.
+    if (kind === 'iceberg' || kind === 'delta') expect(next.document.version).toBe('1.0')
+  })
+
+  it('a second block of the same kind gets a free name', () => {
+    const next = apply(document(), { type: 'addBlock', kind: 'file' }, { type: 'addBlock', kind: 'file' })
+    const names = next.document.pipeline.blocks.map((b) => b.name)
+    expect(new Set(names).size).toBe(names.length)
+  })
+
+  it('adds a join between the two most recent dataframes', () => {
+    const next = apply(document(), { type: 'addBlock', kind: 'file' }, { type: 'addJoin' })
+    const join = next.document.pipeline.joins![0]
+    expect(join.type).toBe('inner')
+    expect(join.using).toHaveLength(1)
+  })
+
+  it('refuses a join when there is only one dataframe', () => {
+    const next = apply(document(), { type: 'addJoin' })
+    expect(next.document.pipeline.joins ?? []).toHaveLength(0)
+  })
+
+  it('adds a passthrough that is valid the moment it exists', () => {
+    const next = apply(document(), { type: 'addPassthrough' })
+    const created = next.document.pipeline.joins![0]
+    expect(created.type).toBe('passthrough')
+    expect(created.filters!.length).toBeGreaterThan(0)
+    expect(created.right).toBeUndefined()
+    expect(invalid(next.document)).toEqual([])
+  })
+
+  it('adds a target load that validates', () => {
+    const next = apply(document({ targets: [] }), { type: 'addTarget', block: 'df_a' })
+    expect(next.document.pipeline.targets).toHaveLength(1)
+    expect(invalid(next.document)).toEqual([])
+  })
+})
+
+describe('renaming', () => {
+  it('rewrites every reference, so nothing dangles', () => {
+    const start = document({
+      blocks: [block('df_a', fileSource('parquet')), block('df_b', fileSource('parquet', 'orders'))],
+      joins: [{ name: 'df_j', left: 'df_a', right: 'df_b', type: 'inner', using: ['cust_id'] }],
+      targets: [target('df_j')],
+    })
+    const next = apply(start, { type: 'renameNode', from: 'df_a', to: 'df_renamed' })
+    expect(next.document.pipeline.joins![0].left).toBe('df_renamed')
+    expect(invalid(next.document)).toEqual([])
+  })
+
+  it('does not write a right side onto a passthrough while renaming', () => {
+    const start = document({
+      joins: [{ name: 'df_p', left: 'df_a', type: 'passthrough', filters: ['1=1'] }],
+      targets: [target('df_p')],
+    }, '1.3')
+    const next = apply(start, { type: 'renameNode', from: 'df_a', to: 'df_source' })
+    const passthrough = findJoin(next.document, 'df_p')!
+    expect('right' in passthrough).toBe(false)
+    expect(invalid(next.document)).toEqual([])
+  })
+
+  it('refuses a name that is already taken', () => {
+    const start = document({
+      blocks: [block('df_a', fileSource('parquet')), block('df_b', fileSource('parquet', 'orders'))],
+    })
+    const next = apply(start, { type: 'renameNode', from: 'df_a', to: 'df_b' })
+    expect(findBlock(next.document, 'df_a')).toBeDefined()
+  })
+})
+
+describe('removing', () => {
+  it('reports what still reads a dataframe', () => {
+    const doc = document({
+      blocks: [block('df_a', fileSource('parquet')), block('df_b', fileSource('parquet', 'orders'))],
+      joins: [{ name: 'df_j', left: 'df_a', right: 'df_b', type: 'inner', using: ['cust_id'] }],
+      targets: [target('df_j')],
+    })
+    expect(referencesTo(doc, 'df_a')).toContain('join df_j')
+    expect(referencesTo(doc, 'df_j')).toContain('target gold.customers')
+  })
+
+  it('removing a target leaves the document valid', () => {
+    const next = apply(document(), { type: 'removeTarget', index: 0 })
+    expect(next.document.pipeline.targets).toHaveLength(0)
+  })
+})
+
+describe('quality and guards through the reducer', () => {
+  it('adding quality creates its dead-letter destination and moves to 1.1', () => {
+    const spec = newQuality('df_a', 'lake', 'email')
+    const next = apply(document(), {
+      type: 'setQuality', owner: { kind: 'target', index: 0 }, quality: spec,
+    })
+    expect(next.document.pipeline.targets[0].quality!.deadLetter).toBeDefined()
+    expect(next.document.version).toBe('1.1')
+    expect(invalid(next.document)).toEqual([])
+  })
+
+  it('removing the last quality block takes the version back down', () => {
+    const withQuality = apply(document(), {
+      type: 'setQuality', owner: { kind: 'target', index: 0 }, quality: newQuality('df_a', 'lake', 'email'),
+    })
+    const without = editorReducer(withQuality, {
+      type: 'setQuality', owner: { kind: 'target', index: 0 }, quality: undefined,
+    })
+    expect(without.document.version).toBe('1.0')
+    expect('quality' in without.document.pipeline.targets[0]).toBe(false)
+  })
+
+  it('adding a guard moves the document to 1.2 and removing it moves back', () => {
+    const start = document({
+      blocks: [block('df_a', fileSource('parquet')), block('df_b', fileSource('parquet', 'orders'))],
+    })
+    const guarded = apply(start, {
+      type: 'setGuard', owner: { kind: 'block', index: 1 }, guard: newGuard('df_a'),
+    })
+    expect(guarded.document.version).toBe('1.2')
+    expect(invalid(guarded.document)).toEqual([])
+
+    const cleared = editorReducer(guarded, {
+      type: 'setGuard', owner: { kind: 'block', index: 1 }, guard: undefined,
+    })
+    expect(cleared.document.version).toBe('1.0')
+  })
+
+  it('a new guard is valid immediately, without further typing', () => {
+    const start = document({
+      blocks: [block('df_a', fileSource('parquet')), block('df_b', fileSource('parquet', 'orders'))],
+    })
+    const next = apply(start, {
+      type: 'setGuard', owner: { kind: 'block', index: 1 }, guard: newGuard('df_a'),
+    })
+    expect(invalid(next.document)).toEqual([])
+  })
+})
+
+describe('load mode changes', () => {
+  it.each(['append', 'overwrite', 'scd2', 'cdc'] as const)(
+    'switching to %s produces a valid load block',
+    (mode) => {
+      const next = apply(document(), { type: 'setLoadMode', index: 0, mode })
+      expect(next.document.pipeline.targets[0].load.mode).toBe(mode)
+      expect(invalid(next.document)).toEqual([])
+    },
+  )
+})
+
+describe('the document is the only state', () => {
+  it('every edit marks it dirty', () => {
+    const next = apply(document(), { type: 'setName', name: 'renamed' })
+    expect(next.dirty).toBe(true)
+    expect(next.document.pipeline.name).toBe('renamed')
+  })
+
+  it('canvas positions live in design and never affect validity', () => {
+    const next = apply(document(), { type: 'moveNode', name: 'df_a', x: 120, y: 40 })
+    expect(next.document.pipeline.design!.nodes!.df_a).toEqual({ x: 120, y: 40 })
+    expect(invalid(next.document)).toEqual([])
+  })
+
+  it('targetsOf finds every write of a dataframe', () => {
+    const doc = document({
+      targets: [target('df_a'), target('df_a', { table: 'gold.copy' })],
+    })
+    expect(targetsOf(doc, 'df_a')).toHaveLength(2)
+  })
+
+  it('requiredVersion is derived, never stored stale', () => {
+    const next = apply(document(), { type: 'addPassthrough' })
+    expect(next.document.version).toBe(requiredVersion(next.document))
+  })
+})

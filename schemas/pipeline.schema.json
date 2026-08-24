@@ -1,0 +1,1559 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xogtatech.com/schemas/pipeline.schema.json",
+  "title": "Pipeline definition",
+  "description": "The contract between the UI (producer) and the PySpark engine (consumer). v1.0 \u2014 see docs/SPEC.md \u00a74 and docs/IMPLEMENTATION_BLUEPRINT.md \u00a73.",
+  "type": "object",
+  "required": [
+    "version",
+    "pipeline"
+  ],
+  "properties": {
+    "version": {
+      "type": "string",
+      "pattern": "^1\\.[0-4]$",
+      "description": "1.0; 1.1 for `quality`; 1.2 for `when`; 1.3 for a `passthrough` join; 1.4 for `groupBy`/`aggregates` on a join; 1.5 for Iceberg or Delta table sources. The engine reads all of them."
+    },
+    "pipeline": {
+      "type": "object",
+      "required": [
+        "name",
+        "blocks",
+        "targets"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "description": {
+          "type": "string"
+        },
+        "design": {
+          "$ref": "#/$defs/design"
+        },
+        "parameters": {
+          "type": "array",
+          "description": "Run parameters this pipeline expects; values supplied at launch by Raaga (additional metadata), referenced as ${name}",
+          "items": {
+            "$ref": "#/$defs/parameter"
+          }
+        },
+        "blocks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/block"
+          }
+        },
+        "joins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/join"
+          }
+        },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/target"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "dfName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "design": {
+      "type": "object",
+      "description": "Canvas presentation only. Preserved by the engine model and ignored by planning.",
+      "properties": {
+        "viewport": {
+          "type": "object",
+          "required": [
+            "x",
+            "y",
+            "zoom"
+          ],
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "zoom": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 4
+            }
+          },
+          "additionalProperties": false
+        },
+        "nodes": {
+          "type": "object",
+          "description": "Keyed by dataframe name; nodes may be omitted and the UI supplies deterministic fallbacks.",
+          "propertyNames": {
+            "$ref": "#/$defs/dfName"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "x",
+              "y"
+            ],
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "parameter": {
+      "type": "object",
+      "required": [
+        "name",
+        "type"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "type": {
+          "enum": [
+            "string",
+            "int",
+            "bigint",
+            "date",
+            "timestamp",
+            "boolean",
+            "decimal"
+          ]
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "guard": {
+      "description": "Conditional execution (ADR 0006). Discriminated on kind, because *when* a guard can be resolved is part of its meaning: a parameter guard resolves in the planner, before Spark starts; a rowCount guard is a fact about data and resolves only at run time.",
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "parameter",
+            "rowCount"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "parameter"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/guardParameter"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "rowCount"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/guardRowCount"
+          }
+        }
+      ]
+    },
+    "guardScalar": {
+      "description": "A guard compares against a literal, never an expression. Null is absent because a declared parameter always has a value.",
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ]
+    },
+    "guardParameter": {
+      "type": "object",
+      "required": [
+        "kind",
+        "parameter",
+        "operator",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "const": "parameter"
+        },
+        "parameter": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "Must name a parameter this pipeline declares; the semantic stage also checks the comparison against its declared type."
+        },
+        "operator": {
+          "enum": [
+            "equals",
+            "notEquals",
+            "in",
+            "notIn",
+            "greaterThan",
+            "greaterOrEqual",
+            "lessThan",
+            "lessOrEqual"
+          ]
+        },
+        "value": {}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "description": "Membership operators take a list; every other operator takes one scalar.",
+          "if": {
+            "properties": {
+              "operator": {
+                "enum": [
+                  "in",
+                  "notIn"
+                ]
+              }
+            },
+            "required": [
+              "operator"
+            ]
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/guardScalar"
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/guardScalar"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "guardRowCount": {
+      "description": "Compares another dataframe's row count. This costs one Spark action: the counted dataframe becomes a consumer, so the planner caches it and the count is paid once.",
+      "type": "object",
+      "required": [
+        "kind",
+        "dataframe",
+        "operator",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "const": "rowCount"
+        },
+        "dataframe": {
+          "$ref": "#/$defs/dfName"
+        },
+        "operator": {
+          "enum": [
+            "equals",
+            "notEquals",
+            "greaterThan",
+            "greaterOrEqual",
+            "lessThan",
+            "lessOrEqual"
+          ]
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "connectionRef": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Named connection resolved by the engine. Never a URL and never a credential.",
+      "not": {
+        "pattern": "://"
+      }
+    },
+    "optionKey": {
+      "description": "Rejects secret-like keys case-insensitively. The semantic validator repeats this recursively over the whole document.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!.*[pP][aA][sS][sS][wW][oO][rR][dD])(?!.*[tT][oO][kK][eE][nN])(?!.*[sS][eE][cC][rR][eE][tT])(?!.*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL])(?!.*[pP][rR][iI][vV][aA][tT][eE][-_]?[kK][eE][yY]).*$"
+    },
+    "options": {
+      "type": "object",
+      "description": "Format-specific reader options. Values are scalars; the semantic validator allows only an audited set per format.",
+      "propertyNames": {
+        "$ref": "#/$defs/optionKey"
+      },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      }
+    },
+    "block": {
+      "type": "object",
+      "required": [
+        "name",
+        "source"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/dfName"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/column"
+          }
+        },
+        "cache": {
+          "type": "boolean",
+          "description": "Optional override; engine auto-caches any df used more than once"
+        },
+        "quality": {
+          "$ref": "#/$defs/quality"
+        },
+        "when": {
+          "$ref": "#/$defs/guard",
+          "description": "Read this source only when the guard holds. Anything reading this dataframe is skipped with it."
+        }
+      },
+      "allOf": [
+        {
+          "description": "CSV has no reliable self-describing schema, so a deterministic run needs explicit columns.",
+          "if": {
+            "properties": {
+              "source": {
+                "properties": {
+                  "format": {
+                    "const": "csv"
+                  }
+                },
+                "required": [
+                  "format"
+                ]
+              }
+            },
+            "required": [
+              "source"
+            ]
+          },
+          "then": {
+            "required": [
+              "columns"
+            ],
+            "properties": {
+              "columns": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "source": {
+      "description": "Discriminated on kind. if/then rather than oneOf so a failure is reported against the branch the author selected, instead of the branch that happens to fail first.",
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "jdbc",
+            "odbc",
+            "file",
+            "iceberg",
+            "delta"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "jdbc",
+                  "odbc"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/databaseSource"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "file"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/fileSource"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "iceberg",
+                  "delta"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/tableSource"
+          }
+        }
+      ]
+    },
+    "databaseSource": {
+      "type": "object",
+      "required": [
+        "kind",
+        "connection",
+        "mode"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "jdbc",
+            "odbc"
+          ]
+        },
+        "connection": {
+          "$ref": "#/$defs/connectionRef"
+        },
+        "mode": {
+          "enum": [
+            "table",
+            "sql"
+          ]
+        },
+        "table": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sql": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exactly one read-only statement; enforced by the semantic validator after parsing."
+        },
+        "options": {
+          "$ref": "#/$defs/options"
+        }
+      },
+      "allOf": [
+        {
+          "description": "Table mode names a table and never carries SQL.",
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "table"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "required": [
+              "table"
+            ],
+            "not": {
+              "required": [
+                "sql"
+              ]
+            }
+          }
+        },
+        {
+          "description": "SQL mode carries one statement and never names a table.",
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "sql"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "required": [
+              "sql"
+            ],
+            "not": {
+              "required": [
+                "table"
+              ]
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "fileSource": {
+      "type": "object",
+      "required": [
+        "kind",
+        "connection",
+        "format",
+        "path"
+      ],
+      "properties": {
+        "kind": {
+          "const": "file"
+        },
+        "connection": {
+          "$ref": "#/$defs/connectionRef"
+        },
+        "format": {
+          "enum": [
+            "ebcdic",
+            "csv",
+            "fixed",
+            "avro",
+            "parquet",
+            "orc"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "layout": {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "copybook",
+                "file-layout",
+                "extracted"
+              ]
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Repo path to the copybook or layout file; omitted for extracted (self-describing) formats"
+            }
+          },
+          "additionalProperties": false
+        },
+        "options": {
+          "$ref": "#/$defs/options"
+        }
+      },
+      "allOf": [
+        {
+          "description": "EBCDIC is read through a copybook.",
+          "if": {
+            "properties": {
+              "format": {
+                "const": "ebcdic"
+              }
+            },
+            "required": [
+              "format"
+            ]
+          },
+          "then": {
+            "required": [
+              "layout"
+            ],
+            "properties": {
+              "layout": {
+                "required": [
+                  "kind",
+                  "ref"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "copybook"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "Fixed-width is read through a file layout.",
+          "if": {
+            "properties": {
+              "format": {
+                "const": "fixed"
+              }
+            },
+            "required": [
+              "format"
+            ]
+          },
+          "then": {
+            "required": [
+              "layout"
+            ],
+            "properties": {
+              "layout": {
+                "required": [
+                  "kind",
+                  "ref"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "file-layout"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "Self-describing formats carry their own schema; a layout ref would be ignored, so it is rejected.",
+          "if": {
+            "properties": {
+              "format": {
+                "enum": [
+                  "avro",
+                  "parquet",
+                  "orc"
+                ]
+              }
+            },
+            "required": [
+              "format"
+            ]
+          },
+          "then": {
+            "properties": {
+              "layout": {
+                "properties": {
+                  "kind": {
+                    "const": "extracted"
+                  }
+                },
+                "not": {
+                  "required": [
+                    "ref"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "CSV declares its columns in the block, not in a layout file.",
+          "if": {
+            "properties": {
+              "format": {
+                "const": "csv"
+              }
+            },
+            "required": [
+              "format"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "layout"
+              ]
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "tableSource": {
+      "type": "object",
+      "description": "A governed Iceberg or Delta table in a configured Spark catalog. Catalog and table identity are preserved for zone-to-zone lineage.",
+      "required": [
+        "kind",
+        "catalog",
+        "table"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "iceberg",
+            "delta"
+          ]
+        },
+        "catalog": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z_0-9-]*$"
+        },
+        "table": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z_0-9-]*(\\.[A-Za-z_][A-Za-z_0-9-]*)*$"
+        },
+        "options": {
+          "$ref": "#/$defs/options"
+        }
+      },
+      "additionalProperties": false
+    },
+    "column": {
+      "type": "object",
+      "required": [
+        "name",
+        "type",
+        "keep"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "keep": {
+          "type": "boolean"
+        },
+        "alias": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Output name; the effective name is alias ?? name and must be unique within the block after keep/drop."
+        },
+        "transform": {
+          "type": "object",
+          "required": [
+            "fn"
+          ],
+          "properties": {
+            "fn": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Registered Spark SQL function name \u2014 see transform-registry.json"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/transformArg"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "transformArg": {
+      "description": "Tagged argument. Raw SQL expressions are never accepted.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "kind": {
+              "const": "literal"
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "kind": {
+              "const": "column"
+            },
+            "value": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Column name present after projection"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "aggregate": {
+      "description": "One aggregation over the rows of a group. The owning column is the implicit and only argument, mirroring how a block transform owns its column (blueprint \u00a73.3).",
+      "type": "object",
+      "required": [
+        "column",
+        "fn"
+      ],
+      "properties": {
+        "column": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A column present on this node's output before grouping."
+        },
+        "fn": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Registered aggregate name \u2014 see the `aggregates` array in transform-registry.json. The transform registry's `functions` are not reachable here, and vice versa."
+        },
+        "alias": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Output name. Defaults to `fn_column`, and must be unique across the group keys and the other aggregates."
+        }
+      },
+      "additionalProperties": false
+    },
+    "join": {
+      "description": "Dataframes derived from other dataframes. A `passthrough` derives one from a single input; every other type derives one from two (ADR 0007).",
+      "type": "object",
+      "required": [
+        "name",
+        "left",
+        "type"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/dfName"
+        },
+        "left": {
+          "$ref": "#/$defs/dfName"
+        },
+        "right": {
+          "$ref": "#/$defs/dfName"
+        },
+        "type": {
+          "enum": [
+            "inner",
+            "left",
+            "right",
+            "full",
+            "cross",
+            "semi",
+            "anti",
+            "passthrough"
+          ]
+        },
+        "using": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "filters": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "groupBy": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Group the derived rows by these columns. The node's output becomes exactly these columns plus one column per aggregate; everything else is dropped, as SQL grouping requires. Applied after `filters` (ADR 0008)."
+        },
+        "aggregates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/aggregate"
+          },
+          "minItems": 1,
+          "description": "One aggregation per output column, over the rows of each group."
+        },
+        "having": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "description": "Predicates over the grouped rows \u2014 SQL's HAVING. They may name group keys and aggregate output names, and nothing else, because nothing else survives grouping. `filters` remains the pre-grouping half (WHERE); the two are separate fields so that adding grouping to a node can never silently change when its existing predicates run (ADR 0008)."
+        },
+        "when": {
+          "$ref": "#/$defs/guard",
+          "description": "Perform this join only when the guard holds."
+        }
+      },
+      "allOf": [
+        {
+          "description": "Grouping and aggregation are one feature, not two independent fields. A `groupBy` with nothing to aggregate is a distinct wearing the wrong name, and aggregates with no keys silently collapse the frame to a single row. Both may earn their own contract later; neither should be reachable by leaving a field out (ADR 0008).",
+          "dependentRequired": {
+            "groupBy": [
+              "aggregates"
+            ],
+            "aggregates": [
+              "groupBy"
+            ],
+            "having": [
+              "groupBy"
+            ]
+          }
+        },
+        {
+          "description": "A passthrough reads one dataframe and passes through the rows its predicates admit. `right` and `using` are forbidden rather than ignored, so a document cannot carry a right-hand side that does nothing; `filters` is required, because a passthrough with no predicate is an alias with a misleading name.",
+          "if": {
+            "properties": {
+              "type": {
+                "const": "passthrough"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "filters"
+            ],
+            "properties": {
+              "right": false,
+              "using": false,
+              "filters": {
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "required": [
+              "right"
+            ]
+          }
+        },
+        {
+          "description": "A cross join has no keys.",
+          "if": {
+            "properties": {
+              "type": {
+                "const": "cross"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "using": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "description": "Every other join type joins on at least one key.",
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "inner",
+                  "left",
+                  "right",
+                  "full",
+                  "semi",
+                  "anti"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "using"
+            ],
+            "properties": {
+              "using": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "target": {
+      "type": "object",
+      "required": [
+        "block",
+        "format",
+        "catalog",
+        "table",
+        "load"
+      ],
+      "properties": {
+        "block": {
+          "$ref": "#/$defs/dfName"
+        },
+        "format": {
+          "enum": [
+            "iceberg",
+            "delta"
+          ]
+        },
+        "catalog": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Named catalog (Polaris / Unity Catalog / etc.)"
+        },
+        "table": {
+          "type": "string",
+          "minLength": 1
+        },
+        "load": {
+          "$ref": "#/$defs/load"
+        },
+        "quality": {
+          "$ref": "#/$defs/quality"
+        },
+        "when": {
+          "$ref": "#/$defs/guard",
+          "description": "Write only when the guard holds. `{\"kind\":\"rowCount\",\"dataframe\":<this target's block>,\"operator\":\"greaterThan\",\"value\":0}` is the \"don't write an empty batch\" case."
+        }
+      },
+      "additionalProperties": false
+    },
+    "load": {
+      "description": "Discriminated on mode; each variant carries only its own fields. if/then keeps a failure attached to the mode the author chose.",
+      "type": "object",
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "append",
+            "overwrite",
+            "scd2",
+            "cdc"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "append"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/loadAppend"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "overwrite"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/loadOverwrite"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "scd2"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/loadScd2"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "cdc"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/loadCdc"
+          }
+        }
+      ]
+    },
+    "loadAppend": {
+      "type": "object",
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "const": "append"
+        }
+      },
+      "additionalProperties": false
+    },
+    "loadOverwrite": {
+      "type": "object",
+      "required": [
+        "mode",
+        "strategy"
+      ],
+      "properties": {
+        "mode": {
+          "const": "overwrite"
+        },
+        "strategy": {
+          "const": "table",
+          "description": "Only whole-table overwrite in v1; dynamic partition overwrite is a future addition."
+        }
+      },
+      "additionalProperties": false
+    },
+    "loadScd2": {
+      "type": "object",
+      "required": [
+        "mode",
+        "keys",
+        "trackedColumns",
+        "effectiveFrom"
+      ],
+      "properties": {
+        "mode": {
+          "const": "scd2"
+        },
+        "keys": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "trackedColumns": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "effectiveFrom": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Input column; non-null values required at run time."
+        },
+        "effectiveTo": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Target metadata column"
+        },
+        "currentFlag": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Target metadata column"
+        }
+      },
+      "additionalProperties": false
+    },
+    "loadCdc": {
+      "type": "object",
+      "required": [
+        "mode",
+        "keys",
+        "operationColumn",
+        "sequenceColumn",
+        "operations"
+      ],
+      "properties": {
+        "mode": {
+          "const": "cdc"
+        },
+        "keys": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "operationColumn": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sequenceColumn": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Orderable and non-null"
+        },
+        "operations": {
+          "type": "object",
+          "required": [
+            "insert",
+            "update",
+            "delete"
+          ],
+          "properties": {
+            "insert": {
+              "$ref": "#/$defs/operationCodes"
+            },
+            "update": {
+              "$ref": "#/$defs/operationCodes"
+            },
+            "delete": {
+              "$ref": "#/$defs/operationCodes"
+            }
+          },
+          "additionalProperties": false
+        },
+        "deleteMode": {
+          "enum": [
+            "hard",
+            "soft"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "operationCodes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "deadLetter": {
+      "type": "object",
+      "description": "Where rejected rows go. Required wherever quality rules exist: a rule that rejects rows without saying where they went turns a data problem into an invisible one, and the row that broke a load is the row an operator needs.",
+      "required": [
+        "format",
+        "catalog",
+        "table"
+      ],
+      "properties": {
+        "format": {
+          "enum": [
+            "iceberg",
+            "delta"
+          ]
+        },
+        "catalog": {
+          "type": "string",
+          "minLength": 1
+        },
+        "table": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "columnRule": {
+      "type": "object",
+      "description": "A constraint on one column's values.",
+      "required": [
+        "column",
+        "kind"
+      ],
+      "properties": {
+        "column": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "notNull",
+            "unique",
+            "inSet",
+            "between",
+            "matches",
+            "maxLength"
+          ]
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Allowed values, for inSet"
+        },
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tolerance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Fraction of rows allowed to fail before the rule does. 0 \u2014 the default \u2014 means one bad row fails it."
+        }
+      },
+      "allOf": [
+        {
+          "description": "inSet names the values it allows.",
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "inSet"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "values"
+            ]
+          }
+        },
+        {
+          "description": "between needs a bound; one is enough.",
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "between"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "minimum"
+                ]
+              },
+              {
+                "required": [
+                  "maximum"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "description": "matches carries the expression it matches against.",
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "matches"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "pattern"
+            ]
+          }
+        },
+        {
+          "description": "maxLength carries the length.",
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "maxLength"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "length"
+            ]
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "rowRule": {
+      "type": "object",
+      "description": "A predicate every row must satisfy. SQL, like a join filter, and rendered the same way: `${parameter}` becomes an escaped literal, never pasted text.",
+      "required": [
+        "name",
+        "expression"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "expression": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tolerance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "quality": {
+      "type": "object",
+      "description": "Data quality rules and where rejected rows go. Column rules constrain values; row rules are predicates over the whole row.",
+      "required": [
+        "deadLetter"
+      ],
+      "properties": {
+        "deadLetter": {
+          "$ref": "#/$defs/deadLetter"
+        },
+        "onFailure": {
+          "enum": [
+            "fail",
+            "warn",
+            "quarantine"
+          ],
+          "default": "fail",
+          "description": "fail \u2014 stop before the write, rejected rows still land in the dead-letter table; warn \u2014 write everything and record the failures; quarantine \u2014 write the passing rows and divert the rest."
+        },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/columnRule"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/rowRule"
+          }
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "columns"
+          ]
+        },
+        {
+          "required": [
+            "rows"
+          ]
+        }
+      ],
+      "additionalProperties": false
+    }
+  }
+}
