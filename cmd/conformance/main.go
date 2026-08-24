@@ -126,6 +126,12 @@ func canonical(v frame.Value) string {
 			return "true"
 		}
 		return "false"
+	case frame.KindDate:
+		// Rendered the way Spark prints a date, so the two engines are
+		// compared on meaning rather than on RFC3339 versus SQL formatting.
+		return v.T.UTC().Format("2006-01-02")
+	case frame.KindTimestamp:
+		return v.T.UTC().Format("2006-01-02 15:04:05")
 	default:
 		return v.String()
 	}

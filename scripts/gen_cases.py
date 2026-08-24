@@ -114,6 +114,91 @@ CASES = {
     "date_add": [("2026-07-30", [3])], "date_sub": [("2026-08-02", [3])],
     "datediff": [("2026-08-02", ["2026-08-01"])],
     "to_date": [("2026-08-31", [])],
+
+    # --- datetime brought in to complete the Spark surface ----------------------
+    # dayofweek is Sunday-first in Spark: 2026-08-24 is a Monday, so 2.
+    "quarter": [("2026-08-31", []), ("2026-01-15", [])],
+    "dayofweek": [("2026-08-24", []), ("2026-08-28", [])],
+    "weekday": [("2026-08-24", []), ("2026-08-28", [])],
+    "dayofyear": [("2026-02-01", []), ("2026-12-31", [])],
+    "weekofyear": [("2026-01-01", []), ("2026-08-24", [])],
+    "hour": [("2026-08-24 13:14:15", []), ("2026-08-24 00:30:00", [])],
+    "minute": [("2026-08-24 13:14:15", [])],
+    "second": [("2026-08-24 13:14:15", [])],
+    "make_date": [(2026, [2, 28]), (2026, [2, 30]), (2024, [2, 29])],
+    "add_months": [("2026-01-31", [1]), ("2026-03-31", [-1]), ("2024-01-31", [1])],
+    "months_between": [
+        ("2026-03-15", ["2026-01-15"]),
+        ("2026-03-16 12:00:00", ["2026-01-15"]),
+    ],
+    "next_day": [("2026-08-24", ["FRIDAY"]), ("2026-08-24", ["Monday"])],
+    "from_unixtime": [(86400, []), (0, ["yyyy-MM-dd"])],
+    "unix_timestamp": [("1970-01-02 00:00:00", []), ("2026-08-31", [])],
+    "unix_seconds": [("2026-01-02 03:04:05", [])],
+    "unix_millis": [("2026-01-02 03:04:05", [])],
+    "unix_micros": [("2026-01-02 03:04:05", [])],
+    "unix_date": [("1970-01-02", []), ("2026-08-31", [])],
+    "date_from_unix_date": [(1, []), (19000, [])],
+    "timestamp_seconds": [(86400, []), (0, [])],
+    "timestamp_millis": [(1000, []), (-1000, [])],
+    "timestamp_micros": [(1000000, [])],
+    "convert_tz": [("2026-06-01 12:00:00", ["America/New_York", "UTC"]),
+                   ("2026-06-01 12:00:00", ["UTC", "Asia/Kolkata"])],
+    "from_utc_timestamp": [("2026-06-01 12:00:00", ["America/New_York"]),
+                           ("2026-01-01 00:30:00", ["Asia/Tokyo"])],
+    "to_utc_timestamp": [("2026-06-01 12:00:00", ["America/New_York"]),
+                         ("2026-01-01 00:30:00", ["Asia/Tokyo"])],
+
+    # --- regex extraction ---------------------------------------------------------
+    # The default index is capture group one, so the patterns group explicitly.
+    "regexp_extract": [("order 12345 shipped", ["([0-9]+)"]),
+                       ("ab", ["(a)(b)", 2]),
+                       ("no digits here", ["([0-9]+)"])],
+    "regexp_substr": [("order 12345 shipped", ["([0-9]+)"])],
+    "regexp_count": [("a1b22c333", ["[0-9]+"]), ("abc", ["[0-9]+"])],
+    "regexp_instr": [("order 12345", ["[0-9]+"]), ("no match", ["[0-9]+"])],
+
+    # --- URLs ----------------------------------------------------------------------
+    "parse_url": [
+        ("https://user@example.com:8080/path/page?q=hello#frag", ["HOST"]),
+        ("https://example.com/path", ["PATH"]),
+        ("https://example.com/p?q=hello", ["QUERY"]),
+        ("https://example.com/p?q=hello", ["QUERY:q"]),
+        ("https://example.com:8080/x", ["PORT"]),
+        ("ftp://example.com/file", ["PROTOCOL"]),
+        ("https://example.com/p#frag", ["REF"]),
+        ("https://user:pw@example.com", ["USERINFO"]),
+        ("https://example.com:8080/p?x=1", ["AUTHORITY"]),
+        ("https://example.com/p?x=1", ["FILE"]),
+    ],
+
+    # --- conditionals and types -----------------------------------------------------
+    "if": [(True, ["yes", "no"]), (False, ["yes", "no"]),
+           (5, [1, 2]), (None, [1, 2])],
+    "typeof": [(42, []), (4.5, []), (True, []), ("s", [])],
+
+    # --- masking and encodings --------------------------------------------------------
+    "mask": [("Ada-42", []), ("a1", ["#", "#", "#"])],
+    "encode": [("hello", ["UTF-8"]), ("hello", ["BOGUS"])],
+    "decode": [("hello", ["utf-8"]), ("hello", ["BOGUS"])],
+
+    # --- hashes -------------------------------------------------------------------------
+    "sha": [("abc", [])], "sha1": [("abc", [])], "sha256": [("abc", [])],
+
+    # --- hex of an integer reads its digits -----------------------------------------------
+    "hex": [(255, []), ("AB", [])],
+
+    # --- integer arithmetic -----------------------------------------------------------------
+    "mod": [(-7, [3]), (7, [3]), (7, [0])],
+    "shiftleft": [(1, [3])], "shiftright": [(16, [2])],
+    "shiftrightunsigned": [(-1, [60]), (-8, [1])],
+
+    # --- the try_ family: null on the edge instead of an error ------------------------------
+    "try_add": [(1, [2]), (9223372036854775807, [1])],
+    "try_subtract": [(-9223372036854775808, [1])],
+    "try_multiply": [(3, [2])],
+    "try_divide": [(1, [4]), (1, [0])],
+    "try_to_timestamp": [("2026-08-31", []), ("not a date", [])],
 }
 
 

@@ -137,3 +137,45 @@ The harness compares scalar results for literal inputs. It does not yet cover:
   type exists.
 - **The 7 aggregates** — covered by `internal/aggregate` and its own tests, not
   by this harness.
+
+## 6. Conformance sweep, 2026-08-24 (Spark 4.2.0, local)
+
+The registry now holds 197 scalar functions. 274 deterministic cases were run
+through both engines (`scripts/gen_cases.py` → `cmd/conformance` →
+`scripts/spark_eval.py` → `scripts/compare.py`, under `TZ=UTC`):
+
+| outcome | cases | reading |
+|---|---|---|
+| agree | 256 | byte-equivalent after canonicalisation |
+| differ (type system) | 2 | see below |
+| differ (we answer, Spark nulls) | 2 | see below |
+| Spark raises or lacks the function | 14 | we answer or refuse with a typed error |
+
+**The two type-system differences are literal-typing artefacts, not logic:**
+
+- `shiftrightunsigned(-8, 1)` — Spark's `-8` literal is INT, so it shifts
+  32 bits; `shiftrightunsigned(CAST(-8 AS BIGINT), 1)` returns exactly our
+  answer (this engine's ints are always 64-bit).
+- `typeof(4.5)` — Spark types the literal `decimal(2,1)`; this engine has no
+  decimal kind yet and says `double`.
+
+**Two places where this engine answers and Spark 4.2 nulls:**
+
+- `parse_url(..., 'PORT')` and `'QUERY:key'` — Spark returns NULL for valid
+  URLs; the values here are real.
+- Spark's `parse_url` also silently NULLs *lower-case* part names; documents
+  carrying them work here and silently break there.
+
+**Where Spark raises and this engine answers gracefully** (each deliberate):
+
+- `mod(x, 0)` → null, matching the `try_mod` behaviour Spark itself suggests.
+- `make_date` of an impossible date → null, matching non-ANSI sessions and
+  `try_make_date`; ANSI-on Spark raises instead.
+- unknown charset in `encode`/`decode` → typed error (matching Spark's raise).
+- `convert_tz` and `sha256` are not resolvable as SQL routines in this Spark
+  build; both work here.
+
+The timestamp family (`timestamp_seconds/millis/micros`, the zone shifts,
+`try_to_timestamp`) agrees to the second once both sides render in UTC —
+earlier disagreements were the harness collecting in the JVM's local zone,
+which is why the sweep must run under `TZ=UTC`.

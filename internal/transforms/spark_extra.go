@@ -249,7 +249,9 @@ func init() {
 			// can honour are identity at the byte level.
 			return frame.Str(o.String()), nil
 		}
-		return frame.NullOf(frame.KindString), nil
+		// Spark raises for an unknown charset rather than answering; so do we.
+		return frame.Value{}, fmt.Errorf(
+			"INVALID_CHARSET: %q is not a charset this engine can encode to", args[0].asString())
 	})
 	register("decode", "conversion", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
 		charset := "UTF-8"
@@ -260,7 +262,8 @@ func init() {
 		case "UTF-8", "UTF8", "US-ASCII", "ASCII", "ISO-8859-1", "LATIN1":
 			return frame.Str(o.String()), nil
 		}
-		return frame.NullOf(frame.KindString), nil
+		return frame.Value{}, fmt.Errorf(
+			"INVALID_CHARSET: %q is not a charset this engine can decode from", args[0].asString())
 	})
 
 	// ---- hash ---------------------------------------------------------------
@@ -290,13 +293,20 @@ func init() {
 			return frame.Int(f(int64(a), int64(b))), nil
 		})
 	}
-	// mod follows the dividend's sign, as Go's % does and as Spark's mod does;
-	// pmod is the floored variant registered alongside pow above.
-	binaryInt("mod", func(a, b int64) int64 {
-		if b == 0 {
-			return 0
+	// mod follows the dividend's sign, as Go's % does and as Spark's mod
+	// does; pmod is the floored variant registered alongside pow above. A
+	// zero divisor answers null — what Spark's own suggestion (try_mod)
+	// would return — rather than a fabricated remainder.
+	register("mod", "math", frame.KindInt, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		a, ok := o.AsFloat()
+		if !ok || len(args) == 0 {
+			return frame.NullOf(frame.KindInt), nil
 		}
-		return a % b
+		b, ok := args[0].asFloat()
+		if !ok || int64(b) == 0 {
+			return frame.NullOf(frame.KindInt), nil
+		}
+		return frame.Int(int64(a) % int64(b)), nil
 	})
 	binaryInt("shiftleft", func(a, b int64) int64 { return a << uint(b&63) })
 	binaryInt("shiftright", func(a, b int64) int64 { return a >> uint(b&63) })
