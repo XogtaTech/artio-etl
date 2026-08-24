@@ -306,6 +306,18 @@ func (c *Column) View() *Column {
 	}
 	if c.nulls != nil {
 		v.nulls = c.nulls[:len(c.nulls):len(c.nulls)]
+		if c.n%64 != 0 {
+			// Clipping the capacity keeps an append from reallocating into
+			// shared storage, but markNull writes the bitmap in place: while
+			// n falls short of a word boundary, the next null either column
+			// appends lands inside the last word — and whichever column
+			// shares that word would read the other's null as its own. The
+			// words before it only carry bits for cells both columns agree
+			// on, so copying just this one is enough.
+			tail := make([]uint64, len(v.nulls))
+			copy(tail, v.nulls)
+			v.nulls = tail
+		}
 	}
 	if c.kinds != nil {
 		v.kinds = c.kinds[:len(c.kinds):len(c.kinds)]
@@ -358,6 +370,20 @@ func writeKey(b *strings.Builder, k Kind, i int64, s string) {
 		b.WriteString("s:")
 		b.WriteString(s)
 	}
+}
+
+// WriteKeyPart writes one component of a composite key: its length in decimal
+// digits, a colon, then the component's own bytes.
+//
+// Joining components with a delimiter alone is ambiguous — a string carrying
+// the delimiter byte makes ("a", "b\x1fc") read as ("a\x1fb", "c") — so two
+// distinct tuples could land in one hash bucket and join or group as one. A
+// length prefix closes that hole, because exactly that many bytes follow each
+// colon whatever the component contains.
+func WriteKeyPart(b *strings.Builder, part string) {
+	b.WriteString(strconv.Itoa(len(part)))
+	b.WriteByte(':')
+	b.WriteString(part)
 }
 
 // Bytes is what this column retains, for the memory budget. String contents are

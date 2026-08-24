@@ -253,6 +253,45 @@ func TestACloneDoesNotSeeLaterAppends(t *testing.T) {
 	}
 }
 
+// Capacity clipping keeps an append from reallocating into shared arrays, but
+// markNull writes the null bitmap *in place*: while n falls short of a word
+// boundary, the next null lands inside a word both columns still share. Unless
+// View hands over its own copy of that word, a null appended by one column past
+// the clone point makes the other's same-index cell read back as NULL.
+func TestACloneDoesNotInheritANullAppendedAfterIt(t *testing.T) {
+	build := func() *Column {
+		c := NewColumn(KindInt, 0)
+		for i := 0; i < 70; i++ { // 70 cells: the second bitmap word is partial
+			c.Append(Int(int64(i)))
+		}
+		return c
+	}
+
+	// Original appends a null; the view appends a value at the same index.
+	c := build()
+	v := c.View()
+	c.AppendNull()
+	v.Append(Int(99))
+	if got := v.At(70); got.Null || got.I != 99 {
+		t.Fatalf("view's own cell 70 read back as %+v; it inherited the original's null", got)
+	}
+	if !c.IsNull(70) {
+		t.Fatal("the original lost its own null")
+	}
+
+	// And the mirror image: the view appends the null first.
+	c2 := build()
+	v2 := c2.View()
+	v2.AppendNull()
+	c2.Append(Int(99))
+	if c2.At(70).Null {
+		t.Fatal("the original inherited the view's null")
+	}
+	if !v2.IsNull(70) {
+		t.Fatal("the view lost its own null")
+	}
+}
+
 // The iterator's contract, stated as a test because getting it wrong is silent:
 // the row is a view that the next iteration overwrites.
 func TestRowsReusesItsBufferAndAllRowsDoesNot(t *testing.T) {
