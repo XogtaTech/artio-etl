@@ -326,8 +326,14 @@ func init() {
 		}
 		return string(b)
 	})
-	strUnary("hex", func(s string) string {
-		return strings.ToUpper(hex.EncodeToString([]byte(s)))
+	// hex of a number is its integer digits in base 16 — hex(17) is "11" —
+	// while hex of a string is each byte's encoding. Reading a numeric owner as
+	// text would answer the wrong question.
+	register("hex", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		if o.Kind == frame.KindInt {
+			return frame.Str(strings.ToUpper(strconv.FormatInt(o.I, 16))), nil
+		}
+		return frame.Str(strings.ToUpper(hex.EncodeToString([]byte(o.String())))), nil
 	})
 	strUnary("unhex", func(s string) string {
 		b, err := hex.DecodeString(s)
