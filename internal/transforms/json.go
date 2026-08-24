@@ -70,23 +70,19 @@ func init() {
 		if o.Null {
 			return frame.NullOf(frame.KindInt), nil
 		}
-		path := "$"
+		// Malformed payloads and non-array roots answer SQL null, which is
+		// what this Spark version does — not the -1 older docs describe.
 		doc, derr := decodeJSON(o.String())
-		_ = derr
-		segs, err := parseJSONPath(path)
-		if err != nil {
-			return frame.Int(-1), nil
+		if derr != nil {
+			return frame.NullOf(frame.KindInt), nil
 		}
-		if err != nil {
-			return frame.Int(-1), nil
-		}
-		found := walkJSONPath(doc, segs)
+		found := walkJSONPath(doc, nil)
 		if len(found) != 1 {
-			return frame.Int(-1), nil
+			return frame.NullOf(frame.KindInt), nil
 		}
 		arr, ok := found[0].([]any)
 		if !ok {
-			return frame.Int(-1), nil
+			return frame.NullOf(frame.KindInt), nil
 		}
 		return frame.Int(int64(len(arr))), nil
 	})

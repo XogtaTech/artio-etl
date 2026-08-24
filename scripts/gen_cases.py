@@ -215,8 +215,8 @@ CASES = {
                  (-9223372036854775807, [])],
 
     # --- JSON extraction ------------------------------------------------------
-    # get_json_object answers the document's own rendering: strings keep
-    # their quotes, missing paths answer null.
+    # get_json_object renders scalars bare, missing paths answer null, and
+    # $.* over objects is refused here rather than answered empty like Spark.
     "get_json_object": [
         ('{"name":"Acme","open":true}', ["$.name"]),
         ('{"name":"Acme"}', ["$['name']"]),
@@ -232,18 +232,14 @@ CASES = {
         ('{"x":"y"}', ["$"]),
     ],
     "json_array_length": [
-        ('{"list":[1,2,3]}', ["$.list"]),
-        ('{"list":[1,2,3]}', ["$"]),
-        ('{"s":"text"}', ["$.s"]),
-        ('[10,20]', ["$"]),
+        ('[10,20]', []),
+        ('[]', []),
+        ('"text"', []),
+        ('{"list":[1,2,3]}', []),
     ],
-    "from_json": [
-        ('{"amount": 42.5}', ['amount double']),
-        ('{"count": 7}', ['count bigint']),
-        ('{"region": "US"}', ['region string']),
-        ('{"ok": true}', ['ok boolean']),
-        ('{"a":1,"b":2}', ['a int']),
-    ],
+    # from_json is deliberately absent from the sweep: it returns a Row in
+    # Spark, so any scalar answer would differ by representation no matter
+    # what this engine computes. See docs/PARITY.md.
 }
 
 

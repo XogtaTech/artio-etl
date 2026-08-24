@@ -59,9 +59,10 @@ func TestJSONArrayLengthCountsAndRefusesGracefully(t *testing.T) {
 	if got := apply(t, "json_array_length", doc).I; got != 3 {
 		t.Errorf("json_array_length = %d, want 3", got)
 	}
-	// A non-array answers -1, matching Spark.
-	if got := apply(t, "json_array_length", frame.Str(`"text"`)).I; got != -1 {
-		t.Errorf("json_array_length of a string = %d, want -1", got)
+	// A non-array answers SQL null, matching this Spark version — not the -1
+	// older documentation describes.
+	if got := apply(t, "json_array_length", frame.Str(`"text"`)); !got.Null {
+		t.Errorf("json_array_length of a string = %v, want null", got.String())
 	}
 }
 

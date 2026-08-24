@@ -179,3 +179,24 @@ The timestamp family (`timestamp_seconds/millis/micros`, the zone shifts,
 `try_to_timestamp`) agrees to the second once both sides render in UTC —
 earlier disagreements were the harness collecting in the JVM's local zone,
 which is why the sweep must run under `TZ=UTC`.
+
+## 7. JSON extraction sweep, 2026-08-24
+
+`get_json_object` and `json_array_length` were swept against Spark 4.2 after
+implementation. 15 of 16 cases agree byte for byte; the sixteenth is `$.*`
+over an object, where Spark answers a silent null and this engine refuses
+with INVALID_PATH — a deliberate guard, because a document authored against
+the spread behaviour would quietly diverge if routed to Spark.
+
+Three semantics the sweep corrected before they shipped:
+
+- strings render **bare** (`Acme`, not `"Acme"`), unlike older Hive-derived
+  documentation;
+- an explicit JSON `null` answers SQL null, same as a missing path;
+- `json_array_length` takes **no path parameter** in Spark 4.2, and answers
+  SQL null — not -1 — for non-array payloads.
+
+**from_json stays unregistered on purpose.** Even single-field schemas return
+a Row in Spark, so any scalar answer this engine gave would differ by
+representation regardless of correctness. The portable composition is
+`get_json_object(payload, '$.field')` plus `cast`.
