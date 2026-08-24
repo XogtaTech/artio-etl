@@ -157,6 +157,90 @@ func TestAFailingStreamDoesNotReportSuccess(t *testing.T) {
 	}
 }
 
+// Overwrite stages its replacement and swaps it in only at the end. Before
+// that, the table directory was deleted up front, so a stream that failed
+// part-way destroyed good data — on a retry-based scheduler, a matter of time.
+func TestAFailedOverwriteLeavesThePreviousTableStanding(t *testing.T) {
+	f := fixture(t, 100)
+	wh := t.TempDir()
+
+	first, err := Write(f, "t.keep", "overwrite", Options{Warehouse: wh, Format: "csv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := read(t, first)
+
+	boom := func(yield func(*frame.Frame, error) bool) {
+		for batch, err := range frame.Batches(f, 10) {
+			if !yield(batch, err) {
+				return
+			}
+			break
+		}
+		yield(nil, os.ErrClosed)
+	}
+	if _, err := WriteStream(boom, f.Fields, "t.keep", "overwrite",
+		Options{Warehouse: wh, Format: "csv"}); err == nil {
+		t.Fatal("the failing overwrite reported success")
+	}
+
+	table := filepath.Join(wh, "t", "keep")
+	entries, err := os.ReadDir(table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != filepath.Base(first.Files[0]) {
+		t.Fatalf("the failed overwrite disturbed the table: %v", entries)
+	}
+	got, err := os.ReadFile(filepath.Join(table, filepath.Base(first.Files[0])))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Error("the previous table's contents changed after a failed overwrite")
+	}
+	// Nothing staged may survive the failure either; the .staging root itself
+	// is a working area and may stay.
+	if entries, err := os.ReadDir(filepath.Join(wh, ".staging")); err == nil && len(entries) != 0 {
+		t.Errorf("a staging directory survived the failed overwrite: %v", entries)
+	}
+}
+
+// A successful overwrite must leave the manifest pointing at files that exist,
+// under the table's own directory rather than the staging one it was written
+// through.
+func TestASuccessfulOverwriteRelinksTheManifestAndReplacesTheTable(t *testing.T) {
+	f := fixture(t, 100)
+	wh := t.TempDir()
+
+	if _, err := Write(f, "t.swap", "overwrite", Options{Warehouse: wh, Format: "csv"}); err != nil {
+		t.Fatal(err)
+	}
+	half := frame.NewSized(f.Fields, 10)
+	for i, row := range f.Rows() {
+		if i == 10 {
+			break
+		}
+		if err := half.Append(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	second, err := WriteStream(frame.Of(half), f.Fields, "t.swap", "overwrite",
+		Options{Warehouse: wh, Format: "csv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.RowCount != 10 {
+		t.Fatalf("the replaced table holds %d rows, want 10", second.RowCount)
+	}
+	if strings.Contains(second.Files[0], ".staging") {
+		t.Fatalf("manifest still points into staging: %v", second.Files)
+	}
+	if _, err := os.Stat(second.Files[0]); err != nil {
+		t.Fatalf("manifest points at a missing file: %v", err)
+	}
+}
+
 // A batch is sized for the memory a pipeline holds; a row group is sized for
 // the file a reader will open. Tying them together makes a wide pipeline, whose
 // batches are necessarily small, write a Parquet file of hundreds of tiny row

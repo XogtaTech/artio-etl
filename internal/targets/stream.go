@@ -96,17 +96,78 @@ func rowGroupRowsFor(fields []frame.Field) int {
 	return int(n)
 }
 
-// Open prepares a target for a stream of the given schema.
-func Open(fields []frame.Field, table, mode string, opts Options) (*Writer, error) {
-	dir := filepath.Join(opts.Warehouse, strings.ReplaceAll(table, ".", string(os.PathSeparator)))
+// targetDir is where a table's part files live: one directory per table,
+// dotted names split into nested directories.
+func targetDir(opts Options, table string) string {
+	return filepath.Join(opts.Warehouse, strings.ReplaceAll(table, ".", string(os.PathSeparator)))
+}
 
-	if mode == "overwrite" {
-		// Overwrite replaces the data this engine previously landed for the
-		// table. It never touches sibling directories.
-		if err := os.RemoveAll(dir); err != nil {
-			return nil, fmt.Errorf("WRITE_FAILED: %v", err)
-		}
+// newStagingDir creates a private directory for an overwrite's part files.
+//
+// The data being replaced is not touched until the replacement is complete.
+// Deleting the table directory up front meant a mid-stream failure left the
+// table partial or empty exactly where good data stood — and a retry-based
+// scheduler makes that failure a matter of time, not chance.
+func newStagingDir(opts Options, table string) (string, error) {
+	name := fmt.Sprintf("%s-%d-%d",
+		strings.ReplaceAll(table, ".", "_"),
+		time.Now().UTC().UnixNano(), atomic.AddUint64(&partSeq, 1))
+	dir := filepath.Join(opts.Warehouse, ".staging", name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("WRITE_FAILED: %v", err)
 	}
+	return dir, nil
+}
+
+// promote swaps a staged table directory into its final home. The old data
+// moves aside first and is removed only once the rename has succeeded, so a
+// crash between the two renames leaves the previous version in place rather
+// than nothing at all.
+func promote(staging, final string) error {
+	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
+		return fmt.Errorf("WRITE_FAILED: %v", err)
+	}
+	trash := fmt.Sprintf("%s.replaced-%d-%d", final,
+		time.Now().UTC().UnixNano(), atomic.AddUint64(&partSeq, 1))
+	if _, err := os.Lstat(final); err == nil {
+		if err := os.Rename(final, trash); err != nil {
+			return fmt.Errorf("WRITE_FAILED: %v", err)
+		}
+		defer os.RemoveAll(trash)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("WRITE_FAILED: %v", err)
+	}
+	if err := os.Rename(staging, final); err != nil {
+		return fmt.Errorf("WRITE_FAILED: %v", err)
+	}
+	return nil
+}
+
+// relink points a manifest at the files' final home after the staging
+// directory they were written into was renamed.
+func relink(files []string, from, to string) []string {
+	out := make([]string, len(files))
+	for i, f := range files {
+		rel, err := filepath.Rel(from, f)
+		if err != nil {
+			out[i] = f
+			continue
+		}
+		out[i] = filepath.Join(to, rel)
+	}
+	return out
+}
+
+// Open prepares a target for a stream of the given schema.
+//
+// Nothing here deletes anything, including on overwrite: the staged-swap in
+// WriteStream and WriteStreamParallel owns that, once the whole stream has
+// landed.
+func Open(fields []frame.Field, table, mode string, opts Options) (*Writer, error) {
+	return openWriter(fields, table, targetDir(opts, table), mode, opts)
+}
+
+func openWriter(fields []frame.Field, table, dir, mode string, opts Options) (*Writer, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("WRITE_FAILED: %v", err)
 	}
@@ -304,13 +365,17 @@ func (w *Writer) Close() (*Written, error) {
 	}, nil
 }
 
-// WriteStream lands a whole stream and reports what it wrote, holding one batch
-// at a time.
-func WriteStream(s frame.Stream, fields []frame.Field, table, mode string, opts Options) (*Written, error) {
-	w, err := Open(fields, table, mode, opts)
-	if err != nil {
-		return nil, err
+// discard removes the part file a failed append left behind, so a run that
+// died part-way does not leave orphan rows for the next read to pick up.
+// Staging directories belong to their callers, which remove them whole.
+func (w *Writer) discard() {
+	if w.path != "" {
+		os.Remove(w.path)
 	}
+}
+
+// landStream drains s into w, closing the writer whatever happens.
+func landStream(w *Writer, s frame.Stream) (*Written, error) {
 	for batch, err := range s {
 		if err != nil {
 			w.Close()
@@ -322,4 +387,49 @@ func WriteStream(s frame.Stream, fields []frame.Field, table, mode string, opts 
 		}
 	}
 	return w.Close()
+}
+
+// WriteStream lands a whole stream and reports what it wrote, holding one batch
+// at a time.
+//
+// An overwrite writes into a staging directory and swaps it in only after the
+// stream has landed completely; any failure before that leaves the previous
+// table exactly as it was. A failed append removes the part file it opened, so
+// no partial rows are left behind for the next reader.
+func WriteStream(s frame.Stream, fields []frame.Field, table, mode string, opts Options) (*Written, error) {
+	dir := targetDir(opts, table)
+	work := dir
+	if mode == "overwrite" {
+		staging, err := newStagingDir(opts, table)
+		if err != nil {
+			return nil, err
+		}
+		work = staging
+	}
+	cleanup := func() {
+		if work != dir {
+			os.RemoveAll(work)
+		}
+	}
+
+	w, err := openWriter(fields, table, work, mode, opts)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	out, werr := landStream(w, s)
+	if werr != nil {
+		w.discard()
+		cleanup()
+		return nil, werr
+	}
+	if work == dir {
+		return out, nil
+	}
+	if err := promote(work, dir); err != nil {
+		os.RemoveAll(work)
+		return nil, err
+	}
+	out.Files = relink(out.Files, work, dir)
+	return out, nil
 }

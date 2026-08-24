@@ -1,10 +1,7 @@
 package targets
 
 import (
-	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
@@ -35,26 +32,29 @@ func WriteStreamParallel(
 		return WriteStream(s, fields, table, mode, opts)
 	}
 
-	// The directory is prepared once. An overwrite that each writer performed
-	// would have them deleting each other's files.
-	dir := filepath.Join(opts.Warehouse, strings.ReplaceAll(table, ".", string(os.PathSeparator)))
+	// An overwrite stages into a private directory that is swapped in once
+	// every writer has finished, so a failed run leaves the previous table
+	// untouched. Each writer creates its own part file, which is why they all
+	// open in append mode whatever the target's mode.
+	dir := targetDir(opts, table)
+	work := dir
 	if mode == "overwrite" {
-		if err := os.RemoveAll(dir); err != nil {
-			return nil, fmt.Errorf("WRITE_FAILED: %v", err)
+		staging, err := newStagingDir(opts, table)
+		if err != nil {
+			return nil, err
 		}
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("WRITE_FAILED: %v", err)
+		work = staging
 	}
 
-	// Opened in append mode: the directory has already been dealt with, and
-	// each writer is creating a part file nobody else touches.
 	ws := make([]*Writer, writers)
 	for i := range ws {
-		w, err := Open(fields, table, "append", opts)
+		w, err := openWriter(fields, table, work, "append", opts)
 		if err != nil {
 			for _, o := range ws[:i] {
 				o.Close()
+			}
+			if work != dir {
+				os.RemoveAll(work)
 			}
 			return nil, err
 		}
@@ -129,7 +129,23 @@ func WriteStreamParallel(
 		out.Bytes += written.Bytes
 	}
 	if first != nil {
+		// The run failed, so nothing it landed may stay: staged part files
+		// would be invisible anyway, but an append's orphans would be read.
+		for _, w := range ws {
+			w.discard()
+		}
+		if work != dir {
+			os.RemoveAll(work)
+		}
 		return nil, first
 	}
+	if work == dir {
+		return out, nil
+	}
+	if err := promote(work, dir); err != nil {
+		os.RemoveAll(work)
+		return nil, err
+	}
+	out.Files = relink(out.Files, work, dir)
 	return out, nil
 }
