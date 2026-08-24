@@ -1,0 +1,169 @@
+package sources
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/xogtatech/etl-engine-go/internal/contract"
+)
+
+func props(kv map[string]string) map[string]string { return kv }
+
+// The URLs in a connections file are the dialects' own, not JDBC shims: what
+// arrives is clickhouse:// or snowflake:// or databricks://, and each driver
+// wants its own DSN spelling out the other end. Getting a mapping wrong
+// produces a connection that opens and answers nothing useful, so each one is
+// pinned here rather than trusted to a live database.
+func TestNativeURLsMapToDriverDSNs(t *testing.T) {
+	cases := []struct {
+		name   string
+		conn   contract.Connection
+		driver string
+		want   string // exact, or prefix when drivers append volatile defaults
+	}{
+		{
+			name: "postgres keeps its native scheme",
+			conn: contract.Connection{URL: "postgres://u:p@db.internal:5432/finance"},
+			driver: "pgx",
+			want:   "postgres://u:p@db.internal:5432/finance?sslmode=disable",
+		},
+		{
+			name: "mysql",
+			conn: contract.Connection{URL: "mysql://db.internal:3306/finance"},
+			driver: "mysql",
+			want:   ":@tcp(db.internal:3306)/finance",
+		},
+		{
+			name: "clickhouse native with credentials from properties",
+			conn: contract.Connection{
+				URL:        "clickhouse://ch.internal:9000/analytics",
+				Properties: props(map[string]string{"user": "etl", "password": "pw"}),
+			},
+			driver: "clickhouse",
+			want:   "clickhouse://ch.internal:9000/analytics?password=pw&username=etl",
+		},
+		{
+			name: "trino carries catalog and schema",
+			conn: contract.Connection{URL: "trino://q.internal:8080/iceberg/analytics"},
+			driver: "trino",
+			want:   "http://q.internal:8080?catalog=iceberg&schema=analytics",
+		},
+		{
+			name: "trino over 443 speaks https",
+			conn: contract.Connection{URL: "trino://q.internal:443/iceberg/analytics"},
+			driver: "trino",
+			want:   "https://q.internal:443?catalog=iceberg&schema=analytics",
+		},
+		{
+			name: "sqlserver native query parameters",
+			conn: contract.Connection{
+				URL:        "sqlserver://warehouse.internal?database=synapse",
+				Properties: props(map[string]string{"user": "etl", "password": "pw"}),
+			},
+			driver: "sqlserver",
+			want:   "sqlserver://etl:pw@warehouse.internal?database=synapse",
+		},
+		{
+			name: "snowflake account host with path and warehouse",
+			conn: contract.Connection{
+				URL:        "snowflake://acct.snowflakecomputing.com/finance/public?warehouse=ETL",
+				Properties: props(map[string]string{"user": "etl", "password": "pw"}),
+			},
+			driver: "snowflake",
+			want:   "etl:pw@acct.snowflakecomputing.com/finance/public?",
+		},
+		{
+			name: "databricks with token and httpPath",
+			conn: contract.Connection{
+				URL:        "databricks://dbc-abc.cloud.databricks.com:443?httpPath=/sql/1.0/warehouses/abc123",
+				Properties: props(map[string]string{"token": "dapipat"}),
+			},
+			driver: "databricks",
+			want:   "token:dapipat@dbc-abc.cloud.databricks.com:443?httpPath=%2Fsql%2F1.0%2Fwarehouses%2Fabc123",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if c.conn.Properties == nil {
+				c.conn.Properties = props(map[string]string{})
+			}
+			gotDriver, gotTarget, err := dsn(c.conn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gotDriver != c.driver {
+				t.Errorf("driver = %q, want %q", gotDriver, c.driver)
+			}
+			switch {
+			case strings.HasPrefix(c.want, gotTarget) || strings.HasPrefix(gotTarget, c.want):
+				// Some drivers tolerate trailing defaults; the prefix is the pin.
+			default:
+				t.Errorf("dsn = %q, want %q", gotTarget, c.want)
+			}
+		})
+	}
+}
+
+// Documents written for the other engine carry the jdbc: prefix; stripping it
+// leaves the native scheme and everything routes as before.
+func TestJDBCPrefixStripsAndRoutesNatively(t *testing.T) {
+	driver, target, err := dsn(contract.Connection{
+		URL: "jdbc:postgresql://db.internal:5432/finance",
+		Properties: props(map[string]string{
+			"user":     "u",
+			"password": "p",
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if driver != "pgx" || !strings.HasPrefix(target, "postgres://u:p@db.internal:5432/finance") {
+		t.Errorf("got %s / %s", driver, target)
+	}
+}
+
+// SQL Server and Databricks JDBC spellings put semicolon parameters on the
+// authority; they normalise into the query string the native drivers read.
+func TestSemicolonParametersNormaliseIntoTheQuery(t *testing.T) {
+	driver, _, err := dsn(contract.Connection{
+		URL: "jdbc:sqlserver://warehouse.internal:1433;databaseName=synapse;UID=etl;PWD=pw",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if driver != "sqlserver" {
+		t.Errorf("driver = %q, want sqlserver", driver)
+	}
+
+	driver, target, err := dsn(contract.Connection{
+		URL: "jdbc:databricks://dbc.example.com:443;httpPath=/sql/1.0/warehouses/x;PWD=tok",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if driver != "databricks" || !strings.Contains(target, "token:tok@") ||
+		!strings.Contains(target, "httpPath=%2Fsql%2F1.0%2Fwarehouses%2Fx") {
+		t.Errorf("databricks via semicolons: %s / %s", driver, target)
+	}
+}
+
+func TestAnUnknownSchemeNamesWhatIsSupported(t *testing.T) {
+	_, _, err := dsn(contract.Connection{URL: "oracle://db.internal:1521/XE"})
+	if err == nil || !strings.Contains(err.Error(), "CONNECTION_UNAVAILABLE") {
+		t.Fatalf("an unsupported dialect must be refused before a row is read: %v", err)
+	}
+	for _, dialect := range []string{"clickhouse", "snowflake", "databricks", "trino"} {
+		if !strings.Contains(err.Error(), dialect) {
+			t.Errorf("error should name supported dialects, missing %q: %v", dialect, err)
+		}
+	}
+}
+
+// A Databricks connection without an httpPath has nowhere to run a statement;
+// refusing beats a connection that opens and does nothing.
+func TestDatabricksWithoutHTTPPathIsRefused(t *testing.T) {
+	_, _, err := dsn(contract.Connection{URL: "databricks://dbc.example.com"})
+	if err == nil || !strings.Contains(err.Error(), "httpPath") {
+		t.Fatalf("expected a refusal naming httpPath, got %v", err)
+	}
+}

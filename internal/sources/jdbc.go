@@ -15,12 +15,18 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	_ "github.com/ClickHouse/clickhouse-go/v2"
+	_ "github.com/databricks/databricks-sql-go"
 	_ "github.com/go-sql-driver/mysql"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "github.com/microsoft/go-mssqldb"
+	_ "github.com/snowflakedb/gosnowflake"
+	_ "github.com/trinodb/trino-go-client/trino"
 
 	"github.com/xogtatech/etl-engine-go/internal/contract"
 	"github.com/xogtatech/etl-engine-go/internal/frame"
@@ -150,21 +156,44 @@ func Read(src contract.Source, cols []contract.Column, conns *contract.Connectio
 	return f, s.Dataset, nil
 }
 
-// dsn converts a JDBC URL and its properties into a Go driver name and DSN.
+// dsn converts a connection's native URL and its properties into a Go driver
+// name and DSN.
 //
-// JDBC URLs are not Go DSNs, and the difference is not cosmetic: the driver is
-// selected from the URL's subprotocol, and credentials arrive as properties
-// rather than in the URL. Getting this wrong is the Go equivalent of the
-// CONNECTION_UNAVAILABLE that a missing JDBC driver produces on the Spark side.
+// The URLs are the dialects' own — postgres, mysql, clickhouse, trino,
+// snowflake, databricks, sqlserver — because that is what an operator arrives
+// with and what the platform's connection file already holds. A leading jdbc:
+// is stripped rather than rejected, so a document written for the other engine
+// still resolves here; everything after the prefix is the native scheme
+// anyway.
+//
+// Credentials may ride in the URL's userinfo or in the properties map; the
+// properties never appear in a pipeline document, which is what lets lineage
+// name a dataset without naming a host. Anything this engine cannot honour is
+// a typed error naming the scheme, so a misconfigured connection fails before
+// a row is read rather than deep inside a driver.
 func dsn(c contract.Connection) (driver string, target string, err error) {
-	raw := strings.TrimPrefix(c.URL, "jdbc:")
+	raw := strings.TrimSpace(c.URL)
+	raw = strings.TrimPrefix(raw, "jdbc:")
+	// SQL Server and Databricks JDBC spellings put semicolon parameters on
+	// the authority — host;databaseName=db;UID=x — which url.Parse cannot
+	// read. Normalise them into query parameters first.
+	raw = normaliseSemicolonParams(raw)
+
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "", "", fmt.Errorf("CONNECTION_UNAVAILABLE: cannot parse %q: %v", c.URL, err)
 	}
 	user := c.Properties["user"]
 	pass := c.Properties["password"]
-	db := strings.TrimPrefix(u.Path, "/")
+	if u.User != nil {
+		if u.User.Username() != "" {
+			user = u.User.Username()
+		}
+		if p, ok := u.User.Password(); ok {
+			pass = p
+		}
+	}
+	db := strings.Trim(u.Path, "/")
 
 	switch u.Scheme {
 	case "postgresql", "postgres":
@@ -179,14 +208,149 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 			Path:     "/" + db,
 			RawQuery: q.Encode(),
 		}).String(), nil
+
 	case "mysql":
 		// parseTime hands back time.Time rather than []byte for DATE and
 		// DATETIME, so the frame gets a real instant instead of a string.
 		return "mysql", fmt.Sprintf("%s:%s@tcp(%s)/%s?parseTime=true&loc=UTC",
 			user, pass, u.Host, db), nil
+
+	case "clickhouse":
+		q := u.Query()
+		if user != "" && q.Get("username") == "" {
+			q.Set("username", user)
+		}
+		if pass != "" && q.Get("password") == "" {
+			q.Set("password", pass)
+		}
+		return "clickhouse", (&url.URL{
+			Scheme: "clickhouse", Host: u.Host, Path: "/" + db, RawQuery: q.Encode(),
+		}).String(), nil
+
+	case "trino", "presto":
+		scheme := "http"
+		if u.Port() == "443" || strings.EqualFold(c.Properties["ssl"], "true") {
+			scheme = "https"
+		}
+		target := scheme + "://" + u.Host
+		if user != "" {
+			target += "?user=" + url.QueryEscape(user)
+		}
+		q := u.Query()
+		for _, k := range []string{"catalog", "schema"} {
+			if v := q.Get(k); v != "" {
+				target += "&" + k + "=" + url.QueryEscape(v)
+			}
+		}
+		// Everything else in the properties rides along as client tags or
+		// custom headers the driver documents.
+		keys := make([]string, 0, len(c.Properties))
+		for k := range c.Properties {
+			if k == "user" || k == "password" || k == "ssl" {
+				continue
+			}
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			target += "&" + url.QueryEscape(k) + "=" + url.QueryEscape(c.Properties[k])
+		}
+		return "trino", target, nil
+
+	case "sqlserver", "mssql":
+		q := u.Query()
+		if db != "" && q.Get("database") == "" {
+			q.Set("database", db)
+		}
+		return "sqlserver", (&url.URL{
+			Scheme:   "sqlserver",
+			User:     url.UserPassword(user, pass),
+			Host:     u.Host,
+			RawQuery: q.Encode(),
+		}).String(), nil
+
+	case "snowflake":
+		if u.Host == "" {
+			return "", "", fmt.Errorf(
+				"CONNECTION_UNAVAILABLE: a snowflake connection needs its account host, e.g. snowflake://acct.snowflakecomputing.com/db/schema")
+		}
+		q := u.Query()
+		// gosnowflake reads the account identifier from the host, then
+		// database and schema from the path, and everything else — warehouse,
+		// role, region pairs — from query parameters.
+		auth := ""
+		if user != "" || pass != "" {
+			auth = url.UserPassword(user, pass).String() + "@"
+		}
+		return "snowflake", fmt.Sprintf("%s%s/%s?%s", auth, u.Host, db, q.Encode()), nil
+
+	case "databricks":
+		httpPath := u.Query().Get("httpPath")
+		if httpPath == "" {
+			httpPath = c.Properties["httpPath"]
+		}
+		if httpPath == "" {
+			return "", "", fmt.Errorf(
+				"CONNECTION_UNAVAILABLE: a databricks connection needs its httpPath, e.g. databricks://host?httpPath=/sql/1.0/warehouses/id")
+		}
+		token := pass
+		if token == "" {
+			token = u.Query().Get("password") // the JDBC PWD= spelling, normalised
+		}
+		if token == "" {
+			token = c.Properties["token"]
+		}
+		q := u.Query()
+		q.Del("httpPath") // carried once, below, where the driver wants it
+		target := fmt.Sprintf("token:%s@%s?httpPath=%s", token, u.Host, url.QueryEscape(httpPath))
+		if extra := q.Encode(); extra != "" {
+			target += "&" + extra
+		}
+		return "databricks", target, nil
+
 	default:
-		return "", "", fmt.Errorf("CONNECTION_UNAVAILABLE: %q is not a supported subprotocol", u.Scheme)
+		return "", "", fmt.Errorf(
+			"CONNECTION_UNAVAILABLE: %q is not a dialect this engine speaks; "+
+				"supported schemes are postgres, mysql, clickhouse, trino, sqlserver, snowflake and databricks", u.Scheme)
 	}
+}
+
+// normaliseSemicolonParams rewrites `scheme://host;p=v;p=v` — the SQL Server
+// and Databricks JDBC spelling — into `scheme://host?p=v&p=v`, mapping the
+// JDBC parameter names onto the ones the native drivers expect.
+func normaliseSemicolonParams(raw string) string {
+	base, params, found := strings.Cut(raw, ";")
+	if !found {
+		return raw
+	}
+	q := url.Values{}
+	for _, pair := range strings.Split(params, ";") {
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok {
+			continue
+		}
+		// Known JDBC names map onto what the native driver expects; unknown
+		// ones keep their own case, because httpPath is not httpPath to a
+		// driver that checks it verbatim.
+		switch strings.ToLower(k) {
+		case "databasename":
+			q.Set("database", v)
+		case "uid":
+			q.Set("user", v)
+		case "pwd":
+			q.Set("password", v)
+		default:
+			q[k] = append(q[k], v)
+		}
+	}
+	if len(q) == 0 {
+		return base
+	}
+	sep := "?"
+	if strings.Contains(base, "?") {
+		sep = "&"
+	}
+	return base + sep + q.Encode()
 }
 
 func openJDBC(

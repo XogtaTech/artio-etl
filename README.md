@@ -35,12 +35,16 @@ same pipeline documents the PySpark engine runs:
 - **SQL null semantics**: a null key never matches, which is why an inner join
   drops the null-customer order and an anti join keeps it. Outer joins pad with
   typed nulls.
-- **Transforms**: **140 of the registry's 410 functions**, each verified against
+- **Transforms**: **197 of the registry's functions**, each verified against
   Spark by a differential harness rather than against a reading of the docs —
   string, math, datetime, hash, bitwise, conditional and the scalar casts, with
   null propagation and tagged literal/column arguments. See `docs/PARITY.md`.
-- **Sources**: JDBC against Postgres and MySQL, with the projection pushed into
-  the database.
+- **Sources**: native connections to Postgres, MySQL, ClickHouse, Trino/Presto,
+  SQL Server / Azure Synapse / Fabric, Snowflake and Databricks — each dialect's
+  own URL scheme (`clickhouse://`, `snowflake://`, …), with a leading `jdbc:`
+  stripped for documents written against the other engine. The projection is
+  pushed into the database; partitioned reads split one table across
+  connections on Postgres.
 - **Targets**: landed CSV/JSONL files plus a run manifest.
 - **Aggregation**: `groupBy`/`aggregates`/`having` (ADR 0008), verified
   differentially against the PySpark engine.
@@ -63,8 +67,38 @@ The two that do not are `customer_scd2` and `orders_cdc`, both needing MERGE.
   lands files and a manifest; committing them is that tool's job.
 - **SCD2 and CDC.** They need MERGE semantics and a watermark. The design is
   sketched in `docs/FEASIBILITY.md`; nothing is half-implemented here.
-- **Spill to disk.** Every frame is resident. Data larger than memory is the
-  boundary of this design, not a tuning problem.
+- **Direct MPP writes.** Reads go over native connections; writes land
+  columnar files plus a manifest, and `pushparq` commits them into Iceberg,
+  Delta and the warehouses that read from those. Writing *into* a warehouse
+  would duplicate a connector that already exists.
+
+## Connections
+
+The connections file carries each dialect's own URL scheme — no JDBC shim
+needed, though a leading `jdbc:` is stripped for documents written against the
+other engine:
+
+```json
+{
+  "connections": {
+    "finance_pg":  {"url": "postgres://u:p@db.internal:5432/finance"},
+    "mysql_ops":   {"url": "mysql://db.internal:3306/ops"},
+    "ch_olap":     {"url": "clickhouse://ch.internal:9000/analytics",
+                    "properties": {"user": "etl", "password": "..."}},
+    "trino_lake":  {"url": "trino://q.internal:8080/iceberg/analytics"},
+    "synapse":     {"url": "sqlserver://wh.internal?database=synapse",
+                    "properties": {"user": "etl", "password": "..."}},
+    "snowflake":   {"url": "snowflake://acct.snowflakecomputing.com/finance/public?warehouse=ETL",
+                    "properties": {"user": "etl", "password": "..."}},
+    "databricks":  {"url": "databricks://dbc-abc.cloud.databricks.com:443?httpPath=/sql/1.0/warehouses/abc",
+                    "properties": {"token": "dapipat"}}
+  }
+}
+```
+
+Partitioned reads (splitting one table across connections) are Postgres-only;
+every other dialect streams over a single connection, which is the default
+anyway because splitting gives up the order rows arrive in.
 
 ## Usage
 
