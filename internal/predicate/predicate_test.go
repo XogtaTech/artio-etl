@@ -1,7 +1,6 @@
 package predicate
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
@@ -28,21 +27,41 @@ func mustEval(t *testing.T, expr string, r []frame.Value) bool {
 	return got
 }
 
-// The grammar has no precedence rule, so an expression mixing `and` and `or`
-// would otherwise be evaluated as whichever connective Compile happened to
-// pick — silently turning a disjunction into a conjunction and dropping rows.
-// Refusing is the only honest answer; the document can carry each term as its
-// own filter.
-func TestAMixedExpressionIsRefusedRatherThanMisread(t *testing.T) {
-	for _, expr := range []string{
-		"amount > 100 or region = 'US' and amount < 200",
-		"amount < 5 and amount > 100 or region = 'US'",
-	} {
-		if _, err := Compile(expr); err == nil {
-			t.Errorf("%q compiled; mixed and/or must be refused", expr)
-		} else if !strings.Contains(err.Error(), "UNSUPPORTED_FILTER") {
-			t.Errorf("%q: error %v is not the typed one", expr, err)
-		}
+// AND binds tighter than OR, exactly as SQL precedence says. The original
+// hand-rolled grammar refused mixed expressions because it had no precedence
+// table; a real parser evaluates them, so this now pins the semantics.
+func TestAMixedExpressionFollowsSQLPrecedence(t *testing.T) {
+	// amount=150: (amount > 200) OR ((region = 'US') AND (amount < 500))
+	//            = false OR (true AND true) = true
+	r := testRow(150, "US")
+	if !mustEval(t, "amount > 200 or region = 'US' and amount < 500", r) {
+		t.Error("precedence misread: should be OR over AND")
+	}
+	// Parentheses make the other grouping explicit and change the answer.
+	if mustEval(t, "(amount > 200 or region = 'US') and amount < 100", r) {
+		t.Error("parentheses were ignored")
+	}
+}
+
+func TestInListsAndBetweenAndLikeMatch(t *testing.T) {
+	us := testRow(150, "US")
+	if !mustEval(t, "region in ('US', 'EU')", us) {
+		t.Error("IN missed its member")
+	}
+	if !mustEval(t, "region not in ('EU', 'APAC')", us) {
+		t.Error("NOT IN kept a listed region")
+	}
+	if !mustEval(t, "amount between 100 and 200", us) {
+		t.Error("BETWEEN excluded an in-range value")
+	}
+	if mustEval(t, "amount between 200 and 300", us) {
+		t.Error("BETWEEN admitted an out-of-range value")
+	}
+	if !mustEval(t, "region like 'U%'", us) {
+		t.Error("LIKE missed its prefix match")
+	}
+	if mustEval(t, "region not like 'U%'", us) {
+		t.Error("NOT LIKE matched anyway")
 	}
 }
 
