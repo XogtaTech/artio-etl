@@ -973,6 +973,30 @@
       "signature": "format_string(strfmt, obj, ...)"
     },
     {
+      "name": "from_avro",
+      "group": "custom",
+      "description": "Converts a binary Avro value into a Catalyst value.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "from_avro(child, jsonFormatSchema, options)"
+    },
+    {
+      "name": "from_json",
+      "group": "custom",
+      "description": "Returns a struct value with the given `jsonStr` and `schema`.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "from_json(jsonStr, schema[, options])"
+    },
+    {
       "name": "from_unixtime",
       "group": "custom",
       "description": "Returns `unix_time` in the specified `fmt`.",
@@ -995,6 +1019,18 @@
       "enabled": true,
       "curated": false,
       "signature": "from_utc_timestamp(timestamp, timezone)"
+    },
+    {
+      "name": "get_json_object",
+      "group": "custom",
+      "description": "Extracts a json object from `path`.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "get_json_object(json_txt, path)"
     },
     {
       "name": "getbit",
@@ -1173,6 +1209,18 @@
       "enabled": true,
       "curated": false,
       "signature": "isnull(expr)"
+    },
+    {
+      "name": "json_array_length",
+      "group": "custom",
+      "description": "Returns the number of elements in the outermost JSON array.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "json_array_length(jsonArray)"
     },
     {
       "name": "last_day",
@@ -2414,6 +2462,18 @@
       "enabled": true,
       "curated": false,
       "signature": "tinyint(expr)"
+    },
+    {
+      "name": "to_avro",
+      "group": "custom",
+      "description": "Converts a Catalyst binary input value into its corresponding Avro format result.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "to_avro(child[, jsonFormatSchema])"
     },
     {
       "name": "to_date",
