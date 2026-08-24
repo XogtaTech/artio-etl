@@ -157,16 +157,22 @@ func (r *Run) AppendNulls(part, at, count int) {
 
 // Commit closes the row being assembled, recording the input position it came
 // from. It writes the batch out once enough rows have accumulated.
+//
+// The count is incremented only once the row has either joined its batch or
+// been flushed successfully — a failed flush must not leave Count claiming
+// rows reached disk that did not.
 func (r *Run) Commit(part int, index int64) error {
 	if err := r.check(part); err != nil {
 		return err
 	}
 	p := r.pend[part]
 	p.index = append(p.index, index)
-	r.counts[part]++
 	if len(p.index) >= r.batch {
-		return r.flush(part)
+		if err := r.flush(part); err != nil {
+			return err
+		}
 	}
+	r.counts[part]++
 	return nil
 }
 
@@ -224,23 +230,31 @@ func (r *Run) Seal() error {
 	if r.sealed {
 		return nil
 	}
+	// Every handle is closed whatever happens, and the first error is the one
+	// reported. Returning early once left later partitions' files open — FDs
+	// leaked until Close, and a caller that kept writing after Seal's error
+	// would be committing into closed files.
+	var first error
 	for i := range r.writers {
-		if r.writers[i] == nil {
+		if r.writers[i] == nil || r.files[i] == nil {
 			continue
 		}
-		if err := r.flush(i); err != nil {
-			return err
+		if err := r.flush(i); err != nil && first == nil {
+			first = err
 		}
-		if err := r.writers[i].Flush(); err != nil {
-			return fmt.Errorf("SPILL_FAILED: %w", err)
+		if err := r.writers[i].Flush(); err != nil && first == nil {
+			first = fmt.Errorf("SPILL_FAILED: %w", err)
 		}
-		if err := r.files[i].Sync(); err != nil {
-			return fmt.Errorf("SPILL_FAILED: %w", err)
+		if err := r.files[i].Sync(); err != nil && first == nil {
+			first = fmt.Errorf("SPILL_FAILED: %w", err)
 		}
-		if err := r.files[i].Close(); err != nil {
-			return fmt.Errorf("SPILL_FAILED: %w", err)
+		if err := r.files[i].Close(); err != nil && first == nil {
+			first = fmt.Errorf("SPILL_FAILED: %w", err)
 		}
 		r.files[i] = nil
+	}
+	if first != nil {
+		return first
 	}
 	r.writers = nil
 	r.encs = nil
