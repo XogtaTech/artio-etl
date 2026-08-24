@@ -104,6 +104,10 @@ type ReadOptions struct {
 	// keeps the single connection, which is the default because splitting
 	// gives up the order rows arrive in. Only Postgres tables can be split.
 	Readers int
+	// Ctx cancels a read the caller has given up on: a database that has
+	// stopped answering, a process the scheduler is tearing down. Nil means
+	// context.Background.
+	Ctx context.Context
 }
 
 // Open prepares a block's source for streaming.
@@ -111,6 +115,9 @@ func Open(
 	src contract.Source, cols []contract.Column,
 	conns *contract.Connections, cats Catalogs, opt ReadOptions,
 ) (*Streamed, error) {
+	if opt.Ctx == nil {
+		opt.Ctx = context.Background()
+	}
 	switch src.Kind {
 	case "jdbc", "odbc":
 		return openJDBC(src, cols, conns, opt)
@@ -201,7 +208,7 @@ func openJDBC(
 	}
 	query, ds := buildQuery(src, cols, conn)
 
-	parts := planPartitions(context.Background(), db, driver, src, opt.Readers)
+	parts := planPartitions(opt.Ctx, db, driver, src, opt.Readers)
 	db.SetMaxOpenConns(max(4, len(parts)))
 
 	// The query runs here rather than inside the stream so that a failure to
@@ -213,7 +220,7 @@ func openJDBC(
 	if parts != nil {
 		describe += " WHERE false"
 	}
-	rows, err := db.Query(describe)
+	rows, err := db.QueryContext(opt.Ctx, describe)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("READ_FAILED: %v", err)
@@ -264,7 +271,7 @@ func openJDBC(
 	}
 
 	rows.Close()
-	batches := readParts(db, query, parts, fields, kinds, batchRows)
+	batches := readParts(opt.Ctx, db, query, parts, fields, kinds, batchRows)
 	return &Streamed{Fields: fields, Dataset: ds, Batches: batches}, nil
 }
 
@@ -315,7 +322,7 @@ func scanRows(
 // sequence. Batches arrive in whatever order the readers produce them, which is
 // the price of the parallelism and the reason it is opt-in.
 func readParts(
-	db *sql.DB, query string, parts []string,
+	ctx context.Context, db *sql.DB, query string, parts []string,
 	fields []frame.Field, kinds []frame.Kind, batchRows int,
 ) frame.Stream {
 	return func(yield func(*frame.Frame, error) bool) {
@@ -326,7 +333,7 @@ func readParts(
 			err error
 		}
 		ch := make(chan batch, len(parts))
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 
 		var wg sync.WaitGroup

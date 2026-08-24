@@ -16,6 +16,8 @@
 package runner
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -96,6 +98,10 @@ type Options struct {
 	// Zero or one keeps the single file, which is the default because writing
 	// several trades the output's global row order for the parallelism.
 	TargetWriters int
+	// Ctx cancels a run whose caller has given up on it — a database that has
+	// stopped answering, or a process the scheduler is tearing down. Sources
+	// honour it; nil means context.Background.
+	Ctx context.Context
 }
 
 // Run executes the document.
@@ -140,6 +146,20 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	}
 	var sharded []shardReport
 
+	// A guard that skips a join or target can leave its producer's stream
+	// unconsumed — the plan counts declared uses, not effective ones, and it
+	// cannot know which guards will be off until the run gets there. Drain
+	// whatever nobody ranged over, on every exit: a stream nobody ranges over
+	// never returns, so the cursor behind it stays open until the process
+	// does.
+	defer func() {
+		for name, n := range nodes {
+			if err := n.drain(); err != nil && res.Status == "succeeded" {
+				fail(res, started, "READ_FAILED", "", fmt.Errorf("%s: %w", name, err))
+			}
+		}
+	}()
+
 	// --- blocks -----------------------------------------------------------
 	for _, b := range doc.Pipeline.Blocks {
 		if on, err := guards.Evaluate(b.When, opts.Params, res.Nodes); err != nil {
@@ -154,6 +174,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			sources.ReadOptions{
 				Bounded: opts.Budget.Allocated > 0,
 				Readers: opts.SourceReaders,
+				Ctx:     opts.Ctx,
 			})
 		if err != nil {
 			return fail(res, started, "READ_FAILED", "", err)
@@ -166,15 +187,31 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			return fail(res, started, "PROJECTION_FAILED", "", err)
 		}
 		n := streaming(fields, batches)
-		nodes[b.Name] = n
 
-		if pl.materialise[b.Name] {
+		// A block can carry its own quality gate, and it applies here — before
+		// anything downstream reads the node, so quarantined rows never reach
+		// a join or a target. The plan materialises a gated block for exactly
+		// this reason: the gate is a question about the whole dataset.
+		if b.Quality != nil {
+			f, err := n.collect()
+			if err != nil {
+				return fail(res, started, "READ_FAILED", "", err)
+			}
+			gated, err := runQualityGate(f, b.Quality, b.Name, res.RunID, started,
+				targets.Options{Warehouse: opts.Warehouse, Format: opts.Format}, res)
+			if err != nil {
+				return failGate(res, started, err)
+			}
+			n = materialised(gated)
+			res.Nodes[b.Name] = gated.NumRows()
+		} else if pl.materialise[b.Name] {
 			f, err := n.collect()
 			if err != nil {
 				return fail(res, started, "READ_FAILED", "", err)
 			}
 			res.Nodes[b.Name] = f.NumRows()
 		}
+		nodes[b.Name] = n
 	}
 
 	// --- joins ------------------------------------------------------------
@@ -339,36 +376,9 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			if err != nil {
 				return fail(res, started, "READ_FAILED", "", err)
 			}
-			q, err := quality.Apply(f, t.Quality, t.Block, res.RunID, started)
+			toWrite, err := runQualityGate(f, t.Quality, t.Block, res.RunID, started, opt, res)
 			if err != nil {
-				return fail(res, started, "QUALITY_FAILED", "", err)
-			}
-			res.Violations = append(res.Violations, q.Violations...)
-
-			// The dead-letter is written first and always, whatever the policy.
-			// Even `fail` stops *after* the evidence has landed: a run that
-			// halts because a rule failed is exactly the run whose rejected
-			// rows someone needs to look at.
-			if q.Rejected.NumRows() > 0 {
-				dl, err := targets.Write(q.Rejected, t.Quality.DeadLetter.Table, "append", opt)
-				if err != nil {
-					return fail(res, started, "WRITE_FAILED", "", err)
-				}
-				res.DeadLetter = append(res.DeadLetter, *dl)
-			}
-
-			toWrite := f
-			switch t.Quality.OnFailure {
-			case "warn":
-				// Write everything; the violations are recorded on the result.
-			case "fail", "":
-				if len(q.Violations) > 0 {
-					return fail(res, started, "QUALITY_VIOLATION", "",
-						fmt.Errorf("%s: rejected rows are in %s",
-							violationList(q.Violations), t.Quality.DeadLetter.Table))
-				}
-			default: // quarantine
-				toWrite = q.Passing
+				return failGate(res, started, err)
 			}
 
 			w, err := targets.Write(toWrite, t.Table, t.Load.Mode, opt)
@@ -424,6 +434,67 @@ func violationList(vs []quality.Violation) string {
 		parts[i] = v.String()
 	}
 	return strings.Join(parts, "; ")
+}
+
+// gateFailure tags a quality-gate error with the code its caller reports,
+// because one gate can fail three different ways and each has its own name.
+type gateFailure struct {
+	code string
+	err  error
+}
+
+func (e *gateFailure) Error() string { return e.err.Error() }
+func (e *gateFailure) Unwrap() error { return e.err }
+
+func failGate(res *Result, started time.Time, err error) (*Result, error) {
+	code := "QUALITY_FAILED"
+	var gf *gateFailure
+	if errors.As(err, &gf) {
+		code = gf.code
+	}
+	return fail(res, started, code, "", err)
+}
+
+// runQualityGate evaluates a spec against a whole frame — a block's or a
+// target's — and enforces the spec's on-failure policy.
+//
+// The dead-letter is written first and always, whatever the policy. Even `fail`
+// stops *after* the evidence has landed: a run that halts because a rule failed
+// is exactly the run whose rejected rows someone needs to look at.
+//
+// It returns the rows that may continue downstream: everything under `warn`,
+// only the passing rows under quarantine.
+func runQualityGate(f *frame.Frame, spec *quality.Spec, node, runID string,
+	started time.Time, opt targets.Options, res *Result,
+) (*frame.Frame, error) {
+	q, err := quality.Apply(f, spec, node, runID, started)
+	if err != nil {
+		return nil, &gateFailure{"QUALITY_FAILED", err}
+	}
+	res.Violations = append(res.Violations, q.Violations...)
+
+	if q.Rejected.NumRows() > 0 {
+		dl, err := targets.Write(q.Rejected, spec.DeadLetter.Table, "append", opt)
+		if err != nil {
+			return nil, &gateFailure{"WRITE_FAILED", err}
+		}
+		res.DeadLetter = append(res.DeadLetter, *dl)
+	}
+
+	switch spec.OnFailure {
+	case "warn":
+		// Everything continues; the violations are recorded on the result.
+		return f, nil
+	case "fail", "":
+		if len(q.Violations) > 0 {
+			return nil, &gateFailure{"QUALITY_VIOLATION",
+				fmt.Errorf("%s: rejected rows are in %s",
+					violationList(q.Violations), spec.DeadLetter.Table)}
+		}
+		return f, nil
+	default: // quarantine
+		return q.Passing, nil
+	}
 }
 
 func fail(res *Result, started time.Time, code, pointer string, err error) (*Result, error) {

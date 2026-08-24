@@ -90,6 +90,28 @@ func (n *node) collect() (*frame.Frame, error) {
 	return f, nil
 }
 
+// drain runs an unconsumed stream to completion and throws away what it
+// produces.
+//
+// The plan's consumption guarantees are static, but guards are evaluated at
+// run time: a join or target whose `when` is off can leave its producer's
+// stream unranged, and a stream that nobody ranges over never returns — a
+// database cursor stays open until the process exits. Draining releases it,
+// and as a side effect gives the node an honest row count instead of the
+// fabricated zero it would otherwise report.
+func (n *node) drain() error {
+	if n.frame != nil || n.taken || n.stream == nil {
+		return nil
+	}
+	n.taken = true
+	for _, err := range n.stream {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // projection is a block's declared columns, resolved against a schema once so
 // that every batch does not repeat the work.
 type projection struct {

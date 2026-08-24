@@ -7,12 +7,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/xogtatech/etl-engine-go/internal/contract"
@@ -111,6 +114,11 @@ func main() {
 		if err != nil {
 			fatalErr(err)
 		}
+		// A run told to stop must be able to stop: the context reaches the
+		// database reads, so SIGINT or a pod's SIGTERM closes the cursors
+		// instead of leaving them until the process is killed.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
 		res, runErr := runner.Run(doc, runner.Options{
 			Connections:   conns,
 			Catalogs:      cats,
@@ -123,6 +131,7 @@ func main() {
 			SourceReaders: *sourceReaders,
 			TargetWriters: *targetWriters,
 			ShardBytes:    shardBytes,
+			Ctx:           ctx,
 		})
 		if *manifestDir != "" {
 			if err := writeManifest(*manifestDir, res); err != nil {
