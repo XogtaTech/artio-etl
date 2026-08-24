@@ -23,10 +23,38 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 )
+
+// patternCache holds compiled regexes keyed by the literal pattern. The
+// transform runs per row, and recompiling a pattern a million times costs more
+// than the replacements do; patterns come from documents, so the set is small.
+var (
+	patternCacheMu sync.RWMutex
+	patternCache   = map[string]*regexp.Regexp{}
+)
+
+// compilePattern compiles once, then reuses.
+func compilePattern(p string) (*regexp.Regexp, error) {
+	patternCacheMu.RLock()
+	re, ok := patternCache[p]
+	patternCacheMu.RUnlock()
+	if ok {
+		return re, nil
+	}
+	re, err := regexp.Compile(p)
+	if err != nil {
+		// A bad pattern is a document error, not a row error.
+		return nil, fmt.Errorf("INVALID_PATTERN: %q: %v", p, err)
+	}
+	patternCacheMu.Lock()
+	patternCache[p] = re
+	patternCacheMu.Unlock()
+	return re, nil
+}
 
 // ArgKind distinguishes a literal from a reference to another column.
 type ArgKind string
@@ -95,6 +123,31 @@ func (r resolved) isNull() bool {
 		return r.raw == nil
 	}
 	return r.val.Null
+}
+
+// asValue renders an argument as a frame value carrying its own kind.
+//
+// Wrapping literals as strings made nvl(int_col, 0) produce the *string* "0"
+// under whatever field declared it — right-looking output that every downstream
+// comparison then reads wrong. A literal is what the document said it is.
+// Callers handle a literal NULL themselves, since only they know the kind to
+// make the null carry.
+func (r resolved) asValue() frame.Value {
+	if !r.lit {
+		return r.val
+	}
+	switch v := r.raw.(type) {
+	case bool:
+		return frame.Bool(v)
+	case int:
+		return frame.Int(int64(v))
+	case int64:
+		return frame.Int(v)
+	case float64:
+		return frame.Float(v)
+	default:
+		return frame.Str(r.asString())
+	}
 }
 
 // Fn is the signature every curated function implements. `owner` is the value of
@@ -207,7 +260,12 @@ func init() {
 			return frame.Value{}, fmt.Errorf("ARGUMENT_TYPE: substring needs integer arguments")
 		}
 		r := []rune(o.String())
-		// SQL substring is 1-based.
+		// SQL substring is 1-based, and a negative start counts from the end
+		// of the string the way SQL and Spark do: substring('abcdef', -2, 2)
+		// is "ef", not a clamped "ab".
+		if start < 0 {
+			start = len(r) + start + 1
+		}
 		if start < 1 {
 			start = 1
 		}
@@ -260,11 +318,9 @@ func init() {
 		if len(args) < 2 {
 			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: regexp_replace needs a pattern and a replacement")
 		}
-		re, err := regexp.Compile(args[0].asString())
+		re, err := compilePattern(args[0].asString())
 		if err != nil {
-			// A bad pattern is a document error, not a row error, so it names
-			// the pattern rather than the row it happened to fail on.
-			return frame.Value{}, fmt.Errorf("INVALID_PATTERN: %q: %v", args[0].asString(), err)
+			return frame.Value{}, err
 		}
 		// Go spells a capture reference $1 where SQL engines accept $1 too, so
 		// the common patterns port unchanged.
@@ -278,12 +334,10 @@ func init() {
 			return o, nil
 		}
 		for _, a := range args {
-			if a.lit {
-				return frame.Str(a.asString()), nil
+			if a.isNull() {
+				continue
 			}
-			if !a.val.Null {
-				return a.val, nil
-			}
+			return a.asValue(), nil
 		}
 		return frame.NullOf(o.Kind), nil
 	})
@@ -297,24 +351,47 @@ func init() {
 		return o, nil
 	})
 	register("greatest", "conditional", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		// Spark returns NULL if any argument is null; skipping the null and
+		// answering with a number would quietly disagree about whether the
+		// comparison happened at all.
+		if o.Null {
+			return frame.NullOf(frame.KindFloat), nil
+		}
 		best, ok := o.AsFloat()
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
 		for _, a := range args {
-			if f, ok := a.asFloat(); ok && f > best {
+			if a.isNull() {
+				return frame.NullOf(frame.KindFloat), nil
+			}
+			f, ok := a.asFloat()
+			if !ok {
+				return frame.NullOf(frame.KindFloat), nil
+			}
+			if f > best {
 				best = f
 			}
 		}
 		return frame.Float(best), nil
 	})
 	register("least", "conditional", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		if o.Null {
+			return frame.NullOf(frame.KindFloat), nil
+		}
 		best, ok := o.AsFloat()
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
 		for _, a := range args {
-			if f, ok := a.asFloat(); ok && f < best {
+			if a.isNull() {
+				return frame.NullOf(frame.KindFloat), nil
+			}
+			f, ok := a.asFloat()
+			if !ok {
+				return frame.NullOf(frame.KindFloat), nil
+			}
+			if f < best {
 				best = f
 			}
 		}
@@ -534,6 +611,11 @@ func pad(o frame.Value, args []resolved, left bool) (frame.Value, error) {
 		fill = args[1].asString()
 	}
 	r := []rune(o.String())
+	if width <= 0 {
+		// SQL pads to a non-negative width; a zero or negative one truncates
+		// to nothing rather than slicing with a negative bound.
+		return frame.Str(""), nil
+	}
 	if len(r) >= width {
 		return frame.Str(string(r[:width])), nil
 	}

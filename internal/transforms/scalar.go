@@ -255,10 +255,12 @@ func init() {
 			return o, nil
 		}
 		if len(args) > 0 {
-			if args[0].lit {
-				return frame.Str(args[0].asString()), nil
+			if args[0].isNull() {
+				return frame.NullOf(o.Kind), nil
 			}
-			return args[0].val, nil
+			// The literal keeps its own kind: nvl(int_col, 0) is an integer
+			// 0, not a string that looks like one.
+			return args[0].asValue(), nil
 		}
 		return o, nil
 	}
@@ -271,10 +273,10 @@ func init() {
 			pick = 0
 		}
 		if len(args) > pick {
-			if args[pick].lit {
-				return frame.Str(args[pick].asString()), nil
+			if args[pick].isNull() {
+				return frame.NullOf(o.Kind), nil
 			}
-			return args[pick].val, nil
+			return args[pick].asValue(), nil
 		}
 		return frame.NullOf(frame.KindString), nil
 	})

@@ -53,6 +53,22 @@ func TestCoalesceObservesTheNullItIsGiven(t *testing.T) {
 	}
 }
 
+// A width shorter than the value truncates, as SQL does; a zero or negative
+// width truncates to nothing. Before the floor was explicit, r[:width] on a
+// negative width was a panic that took the run down.
+func TestPadTruncatesAndNeverPanicsOnANonPositiveWidth(t *testing.T) {
+	for _, fn := range []string{"lpad", "rpad"} {
+		for _, w := range []int{0, -1} {
+			if got := apply(t, fn, frame.Str("abc"), lit(w)).String(); got != "" {
+				t.Errorf("%s(x, %d) = %q, want empty", fn, w, got)
+			}
+		}
+	}
+	if got := apply(t, "lpad", frame.Str("abcdef"), lit(3)).String(); got != "abc" {
+		t.Errorf("lpad(abcdef, 3) = %q, want abc", got)
+	}
+}
+
 func TestNullifBlanksOnlyTheMatch(t *testing.T) {
 	if got := apply(t, "nullif", frame.Str("EU"), lit("EU")); !got.Null {
 		t.Errorf("nullif should blank the matching region, got %q", got.String())
@@ -118,6 +134,54 @@ func TestUnicodeSurvivesStringFunctions(t *testing.T) {
 func TestSubstringIsOneBasedLikeSQL(t *testing.T) {
 	if got := apply(t, "substring", frame.Str("ada@example.com"), lit(1), lit(3)); got.String() != "ada" {
 		t.Errorf("substring = %q, want %q", got.String(), "ada")
+	}
+}
+
+// A negative start counts from the end, as SQL and Spark do. Clamping it to
+// one instead made substring('abcdef', -2, 2) answer "ab" — the two characters
+// furthest from what was asked for.
+func TestSubstringNegativeStartCountsFromTheEnd(t *testing.T) {
+	if got := apply(t, "substring", frame.Str("abcdef"), lit(-2), lit(2)); got.String() != "ef" {
+		t.Errorf("substring(-2, 2) = %q, want %q", got.String(), "ef")
+	}
+	if got := apply(t, "substring", frame.Str("abc"), lit(-5), lit(2)); got.String() != "ab" {
+		t.Errorf("substring(-5, 2) = %q, want %q (clamped to the start)", got.String(), "ab")
+	}
+}
+
+// A numeric fallback must arrive as a number, not as a string that looks like
+// one. nvl(int_col, 0) used to produce the *string* "0" under whatever field
+// declared it.
+func TestNvlKeepsTheLiteralKind(t *testing.T) {
+	got := apply(t, "nvl", frame.NullOf(frame.KindInt), lit(0))
+	if got.Null || got.Kind != frame.KindInt || got.I != 0 {
+		t.Errorf("nvl(null_int, 0) = %+v (kind %v), want integer 0", got, got.Kind)
+	}
+	got = apply(t, "coalesce", frame.NullOf(frame.KindInt), lit(42))
+	if got.Null || got.Kind != frame.KindInt || got.I != 42 {
+		t.Errorf("coalesce(null_int, 42) = %+v (kind %v), want integer 42", got, got.Kind)
+	}
+	// A literal NULL fallback yields a null of the owner's kind.
+	got = apply(t, "nvl", frame.NullOf(frame.KindInt), Arg{Kind: ArgLiteral, Value: nil})
+	if !got.Null || got.Kind != frame.KindInt {
+		t.Errorf("nvl(null_int, NULL) = %+v, want a null of the int kind", got)
+	}
+}
+
+// Spark returns NULL if any argument to greatest or least is null; skipping
+// the null answers a question nobody asked.
+func TestGreatestAndLeastPropagateANullArgument(t *testing.T) {
+	for _, fn := range []string{"greatest", "least"} {
+		got := apply(t, fn, frame.Float(5), Arg{Kind: ArgLiteral, Value: nil}, lit(3))
+		if !got.Null {
+			t.Errorf("%s(5, NULL, 3) = %v, want null", fn, got.String())
+		}
+		// The numbers still compare when none is null.
+		if got := apply(t, fn, frame.Float(5), lit(3)); got.F != 5 && fn == "greatest" {
+			t.Errorf("greatest(5, 3) = %v, want 5", got.F)
+		} else if fn == "least" && got.F != 3 {
+			t.Errorf("least(5, 3) = %v, want 3", got.F)
+		}
 	}
 }
 
