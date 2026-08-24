@@ -49,6 +49,18 @@ func TestParseSizeRefusesWhatItCannotRead(t *testing.T) {
 	}
 }
 
+// ParseFloat reads "inf" happily, and an int64 conversion of it is
+// implementation-defined — often negative. Since a non-positive budget means
+// *unbounded*, a typo like `--memory infb` would silently switch the ceiling
+// off rather than fail the run. The same arithmetic lets "1e9TiB" overflow.
+func TestParseSizeRefusesInfinityAndOverflow(t *testing.T) {
+	for _, in := range []string{"infb", "infGiB", "INFB", "1e9TiB", "1e19B"} {
+		if got, err := ParseSize(in); err == nil {
+			t.Errorf("ParseSize(%q) = %d, expected a refusal; this value would have corrupted the budget", in, got)
+		}
+	}
+}
+
 // The rule the caller stated: allocated must not exceed available.
 func TestResolveRefusesMoreThanTheHostHas(t *testing.T) {
 	avail := Available()

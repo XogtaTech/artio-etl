@@ -17,6 +17,7 @@ package memory
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -79,11 +80,18 @@ func ParseSize(s string) (int64, error) {
 			return 0, fmt.Errorf("MEMORY_INVALID: %q has a unit but no number", s)
 		}
 		n, err := strconv.ParseFloat(digits, 64)
-		if err != nil {
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 			return 0, fmt.Errorf("MEMORY_INVALID: %q is not a size", s)
 		}
 		if n < 0 {
 			return 0, fmt.Errorf("MEMORY_INVALID: %q is negative", s)
+		}
+		// An overflowed conversion would land on an arbitrary bit pattern,
+		// often negative — and since a non-positive budget means unbounded,
+		// "1e9TiB" would silently switch the ceiling *off* rather than fail.
+		// Check the product before making it.
+		if max := float64(math.MaxInt64); n > max/float64(u.scale) {
+			return 0, fmt.Errorf("MEMORY_INVALID: %q is larger than this engine can address", s)
 		}
 		return int64(n * float64(u.scale)), nil
 	}
