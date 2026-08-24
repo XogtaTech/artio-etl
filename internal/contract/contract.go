@@ -289,6 +289,10 @@ func (d *Document) Validate() error {
 				}
 			}
 		}
+
+		if err := b.Quality.Validate(); err != nil {
+			return errAt("QUALITY_INVALID", ptr+"/quality", "%v", err)
+		}
 	}
 
 	for i, j := range p.Joins {
@@ -353,6 +357,9 @@ func (d *Document) Validate() error {
 		}
 		if t.Load.Mode == "" {
 			return errAt("MISSING_LOAD_MODE", ptr+"/load/mode", "a target needs a load mode")
+		}
+		if err := t.Quality.Validate(); err != nil {
+			return errAt("QUALITY_INVALID", ptr+"/quality", "%v", err)
 		}
 	}
 	return nil

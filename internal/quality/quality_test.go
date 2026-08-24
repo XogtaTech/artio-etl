@@ -172,3 +172,49 @@ func mustSet(f *frame.Frame, rows [][]frame.Value) *frame.Frame {
 	}
 	return f
 }
+
+// An unrecognised on-failure policy used to fall into the quarantine branch,
+// silently dropping failing rows from the output. A spec that says something
+// the engine does not understand is refused before a row is read.
+func TestValidateRefusesWhatItCannotHonour(t *testing.T) {
+	good := func() *Spec {
+		return &Spec{
+			DeadLetter: DeadLetter{Table: "dl"},
+			Columns:    []ColumnRule{{Column: "email", Kind: "notNull"}},
+		}
+	}
+
+	if err := good().Validate(); err != nil {
+		t.Fatalf("a well-formed spec was refused: %v", err)
+	}
+	for _, policy := range []string{"", "warn", "fail", "quarantine"} {
+		s := good()
+		s.OnFailure = policy
+		if err := s.Validate(); err != nil {
+			t.Errorf("policy %q should be accepted: %v", policy, err)
+		}
+	}
+	s := good()
+	s.OnFailure = "drop"
+	if err := s.Validate(); err == nil {
+		t.Error("an unknown on-failure policy must be refused, not quarantined")
+	}
+
+	s = good()
+	s.DeadLetter.Table = "  "
+	if err := s.Validate(); err == nil {
+		t.Error("an empty dead-letter table must be refused")
+	}
+
+	s = good()
+	s.Columns = []ColumnRule{{Column: "email", Kind: "maxLength"}}
+	if err := s.Validate(); err == nil {
+		t.Error("maxLength without a positive length must be refused")
+	}
+
+	s = good()
+	s.Columns = []ColumnRule{{Column: "email", Kind: "matches"}}
+	if err := s.Validate(); err == nil {
+		t.Error("matches without a pattern must be refused")
+	}
+}

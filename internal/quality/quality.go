@@ -52,6 +52,39 @@ type DeadLetter struct {
 	Table   string `json:"table"`
 }
 
+// Validate checks a spec's configuration before any row is examined.
+//
+// An unrecognised on-failure policy used to fall into the quarantine branch,
+// which silently drops failing rows from the output — the exact failure mode
+// this package exists to prevent. An unnamed dead-letter table would write its
+// evidence to a garbage path, and a maxLength of zero rejects every
+// non-empty value while looking like a rule that was merely left small.
+func (s *Spec) Validate() error {
+	if s == nil {
+		return nil
+	}
+	switch s.OnFailure {
+	case "", "warn", "fail", "quarantine":
+	default:
+		return fmt.Errorf(
+			"%q is not an on-failure policy; it is warn, fail or quarantine", s.OnFailure)
+	}
+	if strings.TrimSpace(s.DeadLetter.Table) == "" {
+		return fmt.Errorf("rejected rows need somewhere to go; name the dead-letter table")
+	}
+	for _, r := range s.Columns {
+		if r.Kind == "maxLength" && r.Length <= 0 {
+			return fmt.Errorf(
+				"maxLength %d on %q rejects every non-empty value; give it a positive length",
+				r.Length, r.Column)
+		}
+		if r.Kind == "matches" && r.Pattern == "" {
+			return fmt.Errorf("a matches rule on %q needs a pattern", r.Column)
+		}
+	}
+	return nil
+}
+
 // ColumnRule constrains one column's values.
 type ColumnRule struct {
 	Column    string   `json:"column"`
