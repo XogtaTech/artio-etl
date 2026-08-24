@@ -41,8 +41,19 @@ func Compile(s string) (*Expr, error) {
 		return nil, fmt.Errorf("EMPTY_FILTER: a filter cannot be blank")
 	}
 	lower := strings.ToLower(text)
+	hasAnd := strings.Contains(lower, " and ")
+	hasOr := strings.Contains(lower, " or ")
+	if hasAnd && hasOr {
+		// Deciding which connective wins would mean guessing at a precedence
+		// this grammar does not define, and the wrong guess silently drops
+		// rows. SQL's answer is precedence plus parentheses; rather than grow
+		// a parser here, refuse and let the document carry each term as its
+		// own filter.
+		return nil, fmt.Errorf(
+			"UNSUPPORTED_FILTER: %q mixes \"and\" and \"or\"; declare the terms as separate filters instead", text)
+	}
 	sep, or := " and ", false
-	if strings.Contains(lower, " or ") && !strings.Contains(lower, " and ") {
+	if hasOr {
 		sep, or = " or ", true
 	}
 
