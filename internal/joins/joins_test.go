@@ -116,6 +116,39 @@ func TestANullKeyNeverMatches(t *testing.T) {
 	}
 }
 
+// A composite key is length-prefixed per component (frame.WriteKeyPart),
+// because a bare delimiter cannot tell ("a", "b\x1fc") from ("a\x1fb", "c") —
+// and two tuples that read as one key join as one row, silently.
+func TestACompositeKeyDoesNotCollideOnTheDelimiter(t *testing.T) {
+	left := frame.New([]frame.Field{
+		{Name: "k1", Kind: frame.KindString},
+		{Name: "k2", Kind: frame.KindString},
+	})
+	mustSet(left, [][]frame.Value{
+		{frame.Str("a"), frame.Str("b\x1fc")},
+		{frame.Str("x"), frame.Str("y")},
+	})
+	right := frame.New([]frame.Field{
+		{Name: "k1", Kind: frame.KindString},
+		{Name: "k2", Kind: frame.KindString},
+	})
+	mustSet(right, [][]frame.Value{
+		{frame.Str("a\x1fb"), frame.Str("c")}, // collides on a bare-delimiter encoding
+		{frame.Str("x"), frame.Str("y")},      // the one real match
+	})
+	res, err := Execute(left, right, Spec{
+		Type:      Inner,
+		LeftKeys:  []string{"k1", "k2"},
+		RightKeys: []string{"k1", "k2"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Frame.NumRows(); got != 1 {
+		t.Fatalf("inner join produced %d rows, want 1: two distinct tuples read as one key", got)
+	}
+}
+
 func TestSemiAndAntiDropRightHandColumns(t *testing.T) {
 	for _, typ := range []Type{Semi, Anti} {
 		f := run(t, typ)

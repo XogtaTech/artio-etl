@@ -105,17 +105,20 @@ type Result struct {
 // keyAt builds the composite key for row r of f without materialising the row.
 //
 // Building a key was the last thing forcing a 80-byte Value into existence per
-// probe, and a hash join builds one per row on both sides. The builder is
-// carried in by the caller so a whole build or probe loop reuses one buffer.
-func keyAt(f *frame.Frame, r int, idx []int, b *strings.Builder) (string, bool) {
+// probe, and a hash join builds one per row on both sides. The builders are
+// carried in by the caller so a whole build or probe loop reuses them: one for
+// the whole key, one for the single component being length-prefixed into it.
+func keyAt(f *frame.Frame, r int, idx []int, b, part *strings.Builder) (string, bool) {
 	b.Reset()
 	for n, i := range idx {
 		if n > 0 {
 			b.WriteByte(0x1f)
 		}
-		if !f.Col(i).WriteKey(b, r) {
+		part.Reset()
+		if !f.Col(i).WriteKey(part, r) {
 			return "", false
 		}
+		frame.WriteKeyPart(b, part.String())
 	}
 	return b.String(), true
 }
@@ -156,10 +159,11 @@ type keyFn[K comparable] func(row int) (K, bool)
 type keyBinder[K comparable] func(f *frame.Frame, idx []int) keyFn[K]
 
 // bindString renders composite and non-packable keys. Each bound function
-// carries its own builder.
+// carries its own pair of builders, so steady-state key building allocates
+// nothing.
 func bindString(f *frame.Frame, idx []int) keyFn[string] {
-	var b strings.Builder
-	return func(r int) (string, bool) { return keyAt(f, r, idx, &b) }
+	var b, part strings.Builder
+	return func(r int) (string, bool) { return keyAt(f, r, idx, &b, &part) }
 }
 
 // bindPacked reads the single key column's stored int64 directly.
@@ -477,7 +481,12 @@ func hashJoinOn[K comparable](
 	// sweep below does by tracking matches rather than by consulting the table.
 	t := newTable(nil, right.NumRows(), rkey)
 
-	matchedRight := make([]bool, right.NumRows())
+	// Only a full join reads which right rows were matched; every other type
+	// leaves the sweep out, so it does not pay for the tracking either.
+	var matchedRight []bool
+	if spec.Type == Full {
+		matchedRight = make([]bool, right.NumRows())
+	}
 	for li := 0; li < left.NumRows(); li++ {
 		var entry int32
 		if k, ok := lkey(li); ok {
@@ -492,7 +501,9 @@ func hashJoinOn[K comparable](
 		}
 		for ; entry != 0; entry = t.after(entry) {
 			ri := t.row(entry - 1)
-			matchedRight[ri] = true
+			if matchedRight != nil {
+				matchedRight[ri] = true
+			}
 			out.AppendCells(0, left, li, nil)
 			out.AppendCells(width, right, ri, keep)
 		}
@@ -621,7 +632,16 @@ func crossJoin(left, right *frame.Frame, spec Spec) (*Result, error) {
 	if err := checkDuplicates(fields); err != nil {
 		return nil, err
 	}
-	out := frame.NewSized(fields, left.NumRows()*right.NumRows())
+	// The capacity is a product, so two modest sides can overflow int and hand
+	// NewSized a negative count — which is a panic, not an error. Refusing
+	// loudly beats either.
+	total := int64(left.NumRows()) * int64(right.NumRows())
+	if total > int64(math.MaxInt32) {
+		return nil, fmt.Errorf(
+			"JOIN_FAILED: cross join of %d x %d rows does not fit; filter a side first",
+			left.NumRows(), right.NumRows())
+	}
+	out := frame.NewSized(fields, int(total))
 	width := len(left.Fields)
 	for li := 0; li < left.NumRows(); li++ {
 		for ri := 0; ri < right.NumRows(); ri++ {

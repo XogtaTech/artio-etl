@@ -161,11 +161,16 @@ func Apply(f *frame.Frame, groupBy []string, specs []Spec) (*frame.Frame, error)
 			if n > 0 {
 				b.WriteByte(0x1f)
 			}
+			// A null key participates in grouping, unlike a null join key, so
+			// the key encoding must distinguish "null" from any real value
+			// rather than refusing to produce one. The component is written
+			// length-prefixed (frame.WriteKeyPart) so a value carrying the
+			// delimiter byte cannot merge two distinct groups.
+			part := "\x00null"
 			if k, ok := v.Key(); ok {
-				b.WriteString(k)
-			} else {
-				b.WriteString("\x00null")
+				part = k
 			}
+			frame.WriteKeyPart(&b, part)
 		}
 		gk := b.String()
 
@@ -203,13 +208,15 @@ func Apply(f *frame.Frame, groupBy []string, specs []Spec) (*frame.Frame, error)
 
 // accumulator collects the running state every supported aggregate needs.
 type accumulator struct {
-	n     int64 // non-null count
-	sum   float64
-	sumSq float64
-	min   frame.Value
-	max   frame.Value
-	seen  bool
-	num   bool // whether the non-null values were numeric
+	n    int64 // non-null count
+	nf   int64 // non-null numeric count, which avg and variance divide by
+	sum  float64
+	mean float64 // Welford's running mean
+	m2   float64 // Welford's sum of squared deviations from the mean
+	min  frame.Value
+	max  frame.Value
+	seen bool
+	num  bool // whether any non-null value was numeric
 }
 
 func (a *accumulator) add(v frame.Value) {
@@ -219,8 +226,17 @@ func (a *accumulator) add(v frame.Value) {
 	a.n++
 	if f, ok := v.AsFloat(); ok {
 		a.num = true
+		a.nf++
 		a.sum += f
-		a.sumSq += f * f
+		// Welford's online algorithm. The textbook `sumSq − n·mean²` form
+		// subtracts two nearly equal numbers for low-variance data, and for
+		// large magnitudes it loses so much precision that a column of
+		// values around 1e8 yields a negative or zero variance from genuinely
+		// spread data. Welford keeps the deviations small and never
+		// cancels.
+		d := f - a.mean
+		a.mean += d / float64(a.nf)
+		a.m2 += d * (f - a.mean)
 	}
 	if !a.seen {
 		a.min, a.max, a.seen = v, v, true
@@ -252,22 +268,21 @@ func (a *accumulator) result(fn string, kind frame.Kind) frame.Value {
 
 	// The remaining functions are numeric. A group with no non-null numeric
 	// value yields null rather than zero.
-	if a.n == 0 || !a.num {
+	if a.nf == 0 || !a.num {
 		return frame.NullOf(frame.KindFloat)
 	}
 	switch fn {
 	case "sum":
 		return frame.Float(a.sum)
 	case "avg":
-		return frame.Float(a.sum / float64(a.n))
+		return frame.Float(a.sum / float64(a.nf))
 	case "variance", "stddev":
-		if a.n < 2 {
+		if a.nf < 2 {
 			// Sample statistics are undefined for one observation.
 			return frame.NullOf(frame.KindFloat)
 		}
-		mean := a.sum / float64(a.n)
 		// Sample variance, n-1 denominator, matching Spark's `variance`.
-		v := (a.sumSq - float64(a.n)*mean*mean) / float64(a.n-1)
+		v := a.m2 / float64(a.nf-1)
 		if v < 0 {
 			v = 0 // guard the floating-point edge near zero variance
 		}

@@ -114,10 +114,10 @@ func averageKeyBytes(f *frame.Frame, idx []int) int64 {
 	if stride < 1 {
 		stride = 1
 	}
-	var b strings.Builder
+	var b, part strings.Builder
 	var total, count int64
 	for i := 0; i < n; i += stride {
-		if k, ok := keyAt(f, i, idx, &b); ok {
+		if k, ok := keyAt(f, i, idx, &b, &part); ok {
 			total += int64(len(k))
 			count++
 		}
