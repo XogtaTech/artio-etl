@@ -169,7 +169,7 @@ func (p *projection) apply(in *frame.Frame) (*frame.Frame, error) {
 		vals, err := transforms.ComputeWindow(transforms.Call{
 			Fn:   c.Transform.Fn,
 			Args: literalArgs(c.Transform.Args),
-		}, *c.Transform.Window, p.src[i], in, p.index)
+		}, windowOf(c.Transform.Window), p.src[i], in, p.index)
 		if err != nil {
 			return nil, err
 		}
@@ -547,6 +547,20 @@ func passthroughStream(s frame.Stream, fields []frame.Field) frame.Stream {
 			}
 		}
 	}
+}
+
+// windowOf converts the contract's declared OVER clause into the transform
+// package's own shape — the two are kept separate so the filter evaluator can
+// use window ordering without importing the document schema.
+func windowOf(w *contract.Window) transforms.Window {
+	if w == nil {
+		return transforms.Window{}
+	}
+	out := transforms.Window{PartitionBy: w.PartitionBy}
+	for _, o := range w.OrderBy {
+		out.OrderBy = append(out.OrderBy, transforms.WindowOrder{Column: o.Column, Desc: o.Desc})
+	}
+	return out
 }
 
 // literalArgs converts declared transform arguments for the window path,

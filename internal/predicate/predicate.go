@@ -1,23 +1,23 @@
 // Package predicate evaluates the filter expressions a passthrough join
-// declares, such as `cust_id is not null` or `amount_cents > 100 and
-// region in ('US','EU')`.
+// declares, such as `cust_id is not null`, `amount_cents > 100`, or
+// `year(order_date) = 2026 and region in ('US','EU')`.
 //
 // Expressions are parsed by a real SQL parser (GoSQLX) rather than a
 // hand-rolled grammar, so parentheses, AND/OR precedence, IN lists, BETWEEN,
-// LIKE and NOT all behave the way SQL says. The engine's own contribution is
-// the evaluation semantics, which are where plausible implementations go
-// wrong:
+// LIKE and NOT all behave the way SQL says. Registered scalar functions may
+// appear anywhere a column can — the filter borrows the transform registry's
+// implementations, so upper(), year(), md5() and friends behave inside a
+// filter exactly as they behave in a projection, null propagation included.
+//
+// The engine's own contribution is the evaluation semantics, which are where
+// plausible implementations go wrong:
 //
 //   - A comparison against null is never true, matching SQL's three-valued
-//     logic: `amount_cents > 100` does not admit a row whose amount is null,
-//     and neither does its negation. Only the null tests observe a null.
-//   - IN, LIKE and BETWEEN follow the same rule: a null never matches.
-//   - NOT flips false to true only for rows with values; NOT over a null
-//     comparison stays false, because SQL says unknown, and an unknown row is
-//     filtered out either way.
-//
-// Anything outside this expression language — arithmetic, function calls,
-// subqueries — is rejected with a typed error instead of being guessed at.
+//     logic. The same holds under NOT: an unknown row filters out either way,
+//     so negation never resurrects one.
+//   - Only the null tests observe a null.
+//   - Anything outside this language — arithmetic, aggregates, subqueries,
+//     window calls — is rejected with a typed error naming what was seen.
 package predicate
 
 import (
@@ -25,71 +25,74 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/etl-engine-go/internal/transforms"
 )
 
-// Expr is a compiled predicate: a tree of terms joined by the boolean
+// Expr is a compiled predicate: a tree of conditions joined by the boolean
 // operators the expression actually used.
-type Expr struct{ root node }
+type Expr struct{ root condition }
 
-type node interface {
+// Columns lists the columns the expression reads, so a filter naming a column
+// that does not exist fails before any row is examined.
+func (e *Expr) Columns() []string {
+	var out []string
+	e.root.cols(&out)
+	return out
+}
+
+// Eval applies the predicate to one row.
+func (e *Expr) Eval(row []frame.Value, index map[string]int) (bool, error) {
+	return e.root.eval(row, index)
+}
+
+type condition interface {
 	eval(row []frame.Value, index map[string]int) (bool, error)
 	cols(out *[]string)
 }
 
-type andNode struct{ l, r node }
-type orNode struct{ l, r node }
-type notNode struct{ n node }
+type andCond struct{ l, r condition }
+type orCond struct{ l, r condition }
+type notCond struct{ n condition }
 
-// term is one typed comparison of a column against a literal.
-type term struct {
-	column string
-	op     string
-	lit    string
-	isNum  bool
-	num    float64
-}
-
-func (n *andNode) eval(row []frame.Value, index map[string]int) (bool, error) {
-	ok, err := n.l.eval(row, index)
+func (c *andCond) eval(row []frame.Value, index map[string]int) (bool, error) {
+	ok, err := c.l.eval(row, index)
 	if err != nil || !ok {
 		return false, err
 	}
-	return n.r.eval(row, index)
+	return c.r.eval(row, index)
 }
-func (n *andNode) cols(out *[]string) { n.l.cols(out); n.r.cols(out) }
+func (c *andCond) cols(out *[]string) { c.l.cols(out); c.r.cols(out) }
 
-func (n *orNode) eval(row []frame.Value, index map[string]int) (bool, error) {
-	ok, err := n.l.eval(row, index)
+func (c *orCond) eval(row []frame.Value, index map[string]int) (bool, error) {
+	ok, err := c.l.eval(row, index)
 	if err != nil || ok {
 		return true, err
 	}
-	return n.r.eval(row, index)
+	return c.r.eval(row, index)
 }
-func (n *orNode) cols(out *[]string) { n.l.cols(out); n.r.cols(out) }
+func (c *orCond) cols(out *[]string) { c.l.cols(out); c.r.cols(out) }
 
-func (n *notNode) eval(row []frame.Value, index map[string]int) (bool, error) {
-	ok, err := n.n.eval(row, index)
-	if err != nil || v_nullish(ok) {
+func (c *notCond) eval(row []frame.Value, index map[string]int) (bool, error) {
+	ok, err := c.n.eval(row, index)
+	if err != nil || !ok {
+		// NOT over an unknown stays unknown: SQL's three-valued logic means
+		// negation cannot resurrect a row that a null comparison filtered out.
 		return false, err
 	}
-	return !ok, nil
+	return false, nil
 }
-// NOT over a null comparison stays false: SQL calls it unknown, and unknown
-// filters the row out either way, so negation must not resurrect it.
-func v_nullish(bool) bool { return false }
-func (n *notNode) cols(out *[]string) { n.n.cols(out) }
+func (c *notCond) cols(out *[]string) { c.n.cols(out) }
 
 // Compile parses a filter expression.
 //
-// The expression cannot stand alone in SQL, so it is parsed as the WHERE
-// clause of a statement whose table nobody reads — the AST of that clause is
-// the whole point.
+// An expression cannot stand alone in SQL, so it is parsed as the WHERE clause
+// of a statement whose table nobody reads — the AST of that clause is the
+// whole point.
 func Compile(s string) (*Expr, error) {
 	text := strings.TrimSpace(s)
 	if text == "" {
@@ -108,130 +111,133 @@ func Compile(s string) (*Expr, error) {
 	if root == nil {
 		return nil, fmt.Errorf("UNSUPPORTED_FILTER: %q has no condition", s)
 	}
-	n, err := compileExpr(root)
+	n, err := compileCond(root)
 	if err != nil {
 		return nil, err
 	}
 	return &Expr{root: n}, nil
 }
 
-func compileExpr(e ast.Expression) (node, error) {
+func compileCond(e ast.Expression) (condition, error) {
 	switch v := e.(type) {
 	case *ast.BinaryExpression:
 		switch strings.ToUpper(v.Operator) {
 		case "AND":
-			l, r, err := both(v)
+			l, r, err := bothSides(v, compileCond)
 			if err != nil {
 				return nil, err
 			}
-			return &andNode{l, r}, nil
+			return &andCond{l, r}, nil
 		case "OR":
-			l, r, err := both(v)
+			l, r, err := bothSides(v, compileCond)
 			if err != nil {
 				return nil, err
 			}
-			return &orNode{l, r}, nil
+			return &orCond{l, r}, nil
 		case "=", "!=", "<>", ">", ">=", "<", "<=":
-			col, ok := v.Left.(*ast.Identifier)
-			if !ok {
-				return nil, unsupported(v)
+			subject, err := compileValue(v.Left)
+			if err != nil {
+				return nil, err
 			}
-			lit, ok := literalText(v.Right)
-			if !ok {
-				return nil, unsupported(v)
+			lit, err := compileValue(v.Right)
+			if err != nil {
+				return nil, err
 			}
-			t := term{column: col.Name, op: normaliseOp(strings.ToUpper(v.Operator)), lit: lit}
-			t.isNum = parseNum(lit, &t.num)
-			return &termNode{t}, nil
+			text, ok := literalTextOf(lit)
+			if !ok {
+				// Comparisons against another column are beyond the filter
+				// language for now; the error says what was seen.
+				return nil, fmt.Errorf(
+					"UNSUPPORTED_FILTER: %T on the right of %q — comparisons are against literals", v.Right, v.Operator)
+			}
+			t := comparison{text: text}
+			t.numeric = parseNum(text, &t.num)
+			return &cmpCond{subject: subject, op: normaliseOp(strings.ToUpper(v.Operator)), cmp: t}, nil
 		case "IS NULL":
-			col, ok := v.Left.(*ast.Identifier)
-			if !ok {
-				return nil, unsupported(v)
+			subject, err := compileValue(v.Left)
+			if err != nil {
+				return nil, err
 			}
-			// The parser folds both spellings onto this operator; the
-			// negation rides on the expression's Not flag.
-			return &nullTerm{column: col.Name, negated: v.Not}, nil
+			// Both spellings arrive here; the negation rides on Not.
+			return &nullCond{subject: subject, negated: v.Not}, nil
 		case "LIKE":
-			col, ok := v.Left.(*ast.Identifier)
-			if !ok {
-				return nil, unsupported(v)
+			subject, err := compileValue(v.Left)
+			if err != nil {
+				return nil, err
 			}
-			pat, ok := literalText(v.Right)
-			if !ok {
-				return nil, unsupported(v)
+			pat, err := compileValue(v.Right)
+			if err != nil {
+				return nil, err
 			}
-			// NOT LIKE collapses onto this operator with the negation on
-			// the expression's Not flag, as IS NOT NULL does.
-			return &likeTerm{column: col.Name, pattern: pat, not: v.Not}, nil
+			text, ok := literalTextOf(pat)
+			if !ok {
+				return nil, fmt.Errorf(
+					"UNSUPPORTED_FILTER: LIKE needs a literal pattern, saw %T", v.Right)
+			}
+			re, err := likeRegexp(text)
+			if err != nil {
+				return nil, err
+			}
+			return &likeCond{subject: subject, re: re, negated: v.Not}, nil
 		default:
-			// Arithmetic and everything else this engine does not compute.
-			return nil, unsupported(v)
+			return nil, unsupported(e)
 		}
 	case *ast.UnaryExpression:
 		if v.Operator != ast.Not {
-			return nil, unsupported(v)
+			return nil, unsupported(e)
 		}
-		inner, err := compileExpr(v.Expr)
+		inner, err := compileCond(v.Expr)
 		if err != nil {
 			return nil, err
 		}
-		return &notNode{inner}, nil
+		return &notCond{inner}, nil
 	case *ast.InExpression:
-		col, ok := v.Expr.(*ast.Identifier)
-		if !ok || v.Subquery != nil {
-			return nil, unsupported(e)
+		subject, err := compileValue(v.Expr)
+		if err != nil {
+			return nil, err
 		}
-		values := make([]string, 0, len(v.List))
+		if v.Subquery != nil {
+			return nil, fmt.Errorf(
+				"UNSUPPORTED_FILTER: IN (SELECT …) — subqueries cannot run inside this engine's filters")
+		}
+		items := make([]valueNode, 0, len(v.List))
 		for _, item := range v.List {
-			text, ok := literalText(item)
-			if !ok {
-				return nil, unsupported(item)
+			node, err := compileValue(item)
+			if err != nil {
+				return nil, err
 			}
-			values = append(values, text)
+			items = append(items, node)
 		}
-		node := &inTerm{column: col.Name, values: values, negated: v.Not}
-		if nums, ok := numericList(values); ok {
-			node.nums, node.numeric = nums, true
-		}
-		return node, nil
+		return &inCond{subject: subject, items: items, negated: v.Not}, nil
 	case *ast.BetweenExpression:
-		col, ok := v.Expr.(*ast.Identifier)
-		if !ok {
-			return nil, unsupported(e)
+		subject, err := compileValue(v.Expr)
+		if err != nil {
+			return nil, err
 		}
-		lo, ok1 := literalText(v.Lower)
-		hi, ok2 := literalText(v.Upper)
-		if !ok1 || !ok2 {
-			return nil, unsupported(e)
+		low, err := compileValue(v.Lower)
+		if err != nil {
+			return nil, err
 		}
-		node := &betweenTerm{column: col.Name, low: lo, high: hi, negated: v.Not}
-		loN, loOK := parseFloat64(lo)
-		hiN, hiOK := parseFloat64(hi)
-		if loOK && hiOK {
-			node.lowNum, node.highNum, node.numeric = loN, hiN, true
+		high, err := compileValue(v.Upper)
+		if err != nil {
+			return nil, err
 		}
-		return node, nil
+		return &betweenCond{subject: subject, low: low, high: high, negated: v.Not}, nil
 	default:
 		return nil, unsupported(e)
 	}
 }
 
-func both(v *ast.BinaryExpression) (node, node, error) {
-	l, err := compileExpr(v.Left)
+func bothSides(v *ast.BinaryExpression, fn func(ast.Expression) (condition, error)) (condition, condition, error) {
+	l, err := fn(v.Left)
 	if err != nil {
 		return nil, nil, err
 	}
-	r, err := compileExpr(v.Right)
+	r, err := fn(v.Right)
 	if err != nil {
 		return nil, nil, err
 	}
 	return l, r, nil
-}
-
-func unsupported(e ast.Expression) error {
-	return fmt.Errorf(
-		"UNSUPPORTED_FILTER: %T is beyond this engine's filter language "+
-			"(comparisons, and/or/not, in, between, like, null tests)", e)
 }
 
 func normaliseOp(op string) string {
@@ -241,158 +247,265 @@ func normaliseOp(op string) string {
 	return op
 }
 
-// literalText renders a literal's source text. The parser hands numbers back
-// as their lexeme, which is what the numeric comparisons re-parse.
-func literalText(e ast.Expression) (string, bool) {
-	switch v := e.(type) {
-	case *ast.LiteralValue:
-		if v.Value == nil {
-			return "", true // a null literal; comparisons against it never match
-		}
-		return strings.Trim(fmt.Sprint(v.Value), "'\""), true
-	case *ast.Identifier:
-		return "", false // a bare identifier is not a literal
-	}
-	return "", false
+func unsupported(e ast.Expression) error {
+	return fmt.Errorf(
+		"UNSUPPORTED_FILTER: %T is beyond this engine's filter language "+
+			"(comparisons, and/or/not, in, between, like, null tests, scalar functions)", e)
 }
 
-func parseFloat64(s string) (float64, bool) {
-	f, err := strconv.ParseFloat(s, 64)
-	return f, err == nil
+// ---- value nodes ----------------------------------------------------------
+//
+// A value node produces one frame value per row: a column reference, a
+// literal, or a scalar function call over other value nodes. Conditions read
+// their operands through this one interface, which is what lets a function
+// call sit anywhere a column can.
+
+type valueNode interface {
+	value(row []frame.Value, index map[string]int) (frame.Value, error)
+	cols(out *[]string)
 }
 
-func parseNum(s string, out *float64) bool {
-	f, err := strconv.ParseFloat(s, 64)
-	if err != nil {
-		return false
-	}
-	*out = f
-	return true
-}
+type colNode struct{ name string }
 
-// numericList reports whether every element parses as a number, which is what
-// makes an IN list compare numerically rather than as text.
-func numericList(values []string) ([]float64, bool) {
-	nums := make([]float64, len(values))
-	for i, v := range values {
-		f, err := strconv.ParseFloat(v, 64)
-		if err != nil {
-			return nil, false
-		}
-		nums[i] = f
-	}
-	return nums, true
-}
-
-// Columns lists the columns the expression reads, so a filter naming a column
-// that does not exist fails before any row is examined.
-func (e *Expr) Columns() []string {
-	var out []string
-	e.root.cols(&out)
-	return out
-}
-
-// Eval applies the predicate to one row.
-func (e *Expr) Eval(row []frame.Value, index map[string]int) (bool, error) {
-	return e.root.eval(row, index)
-}
-
-// ---- evaluation -----------------------------------------------------------
-
-// lookup resolves a column reference once per evaluation; an unknown column
-// is an error the run sees rather than a silent false.
-func lookup(column string, row []frame.Value, index map[string]int) (frame.Value, error) {
-	i, ok := index[column]
+func (n *colNode) value(row []frame.Value, index map[string]int) (frame.Value, error) {
+	i, ok := index[n.name]
 	if !ok {
-		return frame.Value{}, fmt.Errorf("COLUMN_NOT_FOUND: filter references unknown column %q", column)
+		return frame.Value{}, fmt.Errorf(
+			"COLUMN_NOT_FOUND: filter references unknown column %q", n.name)
 	}
 	return row[i], nil
 }
+func (n *colNode) cols(out *[]string) { *out = append(*out, n.name) }
 
-// compare answers a typed comparison against three-valued logic: a null on
-// either side is unknown, and unknown filters the row out.
-func compare(v frame.Value, t term) bool {
-	if v.Null {
-		return false
-	}
-	if t.isNum {
-		f, ok := v.AsFloat()
-		if !ok {
-			return false
-		}
-		switch t.op {
-		case ">":
-			return f > t.num
-		case "<":
-			return f < t.num
-		case ">=":
-			return f >= t.num
-		case "<=":
-			return f <= t.num
-		case "=":
-			return f == t.num
-		case "!=":
-			return f != t.num
-		}
-		return false
-	}
-	s := v.String()
-	switch t.op {
-	case "=":
-		return s == t.lit
-	case "!=":
-		return s != t.lit
-	case ">":
-		return s > t.lit
-	case "<":
-		return s < t.lit
-	case ">=":
-		return s >= t.lit
-	case "<=":
-		return s <= t.lit
-	}
-	return false
+type litNode struct{ v frame.Value }
+
+func (n *litNode) value([]frame.Value, map[string]int) (frame.Value, error) { return n.v, nil }
+func (n *litNode) cols(*[]string)                                           {}
+
+// funcNode runs a registered scalar transform: SQL's first argument becomes
+// the owning column, the rest are declared arguments — the same convention
+// the projection path uses, so both agree on semantics and null handling.
+type funcNode struct {
+	fn   string
+	args []valueNode
 }
 
-type termNode struct{ t term }
+func (n *funcNode) value(row []frame.Value, index map[string]int) (frame.Value, error) {
+	if len(n.args) == 0 {
+		return frame.Value{}, fmt.Errorf(
+			"ARGUMENT_COUNT: %s() in a filter needs at least the column it applies to", n.fn)
+	}
+	values := make([]frame.Value, len(n.args))
+	for i, a := range n.args {
+		v, err := a.value(row, index)
+		if err != nil {
+			return frame.Value{}, err
+		}
+		values[i] = v
+	}
+	call := transforms.Call{Fn: n.fn}
+	for _, v := range values[1:] {
+		call.Args = append(call.Args, nativeArg(v))
+	}
+	return transforms.Apply(call, values[0], row, index)
+}
+func (n *funcNode) cols(out *[]string) {
+	for _, a := range n.args {
+		a.cols(out)
+	}
+}
 
-func (n *termNode) eval(row []frame.Value, index map[string]int) (bool, error) {
-	v, err := lookup(n.t.column, row, index)
+// nativeArg turns an evaluated value into a literal argument carrying a plain
+// Go value, which is what the transform registry's literal resolution reads.
+// A null arrives as nil, and the registry's null-aware functions see it.
+func nativeArg(v frame.Value) transforms.Arg {
+	if v.Null {
+		return transforms.Arg{Kind: transforms.ArgLiteral, Value: nil}
+	}
+	switch v.Kind {
+	case frame.KindInt:
+		return transforms.Arg{Kind: transforms.ArgLiteral, Value: v.I}
+	case frame.KindFloat:
+		return transforms.Arg{Kind: transforms.ArgLiteral, Value: v.F}
+	case frame.KindBool:
+		return transforms.Arg{Kind: transforms.ArgLiteral, Value: v.B}
+	default:
+		return transforms.Arg{Kind: transforms.ArgLiteral, Value: v.S}
+	}
+}
+
+func compileValue(e ast.Expression) (valueNode, error) {
+	switch v := e.(type) {
+	case *ast.Identifier:
+		return &colNode{name: v.Name}, nil
+	case *ast.LiteralValue:
+		return &litNode{v: literalFromAST(v)}, nil
+	case *ast.FunctionCall:
+		name := strings.ToLower(v.Name)
+		switch {
+		case v.Over != nil:
+			return nil, fmt.Errorf(
+				"UNSUPPORTED_FILTER: %q is a window function; window functions cannot run inside a filter", v.Name)
+		case v.Distinct:
+			return nil, fmt.Errorf(
+				"UNSUPPORTED_FILTER: DISTINCT has no meaning inside a filter expression")
+		case !transforms.Known(name):
+			return nil, fmt.Errorf(
+				"UNKNOWN_TRANSFORM: %q is not a registered function", v.Name)
+		case transforms.WindowKnown(name):
+			return nil, fmt.Errorf(
+				"UNSUPPORTED_FILTER: %q answers a position among peers; it cannot run inside a filter", v.Name)
+		}
+		args := make([]valueNode, 0, len(v.Arguments))
+		for _, a := range v.Arguments {
+			arg, err := compileValue(a)
+			if err != nil {
+				return nil, err
+			}
+			args = append(args, arg)
+		}
+		return &funcNode{fn: name, args: args}, nil
+	case *ast.SubqueryExpression, *ast.AnyExpression, *ast.AllExpression:
+		return nil, fmt.Errorf(
+			"UNSUPPORTED_FILTER: subqueries cannot run inside this engine's filters")
+	default:
+		return nil, unsupported(e)
+	}
+}
+
+// literalFromAST builds a typed frame value from the parser's own typing, so
+// upper(5) and upper('5') stay different the way SQL says they are.
+func literalFromAST(v *ast.LiteralValue) frame.Value {
+	if v.Value == nil {
+		return frame.NullOf(frame.KindString)
+	}
+	// The parser's own type names are short forms: int, float, bool,
+	// string, null. Both they and the long SQL spellings are accepted.
+	switch strings.ToUpper(strings.TrimSpace(v.Type)) {
+	case "INT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT":
+		if i, err := strconv.ParseInt(strings.TrimSpace(fmt.Sprint(v.Value)), 10, 64); err == nil {
+			return frame.Int(i)
+		}
+	case "FLOAT", "DOUBLE", "DECIMAL":
+		if f, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprint(v.Value)), 64); err == nil {
+			return frame.Float(f)
+		}
+	case "BOOL", "BOOLEAN":
+		return frame.Bool(strings.EqualFold(fmt.Sprint(v.Value), "true"))
+	}
+	return frame.Str(fmt.Sprint(v.Value))
+}
+
+// ---- conditions over value nodes -----------------------------------------
+
+type comparison struct {
+	text    string
+	num     float64
+	numeric bool
+}
+
+type cmpCond struct {
+	subject valueNode
+	op      string
+	cmp     comparison
+}
+
+func (c *cmpCond) eval(row []frame.Value, index map[string]int) (bool, error) {
+	v, err := c.subject.value(row, index)
 	if err != nil {
 		return false, err
 	}
-	return compare(v, n.t), nil
+	if v.Null {
+		return false, nil // three-valued logic: unknown filters the row out
+	}
+	if c.cmp.numeric {
+		f, ok := v.AsFloat()
+		if !ok {
+			return false, nil
+		}
+		switch c.op {
+		case ">":
+			return f > c.cmp.num, nil
+		case "<":
+			return f < c.cmp.num, nil
+		case ">=":
+			return f >= c.cmp.num, nil
+		case "<=":
+			return f <= c.cmp.num, nil
+		case "=":
+			return f == c.cmp.num, nil
+		case "!=":
+			return f != c.cmp.num, nil
+		}
+		return false, nil
+	}
+	s := v.String()
+	switch c.op {
+	case ">":
+		return s > c.cmp.text, nil
+	case "<":
+		return s < c.cmp.text, nil
+	case ">=":
+		return s >= c.cmp.text, nil
+	case "<=":
+		return s <= c.cmp.text, nil
+	case "=":
+		return s == c.cmp.text, nil
+	case "!=":
+		return s != c.cmp.text, nil
+	}
+	return false, nil
 }
-func (n *termNode) cols(out *[]string) { *out = append(*out, n.t.column) }
+func (c *cmpCond) cols(out *[]string) { c.subject.cols(out) }
 
-type nullTerm struct {
-	column  string
+type nullCond struct {
+	subject valueNode
 	negated bool
 }
 
-func (n nullTerm) eval(row []frame.Value, index map[string]int) (bool, error) {
-	v, err := lookup(n.column, row, index)
+func (c *nullCond) eval(row []frame.Value, index map[string]int) (bool, error) {
+	v, err := c.subject.value(row, index)
 	if err != nil {
 		return false, err
 	}
 	isNull := v.Null
-	if n.negated {
+	if c.negated {
 		return !isNull, nil
 	}
 	return isNull, nil
 }
-func (n nullTerm) cols(out *[]string) { *out = append(*out, n.column) }
+func (c *nullCond) cols(out *[]string) { c.subject.cols(out) }
 
-type inTerm struct {
-	column  string
-	values  []string
-	nums    []float64
-	numeric bool
+type likeCond struct {
+	subject valueNode
+	re      *regexp.Regexp
 	negated bool
 }
 
-func (n *inTerm) eval(row []frame.Value, index map[string]int) (bool, error) {
-	v, err := lookup(n.column, row, index)
+func (c *likeCond) eval(row []frame.Value, index map[string]int) (bool, error) {
+	v, err := c.subject.value(row, index)
+	if err != nil {
+		return false, err
+	}
+	if v.Null {
+		return false, nil
+	}
+	matched := c.re.MatchString(v.String())
+	if c.negated {
+		return !matched, nil
+	}
+	return matched, nil
+}
+func (c *likeCond) cols(out *[]string) { c.subject.cols(out) }
+
+type inCond struct {
+	subject valueNode
+	items   []valueNode
+	negated bool
+}
+
+func (c *inCond) eval(row []frame.Value, index map[string]int) (bool, error) {
+	v, err := c.subject.value(row, index)
 	if err != nil {
 		return false, err
 	}
@@ -401,67 +514,91 @@ func (n *inTerm) eval(row []frame.Value, index map[string]int) (bool, error) {
 		// and unknown filters the row out either way.
 		return false, nil
 	}
+	subjFloat, subjNumeric := v.AsFloat()
 	found := false
-	if f, ok := v.AsFloat(); ok && n.numeric {
-		for _, num := range n.nums {
-			if f == num {
-				found = true
-				break
-			}
+	for _, item := range c.items {
+		itemV, err := item.value(row, index)
+		if err != nil {
+			return false, err
 		}
-	} else {
-		s := v.String()
-		for _, text := range n.values {
-			if s == text {
+		if itemV.Null {
+			continue
+		}
+		if subjNumeric {
+			if itemF, ok := itemV.AsFloat(); ok && itemF == subjFloat {
 				found = true
 				break
 			}
+			continue
+		}
+		if itemV.String() == v.String() {
+			found = true
+			break
 		}
 	}
-	if n.negated {
+	if c.negated {
 		return !found, nil
 	}
 	return found, nil
 }
-func (n *inTerm) cols(out *[]string) { *out = append(*out, n.column) }
+func (c *inCond) cols(out *[]string) {
+	c.subject.cols(out)
+	for _, item := range c.items {
+		item.cols(out)
+	}
+}
 
-type betweenTerm struct {
-	column  string
-	low     string
-	high    string
-	lowNum  float64
-	highNum float64
-	numeric bool
+type betweenCond struct {
+	subject valueNode
+	low     valueNode
+	high    valueNode
 	negated bool
 }
 
-func (n *betweenTerm) eval(row []frame.Value, index map[string]int) (bool, error) {
-	v, err := lookup(n.column, row, index)
+func (c *betweenCond) eval(row []frame.Value, index map[string]int) (bool, error) {
+	v, err := c.subject.value(row, index)
 	if err != nil {
 		return false, err
 	}
 	if v.Null {
 		return false, nil
 	}
+	low, err := c.low.value(row, index)
+	if err != nil {
+		return false, err
+	}
+	high, err := c.high.value(row, index)
+	if err != nil {
+		return false, err
+	}
+	if v.Null || low.Null || high.Null {
+		return false, nil
+	}
 	var inRange bool
-	if n.numeric {
-		if f, ok := v.AsFloat(); ok {
-			inRange = f >= n.lowNum && f <= n.highNum
+	if lf, ok := v.AsFloat(); ok {
+		loF, loOK := low.AsFloat()
+		hiF, hiOK := high.AsFloat()
+		if loOK && hiOK {
+			inRange = lf >= loF && lf <= hiF
 		}
 	} else {
 		s := v.String()
-		inRange = s >= n.low && s <= n.high
+		inRange = s >= low.String() && s <= high.String()
 	}
-	if n.negated {
+	if c.negated {
 		return !inRange, nil
 	}
 	return inRange, nil
 }
-func (n *betweenTerm) cols(out *[]string) { *out = append(*out, n.column) }
+func (c *betweenCond) cols(out *[]string) {
+	c.subject.cols(out)
+	c.low.cols(out)
+	c.high.cols(out)
+}
 
-// likePattern translates SQL's % and _ wildcards into a regexp, escaping
-// everything else. Compiled once per term at plan time.
-func likePattern(pattern string) (*regexp.Regexp, error) {
+// ---- helpers --------------------------------------------------------------
+
+func likeRegexp(pattern string) (*regexp.Regexp, error) {
 	var b strings.Builder
 	b.WriteString("^")
 	for _, r := range pattern {
@@ -482,32 +619,19 @@ func likePattern(pattern string) (*regexp.Regexp, error) {
 	return re, nil
 }
 
-type likeTerm struct {
-	column  string
-	pattern string
-	not     bool
-
-	reOnce sync.Once
-	re     *regexp.Regexp
-	err    error
-}
-
-func (n *likeTerm) eval(row []frame.Value, index map[string]int) (bool, error) {
-	v, err := lookup(n.column, row, index)
+func parseNum(s string, out *float64) bool {
+	f, err := strconv.ParseFloat(s, 64)
 	if err != nil {
-		return false, err
+		return false
 	}
-	if v.Null {
-		return false, nil
-	}
-	n.reOnce.Do(func() { n.re, n.err = likePattern(n.pattern) })
-	if n.err != nil {
-		return false, n.err
-	}
-	matched := n.re.MatchString(v.String())
-	if n.not {
-		return !matched, nil
-	}
-	return matched, nil
+	*out = f
+	return true
 }
-func (n *likeTerm) cols(out *[]string) { *out = append(*out, n.column) }
+
+func literalTextOf(n valueNode) (string, bool) {
+	lit, ok := n.(*litNode)
+	if !ok || lit.v.Null {
+		return "", false
+	}
+	return lit.v.String(), true
+}

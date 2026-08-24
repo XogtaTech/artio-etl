@@ -3,7 +3,6 @@ package transforms
 import (
 	"testing"
 
-	"github.com/xogtatech/etl-engine-go/internal/contract"
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 )
 
@@ -33,7 +32,7 @@ func windowFixture(t *testing.T) (*frame.Frame, map[string]int) {
 }
 
 func compute(t *testing.T, f *frame.Frame, index map[string]int,
-	fn string, owner string, w contract.Window, args ...Arg,
+	fn string, owner string, w Window, args ...Arg,
 ) []frame.Value {
 	t.Helper()
 	vals, err := ComputeWindow(Call{Fn: fn, Args: args}, w, index[owner], f, index)
@@ -54,9 +53,9 @@ func wantInts(vals []frame.Value, want ...int64) bool {
 
 func TestWindowRankingFamilyOverDepartments(t *testing.T) {
 	f, idx := windowFixture(t)
-	w := contract.Window{
+	w := Window{
 		PartitionBy: []string{"dept"},
-		OrderBy:     []contract.WindowOrder{{Column: "salary", Desc: true}},
+		OrderBy:     []WindowOrder{{Column: "salary", Desc: true}},
 	}
 
 	// Engineering holds a tie at the top: alice and carol share rank 1, bob
@@ -95,8 +94,8 @@ func intsOf(vals []frame.Value) []int64 {
 // Five rows into two buckets: three then two, smaller buckets never first.
 func TestNtileSplitsAsEvenlyAsPossible(t *testing.T) {
 	f, idx := windowFixture(t)
-	w := contract.Window{
-		OrderBy: []contract.WindowOrder{{Column: "salary"}},
+	w := Window{
+		OrderBy: []WindowOrder{{Column: "salary"}},
 	}
 	got := compute(t, f, idx, "ntile", "salary", w, lit(2))
 	if !wantInts(got, 2, 1, 2, 1, 1) {
@@ -106,8 +105,8 @@ func TestNtileSplitsAsEvenlyAsPossible(t *testing.T) {
 
 func TestLagAndLeadNavigateWithDefaults(t *testing.T) {
 	f, idx := windowFixture(t)
-	w := contract.Window{
-		OrderBy: []contract.WindowOrder{{Column: "salary"}},
+	w := Window{
+		OrderBy: []WindowOrder{{Column: "salary"}},
 	}
 	// Ascending salary orders the partition erin, dave, bob, alice, carol;
 	// values come back in the frame's own row order, so each row carries its
@@ -132,9 +131,9 @@ func TestLagAndLeadNavigateWithDefaults(t *testing.T) {
 
 func TestNthValueReadsTheOrderedPosition(t *testing.T) {
 	f, idx := windowFixture(t)
-	w := contract.Window{
+	w := Window{
 		PartitionBy: []string{"dept"},
-		OrderBy:     []contract.WindowOrder{{Column: "salary"}},
+		OrderBy:     []WindowOrder{{Column: "salary"}},
 	}
 	got := compute(t, f, idx, "nth_value", "salary", w, lit(2))
 	// eng ordered: bob 90, alice 100, carol 100 → second is 100 everywhere;
@@ -148,18 +147,18 @@ func TestWindowValidationIsTypedAndEarly(t *testing.T) {
 	f, idx := windowFixture(t)
 
 	// No orderBy: there is no position to answer from.
-	if _, err := ComputeWindow(Call{Fn: "rank"}, contract.Window{}, idx["salary"], f, idx); err == nil {
+	if _, err := ComputeWindow(Call{Fn: "rank"}, Window{}, idx["salary"], f, idx); err == nil {
 		t.Error("rank without orderBy must be refused")
 	}
 	// Not a window function at all.
-	if _, err := ComputeWindow(Call{Fn: "upper"}, contract.Window{
-		OrderBy: []contract.WindowOrder{{Column: "salary"}},
+	if _, err := ComputeWindow(Call{Fn: "upper"}, Window{
+		OrderBy: []WindowOrder{{Column: "salary"}},
 	}, idx["salary"], f, idx); err == nil {
 		t.Error("upper under a window must be refused")
 	}
 	// A reference to a column the node does not have.
-	if _, err := ComputeWindow(Call{Fn: "row_number"}, contract.Window{
-		OrderBy: []contract.WindowOrder{{Column: "missing"}},
+	if _, err := ComputeWindow(Call{Fn: "row_number"}, Window{
+		OrderBy: []WindowOrder{{Column: "missing"}},
 	}, idx["salary"], f, idx); err == nil {
 		t.Error("orderBy naming an unknown column must be refused")
 	}

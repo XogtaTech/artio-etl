@@ -1,7 +1,9 @@
 package predicate
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 )
@@ -109,5 +111,105 @@ func TestNullTestsObserveANullAndComparisonsDoNot(t *testing.T) {
 	}
 	if !mustEval(t, "region is not null", nullAmount) {
 		t.Error("is not null failed for a present value")
+	}
+}
+
+// ---- scalar functions inside filters ---------------------------------------
+//
+// The filter borrows the transform registry's implementations, so anything
+// the engine can compute per row it can also test per row — upper, year, md5
+// and friends behave here exactly as they behave in a projection.
+
+func funcRow() ([]frame.Value, map[string]int) {
+	orderDate := frame.Date(time.Date(2026, 8, 24, 0, 0, 0, 0, time.UTC))
+	row := []frame.Value{frame.Int(150), frame.Str("us"), orderDate}
+	return row, map[string]int{"amount": 0, "region": 1, "order_date": 2}
+}
+
+func mustEvalRow(t *testing.T, expr string, row []frame.Value, index map[string]int) bool {
+	t.Helper()
+	e, err := Compile(expr)
+	if err != nil {
+		t.Fatalf("%q: %v", expr, err)
+	}
+	got, err := e.Eval(row, index)
+	if err != nil {
+		t.Fatalf("%q: %v", expr, err)
+	}
+	return got
+}
+
+func TestScalarFunctionsWorkInsideFilters(t *testing.T) {
+	row, index := funcRow()
+
+	// A datetime function against a date column.
+	if !mustEvalRow(t, "year(order_date) = 2026", row, index) {
+		t.Error("year(order_date) = 2026 did not match")
+	}
+	if mustEvalRow(t, "year(order_date) = 2025", row, index) {
+		t.Error("year(order_date) matched the wrong year")
+	}
+	// A string function whose result feeds an IN list.
+	if !mustEvalRow(t, "upper(region) in ('US', 'EU')", row, index) {
+		t.Error("upper(region) in (...) did not match lowercase source data")
+	}
+	// A function on the left of LIKE.
+	if !mustEvalRow(t, "upper(region) like 'U%'", row, index) {
+		t.Error("upper(region) like 'U%' did not match")
+	}
+	// Null propagation holds inside filters: upper of a null is null, and
+	// null never matches.
+	nullRegion := []frame.Value{frame.Int(150), frame.NullOf(frame.KindString)}
+	if mustEvalRow(t, "upper(region) in ('US', 'EU')", nullRegion, index) {
+		t.Error("a null region matched through upper()")
+	}
+}
+
+func TestFunctionFiltersRefuseWhatTheyShould(t *testing.T) {
+	row, index := funcRow()
+
+	// An unregistered function names itself.
+	if _, err := Compile("wibble(region) = 'x'"); err == nil ||
+		!strings.Contains(err.Error(), "UNKNOWN_TRANSFORM") {
+		t.Errorf("expected UNKNOWN_TRANSFORM, got %v", err)
+	}
+	// A window function cannot answer position inside a filter.
+	if _, err := Compile("rank(order_date) over (order by amount) = 1"); err == nil ||
+		!strings.Contains(err.Error(), "UNSUPPORTED_FILTER") {
+		t.Errorf("window call in filter must be refused, got %v", err)
+	}
+	// A subquery as an IN argument.
+	if _, err := Compile("region in (select code from t)"); err == nil ||
+		!strings.Contains(err.Error(), "UNSUPPORTED_FILTER") {
+		t.Errorf("subquery in filter must be refused, got %v", err)
+	}
+	// Arithmetic is still beyond the language.
+	if _, err := Compile("amount + 1 > 150"); err == nil {
+		t.Error("arithmetic in filter must stay refused")
+	}
+
+	_ = row
+	_ = index
+}
+
+func TestLiteralTypingSurvivesParsing(t *testing.T) {
+	// Function arguments keep the parser's typing: an unquoted literal stays
+	// numeric, a quoted one stays text, and typeof sees the difference.
+	row := []frame.Value{frame.NullOf(frame.KindInt)}
+	index := map[string]int{"v": 0}
+	if !mustEvalRow(t, "typeof(coalesce(v, 5)) = 'int'", row, index) {
+		t.Error("the numeric literal 5 lost its kind on the way into the function")
+	}
+	if !mustEvalRow(t, "typeof(coalesce(v, 'x')) = 'string'", row, index) {
+		t.Error("the string literal 'x' lost its kind on the way into the function")
+	}
+	// Comparison operands are deliberately coercive, matching SQL's implicit
+	// casts: '5' compares equal to 5.
+	if mustEvalRow(t, "v = 5", row, index) {
+		t.Error("a null should not match anything")
+	}
+	numRow := []frame.Value{frame.Str("5")}
+	if !mustEvalRow(t, "v = 5", numRow, index) {
+		t.Error("'5' should compare equal to 5 under SQL's implicit cast")
 	}
 }

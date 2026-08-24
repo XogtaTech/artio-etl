@@ -27,9 +27,23 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/xogtatech/etl-engine-go/internal/contract"
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 )
+
+// Window is this package's own shape for an OVER clause, deliberately
+// separate from the contract's declaration of one: importing the contract
+// here would make every filter expression depend on the document schema,
+// and a cycle with it.
+type Window struct {
+	PartitionBy []string
+	OrderBy     []WindowOrder
+}
+
+// WindowOrder orders one column inside a partition.
+type WindowOrder struct {
+	Column string
+	Desc   bool
+}
 
 // WindowKnown reports whether fn is one of the registered window functions.
 func WindowKnown(fn string) bool {
@@ -71,7 +85,7 @@ type orderedPartition struct {
 // exactly as the per-row Apply takes them, so column arguments resolve the
 // same way both paths go.
 func ComputeWindow(
-	call Call, w contract.Window, ownerIdx int,
+	call Call, w Window, ownerIdx int,
 	in *frame.Frame, index map[string]int,
 ) ([]frame.Value, error) {
 	if len(w.OrderBy) == 0 {
