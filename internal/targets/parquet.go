@@ -47,7 +47,7 @@ func arrowSchemaOf(in []frame.Field) *arrow.Schema {
 	for i, fl := range in {
 		fields[i] = arrow.Field{
 			Name: fl.Name,
-			Type: arrowType(fl.Kind),
+			Type: arrowTypeOf(fl),
 			// Every column is nullable. The contract's `keep` says what is
 			// projected, not what is guaranteed present, and an outer join can
 			// null any column regardless of its source's constraints.
@@ -55,6 +55,38 @@ func arrowSchemaOf(in []frame.Field) *arrow.Schema {
 		}
 	}
 	return arrow.NewSchema(fields, nil)
+}
+
+// arrowTypeOf maps a declared field onto its Arrow type, recursing through
+// containers: array<string> becomes a list of strings, struct<...> a struct
+// of its children. Scalar leaves go through arrowType as always.
+func arrowTypeOf(f frame.Field) arrow.DataType {
+	switch f.Kind {
+	case frame.KindList:
+		elem := frame.KindString
+		if f.Elem != nil {
+			elem = f.Elem.Kind
+		}
+		return arrow.ListOf(arrowTypeOf(frame.Field{Kind: elem}))
+	case frame.KindStruct:
+		fields := make([]arrow.Field, 0, len(f.Child))
+		for _, cf := range f.Child {
+			fields = append(fields, arrow.Field{
+				Name: cf.Name, Type: arrowTypeOf(cf), Nullable: true,
+			})
+		}
+		return arrow.StructOf(fields...)
+	case frame.KindMap:
+		key := frame.KindString
+		val := frame.KindString
+		if f.Elem != nil && len(f.Elem.Child) == 2 {
+			key = f.Elem.Child[0].Kind
+			val = f.Elem.Child[1].Kind
+		}
+		return arrow.MapOf(arrowTypeOf(frame.Field{Kind: key}), arrowTypeOf(frame.Field{Kind: val}))
+	default:
+		return arrowType(f.Kind)
+	}
 }
 
 // appendValue writes one cell, preserving nulls as real Parquet nulls rather
@@ -97,6 +129,59 @@ func appendValue(bld array.Builder, v frame.Value, k frame.Kind) {
 func appendColumn(bld array.Builder, c *frame.Column, k frame.Kind) {
 	n := c.Len()
 	if n == 0 {
+		return
+	}
+	switch k {
+	case frame.KindList:
+		lb := bld.(*array.ListBuilder)
+		vb := lb.ValueBuilder()
+		elemK := c.ElemField().Kind
+		for i := 0; i < n; i++ {
+			if c.IsNull(i) {
+				lb.AppendNull()
+				continue
+			}
+			lb.Append(true)
+			cell := c.At(i)
+			for j := 0; j < cell.ListLen(); j++ {
+				appendValue(vb, cell.ListAt(j), elemK)
+			}
+		}
+		return
+	case frame.KindStruct:
+		sb := bld.(*array.StructBuilder)
+		childFields := c.ChildFields()
+		for i := 0; i < n; i++ {
+			if c.IsNull(i) {
+				sb.AppendNull()
+				continue
+			}
+			sb.Append(true)
+			cell := c.At(i)
+			for fi := range childFields {
+				appendValue(sb.FieldBuilder(fi), cell.StructAt(fi), childFields[fi].Kind)
+			}
+		}
+		return
+	case frame.KindMap:
+		mb := bld.(*array.MapBuilder)
+		kb := mb.KeyBuilder()
+		ivb := mb.ItemBuilder()
+		childFields := c.ChildFields()
+		keyK := childFields[0].Kind
+		valK := childFields[1].Kind
+		for i := 0; i < n; i++ {
+			if c.IsNull(i) {
+				mb.AppendNull()
+				continue
+			}
+			mb.Append(true)
+			cell := c.At(i)
+			for j := 0; j < cell.MapLen(); j++ {
+				appendValue(kb, cell.MapKey(j), keyK)
+				appendValue(ivb, cell.MapValue(j), valK)
+			}
+		}
 		return
 	}
 	if !c.Uniform() {

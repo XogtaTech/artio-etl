@@ -321,6 +321,15 @@ func (v Value) StructGet(name string) (Value, bool) {
 	return Value{}, false
 }
 
+// StructAt reads one field of a struct cell by position, matching the order
+// StructNames reports.
+func (v Value) StructAt(i int) Value {
+	if v.nv == nil || v.nv.c.kind != KindStruct || i >= len(v.nv.c.children) {
+		return Value{}
+	}
+	return v.nv.c.children[i].At(v.nv.row)
+}
+
 // StructNames lists a struct cell's field names in declaration order.
 func (v Value) StructNames() []string {
 	if v.nv == nil || v.nv.c.kind != KindStruct {

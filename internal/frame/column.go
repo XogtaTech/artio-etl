@@ -188,6 +188,18 @@ func (c *Column) Kind() Kind { return c.kind }
 // converting container data can fill them directly.
 func (c *Column) Children() []*Column { return c.children }
 
+// ElemField is the declared element type of a list column.
+func (c *Column) ElemField() Field {
+	if c.elem != nil {
+		return *c.elem
+	}
+	return Field{Kind: c.kind}
+}
+
+// ChildFields are the declared fields of a struct column, or the key and
+// value declarations of a map column.
+func (c *Column) ChildFields() []Field { return c.sfields }
+
 // Len is the cell count.
 func (c *Column) Len() int { return c.n }
 

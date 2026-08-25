@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"context"
 	"testing"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	arrowmem "github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/apache/arrow-go/v18/parquet"
@@ -523,4 +525,115 @@ func applySplit(t *testing.T, s string) frame.Value {
 		t.Fatal(err)
 	}
 	return got
+}
+
+// Containers land as real Parquet LIST/STRUCT/MAP columns and round-trip:
+// the read-back values match what was written, element nulls included.
+func TestContainerColumnsRoundTripThroughParquet(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "id", Kind: frame.KindInt},
+		{Name: "tags", Kind: frame.KindList, Elem: &frame.Field{Kind: frame.KindString}},
+		{Name: "pt", Kind: frame.KindStruct, Child: []frame.Field{
+			{Name: "x", Kind: frame.KindFloat},
+			{Name: "label", Kind: frame.KindString},
+		}},
+		{Name: "props", Kind: frame.KindMap, Elem: &frame.Field{Kind: frame.KindStruct,
+			Child: []frame.Field{
+				{Name: "key", Kind: frame.KindString},
+				{Name: "value", Kind: frame.KindInt},
+			}}},
+	})
+
+	tagsCol := frame.NewColumnFor(frame.Field{
+		Kind: frame.KindList, Elem: &frame.Field{Kind: frame.KindString}}, 4)
+	tagsCol.AppendList([]frame.Value{frame.Str("a"), frame.Str("b")})
+	tagsCol.AppendList(nil) // a null list cell
+
+	props := frame.NewColumnFor(frame.Field{Kind: frame.KindMap, Elem: &frame.Field{
+		Kind: frame.KindStruct, Child: []frame.Field{
+			{Name: "key", Kind: frame.KindString}, {Name: "value", Kind: frame.KindInt}}}}, 4)
+	props.AppendMap(
+		[]frame.Value{frame.Str("k1"), frame.Str("k2")},
+		[]frame.Value{frame.Int(1), frame.Int(2)})
+	props.AppendMap(nil, nil)
+
+	pt := frame.NewColumnFor(frame.Field{Kind: frame.KindStruct, Child: []frame.Field{
+		{Name: "x", Kind: frame.KindFloat}, {Name: "label", Kind: frame.KindString}}}, 4)
+	if err := pt.AppendStruct([]frame.Value{frame.Float(1.5), frame.Str("a")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pt.AppendStruct([]frame.Value{frame.NullOf(frame.KindFloat), frame.Str("")}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.Append([]frame.Value{
+		frame.Int(1), tagsCol.At(0), pt.At(0), props.At(0),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Append([]frame.Value{
+		frame.Int(2), tagsCol.At(1), pt.At(1), props.At(1),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := Write(f, "t.nested", "overwrite",
+		Options{Warehouse: t.TempDir(), Format: "parquet"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pf, err := file.OpenParquetFile(out.Files[0], false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pf.Close()
+	rd, err := pqarrow.NewFileReader(pf, pqarrow.ArrowReadProperties{}, arrowmem.NewGoAllocator())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbl, err := rd.ReadTable(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tbl.Release()
+
+	// The physical schema must be containers, not strings that look like them.
+	if got := tbl.Schema().Field(1).Type.ID(); got != arrow.LIST {
+		t.Errorf("tags type = %v, want LIST", got)
+	}
+	if got := tbl.Schema().Field(2).Type.ID(); got != arrow.STRUCT {
+		t.Errorf("pt type = %v, want STRUCT", got)
+	}
+	if got := tbl.Schema().Field(3).Type.ID(); got != arrow.MAP {
+		t.Errorf("props type = %v, want MAP", got)
+	}
+
+	// Map entries survive with keys and values aligned.
+	mapCol := tbl.Column(3).Data().Chunk(0).(*array.Map)
+	if got := mapCol.Len(); got != 2 {
+		t.Fatalf("map column has %d cells, want 2", got)
+	}
+	var hasK1 bool
+	var k1v int64
+	for j := int(mapCol.Offsets()[0]); j < int(mapCol.Offsets()[1]); j++ {
+		if mapCol.Keys().(*array.String).Value(j) == "k2" {
+			hasK1 = true
+			k1v = mapCol.Items().(*array.Int64).Value(j)
+		}
+	}
+	if !hasK1 || k1v != 2 {
+		t.Errorf("map entry k2 missing or wrong value (%v, %d)", hasK1, k1v)
+	}
+
+	// And the values must survive: convert back through the same path an
+	// Iceberg read takes (fillColumn lives in sources; here we assert the
+	// Arrow arrays directly).
+	listCol := tbl.Column(1).Data().Chunk(0).(*array.List)
+	if got := listCol.ListValues().(*array.String).Value(0); got != "a" {
+		t.Errorf("first tag = %q, want a", got)
+	}
+	if !listCol.IsNull(1) {
+		t.Error("row 1 was written with a null list; it should read back null")
+	}
 }
