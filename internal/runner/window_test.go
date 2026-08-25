@@ -154,3 +154,79 @@ func TestValidBlockFiltersPlan(t *testing.T) {
 		t.Fatalf("valid filters were refused: %v", err)
 	}
 }
+
+// ---- pushdown through the plan ---------------------------------------------
+
+func pushdownDoc(mutate func(*contract.Document)) *contract.Document {
+	return doc(func(d *contract.Document) {
+		// A passthrough on the orders block: its filters can reach the
+		// orders read.
+		d.Pipeline.Joins = append(d.Pipeline.Joins, contract.Join{
+			Name: "filtered", Left: "orders", Type: "passthrough",
+			Filters: []string{"order_id > 100"},
+		})
+		d.Pipeline.Targets = append(d.Pipeline.Targets,
+			contract.Target{Block: "filtered", Table: "out2", Load: contract.Load{Mode: "append"}})
+		if mutate != nil {
+			mutate(d)
+		}
+	})
+}
+
+// A passthrough filter over one block's own columns pushes into that block's
+// read — the source never delivers the rows the filter discards.
+func TestPassthroughFilterPushesToTheSource(t *testing.T) {
+	pl, err := planRun(pushdownDoc(nil), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := pl.pushed["orders"]
+	want := []string{"order_id > 100"}
+	if len(got) != 1 || got[0] != want[0] {
+		t.Fatalf("pushed = %v, want %v", got, want)
+	}
+}
+
+// Join-type semantics decide which side a predicate may prune. A LEFT join
+// preserves left rows, so a left-column filter pushes; a right-column filter
+// cannot (pre-pruning would change which padded rows survive). A FULL join
+// preserves neither.
+func TestJoinTypeDecidesPushdownSides(t *testing.T) {
+	// The fixture: orders(order_id, cust_id, amount_cents) joined to
+	// customers(cust_id, region). order_id lives on the left only; region on
+	// the right only.
+	cases := []struct {
+		joinType string
+		col      string
+		want     bool
+	}{
+		{"inner", "order_id", true},
+		{"inner", "region", true},
+		{"left", "order_id", true},   // left preserved
+		{"left", "region", false},    // right null-padded: no push
+		{"right", "region", true},    // right preserved
+		{"right", "order_id", false}, // left null-padded
+		{"full", "order_id", false},  // neither side exclusively preserved
+		{"anti", "order_id", true},   // output rows come from the left
+		{"semi", "cust_id", true},
+	}
+	for _, c := range cases {
+		d := doc(func(d *contract.Document) {
+			d.Pipeline.Blocks[0].Columns = append(d.Pipeline.Blocks[0].Columns,
+				contract.Column{Name: "amount_cents", Type: "bigint", Keep: true})
+			d.Pipeline.Blocks[1].Columns = append(d.Pipeline.Blocks[1].Columns,
+				contract.Column{Name: "region", Type: "string", Keep: true})
+			d.Pipeline.Joins[0].Filters = []string{c.col + " > 5"}
+			d.Pipeline.Joins[0].Type = c.joinType
+		})
+		pl, err := planRun(d, false)
+		if err != nil {
+			t.Fatalf("%s %s: %v", c.joinType, c.col, err)
+		}
+		got := len(pl.pushed["orders"]) > 0 || len(pl.pushed["customers"]) > 0
+		if got != c.want {
+			t.Errorf("%s join, filter on %s: pushed=%v, want %v",
+				c.joinType, c.col, got, c.want)
+		}
+	}
+}

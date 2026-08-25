@@ -178,7 +178,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				Bounded: opts.Budget.Allocated > 0,
 				Readers: opts.SourceReaders,
 				Ctx:     opts.Ctx,
-				Filters: b.Filters,
+				Filters: append(b.Filters, pl.pushed[b.Name]...),
 			})
 		if err != nil {
 			return fail(res, started, "READ_FAILED", "", err)

@@ -357,7 +357,11 @@ type plan struct {
 	materialise map[string]bool
 	// window names the blocks whose projection carries a window function;
 	// they read whole-frame, after their source is fully collected.
-	window  map[string]bool
+	window map[string]bool
+	// pushed holds filters collected from downstream joins and passthroughs
+	// that reference only one source block's columns — pushed into that
+	// block's read so unread rows cost nothing. Keyed by block name.
+	pushed map[string][]string
 	schema  map[string][]frame.Field
 	// streaming is how many joins will run as streams. A chain of streaming
 	// joins is already a concurrent pipeline — every stage runs at the same
@@ -367,9 +371,34 @@ type plan struct {
 	streaming int
 }
 
+// fieldOrigin traces one exposed column back to the block that produced it
+// and the name it carries there.
+type fieldOrigin struct {
+	exposed    string
+	block      string
+	sourceName string
+	side       string // this column's side within the join it last passed through
+}
+
+// pushSides names the sides of a join whose rows are preserved. A predicate
+// pushes only to a preserved side: pre-pruning an unpreserved side would
+// change which null-padded rows survive the join.
+func pushSides(t string) map[string]bool {
+	switch t {
+	case "inner", "cross", "passthrough":
+		return map[string]bool{"left": true, "right": true}
+	case "left", "semi", "anti":
+		return map[string]bool{"left": true}
+	case "right":
+		return map[string]bool{"right": true}
+	}
+	return nil // full joins preserve neither side exclusively
+}
+
 func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 	p := plan{
-		materialise: map[string]bool{}, window: map[string]bool{}, schema: map[string][]frame.Field{},
+		materialise: map[string]bool{}, window: map[string]bool{},
+		pushed: map[string][]string{}, schema: map[string][]frame.Field{},
 	}
 	uses := map[string]int{}
 
@@ -379,6 +408,10 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		}
 	}
 
+	// fieldOrigins tracks which source block each column of every node came
+	// from — the bookkeeping that lets a downstream predicate find its way
+	// back to one block's scan.
+	nodeOrigin := map[string][]fieldOrigin{}
 	for _, b := range doc.Pipeline.Blocks {
 		counted(b.When)
 		if b.Quality != nil {
@@ -416,6 +449,13 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		if err != nil {
 			return p, fmt.Errorf("%s: %w", b.Name, err)
 		}
+		var origins []fieldOrigin
+		for i := range fields {
+			origins = append(origins, fieldOrigin{
+				exposed: fields[i].Name, block: b.Name, sourceName: fields[i].Name,
+			})
+		}
+		nodeOrigin[b.Name] = origins
 		p.schema[b.Name] = fields
 	}
 	for _, j := range doc.Pipeline.Joins {
@@ -474,6 +514,74 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			}
 		}
 		p.schema[j.Name] = fields
+
+		// Origins chain through joins: every column carries the block it came
+		// from and the side of THIS join it sat on. Downstream filters trace
+		// through these to find the one scan that can evaluate them.
+		leftChain := nodeOrigin[j.Left]
+		var rightChain []fieldOrigin
+		if j.Right != "" {
+			rightChain = nodeOrigin[j.Right]
+		}
+		combined := make([]fieldOrigin, 0, len(leftChain)+len(rightChain))
+		for _, o := range leftChain {
+			combined = append(combined, fieldOrigin{exposed: o.exposed, block: o.block,
+				sourceName: o.sourceName, side: "left"})
+		}
+		for _, o := range rightChain {
+			combined = append(combined, fieldOrigin{exposed: o.exposed, block: o.block,
+				sourceName: o.sourceName, side: "right"})
+		}
+		for i := range combined {
+			if as, renamed := aliases[combined[i].exposed]; renamed {
+				combined[i].exposed = as
+			}
+		}
+		nodeOrigin[j.Name] = combined
+
+		// A filter whose columns all sit on one PRESERVED side of the join can
+		// be evaluated at that side's scan, before any byte moves. Outer joins
+		// null-pad the far side — pre-pruning it would change which padded
+		// rows survive, so only the preserved side pushes. Grouped nodes are
+		// skipped too: their filters apply after aggregation and would change
+		// meaning.
+		if len(j.Filters) > 0 && !j.Grouping() {
+			sides := pushSides(j.Type)
+			// Only preserved-side origins participate: a name that exists on
+			// both sides resolves to the preserved one, since that is the row
+			// set this join actually keeps.
+			preserved := map[string]fieldOrigin{}
+			for _, o := range combined {
+				if sides[o.side] {
+					preserved[o.exposed] = o
+				}
+			}
+			for _, filterText := range j.Filters {
+				e, err := predicate.Compile(filterText)
+				if err != nil {
+					continue // compiled again when the run builds source filters
+				}
+				cols := e.Columns()
+				if len(cols) == 0 {
+					continue
+				}
+				blk := ""
+				pushable := true
+				sidesSeen := map[string]bool{}
+				for _, cn := range cols {
+					o, found := preserved[cn]
+					if !found {
+						pushable = false
+						break
+					}
+					sidesSeen[o.side] = true
+					blk = o.block
+				}
+				if pushable && len(sidesSeen) == 1 {
+					p.pushed[blk] = append(p.pushed[blk], filterText)
+				}
+			}
+		}
 	}
 	for _, t := range doc.Pipeline.Targets {
 		counted(t.When)
