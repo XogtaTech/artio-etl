@@ -66,6 +66,13 @@ same pipeline documents the PySpark engine runs:
   dead-letter that appends.
 - **Iceberg sources**, read through the catalog rather than by path.
 - **Parquet output**, verified readable by Spark with nulls intact.
+- **Nested types end to end**: lists, structs and maps stored child-column
+  style, read from Iceberg/Parquet container columns, navigated by ~20
+  container functions and by filter expressions, declared in documents as
+  `array<string>` / `map<string,bigint>` / `struct<...>`, landed back as
+  native Parquet containers (JSON text in CSV, native structures in JSONL).
+- **Test pipelines** (`testdata/pipelines/`): five documents with pinned
+  expectations and a one-command runner against a seeded Postgres database.
 - **UI**: a block-canvas pipeline designer (`ui/`) whose function catalog is
   generated from this engine's own registry.
 - **CLI**: `validate`, `plan`, `lineage`, `run` — the same verbs as the PySpark
@@ -81,6 +88,10 @@ The two that do not are `customer_scd2` and `orders_cdc`, both needing MERGE.
   lands files and a manifest; committing them is that tool's job.
 - **SCD2 and CDC.** They need MERGE semantics and a watermark. The design is
   sketched in `docs/FEASIBILITY.md`; nothing is half-implemented here.
+- **Higher-order functions.** `transform`, `filter`, `exists` and their kin
+  need lambda syntax in the contract; the storage underneath them (lists,
+  maps) is done, and this is a declared design conversation rather than a
+  gap.
 - **Direct MPP writes.** Reads go over native connections; writes land
   columnar files plus a manifest, and `pushparq` commits them into Iceberg,
   Delta and the warehouses that read from those. Writing *into* a warehouse
