@@ -30,9 +30,25 @@ export interface TransformArg {
   value: JsonValue
 }
 
+export interface WindowOrder {
+  column: string
+  desc?: boolean
+}
+
+/**
+ * The OVER clause a window function runs under. Ordering is required by both
+ * engines — every window function answers a question about position among
+ * peers; partitioning is optional.
+ */
+export interface WindowSpec {
+  partitionBy?: string[]
+  orderBy?: WindowOrder[]
+}
+
 export interface Transform {
   fn: string
   args?: TransformArg[]
+  window?: WindowSpec
 }
 
 export interface Column {

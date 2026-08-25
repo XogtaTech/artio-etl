@@ -71,6 +71,17 @@ export const FUNCTIONS: TransformFunction[] = (
 
 export const BY_NAME = new Map(FUNCTIONS.map((entry) => [entry.name, entry]))
 
+// Window functions register outside the scalar registry on the Go side; the
+// generated catalog marks them so the picker and the editor can treat them
+// as the OVER-clause family they are.
+const WINDOW_ONLY = new Set(
+  FUNCTIONS.filter((entry) => (entry as { windowOnly?: boolean }).windowOnly === true)
+    .map((entry) => entry.name),
+)
+
+/** True for the nine functions that require an OVER clause. */
+export const isWindowFunction = (name: string): boolean => WINDOW_ONLY.has(name)
+
 export const isCurated = (entry: TransformFunction): boolean => entry.curated !== false
 
 /** Grouped for the picker: curated groups first, the custom tier last. */
@@ -121,7 +132,20 @@ export const describeCall = (transform: Transform): string => {
   const values = (transform.args ?? []).map((argument) =>
     argument.kind === 'column' ? String(argument.value) : JSON.stringify(argument.value),
   )
-  return `${transform.fn}(${values.join(', ')})`
+  const call = `${transform.fn}(${values.join(', ')})`
+  if (!transform.window) return call
+  // The OVER clause is part of what the call means; leaving it out would make
+  // two different transforms read identically in the column table.
+  const partition = transform.window.partitionBy ?? []
+  const order = (transform.window.orderBy ?? [])
+    .map((o) => (o.desc ? `${o.column} desc` : o.column))
+  const parts = [
+    partition.length > 0 ? `partition by ${partition.join(', ')}` : '',
+    order.length > 0 ? `order by ${order.join(', ')}` : '',
+  ].filter((part) => part !== '')
+  // An empty clause still renders: the validation flags it, but the label
+  // should already be honest about a half-declared transform.
+  return `${call} over (${parts.join(' ')})`
 }
 
 export interface TransformProblem {
@@ -223,6 +247,37 @@ export const transformProblems = (transform: Transform): TransformProblem[] => {
       {
         code: 'UNKNOWN_TRANSFORM',
         message: `Transform '${transform.fn}' is not in the registry.`,
+        argument: -1,
+      },
+    ]
+  }
+  // The window clause and the window functions are two halves of one
+  // feature; either half alone is refused here exactly as the engine's
+  // capability check refuses it at run time.
+  const windowFn = WINDOW_ONLY.has(transform.fn)
+  if (windowFn && !transform.window) {
+    return [
+      {
+        code: 'WINDOW_REQUIRED',
+        message: `'${transform.fn}' is a window function and needs an OVER clause with at least one order by.`,
+        argument: -1,
+      },
+    ]
+  }
+  if (!windowFn && transform.window) {
+    return [
+      {
+        code: 'WINDOW_ON_NON_WINDOW',
+        message: `'${transform.fn}' is not a window function; it cannot have an OVER clause.`,
+        argument: -1,
+      },
+    ]
+  }
+  if (windowFn && (transform.window?.orderBy ?? []).length === 0) {
+    return [
+      {
+        code: 'WINDOW_ORDER_REQUIRED',
+        message: `Window functions need at least one order by column.`,
         argument: -1,
       },
     ]

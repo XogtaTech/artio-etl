@@ -136,6 +136,50 @@ def main() -> None:
         else:
             dropped.append(name)
 
+    WINDOW_FUNCTIONS = [
+        {"name": "row_number", "group": "window",
+         "description": "Position of the row within its partition, 1-based, in the declared order.",
+         "returnType": "integer", "arguments": [], "enabled": True, "windowOnly": True},
+        {"name": "rank", "group": "window",
+         "description": "Rank with gaps: tied rows share a rank, the next rank skips.",
+         "returnType": "integer", "arguments": [], "enabled": True, "windowOnly": True},
+        {"name": "dense_rank", "group": "window",
+         "description": "Rank without gaps: tied rows share, the next continues.",
+         "returnType": "integer", "arguments": [], "enabled": True, "windowOnly": True},
+        {"name": "percent_rank", "group": "window",
+         "description": "Rank scaled to [0, 1] within the partition.",
+         "returnType": "number", "arguments": [], "enabled": True, "windowOnly": True},
+        {"name": "cume_dist", "group": "window",
+         "description": "Fraction of the partition at or below this row's peer group.",
+         "returnType": "number", "arguments": [], "enabled": True, "windowOnly": True},
+        {"name": "ntile", "group": "window",
+         "description": "Bucket number of the row when the partition is split into n even buckets.",
+         "returnType": "integer",
+         "arguments": [{"name": "buckets", "kind": "literal", "types": ["integer"], "required": True}],
+         "enabled": True, "windowOnly": True},
+        {"name": "lag", "group": "window",
+         "description": "The value N positions before this row in the partition's order.",
+         "returnType": "any",
+         "arguments": [{"name": "offset", "kind": "literal", "types": ["integer"], "required": False},
+                       {"name": "default", "kind": "literal-or-column", "types": ["any"], "required": False}],
+         "enabled": True, "windowOnly": True},
+        {"name": "lead", "group": "window",
+         "description": "The value N positions after this row in the partition's order.",
+         "returnType": "any",
+         "arguments": [{"name": "offset", "kind": "literal", "types": ["integer"], "required": False},
+                       {"name": "default", "kind": "literal-or-column", "types": ["any"], "required": False}],
+         "enabled": True, "windowOnly": True},
+        {"name": "nth_value", "group": "window",
+         "description": "The value at position n of the ordered partition; null past the end.",
+         "returnType": "any",
+         "arguments": [{"name": "position", "kind": "literal", "types": ["integer"], "required": True}],
+         "enabled": True, "windowOnly": True},
+    ]
+    known = {f["name"] for f in kept}
+    for wf in WINDOW_FUNCTIONS:
+        if wf["name"] not in known:
+            kept.append(wf)
+
     out = {
         "version": spark.get("version"),
         "engine": "etl-engine-go",

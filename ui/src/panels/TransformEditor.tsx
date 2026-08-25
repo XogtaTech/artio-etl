@@ -15,6 +15,8 @@
 
 import { useMemo } from 'react'
 import { FunctionCombobox } from './FunctionCombobox'
+import { isWindowFunction } from '../state/registry'
+import type { WindowOrder, WindowSpec } from '../state/pipeline'
 import {
   BY_NAME,
   defaultArguments,
@@ -45,7 +47,17 @@ export const TransformEditor = ({ column, onChange, onClose }: TransformEditorPr
     // Arguments are rebuilt for the new signature: keeping the previous call's
     // arguments would silently produce a call that means something else.
     const args = defaultArguments(chosen)
-    setTransform(args.length > 0 ? { fn: name, args } : { fn: name })
+    const next: Transform = args.length > 0 ? { fn: name, args } : { fn: name }
+    // The OVER clause carries between window functions — retyping rank into
+    // dense_rank should not lose the partition someone just declared. Moving
+    // to a scalar function drops it, because a scalar has no position to be
+    // in.
+    if (isWindowFunction(name)) {
+      next.window = isWindowFunction(transform?.fn ?? '') && transform?.window
+        ? transform.window
+        : { orderBy: [] }
+    }
+    setTransform(next)
   }
 
   const setArgument = (index: number, argument: TransformArg) => {
@@ -97,6 +109,13 @@ export const TransformEditor = ({ column, onChange, onClose }: TransformEditorPr
           autoFocus={!transform}
         />
       </div>
+
+      {transform && isWindowFunction(transform.fn) && (
+        <WindowSection
+          window={transform.window}
+          onChange={(window) => setTransform({ ...transform, window })}
+        />
+      )}
 
       {entry && (
         <>
@@ -164,6 +183,81 @@ export const TransformEditor = ({ column, onChange, onClose }: TransformEditorPr
 
 const preview = (argument: TransformArg): string =>
   argument.kind === 'column' ? String(argument.value) : JSON.stringify(argument.value)
+
+// The OVER clause editor: optional partition keys and a required order list.
+// Both reference source columns by name; existence is checked by the engine,
+// which knows the block's inputs.
+const WindowSection = ({
+  window,
+  onChange,
+}: {
+  window?: WindowSpec
+  onChange: (next: WindowSpec) => void
+}) => {
+  const partitionText = (window?.partitionBy ?? []).join(', ')
+  const orders = window?.orderBy ?? []
+
+  const setPartition = (text: string) => {
+    const names = text
+      .split(',')
+      .map((name) => name.trim())
+      .filter((name) => name !== '')
+    onChange({ ...window, partitionBy: names.length > 0 ? names : undefined })
+  }
+
+  const setOrders = (next: WindowOrder[]) => onChange({ ...window, orderBy: next })
+
+  return (
+    <div className="field" style={{ marginTop: 10 }}>
+      <label>Partition by (optional, comma-separated)</label>
+      <input
+        value={partitionText}
+        placeholder="e.g. cust_id, region"
+        onChange={(event) => setPartition(event.target.value)}
+      />
+
+      <label style={{ marginTop: 8 }}>Order by</label>
+      {orders.map((order, index) => (
+        <div className="field-row" key={index}>
+          <input
+            value={order.column}
+            placeholder="column"
+            onChange={(event) => {
+              const next = [...orders]
+              next[index] = { ...order, column: event.target.value }
+              setOrders(next)
+            }}
+          />
+          <label style={{ whiteSpace: 'nowrap' }}>
+            <input
+              type="checkbox"
+              checked={order.desc === true}
+              onChange={(event) => {
+                const next = [...orders]
+                next[index] = { ...order, desc: event.target.checked || undefined }
+                setOrders(next)
+              }}
+            />{' '}
+            desc
+          </label>
+          <button
+            className="row-remove"
+            title="Remove"
+            onClick={() => setOrders(orders.filter((_, position) => position !== index))}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      <button
+        className="button small"
+        onClick={() => setOrders([...orders, { column: '' }])}
+      >
+        + order by
+      </button>
+    </div>
+  )
+}
 
 interface ArgumentRowProps {
   index: number

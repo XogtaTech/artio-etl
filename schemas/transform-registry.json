@@ -1208,6 +1208,18 @@
       "signature": "from_utc_timestamp(timestamp, timezone)"
     },
     {
+      "name": "get",
+      "group": "custom",
+      "description": "Returns element of array at given (0-based) index. If the index points outside of the array boundaries, then this function returns NULL.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "get(array, index)"
+    },
+    {
       "name": "get_json_object",
       "group": "custom",
       "description": "Extracts a json object from `path`.",
@@ -1650,6 +1662,30 @@
       "enabled": true,
       "curated": false,
       "signature": "make_date(year, month, day)"
+    },
+    {
+      "name": "map_concat",
+      "group": "custom",
+      "description": "Returns the union of all the given maps.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "map_concat(map, ...)"
+    },
+    {
+      "name": "map_from_entries",
+      "group": "custom",
+      "description": "Returns a map created from the given array of entries.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "map_from_entries(arrayOfEntries)"
     },
     {
       "name": "map_keys",
@@ -3171,6 +3207,139 @@
       "enabled": true,
       "curated": false,
       "signature": "zeroifnull(expr)"
+    },
+    {
+      "name": "row_number",
+      "group": "window",
+      "description": "Position of the row within its partition, 1-based, in the declared order.",
+      "returnType": "integer",
+      "arguments": [],
+      "enabled": true,
+      "windowOnly": true
+    },
+    {
+      "name": "rank",
+      "group": "window",
+      "description": "Rank with gaps: tied rows share a rank, the next rank skips.",
+      "returnType": "integer",
+      "arguments": [],
+      "enabled": true,
+      "windowOnly": true
+    },
+    {
+      "name": "dense_rank",
+      "group": "window",
+      "description": "Rank without gaps: tied rows share, the next continues.",
+      "returnType": "integer",
+      "arguments": [],
+      "enabled": true,
+      "windowOnly": true
+    },
+    {
+      "name": "percent_rank",
+      "group": "window",
+      "description": "Rank scaled to [0, 1] within the partition.",
+      "returnType": "number",
+      "arguments": [],
+      "enabled": true,
+      "windowOnly": true
+    },
+    {
+      "name": "cume_dist",
+      "group": "window",
+      "description": "Fraction of the partition at or below this row's peer group.",
+      "returnType": "number",
+      "arguments": [],
+      "enabled": true,
+      "windowOnly": true
+    },
+    {
+      "name": "ntile",
+      "group": "window",
+      "description": "Bucket number of the row when the partition is split into n even buckets.",
+      "returnType": "integer",
+      "arguments": [
+        {
+          "name": "buckets",
+          "kind": "literal",
+          "types": [
+            "integer"
+          ],
+          "required": true
+        }
+      ],
+      "enabled": true,
+      "windowOnly": true
+    },
+    {
+      "name": "lag",
+      "group": "window",
+      "description": "The value N positions before this row in the partition's order.",
+      "returnType": "any",
+      "arguments": [
+        {
+          "name": "offset",
+          "kind": "literal",
+          "types": [
+            "integer"
+          ],
+          "required": false
+        },
+        {
+          "name": "default",
+          "kind": "literal-or-column",
+          "types": [
+            "any"
+          ],
+          "required": false
+        }
+      ],
+      "enabled": true,
+      "windowOnly": true
+    },
+    {
+      "name": "lead",
+      "group": "window",
+      "description": "The value N positions after this row in the partition's order.",
+      "returnType": "any",
+      "arguments": [
+        {
+          "name": "offset",
+          "kind": "literal",
+          "types": [
+            "integer"
+          ],
+          "required": false
+        },
+        {
+          "name": "default",
+          "kind": "literal-or-column",
+          "types": [
+            "any"
+          ],
+          "required": false
+        }
+      ],
+      "enabled": true,
+      "windowOnly": true
+    },
+    {
+      "name": "nth_value",
+      "group": "window",
+      "description": "The value at position n of the ordered partition; null past the end.",
+      "returnType": "any",
+      "arguments": [
+        {
+          "name": "position",
+          "kind": "literal",
+          "types": [
+            "integer"
+          ],
+          "required": true
+        }
+      ],
+      "enabled": true,
+      "windowOnly": true
     }
   ],
   "aggregates": [
