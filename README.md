@@ -89,9 +89,10 @@ The two that do not are `customer_scd2` and `orders_cdc`, both needing MERGE.
 - **SCD2 and CDC.** They need MERGE semantics and a watermark. The design is
   sketched in `docs/FEASIBILITY.md`; nothing is half-implemented here.
 - **Higher-order functions.** `transform`, `filter`, `exists` and their kin
-  need lambda syntax in the contract; the storage underneath them (lists,
-  maps) is done, and this is a declared design conversation rather than a
-  gap.
+  arrive in v1.1 as generic UDF support — named expression functions plus
+  function-name-based array operations — rather than lambda syntax that
+  would fork the document contract from the other engine.
+  See `docs/ROADMAP.md`.
 - **Direct MPP writes.** Reads go over native connections; writes land
   columnar files plus a manifest, and `pushparq` commits them into Iceberg,
   Delta and the warehouses that read from those. Writing *into* a warehouse
