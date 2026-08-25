@@ -1,0 +1,115 @@
+package frame
+
+import (
+	"testing"
+)
+
+// The nested-type vertical slice: a list column stores its elements in a
+// child column behind offsets, reads them back as views, survives a spill
+// round trip, and costs what its elements cost plus one int32 a row.
+func TestListColumnRoundTrips(t *testing.T) {
+	f := New([]Field{
+		{Name: "id", Kind: KindInt},
+		{Name: "tags", Kind: KindList, Elem: &Field{Kind: KindString}},
+	})
+
+	// List cells enter through the same row path as everything else: the
+	// value carries a view over its own storage.
+	tagCol := NewColumnFor(Field{Kind: KindList, Elem: &Field{Kind: KindString}}, 4)
+	tagCol.AppendList([]Value{Str("a"), Str("b")})
+	tags := tagCol.At(0)
+
+	if err := f.Append([]Value{Int(1), tags}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Append([]Value{Int(2), NullOf(KindList)}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := f.At(0, 1).ListLen(); got != 2 {
+		t.Fatalf("row 0 holds %d tags, want 2", got)
+	}
+	if got := f.At(0, 1).ListAt(1).S; got != "b" {
+		t.Errorf("row 0 tag[1] = %q, want b", got)
+	}
+	if !f.At(1, 1).Null {
+		t.Error("row 1's tag cell should be null")
+	}
+}
+
+// ValueRow builds a one-column row; a tiny helper for tests that append a
+// single value against a multi-column frame.
+func ValueRow(vs ...Value) []Value { return vs }
+
+func TestListElementsCarryTheirOwnNulls(t *testing.T) {
+	c := NewColumnFor(Field{Kind: KindList, Elem: &Field{Kind: KindInt}}, 4)
+	c.AppendList([]Value{Int(7), NullOf(KindInt), Int(9)})
+	v := c.At(0)
+	if v.ListLen() != 3 {
+		t.Fatalf("len = %d, want 3", v.ListLen())
+	}
+	if !v.ListAt(1).Null {
+		t.Error("element 1 should be null inside an otherwise non-null cell")
+	}
+	if got := v.ListAt(2).I; got != 9 {
+		t.Errorf("element 2 = %d, want 9", got)
+	}
+}
+
+// A list copied from one column to another (the join/projection path)
+// deep-copies its element run rather than sharing the other column's child.
+func TestListAppendFromCopiesElements(t *testing.T) {
+	src := NewColumnFor(Field{Kind: KindList, Elem: &Field{Kind: KindString}}, 4)
+	src.AppendList([]Value{Str("x"), Str("y")})
+
+	dst := NewColumnFor(Field{Kind: KindList, Elem: &Field{Kind: KindString}}, 4)
+	dst.AppendFrom(src, 0)
+
+	// Mutating the source afterwards must not reach into the copy.
+	src.AppendList([]Value{Str("z")})
+	if got := dst.At(0); got.ListLen() != 2 || got.ListAt(0).S != "x" || got.ListAt(1).S != "y" {
+		t.Errorf("copied cell = len %d, want the original 2 elements", got.ListLen())
+	}
+}
+
+// The storage has to survive the spill encoder unchanged, or a sharded join
+// over list columns would corrupt them on disk.
+func TestListSurvivesTheSpillEncoding(t *testing.T) {
+	c := NewColumnFor(Field{Kind: KindList, Elem: &Field{Kind: KindInt}}, 4)
+	c.AppendList([]Value{Int(1)})
+	c.AppendList([]Value{Int(2), NullOf(KindInt), Int(4)})
+	c.AppendNull()
+
+	d := c.Data()
+	back, err := ColumnFromData(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Len() != 3 {
+		t.Fatalf("decoded %d cells, want 3", back.Len())
+	}
+	if got := back.At(0); got.ListLen() != 1 || got.ListAt(0).I != 1 {
+		t.Errorf("cell 0 = len %d first %v", got.ListLen(), got.ListAt(0))
+	}
+	got := back.At(1)
+	if got.ListLen() != 3 || !got.ListAt(1).Null || got.ListAt(2).I != 4 {
+		t.Errorf("cell 1 = len %d with elem1 null=%v elem2=%v",
+			got.ListLen(), got.ListAt(1).Null, got.ListAt(2).I)
+	}
+	if !back.IsNull(2) {
+		t.Error("cell 2 should decode as a null cell")
+	}
+}
+
+// The budget counts what a list column actually retains: the offsets plus
+// everything the child column holds.
+func TestListBytesCountTheChild(t *testing.T) {
+	empty := NewColumnFor(Field{Kind: KindList, Elem: &Field{Kind: KindString}}, 4)
+	empty.AppendList([]Value{Str("hello"), Str("world")})
+	if empty.Bytes() <= 0 {
+		t.Error("a populated list column must retain bytes")
+	}
+	if empty.Bytes() < int64(len(empty.child.text)) {
+		t.Error("the child's contents are not counted")
+	}
+}

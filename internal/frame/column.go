@@ -53,14 +53,36 @@ type Column struct {
 	text  []string
 	// kinds is nil until a value arrives whose Kind differs from the column's.
 	kinds []uint8
+	// KindList only: offsets holds n+1 boundaries into child, so cell i is
+	// child[offsets[i]:offsets[i+1]] — Arrow's layout, chosen so element nulls
+	// live in the child's own bitmap and a list costs one int32 more per row
+	// than the elements cost themselves. elem is the declared element type;
+	// nil means the child has not been created yet.
+	offsets []int32
+	child   *Column
+	elem    *Field
 }
 
 // NewColumn builds an empty column of the given kind, with room for capacity
 // cells.
 func NewColumn(kind Kind, capacity int) *Column {
-	c := &Column{kind: kind}
+	return NewColumnFor(Field{Kind: kind}, capacity)
+}
+
+// NewColumnFor builds an empty column for a field, which for a KindList also
+// builds the child column its elements share.
+func NewColumnFor(f Field, capacity int) *Column {
+	c := &Column{kind: f.Kind, elem: f.Elem}
+	if f.Kind == KindList {
+		if f.Elem == nil {
+			panic("frame: a list column needs Field.Elem")
+		}
+		c.offsets = make([]int32, 1, capacity+1)
+		c.child = NewColumnFor(*f.Elem, capacity*2)
+		return c
+	}
 	if capacity > 0 {
-		if kind == KindString {
+		if f.Kind == KindString {
 			c.text = make([]string, 0, capacity)
 		} else {
 			c.fixed = make([]int64, 0, capacity)
@@ -68,6 +90,31 @@ func NewColumn(kind Kind, capacity int) *Column {
 		c.nulls = make([]uint64, 0, (capacity+63)/64)
 	}
 	return c
+}
+
+// AppendList appends one list cell holding the given elements. A nil or
+// Null-valued slice appends a null cell.
+func (c *Column) AppendList(vals []Value) {
+	c.markNull(c.n)
+	if vals != nil {
+		c.nulls[c.n>>6] &^= 1 << uint(c.n&63)
+		for _, v := range vals {
+			c.child.Append(v)
+		}
+	}
+	c.offsets = append(c.offsets, int32(c.child.n))
+	c.n++
+}
+
+// listLenAt is element count of cell i.
+func (c *Column) listLenAt(i int) int {
+	return int(c.offsets[i+1] - c.offsets[i])
+}
+
+// listElementAt materialises element i of cell i.
+func (c *Column) listElementAt(i, j int) Value {
+	start := c.offsets[i]
+	return c.child.At(int(start) + j)
 }
 
 // Kind is the column's declared type.
@@ -183,6 +230,27 @@ func (c *Column) Append(v Value) {
 		c.AppendNull()
 		return
 	}
+	if v.Kind == KindList && c.kind == KindList {
+		switch {
+		case v.Null || v.list == nil:
+			// A null cell, or a view-less value standing for an empty list.
+			c.offsets = append(c.offsets, int32(c.child.n))
+			if v.Null {
+				c.markNull(c.n)
+			}
+			c.n++
+		default:
+			src := v.list.c
+			r := v.list.row
+			start, end := src.offsets[r], src.offsets[r+1]
+			for j := int(start); j < int(end); j++ {
+				c.child.AppendFrom(src.child, j)
+			}
+			c.offsets = append(c.offsets, int32(c.child.n))
+			c.n++
+		}
+		return
+	}
 	c.widenTo(v.Kind)
 	if v.Kind == KindString {
 		c.ensureText()
@@ -221,6 +289,9 @@ func (c *Column) At(i int) Value {
 	if c.IsNull(i) {
 		return Value{Null: true, Kind: k}
 	}
+	if k == KindList && c.child != nil {
+		return Value{Kind: KindList, list: &listView{c: c, row: i}}
+	}
 	switch k {
 	case KindString:
 		if i < len(c.text) {
@@ -254,6 +325,15 @@ func (c *Column) AppendFrom(src *Column, i int) {
 		return
 	}
 	k := src.KindAt(i)
+	if k == KindList && src.child != nil && c.kind == KindList {
+		start, end := src.offsets[i], src.offsets[i+1]
+		for j := int(start); j < int(end); j++ {
+			c.child.AppendFrom(src.child, j)
+		}
+	c.offsets = append(c.offsets, int32(c.child.n))
+		c.n++
+		return
+	}
 	c.widenTo(k)
 	if k == KindString {
 		c.ensureText()
@@ -397,6 +477,12 @@ func (c *Column) Bytes() int64 {
 			n += int64(len(c.text[i]))
 		}
 	}
+	if c.kind == KindList {
+		n += int64(len(c.offsets)) * 4
+		if c.child != nil {
+			n += c.child.Bytes()
+		}
+	}
 	return n
 }
 
@@ -447,14 +533,24 @@ type ColumnData struct {
 	Fixed []int64
 	Text  []string
 	Kinds []uint8
+	// KindList only: the cell boundaries and the element storage, decoded
+	// recursively so list<list<...>> costs nothing extra to define.
+	Offsets []int32
+	Child   *ColumnData
 }
 
 // Data exposes the column's storage for an encoder.
 func (c *Column) Data() ColumnData {
-	return ColumnData{
+	d := ColumnData{
 		Kind: c.kind, N: c.n,
 		Nulls: c.nulls, Fixed: c.fixed, Text: c.text, Kinds: c.kinds,
 	}
+	if c.kind == KindList {
+		d.Offsets = c.offsets
+		child := c.child.Data()
+		d.Child = &child
+	}
+	return d
 }
 
 // ColumnFromData rebuilds a column from decoded storage.
@@ -488,8 +584,17 @@ func ColumnFromData(d ColumnData) (*Column, error) {
 	if d.Fixed == nil && d.Text == nil && d.N > 0 {
 		return nil, fmt.Errorf("column of %d cells carries no values", d.N)
 	}
-	return &Column{
+	c := &Column{
 		kind: d.Kind, n: d.N,
 		nulls: d.Nulls, fixed: d.Fixed, text: d.Text, kinds: d.Kinds,
-	}, nil
+		offsets: d.Offsets,
+	}
+	if d.Child != nil {
+		child, err := ColumnFromData(*d.Child)
+		if err != nil {
+			return nil, err
+		}
+		c.child = child
+	}
+	return c, nil
 }

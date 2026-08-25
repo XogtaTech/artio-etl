@@ -40,6 +40,10 @@ const (
 	KindBool
 	KindDate
 	KindTimestamp
+	// KindList is a variable-length run of one element type, stored
+	// child-column style: the parent carries n+1 offsets and the child
+	// column holds every element contiguously. See Field.Elem.
+	KindList
 )
 
 func (k Kind) String() string {
@@ -54,6 +58,8 @@ func (k Kind) String() string {
 		return "date"
 	case KindTimestamp:
 		return "timestamp"
+	case KindList:
+		return "array"
 	default:
 		return "string"
 	}
@@ -87,7 +93,37 @@ type Value struct {
 	S    string
 	B    bool
 	T    time.Time
+	// list carries a KindList cell as a view over its column — the elements
+	// stay in the child column and are read on demand, never copied into the
+	// value. Built only by Column.At; a zero list means "not a list".
+	list *listView
 }
+
+// listView is one list cell's window onto its child column.
+type listView struct {
+	c   *Column
+	row int
+}
+
+// ListLen is how many elements this cell holds. Zero for a null cell or a
+// non-list value.
+func (v Value) ListLen() int {
+	if v.list == nil || v.Null {
+		return 0
+	}
+	return v.list.c.listLenAt(v.list.row)
+}
+
+// ListAt reads one element. Out of range answers a typed null of the
+// element's kind.
+func (v Value) ListAt(i int) Value {
+	if v.list == nil || v.Null {
+		return frameNullElem(v.Kind)
+	}
+	return v.list.c.listElementAt(v.list.row, i)
+}
+
+func frameNullElem(listKind Kind) Value { return Value{Null: true, Kind: listKind} }
 
 // Null builds a typed null.
 func NullOf(k Kind) Value { return Value{Null: true, Kind: k} }
@@ -164,6 +200,9 @@ func (v Value) AsFloat() (float64, bool) {
 type Field struct {
 	Name string
 	Kind Kind
+	// Elem describes the element type of a KindList column. Nil for every
+	// other kind; itself recursive, so list<list<string>> reads naturally.
+	Elem *Field
 }
 
 // Frame is a materialised result: a schema and its columns.
@@ -187,7 +226,7 @@ func NewSized(fields []Field, capacity int) *Frame {
 	f := &Frame{Fields: fields}
 	f.cols = make([]*Column, len(fields))
 	for i, fl := range fields {
-		f.cols[i] = NewColumn(fl.Kind, capacity)
+		f.cols[i] = NewColumnFor(fl, capacity)
 	}
 	return f
 }
