@@ -539,46 +539,90 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		}
 		nodeOrigin[j.Name] = combined
 
-		// A filter whose columns all sit on one PRESERVED side of the join can
-		// be evaluated at that side's scan, before any byte moves. Outer joins
-		// null-pad the far side — pre-pruning it would change which padded
-		// rows survive, so only the preserved side pushes. Grouped nodes are
-		// skipped too: their filters apply after aggregation and would change
-		// meaning.
+		// Route each declared filter's conjuncts independently — Catalyst's
+		// conjunct splitting. A conjunct goes to the scan that owns its one
+		// referenced column when that side is preserved; an intolerant
+		// conjunct (comparison, IN, LIKE, BETWEEN — anything that filters
+		// null-padded rows anyway) pushes through any join type. A conjunct
+		// on a join key also infers its twin on the far side: equality on
+		// cust_id prunes both scans at once.
 		if len(j.Filters) > 0 && !j.Grouping() {
 			sides := pushSides(j.Type)
-			// Only preserved-side origins participate: a name that exists on
-			// both sides resolves to the preserved one, since that is the row
-			// set this join actually keeps.
-			preserved := map[string]fieldOrigin{}
+			byExposed := map[string]fieldOrigin{}
 			for _, o := range combined {
-				if sides[o.side] {
-					preserved[o.exposed] = o
+				byExposed[o.exposed] = o
+			}
+			keySides := map[string][]string{} // join key -> sides it lives on
+			for _, k := range j.Using {
+				for _, o := range combined {
+					if o.sourceName == k || o.exposed == k {
+						keySides[k] = append(keySides[k], o.side)
+						break
+					}
 				}
 			}
+
 			for _, filterText := range j.Filters {
 				e, err := predicate.Compile(filterText)
 				if err != nil {
 					continue // compiled again when the run builds source filters
 				}
-				cols := e.Columns()
-				if len(cols) == 0 {
-					continue
-				}
-				blk := ""
-				pushable := true
-				sidesSeen := map[string]bool{}
-				for _, cn := range cols {
-					o, found := preserved[cn]
-					if !found {
-						pushable = false
-						break
+				for _, conjunct := range e.Conjuncts() {
+					cols := predicate.ColumnsOf(conjunct)
+					if len(cols) == 0 {
+						continue
 					}
-					sidesSeen[o.side] = true
-					blk = o.block
-				}
-				if pushable && len(sidesSeen) == 1 {
-					p.pushed[blk] = append(p.pushed[blk], filterText)
+
+					intolerant := predicate.IsNullIntolerant(conjunct)
+					blk := ""
+					singleSide := true
+					resolvable := true
+					sidesSeen := map[string]bool{}
+					for _, cn := range cols {
+						o, found := byExposed[cn]
+						if !found {
+							resolvable = false
+							break
+						}
+						sidesSeen[o.side] = true
+						if blk != "" && blk != o.block {
+							singleSide = false
+						}
+						blk = o.block
+					}
+					if !resolvable || !singleSide || len(sidesSeen) != 1 {
+						continue // spans sides or unresolvable names: local only
+					}
+					var side string
+					for s := range sidesSeen {
+						side = s
+					}
+					// Null-TOLERANT predicates cannot prune a side this join
+					// null-pads — padded rows pass them, so early pruning
+					// would change which rows survive. Intolerant predicates
+					// (comparisons, IN, LIKE, BETWEEN) fail padded rows
+					// anyway and push through any join type.
+					if !intolerant && !sides[side] {
+						continue
+					}
+					text, rerr := predicate.RenderNode(conjunct)
+					if rerr != nil {
+						continue
+					}
+					p.pushed[blk] = append(p.pushed[blk], text)
+
+					// Join-key inference: a filter on a key column implies the
+					// same constraint on the other side, pruning that scan too.
+					if len(cols) == 1 {
+						if keySides[cols[0]] != nil && strings.HasPrefix(text, cols[0]) {
+							for _, o := range combined {
+								if o.side != side && (o.sourceName == cols[0]) {
+									p.pushed[o.block] = append(p.pushed[o.block], text)
+									break
+								}
+							}
+						}
+					}
 				}
 			}
 		}

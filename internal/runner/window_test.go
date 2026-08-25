@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/xogtatech/etl-engine-go/internal/contract"
@@ -192,8 +193,10 @@ func TestPassthroughFilterPushesToTheSource(t *testing.T) {
 // cannot (pre-pruning would change which padded rows survive). A FULL join
 // preserves neither.
 func TestJoinTypeDecidesPushdownSides(t *testing.T) {
-	// The fixture: orders(order_id, cust_id, amount_cents) joined to
-	// customers(cust_id, region). order_id lives on the left only; region on
+	// Null-intolerant predicates (comparisons) push through ANY join type to
+	// their single owner — padded rows would fail them anyway. The classic
+	// answer key: orders(order_id, cust_id, amount_cents) joined to
+	// customers(cust_id, region); order_id lives on the left only, region on
 	// the right only.
 	cases := []struct {
 		joinType string
@@ -202,12 +205,12 @@ func TestJoinTypeDecidesPushdownSides(t *testing.T) {
 	}{
 		{"inner", "order_id", true},
 		{"inner", "region", true},
-		{"left", "order_id", true},   // left preserved
-		{"left", "region", false},    // right null-padded: no push
-		{"right", "region", true},    // right preserved
-		{"right", "order_id", false}, // left null-padded
-		{"full", "order_id", false},  // neither side exclusively preserved
-		{"anti", "order_id", true},   // output rows come from the left
+		{"left", "order_id", true},
+		{"left", "region", true},    // intolerant: pushes through the null-padding side
+		{"right", "region", true},   // right preserved
+		{"right", "order_id", true}, // intolerant: pushes through the null-padding side
+		{"full", "order_id", true},  // same rule, both sides unpreserved
+		{"anti", "order_id", true},
 		{"semi", "cust_id", true},
 	}
 	for _, c := range cases {
@@ -228,5 +231,78 @@ func TestJoinTypeDecidesPushdownSides(t *testing.T) {
 			t.Errorf("%s join, filter on %s: pushed=%v, want %v",
 				c.joinType, c.col, got, c.want)
 		}
+	}
+}
+
+// Null-TOLERANT predicates cannot prune the far side of an outer join:
+// padded rows pass them, so pre-pruning would change which rows survive.
+func TestNullTolerantPredicatesDoNotPushThroughOuterJoins(t *testing.T) {
+	cases := []struct {
+		joinType string
+		col      string
+	}{
+		{"left", "region"},   // right side: null-padded by a left join
+		{"full", "region"},   // null-padded by a full join
+		{"full", "order_id"}, // ditto, left column
+	}
+	for _, c := range cases {
+		d := doc(func(d *contract.Document) {
+			d.Pipeline.Blocks[1].Columns = append(d.Pipeline.Blocks[1].Columns,
+				contract.Column{Name: "region", Type: "string", Keep: true})
+			d.Pipeline.Joins[0].Filters = []string{c.col + " is not null"}
+			d.Pipeline.Joins[0].Type = c.joinType
+		})
+		pl, err := planRun(d, false)
+		if err != nil {
+			t.Fatalf("%s %s: %v", c.joinType, c.col, err)
+		}
+		if got := len(pl.pushed["orders"]) + len(pl.pushed["customers"]); got != 0 {
+			t.Errorf("%s join, %s is not null: pushed=%d conjuncts; "+
+				"null-tolerant predicates must not prune a padded side",
+				c.joinType, c.col, got)
+		}
+	}
+}
+
+// A filter on a join key infers its twin on the other side, so both scans
+// prune from one declared predicate.
+func TestJoinKeyInferencePrunesBothScans(t *testing.T) {
+	d := doc(func(d *contract.Document) {
+		d.Pipeline.Joins[0].Filters = []string{"cust_id > 100"}
+	})
+	pl, err := planRun(d, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushedLeft := len(pl.pushed["orders"]) > 0
+	pushedRight := len(pl.pushed["customers"]) > 0
+	if !pushedLeft || !pushedRight {
+		t.Errorf("key inference: left=%v right=%v, want both pruned",
+			pushedLeft, pushedRight)
+	}
+}
+
+// A compound filter's conjuncts route independently: each lands on the scan
+// that owns its columns even when the two belong to different blocks.
+func TestConjunctSplittingRoutesEachPart(t *testing.T) {
+	d := doc(func(d *contract.Document) {
+		d.Pipeline.Blocks[1].Columns = append(d.Pipeline.Blocks[1].Columns,
+			contract.Column{Name: "region", Type: "string", Keep: true})
+		d.Pipeline.Joins[0].Filters = []string{
+			"order_id > 100 AND region != 'EU'",
+		}
+		d.Pipeline.Joins[0].Type = "inner"
+	})
+	pl, err := planRun(d, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := pl.pushed["orders"]
+	right := pl.pushed["customers"]
+	if len(left) == 0 || !strings.Contains(left[0], "order_id") {
+		t.Errorf("the order_id conjunct did not reach the orders block: %v", left)
+	}
+	if len(right) == 0 || !strings.Contains(right[0], "region") {
+		t.Errorf("the region conjunct did not reach the customers block: %v", right)
 	}
 }
