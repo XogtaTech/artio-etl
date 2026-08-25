@@ -113,3 +113,82 @@ func TestListBytesCountTheChild(t *testing.T) {
 		t.Error("the child's contents are not counted")
 	}
 }
+
+// Structs store one child column per field, positionally aligned; a cell's
+// null lives in the parent bitmap, each field's null in the child's.
+func TestStructColumnRoundTrips(t *testing.T) {
+	f := New([]Field{
+		{Name: "pt", Kind: KindStruct, Child: []Field{
+			{Name: "x", Kind: KindFloat},
+			{Name: "y", Kind: KindFloat},
+			{Name: "label", Kind: KindString},
+		}},
+	})
+	pt := f.Col(0)
+	if err := pt.AppendStruct([]Value{Float(1.5), Float(-2), Str("a")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pt.AppendStruct([]Value{NullOf(KindFloat), Float(3), NullOf(KindString)}); err != nil {
+		t.Fatal(err)
+	}
+
+	cell := f.At(0, 0)
+	x, ok := cell.StructGet("x")
+	if !ok || x.F != 1.5 {
+		t.Errorf("x = %v (ok %v), want 1.5", x.String(), ok)
+	}
+	label, _ := cell.StructGet("label")
+	if label.S != "a" {
+		t.Errorf("label = %q, want a", label.S)
+	}
+	next := f.At(1, 0)
+	if y, ok := next.StructGet("y"); !ok || y.Null || y.F != 3 {
+		t.Errorf("row 1 y = %v, want 3", y.String())
+	}
+}
+
+// A struct cell survives the spill encoder field for field.
+func TestStructSurvivesTheSpillEncoding(t *testing.T) {
+	c := NewColumnFor(Field{Kind: KindStruct, Child: []Field{
+		{Name: "id", Kind: KindInt},
+		{Name: "name", Kind: KindString},
+	}}, 2)
+	if err := c.AppendStruct([]Value{Int(7), Str("eve")}); err != nil {
+		t.Fatal(err)
+	}
+	back, err := ColumnFromData(c.Data())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Len() != 1 {
+		t.Fatalf("decoded %d cells, want 1", back.Len())
+	}
+	id, ok := back.At(0).StructGet("id")
+	if !ok || id.I != 7 {
+		t.Errorf("decoded id = %v (ok %v)", id, ok)
+	}
+}
+
+// Maps: entries live in twin key/value child columns behind offsets; decode
+// preserves both.
+func TestMapSurvivesTheSpillEncoding(t *testing.T) {
+	c := NewColumnFor(Field{Kind: KindMap, Elem: &Field{Kind: KindStruct, Child: []Field{
+		{Name: "key", Kind: KindString},
+		{Name: "value", Kind: KindInt},
+	}}}, 2)
+	c.AppendMap(
+		[]Value{Str("a"), Str("b")},
+		[]Value{Int(1), Int(2)},
+	)
+	back, err := ColumnFromData(c.Data())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cell := back.At(0)
+	if cell.MapLen() != 2 {
+		t.Fatalf("decoded map has %d entries, want 2", cell.MapLen())
+	}
+	if v, ok := cell.MapGet(Str("b")); !ok || v.I != 2 {
+		t.Errorf("decoded map[b] = %v (ok %v), want 2", v.I, ok)
+	}
+}

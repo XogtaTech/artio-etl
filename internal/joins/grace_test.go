@@ -1,6 +1,8 @@
 package joins
 
 import (
+	"reflect"
+
 	"runtime"
 	"strconv"
 	"testing"
@@ -43,7 +45,7 @@ func sameFrame(t *testing.T, got, want *frame.Frame, label string) {
 		t.Fatalf("%s: %d columns, in-memory join gives %d", label, g, w)
 	}
 	for i := range want.Fields {
-		if got.Fields[i] != want.Fields[i] {
+		if !reflect.DeepEqual(got.Fields[i], want.Fields[i]) {
 			t.Fatalf("%s: column %d is %v, in-memory join gives %v", label, i, got.Fields[i], want.Fields[i])
 		}
 	}

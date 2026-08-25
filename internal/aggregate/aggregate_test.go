@@ -2,6 +2,7 @@ package aggregate
 
 import (
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
@@ -273,7 +274,7 @@ func TestTheDerivedSchemaMatchesWhatApplyProduces(t *testing.T) {
 			t.Fatalf("%v: applied %v, derived %v", specs, out.Fields, want)
 		}
 		for i := range want {
-			if out.Fields[i] != want[i] {
+			if !reflect.DeepEqual(out.Fields[i], want[i]) {
 				t.Errorf("%v column %d: applied %v, derived %v", specs, i, out.Fields[i], want[i])
 			}
 		}

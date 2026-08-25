@@ -66,3 +66,56 @@ func TestAListValueSurvivesTheRowPath(t *testing.T) {
 			back.ListLen(), back.ListAt(1).S)
 	}
 }
+
+// ---- maps ------------------------------------------------------------------
+
+func TestStrToMapBuildsADictionary(t *testing.T) {
+	got := apply(t, "str_to_map", frame.Str("a=1,b=2"), lit(","), lit("="))
+	if got.MapLen() != 2 {
+		t.Fatalf("map has %d entries, want 2", got.MapLen())
+	}
+	if v, ok := got.MapGet(frame.Str("b")); !ok || v.S != "2" {
+		t.Errorf("map[b] = %q (ok %v), want \"2\"", v.S, ok)
+	}
+	// A pair without the key-value delimiter carries no entry.
+	got = apply(t, "str_to_map", frame.Str("a=1,junk"), lit(","), lit("="))
+	if got.MapLen() != 1 {
+		t.Errorf("junk pair produced an entry; map has %d, want 1", got.MapLen())
+	}
+}
+
+func TestMapKeysAndValuesComposeIntoLists(t *testing.T) {
+	m := apply(t, "str_to_map", frame.Str("a=1,b=2"), lit(","), lit("="))
+	keys := apply(t, "map_keys", m)
+	vals := apply(t, "map_values", m)
+	if keys.ListLen() != 2 || vals.ListLen() != 2 {
+		t.Fatalf("keys=%d values=%d, want 2 and 2", keys.ListLen(), vals.ListLen())
+	}
+	if keys.ListAt(0).S != "a" || vals.ListAt(1).S != "2" {
+		t.Errorf("keys[0]=%q values[1]=%q, want a, 2", keys.ListAt(0).S, vals.ListAt(1).S)
+	}
+	// Composition is the point: a map's keys are a list, so size works on it.
+	if got := apply(t, "size", keys).I; got != 2 {
+		t.Errorf("size(map_keys(m)) = %d, want 2", got)
+	}
+}
+
+func TestElementAtLooksUpMapsByKey(t *testing.T) {
+	m := apply(t, "str_to_map", frame.Str("a=1,b=2"), lit(","), lit("="))
+	if got := apply(t, "element_at", m, lit("b")).S; got != "2" {
+		t.Errorf("element_at(map,'b') = %q, want 2", got)
+	}
+	if _, isNull := apply(t, "element_at", m, lit("missing")), false; isNull {
+		t.Error("unreachable")
+	}
+	if !apply(t, "element_at", m, lit("nope")).Null {
+		t.Error("a missing key should answer null")
+	}
+}
+
+func TestSizeCountsMapEntries(t *testing.T) {
+	m := apply(t, "str_to_map", frame.Str("a=1,b=2,c=3"), lit(","), lit("="))
+	if got := apply(t, "cardinality", m).I; got != 3 {
+		t.Errorf("cardinality(map) = %d, want 3", got)
+	}
+}

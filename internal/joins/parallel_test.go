@@ -1,6 +1,8 @@
 package joins
 
 import (
+	"reflect"
+
 	"fmt"
 	"testing"
 
@@ -79,7 +81,7 @@ func TestParallelMatchesSerialExactly(t *testing.T) {
 				t.Fatalf("%s, %d workers: %d columns, serial gives %d", typ, w, got, want)
 			}
 			for i := range serial.Fields {
-				if par.Fields[i] != serial.Fields[i] {
+				if !reflect.DeepEqual(par.Fields[i], serial.Fields[i]) {
 					t.Fatalf("%s, %d workers: column %d is %v, serial gives %v",
 						typ, w, i, par.Fields[i], serial.Fields[i])
 				}

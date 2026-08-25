@@ -44,6 +44,12 @@ const (
 	// child-column style: the parent carries n+1 offsets and the child
 	// column holds every element contiguously. See Field.Elem.
 	KindList
+	// KindStruct is a record of named, positionally-aligned child columns;
+	// every child holds exactly n cells, one per row.
+	KindStruct
+	// KindMap is a dictionary: offsets like a list, but two child columns —
+	// keys and values — aligned entry for entry.
+	KindMap
 )
 
 func (k Kind) String() string {
@@ -60,6 +66,10 @@ func (k Kind) String() string {
 		return "timestamp"
 	case KindList:
 		return "array"
+	case KindStruct:
+		return "struct"
+	case KindMap:
+		return "map"
 	default:
 		return "string"
 	}
@@ -93,37 +103,134 @@ type Value struct {
 	S    string
 	B    bool
 	T    time.Time
-	// list carries a KindList cell as a view over its column — the elements
-	// stay in the child column and are read on demand, never copied into the
-	// value. Built only by Column.At; a zero list means "not a list".
-	list *listView
+	// nv carries a container cell as a view over its column — elements,
+	// fields and entries stay in the child columns and are read on demand,
+	// never copied into the value. Built only by Column.At; nil means the
+	// cell is not a container.
+	nv *nestedView
 }
 
-// listView is one list cell's window onto its child column.
-type listView struct {
+// nestedView is one container cell's window onto its column.
+type nestedView struct {
 	c   *Column
 	row int
 }
 
+// ContainerKind reports the actual container kind backing this cell — a
+// map cell reads as KindMap even where the declared column kind is coarser.
+// Scalars answer their own kind.
+func (v Value) ContainerKind() Kind { return v.Kind }
+
 // ListLen is how many elements this cell holds. Zero for a null cell or a
 // non-list value.
 func (v Value) ListLen() int {
-	if v.list == nil || v.Null {
+	if v.nv == nil || v.Null {
 		return 0
 	}
-	return v.list.c.listLenAt(v.list.row)
+	return v.nv.c.listLenAt(v.nv.row)
 }
 
 // ListAt reads one element. Out of range answers a typed null of the
 // element's kind.
 func (v Value) ListAt(i int) Value {
-	if v.list == nil || v.Null {
+	if v.nv == nil || v.Null {
 		return frameNullElem(v.Kind)
 	}
-	return v.list.c.listElementAt(v.list.row, i)
+	return v.nv.c.listElementAt(v.nv.row, i)
 }
 
 func frameNullElem(listKind Kind) Value { return Value{Null: true, Kind: listKind} }
+
+// StructGet reads one named field of a struct cell. False when the field does
+// not exist; the value itself carries its own null.
+func (v Value) StructGet(name string) (Value, bool) {
+	if v.nv == nil || v.nv.c.kind != KindStruct {
+		return Value{}, false
+	}
+	for i, f := range v.nv.c.sfields {
+		if f.Name == name {
+			return v.nv.c.children[i].At(v.nv.row), true
+		}
+	}
+	return Value{}, false
+}
+
+// MapLen is the entry count of a map cell.
+func (v Value) MapLen() int {
+	if v.nv == nil || v.Null || v.nv.c.kind != KindMap {
+		return 0
+	}
+	return v.nv.c.listLenAt(v.nv.row)
+}
+
+// MapHas reports whether the key exists in this cell's dictionary.
+func (v Value) MapHas(key Value) bool {
+	_, ok := v.MapGet(key)
+	return ok
+}
+
+// MapGet answers the value stored under key. False when absent; an entry
+// whose value is null returns (typed null, true).
+func (v Value) MapGet(key Value) (Value, bool) {
+	if v.nv == nil || v.Null || v.nv.c.kind != KindMap {
+		return Value{}, false
+	}
+	c := v.nv.c
+	start, end := c.offsets[v.nv.row], c.offsets[v.nv.row+1]
+	for i := int(start); i < int(end); i++ {
+		if compareKey(c.children[0].At(i), key) {
+			return c.children[1].At(i), true
+		}
+	}
+	return Value{}, false
+}
+
+// MapKey reads one key of a map cell by entry position.
+func (v Value) MapKey(i int) Value {
+	if v.nv == nil || v.nv.c.kind != KindMap || v.nv.row >= v.nv.c.n {
+		return Value{}
+	}
+	c := v.nv.c
+	start := c.offsets[v.nv.row]
+	if start+int32(i) >= c.offsets[v.nv.row+1] {
+		return Value{}
+	}
+	return c.children[0].At(int(start) + i)
+}
+
+// MapValue reads one value of a map cell by entry position.
+func (v Value) MapValue(i int) Value {
+	if v.nv == nil || v.nv.c.kind != KindMap || v.nv.row >= v.nv.c.n {
+		return Value{}
+	}
+	c := v.nv.c
+	start := c.offsets[v.nv.row]
+	if start+int32(i) >= c.offsets[v.nv.row+1] {
+		return Value{}
+	}
+	return c.children[1].At(int(start) + i)
+}
+
+// compareKey is equality for dictionary lookups: same kind, same value,
+// nulls matching nulls.
+func compareKey(a, b Value) bool {
+	if a.Null || b.Null {
+		return a.Null && b.Null
+	}
+	if a.Kind != b.Kind {
+		return false
+	}
+	switch a.Kind {
+	case KindInt:
+		return a.I == b.I
+	case KindFloat:
+		return a.F == b.F
+	case KindBool:
+		return a.B == b.B
+	default:
+		return a.S == b.S
+	}
+}
 
 // Null builds a typed null.
 func NullOf(k Kind) Value { return Value{Null: true, Kind: k} }
@@ -203,6 +310,9 @@ type Field struct {
 	// Elem describes the element type of a KindList column. Nil for every
 	// other kind; itself recursive, so list<list<string>> reads naturally.
 	Elem *Field
+	// Child describes a KindStruct's fields, positionally matched to the
+	// column's children. Recursive for nested records.
+	Child []Field
 }
 
 // Frame is a materialised result: a schema and its columns.

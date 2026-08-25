@@ -61,6 +61,13 @@ type Column struct {
 	offsets []int32
 	child   *Column
 	elem    *Field
+	// KindStruct: one child column per field, each exactly n cells.
+	// KindMap: two children — keys then values — aligned entry for entry,
+	// with offsets counting entries per cell like a list.
+	children []*Column
+	// The declared child fields of a struct or map column, so field lookup
+	// by name survives without consulting the frame's schema.
+	sfields []Field
 }
 
 // NewColumn builds an empty column of the given kind, with room for capacity
@@ -73,12 +80,33 @@ func NewColumn(kind Kind, capacity int) *Column {
 // builds the child column its elements share.
 func NewColumnFor(f Field, capacity int) *Column {
 	c := &Column{kind: f.Kind, elem: f.Elem}
-	if f.Kind == KindList {
+	switch f.Kind {
+	case KindList:
 		if f.Elem == nil {
 			panic("frame: a list column needs Field.Elem")
 		}
 		c.offsets = make([]int32, 1, capacity+1)
 		c.child = NewColumnFor(*f.Elem, capacity*2)
+		return c
+	case KindStruct:
+		if len(f.Child) == 0 {
+			panic("frame: a struct column needs Field.Child")
+		}
+		c.sfields = append([]Field{}, f.Child...)
+		for _, cf := range f.Child {
+			c.children = append(c.children, NewColumnFor(cf, capacity))
+		}
+		return c
+	case KindMap:
+		if f.Elem == nil || len(f.Elem.Child) != 2 {
+			panic("frame: a map column needs Field.Elem with key and value children")
+		}
+		c.elem = &Field{Kind: KindStruct, Child: f.Elem.Child}
+		c.sfields = append([]Field{}, f.Elem.Child...)
+		c.offsets = make([]int32, 1, capacity+1)
+		for _, part := range f.Elem.Child {
+			c.children = append(c.children, NewColumnFor(part, capacity*2))
+		}
 		return c
 	}
 	if capacity > 0 {
@@ -90,6 +118,42 @@ func NewColumnFor(f Field, capacity int) *Column {
 		c.nulls = make([]uint64, 0, (capacity+63)/64)
 	}
 	return c
+}
+
+// AppendMap appends one dictionary cell from parallel key and value slices;
+// nil keys appends a null cell.
+func (c *Column) AppendMap(keys, vals []Value) {
+	c.markNull(c.n)
+	if keys != nil {
+		c.nulls[c.n>>6] &^= 1 << uint(c.n&63)
+		for i, k := range keys {
+			c.children[0].Append(k)
+			c.children[1].Append(vals[i])
+		}
+	}
+	c.offsets = append(c.offsets, int32(c.children[0].n))
+	c.n++
+}
+
+// StructFields are the declared child fields of a struct column.
+func (c *Column) StructFields() []Field { return c.sfields }
+
+// AppendStruct appends one record cell; values map positionally onto the
+// declared children.
+func (c *Column) AppendStruct(vals []Value) error {
+	if len(vals) != len(c.children) {
+		return fmt.Errorf("frame: struct has %d fields, got %d values",
+			len(c.children), len(vals))
+	}
+	for i, v := range vals {
+		if v.Null {
+			c.children[i].AppendNull()
+			continue
+		}
+		c.children[i].Append(v)
+	}
+	c.n++
+	return nil
 }
 
 // AppendList appends one list cell holding the given elements. A nil or
@@ -230,9 +294,32 @@ func (c *Column) Append(v Value) {
 		c.AppendNull()
 		return
 	}
+	if (v.Kind == KindStruct || v.Kind == KindMap) && c.kind == v.Kind {
+		switch {
+		case v.Null || v.nv == nil:
+			c.markNull(c.n)
+			c.n++
+		case v.Kind == KindStruct:
+			src := v.nv.c
+			for i := range c.children {
+				c.children[i].AppendFrom(src.children[i], v.nv.row)
+			}
+			c.n++
+		default: // map
+			src := v.nv.c
+			start, end := src.offsets[v.nv.row], src.offsets[v.nv.row+1]
+			for j := int(start); j < int(end); j++ {
+				c.children[0].AppendFrom(src.children[0], j)
+				c.children[1].AppendFrom(src.children[1], j)
+			}
+			c.offsets = append(c.offsets, int32(c.children[0].n))
+			c.n++
+		}
+		return
+	}
 	if v.Kind == KindList && c.kind == KindList {
 		switch {
-		case v.Null || v.list == nil:
+		case v.Null || v.nv == nil:
 			// A null cell, or a view-less value standing for an empty list.
 			c.offsets = append(c.offsets, int32(c.child.n))
 			if v.Null {
@@ -240,8 +327,8 @@ func (c *Column) Append(v Value) {
 			}
 			c.n++
 		default:
-			src := v.list.c
-			r := v.list.row
+			src := v.nv.c
+			r := v.nv.row
 			start, end := src.offsets[r], src.offsets[r+1]
 			for j := int(start); j < int(end); j++ {
 				c.child.AppendFrom(src.child, j)
@@ -289,8 +376,15 @@ func (c *Column) At(i int) Value {
 	if c.IsNull(i) {
 		return Value{Null: true, Kind: k}
 	}
-	if k == KindList && c.child != nil {
-		return Value{Kind: KindList, list: &listView{c: c, row: i}}
+	switch k {
+	case KindList, KindStruct, KindMap:
+		if (k == KindList || k == KindMap) && len(c.offsets) == 0 {
+			break
+		}
+		if k == KindStruct && len(c.children) == 0 {
+			break
+		}
+		return Value{Kind: k, nv: &nestedView{c: c, row: i}}
 	}
 	switch k {
 	case KindString:
@@ -483,6 +577,12 @@ func (c *Column) Bytes() int64 {
 			n += c.child.Bytes()
 		}
 	}
+	if c.kind == KindMap {
+		n += int64(len(c.offsets)) * 4
+	}
+	for _, ch := range c.children {
+		n += ch.Bytes()
+	}
 	return n
 }
 
@@ -533,10 +633,15 @@ type ColumnData struct {
 	Fixed []int64
 	Text  []string
 	Kinds []uint8
-	// KindList only: the cell boundaries and the element storage, decoded
-	// recursively so list<list<...>> costs nothing extra to define.
-	Offsets []int32
-	Child   *ColumnData
+	// Containers: KindList carries its cell boundaries and element column;
+	// KindStruct and KindMap carry their children. All decode recursively,
+	// so nested<inside<nested>> costs nothing extra to define.
+	Offsets  []int32
+	Child    *ColumnData
+	Children []*ColumnData
+	// The declared child fields of a struct or map column, restored on read:
+	// field lookup by name is how a record answers, and the names live here.
+	ChildFields []Field
 }
 
 // Data exposes the column's storage for an encoder.
@@ -545,10 +650,18 @@ func (c *Column) Data() ColumnData {
 		Kind: c.kind, N: c.n,
 		Nulls: c.nulls, Fixed: c.fixed, Text: c.text, Kinds: c.kinds,
 	}
-	if c.kind == KindList {
+	switch c.kind {
+	case KindList:
 		d.Offsets = c.offsets
 		child := c.child.Data()
 		d.Child = &child
+	case KindStruct, KindMap:
+		d.Offsets = c.offsets
+		d.ChildFields = c.sfields
+		for _, ch := range c.children {
+			cd := ch.Data()
+			d.Children = append(d.Children, &cd)
+		}
 	}
 	return d
 }
@@ -581,7 +694,10 @@ func ColumnFromData(d ColumnData) (*Column, error) {
 		return nil, fmt.Errorf("column of %d cells carries a %d-word null bitmap",
 			d.N, len(d.Nulls))
 	}
-	if d.Fixed == nil && d.Text == nil && d.N > 0 {
+	// Containers carry their values in child columns rather than fixed or
+	// text storage, so the absence of both is only a problem for scalars.
+	if d.Fixed == nil && d.Text == nil && d.N > 0 &&
+		d.Child == nil && len(d.Children) == 0 {
 		return nil, fmt.Errorf("column of %d cells carries no values", d.N)
 	}
 	c := &Column{
@@ -595,6 +711,16 @@ func ColumnFromData(d ColumnData) (*Column, error) {
 			return nil, err
 		}
 		c.child = child
+	}
+	for _, cd := range d.Children {
+		ch, err := ColumnFromData(*cd)
+		if err != nil {
+			return nil, err
+		}
+		c.children = append(c.children, ch)
+	}
+	if len(d.ChildFields) > 0 {
+		c.sfields = d.ChildFields
 	}
 	return c, nil
 }

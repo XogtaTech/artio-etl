@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"reflect"
+
 	"runtime"
 	"testing"
 
@@ -169,7 +171,7 @@ func TestTheWholePipelineSchemaIsKnownBeforeReading(t *testing.T) {
 			continue
 		}
 		for i := range fields {
-			if got[i] != fields[i] {
+			if !reflect.DeepEqual(got[i], fields[i]) {
 				t.Errorf("%s column %d: %v, want %v", name, i, got[i], fields[i])
 			}
 		}
@@ -231,7 +233,7 @@ func TestAGroupedJoinsSchemaIsDerivedToo(t *testing.T) {
 		t.Fatalf("grouped schema is %v, want %v", got, want)
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if !reflect.DeepEqual(got[i], want[i]) {
 			t.Errorf("column %d is %v, want %v", i, got[i], want[i])
 		}
 	}
@@ -301,7 +303,7 @@ func TestAGroupedJoinCanFeedAnotherJoin(t *testing.T) {
 		t.Fatalf("downstream schema is %v, want %v", got, want)
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if !reflect.DeepEqual(got[i], want[i]) {
 			t.Errorf("column %d is %v, want %v", i, got[i], want[i])
 		}
 	}
