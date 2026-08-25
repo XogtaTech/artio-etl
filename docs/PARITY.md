@@ -200,3 +200,21 @@ Three semantics the sweep corrected before they shipped:
 a Row in Spark, so any scalar answer this engine gave would differ by
 representation regardless of correctness. The portable composition is
 `get_json_object(payload, '$.field')` plus `cast`.
+
+## 8. Aggregate sweep, 2026-08-24
+
+The aggregate family ran through the same differential treatment: small
+deterministic datasets (`scripts/gen_agg_cases.py`), Go evaluation through
+`cmd/aggconform` via `aggregate.Apply`, Spark running equivalent GROUP BY
+queries over identical VALUES views (`scripts/spark_agg_eval.py`).
+
+**4 of 4 cases agree** after one real correction: skewness and kurtosis use
+Spark's BIASED central moments with no sample-size adjustment — the adjusted
+Fisher–Pearson forms this engine originally shipped answer a different number
+for every input. On the classic spread 2,4,4,4,5,5,7,9 Spark's skewness is
+0.65625 (not the adjusted 0.81849) and its kurtosis is −0.21875 (not +0.94063).
+
+Everything else agreed on the first run: sum/avg/min/max/count, both variance
+forms, both stddev forms, median, mode, first/last, bit_and/or/xor,
+bool_and/bool_or/every/any, and approx_count_distinct (exact here; Spark's is
+an estimate that agrees exactly at these sizes).

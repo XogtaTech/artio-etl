@@ -35,10 +35,12 @@ same pipeline documents the PySpark engine runs:
 - **SQL null semantics**: a null key never matches, which is why an inner join
   drops the null-customer order and an anti join keeps it. Outer joins pad with
   typed nulls.
-- **Transforms**: **197 of the registry's functions**, each verified against
-  Spark by a differential harness rather than against a reading of the docs —
-  string, math, datetime, hash, bitwise, conditional and the scalar casts, with
-  null propagation and tagged literal/column arguments. See `docs/PARITY.md`.
+- **Transforms**: **~250 functions** (246 scalar + window functions), each
+  verified against Spark by a differential harness rather than against a
+  reading of the docs — string, math, datetime, hash (bit-exact keyed
+  hashing), bitwise, conditional, JSON extraction and Avro codecs, with null
+  propagation, tagged literal/column arguments, and function calls usable
+  inside filter expressions. See `docs/PARITY.md`.
 - **Sources**: native connections to Postgres, MySQL, ClickHouse, Trino/Presto,
   SQL Server / Azure Synapse / Fabric, Snowflake and Databricks — each dialect's
   own URL scheme (`clickhouse://`, `snowflake://`, …), with a leading `jdbc:`
@@ -46,14 +48,26 @@ same pipeline documents the PySpark engine runs:
   pushed into the database; partitioned reads split one table across
   connections on Postgres.
 - **Targets**: landed CSV/JSONL files plus a run manifest.
-- **Aggregation**: `groupBy`/`aggregates`/`having` (ADR 0008), verified
-  differentially against the PySpark engine.
+- **Aggregation**: `groupBy`/`aggregates`/`having` (ADR 0008) with 25
+  aggregate functions including median, mode, first/last, bit and boolean
+  families, skewness/kurtosis and approx_count_distinct — swept against
+  Spark 4.2 (`docs/PARITY.md` §8).
+- **Window functions**: `row_number`, `rank`, `dense_rank`, `percent_rank`,
+  `cume_dist`, `ntile`, `lag`, `lead`, `nth_value` over declared
+  partition/order clauses.
+- **Nested types**: lists, structs and maps stored child-column style,
+  read from Iceberg/Parquet container columns, landed back as native
+  Parquet containers (JSON text in CSV, native structures in JSONL), and
+  declarable in documents as `array<string>`, `map<string,bigint>`,
+  `struct<...>`.
 - **`when` guards** on blocks, joins and targets; a skipped target leaves no
   lineage edge.
 - **Quality gates**: six column rule kinds, row predicates, tolerance, and a
   dead-letter that appends.
 - **Iceberg sources**, read through the catalog rather than by path.
 - **Parquet output**, verified readable by Spark with nulls intact.
+- **UI**: a block-canvas pipeline designer (`ui/`) whose function catalog is
+  generated from this engine's own registry.
 - **CLI**: `validate`, `plan`, `lineage`, `run` — the same verbs as the PySpark
   engine.
 

@@ -451,24 +451,21 @@ func (a *accumulator) result(fn string, kind frame.Kind) frame.Value {
 		}
 		return frame.Bool(a.trues > 0)
 	case "skewness":
-		// Adjusted Fisher–Pearson skewness, matching Spark. m2, m3 and m4 are
-		// un-normalized deviation sums, so the biased ratio is m3/n over
-		// (m2/n)^1.5 — which simplifies to the form below.
+		// Spark's skewness is the biased moment ratio over NORMALIZED
+		// central moments — verified against Spark 4.2 by the aggregate
+		// sweep. m2 and m3 are un-normalized deviation sums, so the ratio
+		// (m3/n)/(m2/n)^1.5 simplifies to m3*sqrt(n)/m2^1.5.
 		if a.nf < 3 || a.m2 == 0 {
 			return frame.NullOf(frame.KindFloat)
 		}
-		n := float64(a.nf)
-		g1 := a.m3 / math.Pow(a.m2, 1.5)
-		return frame.Float(n * math.Sqrt(n-1) / (n - 2) * g1)
+		return frame.Float(a.m3 * math.Sqrt(float64(a.nf)) / math.Pow(a.m2, 1.5))
 	case "kurtosis":
-		// Excess kurtosis with the same size correction; undefined below four
+		// Excess kurtosis over the same biased moments; null below four
 		// observations or without any spread.
 		if a.nf < 4 || a.m2 == 0 {
 			return frame.NullOf(frame.KindFloat)
 		}
-		n := float64(a.nf)
-		g2 := n*a.m4/(a.m2*a.m2) - 3
-		return frame.Float((n - 1) / ((n - 2) * (n - 3)) * ((n+1)*g2 + 6))
+		return frame.Float(float64(a.nf)*a.m4/(a.m2*a.m2) - 3)
 	case "approx_count_distinct":
 		// Exact under the approximation's name: this engine counts the
 		// distinct values rather than estimating them. Spark's answer is an

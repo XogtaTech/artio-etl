@@ -476,8 +476,9 @@ func TestApproxCountDistinctCountsExactly(t *testing.T) {
 }
 
 // Skewness and kurtosis carry the third and fourth central moments through
-// the same single pass as variance, with Spark's size-adjusted forms at the
-// end. Values pinned against hand computation on 2,4,4,4,5,5,7,9.
+// the same single pass as variance, answering in Spark's BIASED forms —
+// verified against Spark 4.2 by scripts/spark_agg_eval.py on 2,4,4,4,5,5,7,9
+// (mean 5, m2 32/n=4, m3 42/n=5.25, m4 356/n=44.5).
 func TestSkewnessAndKurtosisMatchTheAdjustedForms(t *testing.T) {
 	f := frame.New([]frame.Field{
 		{Name: "g", Kind: frame.KindString},
@@ -494,11 +495,11 @@ func TestSkewnessAndKurtosisMatchTheAdjustedForms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := out.At(0, 1).F; math.Abs(got-0.8184875533568) > 1e-8 {
-		t.Errorf("skewness = %v, want ~0.81849", got)
+	if got := out.At(0, 1).F; math.Abs(got-42*math.Sqrt(8)/math.Pow(32,1.5)) > 1e-9 {
+		t.Errorf("skewness = %v, want %v (biased ratio, normalized)", got, 5.25/8.0)
 	}
-	if got := out.At(0, 2).F; math.Abs(got-0.940625) > 1e-8 {
-		t.Errorf("kurtosis = %v, want ~0.94063", got)
+	if got := out.At(0, 2).F; math.Abs(got+0.21875) > 1e-9 {
+		t.Errorf("kurtosis = %v, want -0.21875 (biased excess)", got)
 	}
 }
 
