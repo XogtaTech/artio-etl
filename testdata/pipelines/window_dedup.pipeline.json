@@ -1,0 +1,23 @@
+{
+  "version": "1.4",
+  "pipeline": {
+    "name": "window_dedup",
+    "blocks": [
+      {"name": "df_events", "source": {"kind": "jdbc", "connection": "finance_pg", "mode": "table", "table": "events"},
+       "columns": [
+         {"name": "event_id", "type": "bigint", "keep": true},
+         {"name": "cust_id", "type": "bigint", "keep": true},
+         {"name": "amount_cents", "type": "bigint", "keep": true},
+         {"name": "updated_at", "type": "bigint", "alias": "recency_rank", "keep": true,
+          "transform": {"fn": "rank", "window": {"partitionBy": ["cust_id"], "orderBy": [{"column": "updated_at", "desc": true}]}}}
+       ]}
+    ],
+    "joins": [
+      {"name": "latest_only", "left": "df_events", "type": "passthrough",
+       "filters": ["recency_rank = 1"]}
+    ],
+    "targets": [
+      {"block": "latest_only", "table": "events.latest_per_customer", "load": {"mode": "overwrite"}}
+    ]
+  }
+}

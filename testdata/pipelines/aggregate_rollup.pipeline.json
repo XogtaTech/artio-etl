@@ -1,0 +1,93 @@
+{
+  "version": "1.4",
+  "pipeline": {
+    "name": "aggregate_rollup",
+    "blocks": [
+      {
+        "name": "df_o",
+        "source": {
+          "kind": "jdbc",
+          "connection": "finance_pg",
+          "mode": "table",
+          "table": "orders"
+        },
+        "columns": [
+          {
+            "name": "cust_id",
+            "type": "bigint",
+            "keep": true
+          }
+        ]
+      },
+      {
+        "name": "df_c",
+        "source": {
+          "kind": "jdbc",
+          "connection": "finance_pg",
+          "mode": "table",
+          "table": "customers"
+        },
+        "columns": [
+          {
+            "name": "cust_id",
+            "type": "bigint",
+            "keep": true
+          },
+          {
+            "name": "region",
+            "type": "string",
+            "keep": true
+          },
+          {
+            "name": "balance",
+            "type": "double",
+            "keep": true
+          }
+        ]
+      }
+    ],
+    "targets": [
+      {
+        "block": "df_j",
+        "table": "rollup.by_region",
+        "load": {
+          "mode": "overwrite"
+        }
+      }
+    ],
+    "joins": [
+      {
+        "name": "df_j",
+        "left": "df_o",
+        "right": "df_c",
+        "type": "inner",
+        "using": [
+          "cust_id"
+        ],
+        "groupBy": [
+          "region"
+        ],
+        "aggregates": [
+          {
+            "column": "amount_cents",
+            "fn": "sum",
+            "alias": "total_orders"
+          },
+          {
+            "column": "balance",
+            "fn": "avg",
+            "alias": "avg_balance"
+          },
+          {
+            "column": "balance",
+            "fn": "count",
+            "alias": "customers"
+          }
+        ],
+        "having": [
+          "customers > 0"
+        ]
+      }
+    ]
+  }
+}

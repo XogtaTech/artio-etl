@@ -1,0 +1,24 @@
+{
+  "version": "1.4",
+  "pipeline": {
+    "name": "quality_quarantine",
+    "blocks": [
+      {"name": "df_c",
+       "source": {"kind": "jdbc", "connection": "finance_pg", "mode": "table", "table": "customers"},
+       "columns": [
+         {"name": "cust_id", "type": "bigint", "keep": true},
+         {"name": "email", "type": "string", "keep": true},
+         {"name": "region", "type": "string", "keep": true},
+         {"name": "balance", "type": "double", "keep": true}
+       ],
+       "quality": {
+         "deadLetter": {"table": "quarantine.customers_rejected"},
+         "onFailure": "quarantine",
+         "columns": [{"column": "email", "kind": "notNull"}]
+       }}
+    ],
+    "targets": [
+      {"block": "df_c", "table": "clean.customers", "load": {"mode": "overwrite"}}
+    ]
+  }
+}

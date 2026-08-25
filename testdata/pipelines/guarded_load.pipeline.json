@@ -1,0 +1,14 @@
+{
+  "version": "1.4",
+  "pipeline": {
+    "name": "guarded_load",
+    "blocks": [
+      {"name": "df_o", "source": {"kind": "jdbc", "connection": "finance_pg", "mode": "table", "table": "orders"},
+       "columns": [{"name": "order_id", "type": "bigint", "keep": true}]}
+    ],
+    "targets": [
+      {"block": "df_o", "table": "guarded.full_load", "load": {"mode": "overwrite"},
+       "when": {"kind": "parameter", "parameter": "run_mode", "operator": "equals", "value": "full"}}
+    ]
+  }
+}

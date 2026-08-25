@@ -1,0 +1,8 @@
+{
+  "connections": {
+    "finance_pg": {
+      "url": "postgres://etl:etl@localhost:5432/finance",
+      "properties": {"sslmode": "disable"}
+    }
+  }
+}

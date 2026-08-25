@@ -1,0 +1,31 @@
+{
+  "version": "1.4",
+  "pipeline": {
+    "name": "join_answer_key",
+    "blocks": [
+      {"name": "df_o", "source": {"kind": "jdbc", "connection": "finance_pg", "mode": "table", "table": "orders"},
+       "columns": [
+         {"name": "order_id", "type": "bigint", "keep": true},
+         {"name": "cust_id", "type": "bigint", "keep": true},
+         {"name": "amount_cents", "type": "bigint", "keep": true}
+       ]},
+      {"name": "df_c", "source": {"kind": "jdbc", "connection": "finance_pg", "mode": "table", "table": "customers"},
+       "columns": [{"name": "cust_id", "type": "bigint", "keep": true}]
+      }
+    ],
+    "joins": [
+      {"name": "j_inner", "left": "df_o", "right": "df_c", "type": "inner", "using": ["cust_id"]},
+      {"name": "j_left",  "left": "df_o", "right": "df_c", "type": "left",  "using": ["cust_id"]},
+      {"name": "j_full",  "left": "df_o", "right": "df_c", "type": "full",  "using": ["cust_id"]},
+      {"name": "j_anti",  "left": "df_o", "right": "df_c", "type": "anti",  "using": ["cust_id"]},
+      {"name": "j_semi",  "left": "df_o", "right": "df_c", "type": "semi",  "using": ["cust_id"]}
+    ],
+    "targets": [
+      {"block": "j_inner", "table": "answer_key.inner", "load": {"mode": "overwrite"}},
+      {"block": "j_left",  "table": "answer_key.left",  "load": {"mode": "overwrite"}},
+      {"block": "j_full",  "table": "answer_key.full",  "load": {"mode": "overwrite"}},
+      {"block": "j_anti",  "table": "answer_key.anti",  "load": {"mode": "overwrite"}},
+      {"block": "j_semi",  "table": "answer_key.semi",  "load": {"mode": "overwrite"}}
+    ]
+  }
+}

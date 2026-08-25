@@ -1,0 +1,34 @@
+{
+  "join_answer_key": {
+    "targets": {
+      "answer_key.inner": 3,
+      "answer_key.left": 5,
+      "answer_key.full": 7,
+      "answer_key.anti": 2,
+      "answer_key.semi": 3
+    }
+  },
+  "window_dedup": {
+    "targets": {
+      "events.latest_per_customer": 2
+    }
+  },
+  "quality_quarantine": {
+    "targets": {
+      "clean.customers": 4
+    },
+    "deadLetter": {
+      "quarantine.customers_rejected": 1
+    }
+  },
+  "aggregate_rollup": {
+    "targets": {
+      "rollup.by_region": 3
+    }
+  },
+  "guarded_load": {
+    "targets": {
+      "guarded.full_load": 5
+    }
+  }
+}
