@@ -47,6 +47,9 @@ type Result struct {
 	DeadLetter []targets.Written   `json:"deadLetter,omitempty"`
 	Violations []quality.Violation `json:"qualityViolations,omitempty"`
 	Inputs     []string            `json:"inputs"`
+	// RowsRead counts what each source actually delivered — the number that
+	// proves a pushed-down filter bit only what it needed.
+	RowsRead map[string]int64 `json:"rowsRead,omitempty"`
 	// Spilled names the joins that went to disk to stay inside the budget. It
 	// is reported rather than logged because "the run was slow" and "the run
 	// was slow because it was given too little memory" are the same observation
@@ -108,6 +111,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	started := time.Now().UTC()
 	res := &Result{
 		Pipeline:  doc.Pipeline.Name,
+		RowsRead:  map[string]int64{},
 		RunID:     fmt.Sprintf("go-%d", started.UnixNano()),
 		StartedAt: started.Format(time.RFC3339),
 		Status:    "succeeded",
@@ -174,6 +178,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				Bounded: opts.Budget.Allocated > 0,
 				Readers: opts.SourceReaders,
 				Ctx:     opts.Ctx,
+				Filters: b.Filters,
 			})
 		if err != nil {
 			return fail(res, started, "READ_FAILED", "", err)
@@ -445,9 +450,16 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	// A node that streamed counted its rows as they went past, so it can still
 	// report a count — it just could not report one early enough for a guard,
 	// which is why a counted node is materialised.
+	blockNames := map[string]bool{}
+	for _, b := range doc.Pipeline.Blocks {
+		blockNames[b.Name] = true
+	}
 	for name, n := range nodes {
 		if _, known := res.Nodes[name]; !known {
 			res.Nodes[name] = n.rows
+		}
+		if blockNames[name] {
+			res.RowsRead[name] = int64(n.rows)
 		}
 	}
 	for _, r := range sharded {

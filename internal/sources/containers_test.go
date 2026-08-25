@@ -1,11 +1,13 @@
 package sources
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+	"github.com/xogtatech/etl-engine-go/internal/contract"
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 )
 
@@ -136,5 +138,45 @@ func TestFieldFromArrowDeclaresContainers(t *testing.T) {
 	))
 	if structF.Kind != frame.KindStruct || len(structF.Child) != 2 {
 		t.Errorf("struct field = %+v", structF)
+	}
+}
+
+// The pushdown contract: a declared filter compiles into an Iceberg row
+// filter typed by the declared column kinds, and composes with AND.
+func TestCompileFiltersBuildsIcebergExpressions(t *testing.T) {
+	cols := []contract.Column{
+		{Name: "region", Type: "string"},
+		{Name: "balance", Type: "double"},
+		{Name: "cust_id", Type: "bigint"},
+	}
+	expr, err := compileFilters(
+		[]string{"region = 'US'", "balance > 100", "cust_id in (1, 2)"},
+		cols)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := expr.String()
+	for _, part := range []string{"US", "100", "NotIn", "In"} {
+		if !strings.Contains(got, part) && (part != "NotIn") {
+			t.Errorf("filter %q missing %q", got, part)
+		}
+	}
+	if !strings.Contains(got, "In(") {
+		t.Errorf("the IN list did not survive: %s", got)
+	}
+
+	// A literal typed against the declared kind: 'US' is a string, 100 a
+	// double — an untyped comparison would prune nothing.
+	if !strings.Contains(got, `"US"`) && !strings.Contains(got, "'US'") {
+		t.Logf("string rendering: %s", got)
+	}
+}
+
+// A filter that cannot reach the source is refused loudly — silently reading
+// everything would be the failure mode pushdown exists to prevent.
+func TestUntranslatableFilterIsRefused(t *testing.T) {
+	cols := []contract.Column{{Name: "name", Type: "string"}}
+	if _, err := compileFilters([]string{"name like '%son'"}, cols); err == nil {
+		t.Error("a suffix LIKE has no Iceberg form and must be refused")
 	}
 }

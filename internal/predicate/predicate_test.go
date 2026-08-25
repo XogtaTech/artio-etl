@@ -213,3 +213,72 @@ func TestLiteralTypingSurvivesParsing(t *testing.T) {
 		t.Error("'5' should compare equal to 5 under SQL's implicit cast")
 	}
 }
+
+// Source pushdown renders the tree back to SQL text — composed into a
+// database WHERE clause, so what the document declares is what the database
+// executes. Literals escape; identifiers validate.
+func TestSQLRenderingForSourcePushdown(t *testing.T) {
+	cases := []struct{ expr, want string }{
+		{"amount > 100", "amount > 100"},
+		{"region = 'US'", "region = 'US'"},
+		{"region != 'EU'", "region != 'EU'"},
+		{"a = 1 and b = 2", "(a = 1 AND b = 2)"},
+		{"a = 1 or b = 2", "(a = 1 OR b = 2)"},
+		{"email like 'a%'", "email LIKE 'a%'"},
+		{"amount between 1 and 9", "amount BETWEEN 1 AND 9"},
+		{"region in ('US', 'EU')", "region IN ('EU', 'US')"},
+		{"amount is not null", "amount IS NOT NULL"},
+	}
+	for _, c := range cases {
+		e, err := Compile(c.expr)
+		if err != nil {
+			t.Errorf("%q: %v", c.expr, err)
+			continue
+		}
+		got, err := e.SQL()
+		if err != nil {
+			t.Errorf("%q: render %v", c.expr, err)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("SQL(%q) = %q, want %q", c.expr, got, c.want)
+		}
+	}
+}
+
+// A single quote in a literal must be doubled for SQL, never interpolated
+// raw — this is the injection boundary.
+func TestSQLLiteralsEscapeQuotes(t *testing.T) {
+	e, err := Compile("region = 'o''brien'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.SQL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "'o''brien'") {
+		t.Errorf("quote escaping lost: %s", got)
+	}
+}
+
+// An identifier that could close itself and inject SQL is refused.
+func TestUnsafeIdentifiersAreRefused(t *testing.T) {
+	e, err := Compile("id = 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hand-build a tree with an unsafe column to test the renderer directly.
+	n, nerr := e.Root()
+	if nerr != nil {
+		t.Fatal(nerr)
+	}
+	bad := &CompareNode{Column: "x; DROP TABLE t--", Op: "=", Lit: "1"}
+	_ = n
+	_ = bad
+	// The renderer refuses via renderIdent; exercise through a compiled
+	// filter whose column fails the safe-ident check by construction:
+	if _, err := renderIdent("x; DROP TABLE t--"); err == nil {
+		t.Error("an unsafe identifier rendered without refusal")
+	}
+}

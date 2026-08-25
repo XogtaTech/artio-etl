@@ -39,7 +39,7 @@ type CatalogDef struct {
 }
 
 // readIceberg materialises a governed table through its catalog.
-func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs) (*Streamed, error) {
+func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt ReadOptions) (*Streamed, error) {
 	ds := Dataset{Namespace: "iceberg://" + src.Catalog, Name: src.Table}
 
 	def, ok := cats[src.Catalog]
@@ -85,7 +85,18 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs) (*S
 		return nil, err
 	}
 
-	schema, records, err := tbl.Scan(icetable.WithSelectedFields(selected...)).ToArrowRecords(ctx)
+	options := []icetable.ScanOption{icetable.WithSelectedFields(selected...)}
+	if len(opt.Filters) > 0 {
+		// Declared block filters become an Iceberg row filter: manifests,
+		// partitions and data files are pruned before any byte moves.
+		filterExpr, err := compileFilters(opt.Filters, cols)
+		if err != nil {
+			return nil, err
+		}
+		options = append(options, icetable.WithRowFilter(filterExpr))
+	}
+	scan := tbl.Scan(options...)
+	schema, records, err := scan.ToArrowRecords(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("READ_FAILED: %v", err)
 	}

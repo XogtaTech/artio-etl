@@ -30,5 +30,10 @@
     "targets": {
       "guarded.full_load": 5
     }
+  },
+  "pruned_read": {
+    "targets": {
+      "pruned.us_positive": 1
+    }
   }
 }

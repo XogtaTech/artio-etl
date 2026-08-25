@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"runtime"
+	"strings"
 
 	"github.com/xogtatech/etl-engine-go/internal/aggregate"
 	"github.com/xogtatech/etl-engine-go/internal/contract"
@@ -382,6 +383,25 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		counted(b.When)
 		if b.Quality != nil {
 			p.materialise[b.Name] = true
+		}
+		// A block filter references the source's columns by declared name;
+		// a typo is a refusal before anything opens.
+		for fi, filterText := range b.Filters {
+			e, err := predicate.Compile(filterText)
+			if err != nil {
+				return p, fmt.Errorf("%s: filter %d: %w", b.Name, fi, err)
+			}
+			declared := map[string]bool{}
+			for _, c := range b.Columns {
+				declared[strings.ToLower(c.Name)] = true
+			}
+			for _, name := range e.Columns() {
+				if !declared[strings.ToLower(name)] {
+					return p, fmt.Errorf(
+						"COLUMN_NOT_FOUND: %s: filter references unknown column %q",
+						b.Name, name)
+				}
+			}
 		}
 		for _, c := range b.Columns {
 			if c.Transform == nil || c.Transform.Window == nil {

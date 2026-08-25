@@ -1,0 +1,19 @@
+{
+  "version": "1.4",
+  "pipeline": {
+    "name": "pruned_read",
+    "blocks": [
+      {"name": "df_c",
+       "source": {"kind": "jdbc", "connection": "finance_pg", "mode": "table", "table": "customers"},
+       "columns": [
+         {"name": "cust_id", "type": "bigint", "keep": true},
+         {"name": "region", "type": "string", "keep": true},
+         {"name": "balance", "type": "double", "keep": true}
+       ],
+       "filters": ["region = 'US'", "balance > 0"]}
+    ],
+    "targets": [
+      {"block": "df_c", "table": "pruned.us_positive", "load": {"mode": "overwrite"}}
+    ]
+  }
+}

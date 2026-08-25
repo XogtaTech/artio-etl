@@ -29,6 +29,7 @@ import (
 	_ "github.com/trinodb/trino-go-client/trino"
 
 	"github.com/xogtatech/etl-engine-go/internal/contract"
+	"github.com/xogtatech/etl-engine-go/internal/predicate"
 	"github.com/xogtatech/etl-engine-go/internal/frame"
 )
 
@@ -114,6 +115,10 @@ type ReadOptions struct {
 	// stopped answering, a process the scheduler is tearing down. Nil means
 	// context.Background.
 	Ctx context.Context
+	// Filters are declared block predicates, pushed into the source's WHERE
+	// clause so unread rows cost nothing. They are compiled by this package
+	// and validated against the declared columns before a connection opens.
+	Filters []string
 }
 
 // Open prepares a block's source for streaming.
@@ -128,7 +133,7 @@ func Open(
 	case "jdbc", "odbc":
 		return openJDBC(src, cols, conns, opt)
 	case "iceberg":
-		return openIceberg(src, cols, cats)
+		return openIceberg(src, cols, cats, opt)
 	default:
 		return nil, fmt.Errorf(
 			"UNSUPPORTED_SOURCE: %q is not implemented by the Go engine yet", src.Kind)
@@ -370,7 +375,10 @@ func openJDBC(
 	if err != nil {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: %v", err)
 	}
-	query, ds := buildQuery(src, cols, conn)
+	query, ds, err := buildQueryWithFilters(src, cols, conn, opt.Filters)
+	if err != nil {
+		return nil, err
+	}
 
 	parts := planPartitions(opt.Ctx, db, driver, src, opt.Readers)
 	db.SetMaxOpenConns(max(4, len(parts)))
@@ -542,15 +550,34 @@ func readParts(
 	}
 }
 
-// buildQuery pushes the projection down. In "sql" mode the declared query is
-// used verbatim — that mode exists precisely so the database does the work.
-func buildQuery(src contract.Source, cols []contract.Column, conn contract.Connection) (string, Dataset) {
+
+// datasetOf names the source for lineage: host namespace, table or query.
+func datasetOf(src contract.Source, conn contract.Connection) Dataset {
 	host := conn.URL
 	if u, err := url.Parse(strings.TrimPrefix(conn.URL, "jdbc:")); err == nil {
 		host = u.Scheme + "://" + u.Host
 	}
 	if src.Mode == "sql" {
-		return src.SQL, Dataset{Namespace: host, Name: "(query)"}
+		return Dataset{Namespace: host, Name: "(query)"}
+	}
+	return Dataset{Namespace: host, Name: src.Table}
+}
+
+// buildQueryWithFilters composes the read query with any declared block
+// filters as its WHERE clause — the pushdown that makes a filtered read cost
+// only what survives.
+func buildQueryWithFilters(
+	src contract.Source, cols []contract.Column, conn contract.Connection,
+	filters []string,
+) (string, Dataset, error) {
+	ds := datasetOf(src, conn)
+	if src.Mode == "sql" {
+		if len(filters) > 0 {
+			return "", ds, fmt.Errorf(
+				"UNSUPPORTED_SOURCE: mode \"sql\" carries its own WHERE clause; "+
+					"declare block filters on table reads instead")
+		}
+		return src.SQL, ds, nil
 	}
 	names := make([]string, 0, len(cols))
 	for _, c := range cols {
@@ -559,8 +586,23 @@ func buildQuery(src contract.Source, cols []contract.Column, conn contract.Conne
 	if len(names) == 0 {
 		names = append(names, "*")
 	}
-	return fmt.Sprintf("SELECT %s FROM %s", strings.Join(names, ", "), src.Table),
-		Dataset{Namespace: host, Name: src.Table}
+	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(names, ", "), src.Table)
+	if len(filters) == 0 {
+		return query, ds, nil
+	}
+	clauses := make([]string, 0, len(filters))
+	for _, text := range filters {
+		e, err := predicate.Compile(text)
+		if err != nil {
+			return "", ds, err
+		}
+		sql, err := e.SQL()
+		if err != nil {
+			return "", ds, err
+		}
+		clauses = append(clauses, sql)
+	}
+	return query + " WHERE " + strings.Join(clauses, " AND "), ds, nil
 }
 
 // quoteIdent quotes an identifier so a column named like a keyword still reads.

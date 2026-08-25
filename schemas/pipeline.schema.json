@@ -363,6 +363,14 @@
         "when": {
           "$ref": "#/$defs/guard",
           "description": "Read this source only when the guard holds. Anything reading this dataframe is skipped with it."
+        },
+        "filters": {
+          "type": "array",
+          "description": "Predicates pushed to the source: composed into the database WHERE clause or compiled into an Iceberg scan filter, so unread rows cost nothing. References declared column names.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       },
       "allOf": [

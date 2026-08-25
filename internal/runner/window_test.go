@@ -133,3 +133,24 @@ func TestWindowRankFeedsADeduplicationFilter(t *testing.T) {
 		t.Errorf("dedup kept %v, want each customer's latest (20, 5)", kept)
 	}
 }
+
+// A block filter referencing an unknown column is refused at plan time —
+// before the source opens, not mid-run.
+func TestAFilterReferencingAnUnknownColumnIsRefusedAtPlanTime(t *testing.T) {
+	doc := doc(func(d *contract.Document) {
+		d.Pipeline.Blocks[0].Filters = []string{"nonexistent > 5"}
+	})
+	if _, err := planRun(doc, false); err == nil {
+		t.Fatal("a filter naming an unknown column was planned without complaint")
+	}
+}
+
+// Valid block filters plan cleanly, including windowed blocks.
+func TestValidBlockFiltersPlan(t *testing.T) {
+	doc := doc(func(d *contract.Document) {
+		d.Pipeline.Blocks[0].Filters = []string{"order_id > 100", "cust_id is not null"}
+	})
+	if _, err := planRun(doc, false); err != nil {
+		t.Fatalf("valid filters were refused: %v", err)
+	}
+}

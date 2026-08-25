@@ -23,6 +23,7 @@ package predicate
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -178,7 +179,11 @@ func compileCond(e ast.Expression) (condition, error) {
 			if err != nil {
 				return nil, err
 			}
-			return &likeCond{subject: subject, re: re, negated: v.Not}, nil
+			// The SQL pattern is kept verbatim: source pushdown translates
+			// LIKE back into the dialect's own form.
+			return &likeCond{
+				subject: subject, re: re, pattern: text, negated: v.Not,
+			}, nil
 		default:
 			return nil, unsupported(e)
 		}
@@ -479,6 +484,7 @@ func (c *nullCond) cols(out *[]string) { c.subject.cols(out) }
 type likeCond struct {
 	subject valueNode
 	re      *regexp.Regexp
+	pattern string // the SQL form, kept verbatim for pushdown translators
 	negated bool
 }
 
@@ -634,4 +640,168 @@ func literalTextOf(n valueNode) (string, bool) {
 		return "", false
 	}
 	return lit.v.String(), true
+}
+
+// ---- translation surface ---------------------------------------------------
+//
+// Source pushdown needs to walk the compiled tree: JDBC wants a WHERE clause,
+// Iceberg wants its own expression objects. The node types below expose the
+// tree read-only — constructible only through Compile, so what a translator
+// sees is always something this package accepted.
+
+type NodeKind int
+
+const (
+	NodeAnd NodeKind = iota
+	NodeOr
+	NodeNot
+	NodeCompare
+	NodeNullTest
+	NodeInList
+	NodeBetween
+	NodeLikeMatch
+)
+
+// FilterNode is one node of a compiled filter tree.
+type FilterNode interface{ isFilterNode() }
+
+type AndNode struct{ Left, Right FilterNode }
+type OrNode struct{ Left, Right FilterNode }
+type NotNode struct{ Child FilterNode }
+type CompareNode struct {
+	Column string
+	Op     string // = != > >= < <=
+	Lit    string
+	IsNum  bool
+}
+type NullNode struct {
+	Column  string
+	Negated bool
+}
+type InNode struct {
+	Column  string
+	Values  []string
+	Negated bool
+}
+type BetweenNode struct {
+	Column, Low, High string
+	Negated           bool
+}
+type LikeNode struct {
+	Column, Pattern string
+	Negated         bool
+}
+
+// Read-only markers: translators type-switch over these shapes but cannot
+// construct trees outside this package.
+func (*AndNode) isFilterNode()     {}
+func (*OrNode) isFilterNode()      {}
+func (*NotNode) isFilterNode()     {}
+func (*CompareNode) isFilterNode() {}
+func (*NullNode) isFilterNode()    {}
+func (*InNode) isFilterNode()      {}
+func (*BetweenNode) isFilterNode() {}
+func (*LikeNode) isFilterNode()    {}
+
+func (*andCond) isFilterNode()     {}
+func (*orCond) isFilterNode()      {}
+func (*notCond) isFilterNode()     {}
+func (*cmpCond) isFilterNode()     {}
+func (*nullCond) isFilterNode()    {}
+func (*inCond) isFilterNode()      {}
+func (*betweenCond) isFilterNode() {}
+func (*likeCond) isFilterNode()    {}
+
+// Root exposes the compiled tree for source-pushdown translators.
+func (e *Expr) Root() (FilterNode, error) {
+	n, ok := asFilterNode(e.root)
+	if !ok {
+		return nil, fmt.Errorf(
+			"UNSUPPORTED_FILTER: part of this expression cannot be translated to source pushdown")
+	}
+	return n, nil
+}
+
+// asFilterNode maps the internal condition tree onto the exported shapes.
+func asFilterNode(c condition) (FilterNode, bool) {
+	switch t := c.(type) {
+	case *andCond:
+		l, ok1 := asFilterNode(t.l)
+		r, ok2 := asFilterNode(t.r)
+		if !ok1 || !ok2 {
+			return nil, false
+		}
+		return &AndNode{l, r}, true
+	case *orCond:
+		l, ok1 := asFilterNode(t.l)
+		r, ok2 := asFilterNode(t.r)
+		if !ok1 || !ok2 {
+			return nil, false
+		}
+		return &OrNode{l, r}, true
+	case *notCond:
+		child, ok := asFilterNode(t.n)
+		if !ok {
+			return nil, false
+		}
+		return &NotNode{child}, true
+	case *cmpCond:
+		col, ok := subjectColumn(t.subject)
+		if !ok {
+			return nil, false
+		}
+		return &CompareNode{
+			Column: col,
+			Op:     t.op,
+			Lit:    t.cmp.text,
+			IsNum:  t.cmp.numeric,
+		}, true
+	case *nullCond:
+		col, ok := subjectColumn(t.subject)
+		if !ok {
+			return nil, false
+		}
+		return &NullNode{Column: col, Negated: t.negated}, true
+	case *inCond:
+		col, ok := subjectColumn(t.subject)
+		if !ok {
+			return nil, false
+		}
+		values := make([]string, 0, len(t.items))
+		for _, item := range t.items {
+			text, ok := literalTextOf(item)
+			if !ok {
+				return nil, false
+			}
+			values = append(values, text)
+		}
+		sort.Strings(values)
+		return &InNode{Column: col, Values: values, Negated: t.negated}, true
+	case *betweenCond:
+		col, ok := subjectColumn(t.subject)
+		if !ok {
+			return nil, false
+		}
+		lo, ok1 := literalTextOf(t.low)
+		hi, ok2 := literalTextOf(t.high)
+		if !ok1 || !ok2 {
+			return nil, false
+		}
+		return &BetweenNode{Column: col, Low: lo, High: hi, Negated: t.negated}, true
+	case *likeCond:
+		col, ok := subjectColumn(t.subject)
+		if !ok || t.re == nil {
+			return nil, false
+		}
+		return &LikeNode{Column: col, Pattern: t.pattern, Negated: t.negated}, true
+	}
+	return nil, false
+}
+
+func subjectColumn(v valueNode) (string, bool) {
+	c, ok := v.(*colNode)
+	if !ok {
+		return "", false
+	}
+	return c.name, true
 }

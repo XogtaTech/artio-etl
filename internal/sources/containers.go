@@ -10,12 +10,22 @@ package sources
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/iceberg-go"
+	icetable "github.com/apache/iceberg-go/table"
 
+	"github.com/xogtatech/etl-engine-go/internal/contract"
 	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/etl-engine-go/internal/predicate"
 )
+
+// The iceberg expression namespace is referenced through the table package's
+// re-exports where possible; predicates come from the root package.
+var _ = icetable.WithRowFilter
 
 // isContainerArrow reports whether an Arrow type converts column-wise rather
 // than cell by cell.
@@ -157,3 +167,241 @@ func fillColumn(c *frame.Column, arr arrow.Array, f frame.Field) error {
 	}
 	return nil
 }
+
+// compileFilters translates declared block filters into an Iceberg row
+// filter, which prunes manifests, partitions and data files before any byte
+// is read. Literals are typed by the declared column kinds.
+func compileFilters(filters []string, cols []contract.Column) (iceberg.BooleanExpression, error) {
+	// Filter literals type by the DECLARED column kinds — the contract is the
+	// vocabulary both the document and the table are read against.
+	kindByName := map[string]frame.Kind{}
+	for _, c := range cols {
+		fld := frame.FieldFromContract(c.Name, c.Type)
+		walkDeclared(fld, func(fd frame.Field) { kindByName[strings.ToLower(fd.Name)] = fd.Kind })
+	}
+
+	var combined iceberg.BooleanExpression
+	for i, text := range filters {
+		e, err := predicate.Compile(text)
+		if err != nil {
+			return nil, fmt.Errorf("READ_FAILED: %v", err)
+		}
+		root, err := e.Root()
+		if err != nil {
+			return nil, fmt.Errorf("READ_FAILED: %v", err)
+		}
+		expr, err := toIcebergExpr(root, kindByName)
+		if err != nil {
+			return nil, fmt.Errorf("READ_FAILED: filter %d (%q): %v", i+1, text, err)
+		}
+		if combined == nil {
+			combined = expr
+		} else {
+			combined = iceberg.NewAnd(combined, expr)
+		}
+	}
+	if combined == nil {
+		return iceberg.AlwaysTrue{}, nil
+	}
+	return combined, nil
+}
+
+func walkDeclared(f frame.Field, fn func(frame.Field)) {
+	fn(f)
+	if f.Elem != nil {
+		walkDeclared(*f.Elem, fn)
+	}
+	for _, ch := range f.Child {
+		walkDeclared(ch, fn)
+	}
+}
+
+// toIcebergExpr compiles one filter tree onto iceberg-go's expression
+// builders. Literals are typed by the declared column's kind — an untyped
+// string literal against a long column would prune nothing.
+func toIcebergExpr(n predicate.FilterNode, kinds map[string]frame.Kind) (iceberg.BooleanExpression, error) {
+	switch t := n.(type) {
+	case *predicate.AndNode:
+		l, err := toIcebergExpr(t.Left, kinds)
+		if err != nil {
+			return nil, err
+		}
+		r, err := toIcebergExpr(t.Right, kinds)
+		if err != nil {
+			return nil, err
+		}
+		return iceberg.NewAnd(l, r), nil
+	case *predicate.OrNode:
+		l, err := toIcebergExpr(t.Left, kinds)
+		if err != nil {
+			return nil, err
+		}
+		r, err := toIcebergExpr(t.Right, kinds)
+		if err != nil {
+			return nil, err
+		}
+		return iceberg.NewOr(l, r), nil
+	case *predicate.NotNode:
+		child, err := toIcebergExpr(t.Child, kinds)
+		if err != nil {
+			return nil, err
+		}
+		return iceberg.NewNot(child), nil
+	case *predicate.CompareNode:
+		term := iceberg.Reference(t.Column)
+		k := kinds[strings.ToLower(t.Column)]
+		op := t.Op
+		text := t.Lit
+		if t.IsNum {
+			// Numeric literals compare as numbers whatever their declared
+			// kind; the text keeps its own rendering.
+			_ = text
+			text = strings.TrimSpace(text)
+		}
+		switch k {
+		case frame.KindInt:
+			n, ok := int64Text(text)
+			if !ok {
+				return nil, fmt.Errorf("%q is not an integer", text)
+			}
+			return comparePredicates(op, term, n)
+		case frame.KindFloat:
+			fl, ok := float64Text(text)
+			if !ok {
+				return nil, fmt.Errorf("%q is not a number", text)
+			}
+			return comparePredicates(op, term, fl)
+		case frame.KindBool:
+			b := strings.EqualFold(text, "true")
+			return comparePredicates(op, term, b)
+		default:
+			return comparePredicates(op, term, text)
+		}
+	case *predicate.NullNode:
+		ref := iceberg.Reference(t.Column)
+		if t.Negated {
+			return iceberg.NotNull(ref), nil
+		}
+		return iceberg.IsNull(ref), nil
+	case *predicate.InNode:
+		k := kinds[strings.ToLower(t.Column)]
+		switch k {
+		case frame.KindInt:
+			ints := make([]int64, 0, len(t.Values))
+			for _, v := range t.Values {
+				n, ok := int64Text(v)
+				if !ok {
+					return nil, fmt.Errorf("%q is not an integer", v)
+				}
+				ints = append(ints, n)
+			}
+			if t.Negated {
+				return iceberg.NotIn(iceberg.Reference(t.Column), ints...), nil
+			}
+			return iceberg.IsIn(iceberg.Reference(t.Column), ints...), nil
+		case frame.KindFloat:
+			fs := make([]float64, 0, len(t.Values))
+			for _, v := range t.Values {
+				fl, ok := float64Text(v)
+				if !ok {
+					return nil, fmt.Errorf("%q is not a number", v)
+				}
+				fs = append(fs, fl)
+			}
+			if t.Negated {
+				return iceberg.NotIn(iceberg.Reference(t.Column), fs...), nil
+			}
+			return iceberg.IsIn(iceberg.Reference(t.Column), fs...), nil
+		default:
+			if t.Negated {
+				return iceberg.NotIn(iceberg.Reference(t.Column), t.Values...), nil
+			}
+			return iceberg.IsIn(iceberg.Reference(t.Column), t.Values...), nil
+		}
+	case *predicate.BetweenNode:
+		// BETWEEN composes from the two comparison forms, typed by the
+		// declared column kind.
+		term := iceberg.Reference(t.Column)
+		k := kinds[strings.ToLower(t.Column)]
+		opLo := ">="
+		opHi := "<="
+		if t.Negated {
+			opLo, opHi = "<", ">"
+		}
+		switch k {
+		case frame.KindInt:
+			lo, ok1 := int64Text(t.Low)
+			hi, ok2 := int64Text(t.High)
+			if !ok1 || !ok2 {
+				return nil, fmt.Errorf("BETWEEN bounds %q..%q are not integers", t.Low, t.High)
+			}
+			loE, _ := comparePredicates(opLo, term, lo)
+			hiE, _ := comparePredicates(opHi, term, hi)
+			if t.Negated {
+				return iceberg.NewNot(iceberg.NewAnd(loE, hiE)), nil
+			}
+			return iceberg.NewAnd(loE, hiE), nil
+		case frame.KindFloat:
+			lo, ok1 := float64Text(t.Low)
+			hi, ok2 := float64Text(t.High)
+			if !ok1 || !ok2 {
+				return nil, fmt.Errorf("BETWEEN bounds %q..%q are not numbers", t.Low, t.High)
+			}
+			loE, _ := comparePredicates(opLo, term, lo)
+			hiE, _ := comparePredicates(opHi, term, hi)
+			if t.Negated {
+				return iceberg.NewNot(iceberg.NewAnd(loE, hiE)), nil
+			}
+			return iceberg.NewAnd(loE, hiE), nil
+		default:
+			loE, _ := comparePredicates(opLo, term, t.Low)
+			hiE, _ := comparePredicates(opHi, term, t.High)
+			if t.Negated {
+				return iceberg.NewNot(iceberg.NewAnd(loE, hiE)), nil
+			}
+			return iceberg.NewAnd(loE, hiE), nil
+		}
+	case *predicate.LikeNode:
+		// Only prefix patterns translate: 'abc%' prunes; '%abc' cannot.
+		if strings.HasSuffix(t.Pattern, "%") && !strings.Contains(strings.TrimSuffix(t.Pattern, "%"), "%") &&
+			!strings.Contains(t.Pattern, "_") {
+			return iceberg.StartsWith(iceberg.Reference(t.Column),
+				strings.TrimSuffix(t.Pattern, "%")), nil
+		}
+		return nil, fmt.Errorf(
+			"LIKE pattern %q has no Iceberg pushdown form; only prefix patterns ('abc%%') do", t.Pattern)
+	}
+	return nil, fmt.Errorf("cannot translate %T to an Iceberg filter", n)
+}
+
+// comparePredicates applies one of the six comparison operators with a typed
+// literal; the generics need the literal's Go type to build a real Iceberg
+// literal.
+func comparePredicates[T iceberg.LiteralType](op string, term iceberg.UnboundTerm, v T) (iceberg.BooleanExpression, error) {
+	switch op {
+	case "=":
+		return iceberg.EqualTo(term, v), nil
+	case "!=":
+		return iceberg.NotEqualTo(term, v), nil
+	case ">":
+		return iceberg.GreaterThan(term, v), nil
+	case ">=":
+		return iceberg.GreaterThanEqual(term, v), nil
+	case "<":
+		return iceberg.LessThan(term, v), nil
+	case "<=":
+		return iceberg.LessThanEqual(term, v), nil
+	}
+	return nil, fmt.Errorf("operator %q has no Iceberg comparison form", op)
+}
+
+func float64Text(s string) (float64, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	return f, err == nil
+}
+
+func int64Text(s string) (int64, bool) {
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	return n, err == nil
+}
+

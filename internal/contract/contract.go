@@ -54,6 +54,11 @@ type Block struct {
 	Name    string        `json:"name"`
 	Source  Source        `json:"source"`
 	Columns []Column      `json:"columns"`
+	// Filters are predicates pushed to the source: composed into the WHERE
+	// clause of a database read, compiled into an Iceberg scan filter that
+	// prunes manifests, partitions and data files before any byte moves.
+	// They reference declared column names.
+	Filters []string      `json:"filters,omitempty"`
 	When    *guards.Guard `json:"when,omitempty"`
 	Quality *quality.Spec `json:"quality,omitempty"`
 }
@@ -286,6 +291,12 @@ func (d *Document) Validate() error {
 
 		if len(b.Columns) == 0 {
 			return errAt("NO_COLUMNS", ptr+"/columns", "a block projects at least one column")
+		}
+		for j, filterText := range b.Filters {
+			if strings.TrimSpace(filterText) == "" {
+				return errAt("EMPTY_FILTER", fmt.Sprintf("%s/filters/%d", ptr, j),
+					"a filter cannot be blank")
+			}
 		}
 		seen := map[string]bool{}
 		for j, c := range b.Columns {
