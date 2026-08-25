@@ -184,6 +184,10 @@ func (c *Column) listElementAt(i, j int) Value {
 // Kind is the column's declared type.
 func (c *Column) Kind() Kind { return c.kind }
 
+// Children exposes a struct or map column's child columns, so callers
+// converting container data can fill them directly.
+func (c *Column) Children() []*Column { return c.children }
+
 // Len is the cell count.
 func (c *Column) Len() int { return c.n }
 

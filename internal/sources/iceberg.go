@@ -99,6 +99,13 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs) (*S
 
 	fields := make([]frame.Field, len(schema.Fields()))
 	for i, f := range schema.Fields() {
+		if isContainerArrow(f.Type) {
+			// Containers declare their shape from the Arrow type itself: the
+			// contract has no array or struct type names yet, so there is
+			// nothing for a declared column to override.
+			fields[i] = fieldFromArrow(f.Name, f.Type)
+			continue
+		}
 		k := kindFromArrow(f.Type)
 		if t, ok := declared[strings.ToLower(f.Name)]; ok {
 			k = frame.KindFromContract(t)
@@ -119,6 +126,13 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs) (*S
 			b := frame.NewSized(fields, n)
 			for c := range fields {
 				col := rec.Column(c)
+				if isContainerArrow(col.DataType()) {
+					if err := fillColumn(b.Col(c), col, fields[c]); err != nil {
+						yield(nil, err)
+						return false
+					}
+					continue
+				}
 				for r := 0; r < n; r++ {
 					b.Col(c).Append(valueFromArrow(col, r, fields[c].Kind))
 				}
