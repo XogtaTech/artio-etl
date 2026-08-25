@@ -1,0 +1,7 @@
+{
+  "connections": {
+    "finance_pg": {
+      "url": "postgres://snook:snookpw@localhost:5433/sourcedb"
+    }
+  }
+}

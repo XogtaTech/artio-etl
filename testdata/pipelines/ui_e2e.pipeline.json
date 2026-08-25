@@ -1,0 +1,127 @@
+{
+  "version": "1.4",
+  "pipeline": {
+    "name": "ui_e2e",
+    "blocks": [
+      {
+        "name": "df_source",
+        "source": {
+          "kind": "jdbc",
+          "connection": "finance_pg",
+          "mode": "table",
+          "table": "orders"
+        },
+        "columns": [
+          {
+            "name": "order_id",
+            "type": "bigint",
+            "keep": true
+          },
+          {
+            "name": "cust_id",
+            "type": "bigint",
+            "keep": true
+          },
+          {
+            "name": "amount_cents",
+            "type": "bigint",
+            "keep": true
+          }
+        ]
+      },
+      {
+        "name": "df_source_2",
+        "source": {
+          "kind": "jdbc",
+          "connection": "finance_pg",
+          "mode": "table",
+          "table": "customers"
+        },
+        "columns": [
+          {
+            "name": "customer_id",
+            "type": "bigint",
+            "alias": "cust_id",
+            "keep": true
+          },
+          {
+            "name": "full_name",
+            "type": "string",
+            "alias": "full_name_clean",
+            "keep": true,
+            "transform": {
+              "fn": "upper"
+            }
+          },
+          {
+            "name": "city",
+            "type": "string",
+            "keep": true
+          },
+          {
+            "name": "balance",
+            "type": "double",
+            "keep": true
+          }
+        ],
+        "quality": {
+          "deadLetter": {
+            "table": "quarantine.customers_rejected"
+          },
+          "onFailure": "quarantine",
+          "columns": [
+            {
+              "column": "city",
+              "kind": "notNull"
+            }
+          ]
+        }
+      }
+    ],
+    "targets": [
+      {
+        "block": "df_join",
+        "table": "rollup.by_city",
+        "load": {
+          "mode": "append"
+        }
+      },
+      {
+        "block": "df_source_2",
+        "table": "clean.customers",
+        "load": {
+          "mode": "append"
+        }
+      }
+    ],
+    "joins": [
+      {
+        "name": "df_join",
+        "left": "df_source",
+        "right": "df_source_2",
+        "type": "inner",
+        "using": [
+          "cust_id"
+        ],
+        "groupBy": [
+          "city"
+        ],
+        "aggregates": [
+          {
+            "column": "amount_cents",
+            "fn": "sum",
+            "alias": "total_amount"
+          },
+          {
+            "column": "order_id",
+            "fn": "count",
+            "alias": "orders_placed"
+          }
+        ],
+        "having": [
+          "orders_placed > 0"
+        ]
+      }
+    ]
+  }
+}
