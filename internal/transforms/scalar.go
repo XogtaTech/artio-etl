@@ -309,13 +309,6 @@ func init() {
 	// ---- strings -----------------------------------------------------------
 	strUnary("ucase", strings.ToUpper)
 	strUnary("lcase", strings.ToLower)
-	strUnary("reverse", func(s string) string {
-		r := []rune(s)
-		for i, j := 0, len(r)-1; i < j; i, j = i+1, j-1 {
-			r[i], r[j] = r[j], r[i]
-		}
-		return string(r)
-	})
 	strUnary("base64", func(s string) string {
 		return base64.StdEncoding.EncodeToString([]byte(s))
 	})

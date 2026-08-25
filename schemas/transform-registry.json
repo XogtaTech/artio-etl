@@ -51,6 +51,150 @@
       "signature": "add_months(start_date, num_months)"
     },
     {
+      "name": "array",
+      "group": "custom",
+      "description": "Returns an array with the given elements.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array(expr, ...)"
+    },
+    {
+      "name": "array_contains",
+      "group": "custom",
+      "description": "Returns true if the array contains the value.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_contains(array, value)"
+    },
+    {
+      "name": "array_distinct",
+      "group": "custom",
+      "description": "Removes duplicate values from the array.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_distinct(array)"
+    },
+    {
+      "name": "array_except",
+      "group": "custom",
+      "description": "Returns an array of the elements in array1 but not in array2, without duplicates.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_except(array1, array2)"
+    },
+    {
+      "name": "array_intersect",
+      "group": "custom",
+      "description": "Returns an array of the elements in the intersection of array1 and array2, without duplicates.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_intersect(array1, array2)"
+    },
+    {
+      "name": "array_join",
+      "group": "custom",
+      "description": "Concatenates the elements of the given array using the delimiter and an optional string to replace nulls. If no value is set for nullReplacement, any null value is filtered.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_join(array, delimiter[, nullReplacement])"
+    },
+    {
+      "name": "array_max",
+      "group": "custom",
+      "description": "Returns the maximum value in the array. NaN is greater than any non-NaN elements for double/float type. NULL elements are skipped.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_max(array)"
+    },
+    {
+      "name": "array_min",
+      "group": "custom",
+      "description": "Returns the minimum value in the array. NaN is greater than any non-NaN elements for double/float type. NULL elements are skipped.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_min(array)"
+    },
+    {
+      "name": "array_position",
+      "group": "custom",
+      "description": "Returns the (1-based) index of the first matching element of the array as long, or 0 if no match is found.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_position(array, element)"
+    },
+    {
+      "name": "array_remove",
+      "group": "custom",
+      "description": "Remove all elements that equal to element from array.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_remove(array, element)"
+    },
+    {
+      "name": "array_repeat",
+      "group": "custom",
+      "description": "Returns the array containing element count times.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_repeat(element, count)"
+    },
+    {
+      "name": "array_union",
+      "group": "custom",
+      "description": "Returns an array of the elements in the union of array1 and array2, without duplicates.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_union(array1, array2)"
+    },
+    {
       "name": "ascii",
       "group": "custom",
       "description": "Returns the numeric value of the first character of `str`.",
@@ -241,6 +385,18 @@
       "enabled": true,
       "curated": false,
       "signature": "btrim(str)"
+    },
+    {
+      "name": "cardinality",
+      "group": "custom",
+      "description": "Returns the size of an array or a map. This function returns -1 for null input only if spark.sql.ansi.enabled is false and spark.sql.legacy.sizeOfNull is true. Otherwise, it returns null for null input. With the default settings, the function returns null for null input.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "cardinality(expr)"
     },
     {
       "name": "cast",
@@ -830,6 +986,18 @@
       "signature": "e()"
     },
     {
+      "name": "element_at",
+      "group": "custom",
+      "description": "Returns element of array at given (1-based) index. If Index is 0, Spark will throw an error. If index < 0, accesses elements from the last to the first. The function returns NULL if the index exceeds the length of the array and `spark.sql.ansi.enabled` is set to false. If `spark.sql.ansi.enabled` is set to true, it throws ArrayIndexOutOfBoundsException for invalid indices. element_at(map, key) - Returns value for given key. The function returns NULL if the key is not contained in the map.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "element_at(array, index)"
+    },
+    {
       "name": "elt",
       "group": "custom",
       "description": "Returns the `n`-th input, e.g., returns `input2` when `n` is 2. The function returns NULL if the index exceeds the length of the array and `spark.sql.ansi.enabled` is set to false. If `spark.sql.ansi.enabled` is set to true, it throws ArrayIndexOutOfBoundsException for invalid indices.",
@@ -926,6 +1094,18 @@
       "signature": "find_in_set(str, str_array)"
     },
     {
+      "name": "flatten",
+      "group": "custom",
+      "description": "Transforms an array of arrays into a single array.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "flatten(arrayOfArrays)"
+    },
+    {
       "name": "float",
       "group": "custom",
       "description": "Casts the value `expr` to the target data type `float`.",
@@ -973,6 +1153,30 @@
       "signature": "format_string(strfmt, obj, ...)"
     },
     {
+      "name": "from_avro",
+      "group": "custom",
+      "description": "Converts a binary Avro value into a Catalyst value.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "from_avro(child, jsonFormatSchema, options)"
+    },
+    {
+      "name": "from_json",
+      "group": "custom",
+      "description": "Returns a struct value with the given `jsonStr` and `schema`.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "from_json(jsonStr, schema[, options])"
+    },
+    {
       "name": "from_unixtime",
       "group": "custom",
       "description": "Returns `unix_time` in the specified `fmt`.",
@@ -995,6 +1199,18 @@
       "enabled": true,
       "curated": false,
       "signature": "from_utc_timestamp(timestamp, timezone)"
+    },
+    {
+      "name": "get_json_object",
+      "group": "custom",
+      "description": "Extracts a json object from `path`.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "get_json_object(json_txt, path)"
     },
     {
       "name": "getbit",
@@ -1173,6 +1389,18 @@
       "enabled": true,
       "curated": false,
       "signature": "isnull(expr)"
+    },
+    {
+      "name": "json_array_length",
+      "group": "custom",
+      "description": "Returns the number of elements in the outermost JSON array.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "json_array_length(jsonArray)"
     },
     {
       "name": "last_day",
@@ -1415,6 +1643,30 @@
       "enabled": true,
       "curated": false,
       "signature": "make_date(year, month, day)"
+    },
+    {
+      "name": "map_keys",
+      "group": "custom",
+      "description": "Returns an unordered array containing the keys of the map.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "map_keys(map)"
+    },
+    {
+      "name": "map_values",
+      "group": "custom",
+      "description": "Returns an unordered array containing the values of the map.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "map_values(map)"
     },
     {
       "name": "mask",
@@ -1814,6 +2066,18 @@
       "signature": "regexp_extract(str, regexp[, idx])"
     },
     {
+      "name": "regexp_extract_all",
+      "group": "custom",
+      "description": "Extract all strings in the `str` that match the `regexp` expression and corresponding to the regex group index.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "regexp_extract_all(str, regexp[, idx])"
+    },
+    {
       "name": "regexp_instr",
       "group": "custom",
       "description": "Searches a string for a regular expression and returns an integer that indicates the beginning position of the matched substring. Positions are 1-based, not 0-based. If no match is found, returns 0.",
@@ -2053,6 +2317,18 @@
       "signature": "second(expr)"
     },
     {
+      "name": "sequence",
+      "group": "custom",
+      "description": "Generates an array of elements from start to stop (inclusive), incrementing by step. The type of the returned elements is the same as the type of argument expressions. Supported types are: byte, short, integer, long, date, timestamp. The start and stop expressions must resolve to the same type. If start and stop expressions resolve to the 'date' or 'timestamp' type then the step expression must resolve to the 'interval' or 'year-month interval' or 'day-time interval' type, otherwise to the same type as the start and stop expressions.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "sequence(start, stop, step)"
+    },
+    {
       "name": "sha",
       "group": "custom",
       "description": "Returns a sha1 hash value as a hex string of the `expr`.",
@@ -2207,6 +2483,30 @@
       "signature": "sinh(expr)"
     },
     {
+      "name": "size",
+      "group": "custom",
+      "description": "Returns the size of an array or a map. This function returns -1 for null input only if spark.sql.ansi.enabled is false and spark.sql.legacy.sizeOfNull is true. Otherwise, it returns null for null input. With the default settings, the function returns null for null input.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "size(expr)"
+    },
+    {
+      "name": "slice",
+      "group": "custom",
+      "description": "Subsets array x starting from index start (array indices start at 1, or starting from the end if start is negative) with the specified length.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "slice(x, start, length)"
+    },
+    {
       "name": "smallint",
       "group": "custom",
       "description": "Casts the value `expr` to the target data type `smallint`.",
@@ -2243,6 +2543,18 @@
       "signature": "space(n)"
     },
     {
+      "name": "split",
+      "group": "custom",
+      "description": "Splits `str` around occurrences that match `regex` and returns an array with a length of at most `limit`.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "split(str, regex, limit)"
+    },
+    {
       "name": "split_part",
       "group": "custom",
       "description": "Splits `str` by delimiter and return requested part of the split (1-based). If any input is null, returns null. if `partNum` is out of range of split parts, returns empty string. If `partNum` is 0, throws an error. If `partNum` is negative, the parts are counted backward from the end of the string. If the `delimiter` is an empty string, the `str` is not split.",
@@ -2276,6 +2588,18 @@
       "enabled": true,
       "curated": false,
       "signature": "startswith(left, right)"
+    },
+    {
+      "name": "str_to_map",
+      "group": "custom",
+      "description": "Creates a map after splitting the text into key/value pairs using delimiters. Default delimiters are ',' for `pairDelim` and ':' for `keyValueDelim`. Both `pairDelim` and `keyValueDelim` are treated as regular expressions.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "str_to_map(text[, pairDelim[, keyValueDelim]])"
     },
     {
       "name": "string",
@@ -2414,6 +2738,18 @@
       "enabled": true,
       "curated": false,
       "signature": "tinyint(expr)"
+    },
+    {
+      "name": "to_avro",
+      "group": "custom",
+      "description": "Converts a Catalyst binary input value into its corresponding Avro format result.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "to_avro(child[, jsonFormatSchema])"
     },
     {
       "name": "to_date",
