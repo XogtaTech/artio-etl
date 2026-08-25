@@ -22,6 +22,7 @@
 package frame
 
 import (
+	"encoding/json"
 	"fmt"
 	"iter"
 	"strconv"
@@ -72,6 +73,171 @@ func (k Kind) String() string {
 		return "map"
 	default:
 		return "string"
+	}
+}
+
+// FieldFromContract builds a field from a declared type name. Scalars keep
+// their familiar names — bigint, double, boolean, date, timestamp, string —
+// and containers declare their shape with angle brackets, nesting freely:
+//
+//	array<string>
+//	array<array<int>>
+//	map<string,bigint>
+//	struct<name string, tags array<string>, addr struct<city string>>
+func FieldFromContract(name, t string) Field {
+	t = strings.TrimSpace(t)
+	lower := strings.ToLower(t)
+	switch {
+	case strings.HasPrefix(lower, "array<") && strings.HasSuffix(t, ">"):
+		inner := strings.TrimSpace(t[len("array<") : len(t)-1])
+		elem := FieldFromContract("element", inner)
+		return Field{Name: name, Kind: KindList, Elem: &elem}
+	case strings.HasPrefix(lower, "map<") && strings.HasSuffix(t, ">"):
+		inner := strings.TrimSpace(t[len("map<") : len(t)-1])
+		keyName, valueName := "key", "value"
+		k, v, ok := splitTopLevel(inner)
+		if !ok {
+			return Field{Name: name, Kind: KindString} // unreadable maps degrade to text
+		}
+		kf := FieldFromContract(keyName, k)
+		vf := FieldFromContract(valueName, v)
+		return Field{Name: name, Kind: KindMap, Elem: &Field{
+			Kind:  KindStruct,
+			Child: []Field{kf, vf},
+		}}
+	case strings.HasPrefix(lower, "struct<") && strings.HasSuffix(t, ">"):
+		inner := t[len("struct<") : len(t)-1]
+		var children []Field
+		for _, part := range splitTopLevelAll(inner) {
+			fields := strings.Fields(strings.TrimSpace(part))
+			if len(fields) < 2 {
+				continue // `name type` pairs only; a bare name is not a field
+			}
+			typeText := strings.Join(fields[1:], " ")
+			children = append(children, FieldFromContract(fields[0], typeText))
+		}
+		if len(children) == 0 {
+			return Field{Name: name, Kind: KindString}
+		}
+		return Field{Name: name, Kind: KindStruct, Child: children}
+	default:
+		f := Field{Name: name, Kind: KindString}
+		f.Kind = KindFromContract(t)
+		return f
+	}
+}
+
+// splitTopLevel splits on the first top-level comma — one that is not inside
+// angle brackets.
+func splitTopLevel(s string) (string, string, bool) {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '<':
+			depth++
+		case '>':
+			depth--
+		case ',':
+			if depth == 0 {
+				return strings.TrimSpace(s[:i]), strings.TrimSpace(s[i+1:]), true
+			}
+		}
+	}
+	return s, "", false
+}
+
+// splitTopLevelAll splits on every top-level comma.
+func splitTopLevelAll(s string) []string {
+	var out []string
+	rest := s
+	for {
+		a, b, ok := splitTopLevel(rest)
+		if !ok {
+			out = append(out, rest)
+			return out
+		}
+		out = append(out, a)
+		rest = b
+	}
+}
+
+// renderContainer renders a list, struct or map cell as compact JSON — the
+// one text form that is unambiguous in CSV and JSONL alike: strings quoted,
+// numbers verbatim, nulls null, nesting preserved.
+func (v Value) renderContainer() string {
+	if v.nv == nil {
+		return ""
+	}
+	var b strings.Builder
+	writeContainer(&b, v)
+	return b.String()
+}
+
+func writeContainer(b *strings.Builder, v Value) {
+	switch v.Kind {
+	case KindList:
+		n := v.ListLen()
+		b.WriteByte('[')
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			writeContainer(b, v.ListAt(i))
+		}
+		b.WriteByte(']')
+	case KindMap:
+		n := v.MapLen()
+		b.WriteByte('{')
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			k := v.MapKey(i)
+			kb, _ := json.Marshal(k.String())
+			b.Write(kb)
+			b.WriteByte(':')
+			val, _ := v.MapGet(k)
+			writeContainer(b, val)
+		}
+		b.WriteByte('}')
+	case KindStruct:
+		b.WriteByte('{')
+		first := true
+		for i, f := range v.nv.c.sfields {
+			fv := v.nv.c.children[i].At(v.nv.row)
+			if !first {
+				b.WriteByte(',')
+			}
+			first = false
+			kb, _ := json.Marshal(f.Name)
+			b.Write(kb)
+			b.WriteByte(':')
+			writeContainer(b, fv)
+		}
+		b.WriteByte('}')
+	default:
+		b.WriteString(v.jsonScalar())
+	}
+}
+
+func (v Value) jsonScalar() string {
+	if v.Null {
+		return "null"
+	}
+	switch v.Kind {
+	case KindInt:
+		return strconv.FormatInt(v.I, 10)
+	case KindFloat:
+		return strconv.FormatFloat(v.F, 'g', -1, 64)
+	case KindBool:
+		return strconv.FormatBool(v.B)
+	case KindDate:
+		return strconv.Quote(v.T.UTC().Format("2006-01-02"))
+	case KindTimestamp:
+		return strconv.Quote(v.T.UTC().Format(time.RFC3339))
+	default:
+		b, _ := json.Marshal(v.S)
+		return string(b)
 	}
 }
 
@@ -153,6 +319,18 @@ func (v Value) StructGet(name string) (Value, bool) {
 		}
 	}
 	return Value{}, false
+}
+
+// StructNames lists a struct cell's field names in declaration order.
+func (v Value) StructNames() []string {
+	if v.nv == nil || v.nv.c.kind != KindStruct {
+		return nil
+	}
+	names := make([]string, 0, len(v.nv.c.sfields))
+	for _, f := range v.nv.c.sfields {
+		names = append(names, f.Name)
+	}
+	return names
 }
 
 // MapLen is the entry count of a map cell.
@@ -269,6 +447,10 @@ func (v Value) String() string {
 		return ""
 	}
 	switch v.Kind {
+	case KindList:
+		return v.renderContainer()
+	case KindStruct, KindMap:
+		return v.renderContainer()
 	case KindInt:
 		return strconv.FormatInt(v.I, 10)
 	case KindFloat:

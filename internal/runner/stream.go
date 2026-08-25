@@ -222,16 +222,17 @@ func projectedFields(cols []contract.Column) ([]frame.Field, error) {
 	}
 	fields := make([]frame.Field, len(kept))
 	for i, c := range kept {
-		input := frame.KindFromContract(c.Type)
-		kind := input
+		input := frame.FieldFromContract(c.Output(), c.Type)
+		kind := input.Kind
 		if c.Transform != nil {
-			k, ok := transforms.KindFor(c.Transform.Fn, input)
+			k, ok := transforms.KindFor(c.Transform.Fn, kind)
 			if !ok {
 				return nil, fmt.Errorf("TRANSFORM_NOT_FOUND: %q", c.Transform.Fn)
 			}
 			kind = k
 		}
-		fields[i] = frame.Field{Name: c.Output(), Kind: kind}
+		input.Kind = kind
+		fields[i] = frame.Field{Name: c.Output(), Kind: kind, Elem: input.Elem, Child: input.Child}
 	}
 	return fields, nil
 }

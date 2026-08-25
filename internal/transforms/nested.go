@@ -113,6 +113,15 @@ func init() {
 	register("map_values", "map", frame.KindList, false, mapPart(false))
 }
 
+func collect(o frame.Value, args []resolved, upsert func(frame.Value)) {
+	upsert(o)
+	for _, a := range args {
+		if !a.isNull() {
+			upsert(a.asValue())
+		}
+	}
+}
+
 func errNeeds(fn, what string) error {
 	return fmt.Errorf("ARGUMENT_COUNT: %s needs %s", fn, what)
 }
@@ -144,4 +153,72 @@ func mapValue(keys, vals []frame.Value) frame.Value {
 	c := frame.NewColumnFor(frame.Field{Kind: frame.KindMap, Elem: &elem}, len(keys))
 	c.AppendMap(keys, vals)
 	return c.At(0)
+}
+
+// ---- the last of the tier-five stragglers ----------------------------------
+
+func init() {
+	// get(array, pos) is Spark's zero-based element_at for arrays.
+	register("get", "array", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		if len(args) < 1 {
+			return frame.NullOf(frame.KindString), nil
+		}
+		pos, ok := args[0].asInt()
+		if !ok {
+			return frame.NullOf(frame.KindString), nil
+		}
+		n := o.ListLen()
+		if pos < 0 || pos >= n {
+			return frame.NullOf(frame.KindString), nil
+		}
+		return o.ListAt(pos), nil
+	})
+
+	// map_from_entries(list<struct<key,value>>): the decode direction of the
+	// dictionary — entries land in one map cell.
+	register("map_from_entries", "map", frame.KindList, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		elems, ok := listElems(o)
+		if !ok || o.Null {
+			return frame.NullOf(frame.KindMap), nil
+		}
+		var keys, vals []frame.Value
+		for _, e := range elems {
+			k, kok := e.StructGet("key")
+			v, vok := e.StructGet("value")
+			if !kok || !vok {
+				continue // entries without key/value shapes carry nothing
+			}
+			keys = append(keys, k)
+			vals = append(vals, v)
+		}
+		return mapValue(keys, vals), nil
+	})
+
+	// map_concat(m1, m2): later arguments win on duplicate keys — each key
+	// keeps exactly one entry, the last one written.
+	register("map_concat", "map", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		if len(args) < 1 {
+			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: map_concat needs a second map")
+		}
+		var keys, vals []frame.Value
+		upsert := func(m frame.Value) {
+			for i := 0; i < m.MapLen(); i++ {
+				k, v := m.MapKey(i), m.MapValue(i)
+				replaced := false
+				for j, existing := range keys {
+					if compareValues(existing, k) == 0 {
+						vals[j] = v
+						replaced = true
+						break
+					}
+				}
+				if !replaced {
+					keys = append(keys, k)
+					vals = append(vals, v)
+				}
+			}
+		}
+		collect(o, args, upsert)
+		return mapValue(keys, vals), nil
+	})
 }

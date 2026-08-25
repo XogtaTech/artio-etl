@@ -3,6 +3,7 @@ package targets
 import (
 	"os"
 	"path/filepath"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/apache/arrow-go/v18/parquet/pqarrow"
 
 	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/etl-engine-go/internal/transforms"
 )
 
 func fixture(t *testing.T, rows int) *frame.Frame {
@@ -468,4 +470,57 @@ func TestParallelOverwriteClearsTheDirectoryOnce(t *testing.T) {
 	if len(entries) != 4 {
 		t.Errorf("the directory holds %d files after an overwrite, want 4", len(entries))
 	}
+}
+
+// Container columns land as JSON text in CSV and as native structures in
+// JSONL — a list that reads back as the string "[a,b]" would be silently
+// wrong for every downstream consumer.
+func TestContainerColumnsLandAsJSON(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "id", Kind: frame.KindInt},
+		{Name: "tags", Kind: frame.KindList, Elem: &frame.Field{Kind: frame.KindString}},
+	})
+	for i, tags := range []string{"x,y", "z"} {
+		list := applySplit(t, tags)
+		if err := f.Append([]frame.Value{frame.Int(int64(i + 1)), list}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	csvOut, err := Write(f, "t.containers", "overwrite",
+		Options{Warehouse: t.TempDir(), Format: "csv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := read(t, csvOut)
+	// CSV quotes the JSON text, doubling the embedded quotes — that is the
+	// encoding doing its job, and a csv reader reverses it exactly.
+	if !strings.Contains(string(body), `[""x"",""y""]`) {
+		t.Errorf("csv did not carry the list as quoted JSON text: %q", body)
+	}
+	jsonlOut, err := Write(f, "t.containers_jsonl", "overwrite",
+		Options{Warehouse: t.TempDir(), Format: "jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(read(t, jsonlOut)), "\n")
+	var first map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
+		t.Fatal(err)
+	}
+	tags, ok := first["tags"].([]any)
+	if !ok || len(tags) != 2 || tags[0] != "x" {
+		t.Errorf("jsonl tags = %v, want a native two-element array", first["tags"])
+	}
+}
+
+func applySplit(t *testing.T, s string) frame.Value {
+	t.Helper()
+	got, err := transforms.Apply(transforms.Call{
+		Fn: "split", Args: []transforms.Arg{transforms.Arg{Kind: transforms.ArgLiteral, Value: ","}},
+	}, frame.Str(s), nil, map[string]int{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
 }

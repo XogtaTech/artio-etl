@@ -254,26 +254,53 @@ func (w *Writer) writeCSVBatch(f *frame.Frame) error {
 	return nil
 }
 
+// jsonValueOf renders a value the way a JSON document wants it: containers
+// as native arrays and objects (not strings that happen to contain JSON),
+// scalars as their own types, nulls as nil.
+func jsonValueOf(v frame.Value) any {
+	if v.Null {
+		return nil
+	}
+	switch v.Kind {
+	case frame.KindInt:
+		return v.I
+	case frame.KindFloat:
+		return v.F
+	case frame.KindBool:
+		return v.B
+	case frame.KindList:
+		out := make([]any, 0, v.ListLen())
+		for i := 0; i < v.ListLen(); i++ {
+			out = append(out, jsonValueOf(v.ListAt(i)))
+		}
+		return out
+	case frame.KindMap:
+		out := make(map[string]any, v.MapLen())
+		for i := 0; i < v.MapLen(); i++ {
+			k := v.MapKey(i)
+			val, _ := v.MapGet(k)
+			out[k.String()] = jsonValueOf(val)
+		}
+		return out
+	case frame.KindStruct:
+		out := make(map[string]any)
+		for _, name := range v.StructNames() {
+			fv, _ := v.StructGet(name)
+			out[name] = jsonValueOf(fv)
+		}
+		return out
+	default:
+		return v.String()
+	}
+}
+
 // writeJSONBatch keeps a real null distinct from an empty string, which CSV
 // cannot.
 func (w *Writer) writeJSONBatch(f *frame.Frame) error {
 	for _, row := range f.Rows() {
 		obj := make(map[string]any, len(row))
 		for i, v := range row {
-			if v.Null {
-				obj[w.names[i]] = nil
-				continue
-			}
-			switch v.Kind {
-			case frame.KindInt:
-				obj[w.names[i]] = v.I
-			case frame.KindFloat:
-				obj[w.names[i]] = v.F
-			case frame.KindBool:
-				obj[w.names[i]] = v.B
-			default:
-				obj[w.names[i]] = v.String()
-			}
+			obj[w.names[i]] = jsonValueOf(v)
 		}
 		if err := w.json.Encode(obj); err != nil {
 			return fmt.Errorf("WRITE_FAILED: %v", err)

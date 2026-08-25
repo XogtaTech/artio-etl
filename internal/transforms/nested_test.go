@@ -119,3 +119,74 @@ func TestSizeCountsMapEntries(t *testing.T) {
 		t.Errorf("cardinality(map) = %d, want 3", got)
 	}
 }
+
+func TestGetIsZeroBasedElementAt(t *testing.T) {
+	list := apply(t, "split", frame.Str("x,y,z"), lit(","))
+	if got := apply(t, "get", list, lit(0)).S; got != "x" {
+		t.Errorf("get(0) = %q, want x (0-based, unlike element_at)", got)
+	}
+	if !apply(t, "get", list, lit(3)).Null {
+		t.Error("get past the end should answer null")
+	}
+}
+
+// map_from_entries is the decode direction of the dictionary: entries in,
+// one map cell out. Duplicate keys resolve last-wins.
+func TestMapFromEntriesAndConcat(t *testing.T) {
+	entries := frame.NewColumnFor(frame.Field{
+		Kind: frame.KindStruct, Child: []frame.Field{
+			{Name: "key", Kind: frame.KindString},
+			{Name: "value", Kind: frame.KindString},
+		}}, 4)
+	if err := entries.AppendStruct([]frame.Value{frame.Str("a"), frame.Str("1")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := entries.AppendStruct([]frame.Value{frame.Str("b"), frame.Str("2")}); err != nil {
+		t.Fatal(err)
+	}
+	entryList := listValueTyped([]frame.Value{entries.At(0), entries.At(1)},
+		&frame.Field{Kind: frame.KindStruct, Child: []frame.Field{
+			{Name: "key", Kind: frame.KindString}, {Name: "value", Kind: frame.KindString}}})
+
+	m := apply(t, "map_from_entries", entryList)
+	if m.MapLen() != 2 || mustMapGet(t, m, "a") != "1" {
+		t.Errorf("from_entries = %d entries; map[a]=%q", m.MapLen(), mustMapGet(t, m, "a"))
+	}
+	if v := mustMapGet(t, m, "b"); v != "2" {
+		t.Errorf("map[b] = %q, want 2", v)
+	}
+
+	// concat: later arguments win on shared keys. The second map arrives as
+	// a column argument in real documents.
+	mf := frame.New([]frame.Field{
+		{Name: "m1", Kind: frame.KindMap, Elem: &frame.Field{Kind: frame.KindStruct,
+			Child: []frame.Field{{Name: "key", Kind: frame.KindString}, {Name: "value", Kind: frame.KindString}}}},
+		{Name: "m2", Kind: frame.KindMap, Elem: &frame.Field{Kind: frame.KindStruct,
+			Child: []frame.Field{{Name: "key", Kind: frame.KindString}, {Name: "value", Kind: frame.KindString}}}},
+	})
+	if err := mf.Append([]frame.Value{m, apply(t, "str_to_map", frame.Str("b=9"), lit(","), lit("="))}); err != nil {
+		t.Fatal(err)
+	}
+	row := []frame.Value{mf.At(0, 0), mf.At(0, 1)}
+	merged, err := Apply(Call{Fn: "map_concat",
+		Args: []Arg{{Kind: ArgColumn, Value: "m2"}}},
+		row[0], row, map[string]int{"m1": 0, "m2": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mustMapGet(t, merged, "b"); got != "9" {
+		t.Errorf("concat b = %q, want 9 (later wins)", got)
+	}
+	if got := mustMapGet(t, merged, "a"); got != "1" {
+		t.Errorf("concat keeps a = %q", got)
+	}
+}
+
+func mustMapGet(t *testing.T, m frame.Value, key string) string {
+	t.Helper()
+	v, ok := m.MapGet(frame.Str(key))
+	if !ok {
+		return "<absent>"
+	}
+	return v.String()
+}

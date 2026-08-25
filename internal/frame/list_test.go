@@ -192,3 +192,50 @@ func TestMapSurvivesTheSpillEncoding(t *testing.T) {
 		t.Errorf("decoded map[b] = %v (ok %v), want 2", v.I, ok)
 	}
 }
+
+// Containers render as compact JSON in text outputs — the one form that is
+// unambiguous in CSV and JSONL alike.
+func TestContainersRenderAsJSON(t *testing.T) {
+	c := NewColumnFor(Field{Kind: KindList, Elem: &Field{Kind: KindString}}, 4)
+	c.AppendList([]Value{Str("a"), NullOf(KindString), Str("c")})
+	if got := c.At(0).String(); got != `["a",null,"c"]` {
+		t.Errorf("list renders as %s, want [\"a\",null,\"c\"]", got)
+	}
+
+	sc := NewColumnFor(Field{Kind: KindStruct, Child: []Field{
+		{Name: "x", Kind: KindInt},
+		{Name: "label", Kind: KindString},
+	}}, 2)
+	if err := sc.AppendStruct([]Value{Int(7), Str("eve")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sc.At(0).String(); got != `{"x":7,"label":"eve"}` {
+		t.Errorf("struct renders as %s", got)
+	}
+}
+
+// Declared container type names parse recursively into typed fields.
+func TestFieldFromContractParsesContainerNames(t *testing.T) {
+	f := FieldFromContract("tags", "array<string>")
+	if f.Kind != KindList || f.Elem == nil || f.Elem.Kind != KindString {
+		t.Errorf("array<string> parsed as %+v", f)
+	}
+	nested := FieldFromContract("m", "map<string,bigint>")
+	if nested.Kind != KindMap || nested.Elem.Child[0].Kind != KindString ||
+		nested.Elem.Child[1].Kind != KindInt {
+		t.Errorf("map<string,bigint> parsed as %+v", nested)
+	}
+	deep := FieldFromContract("matrix", "array<array<int>>")
+	if deep.Kind != KindList || deep.Elem.Kind != KindList ||
+		deep.Elem.Elem.Kind != KindInt {
+		t.Errorf("array<array<int>> parsed as %+v", deep)
+	}
+	rec := FieldFromContract("row", "struct<name string, tags array<string>>")
+	if rec.Kind != KindStruct || len(rec.Child) != 2 || rec.Child[1].Kind != KindList {
+		t.Errorf("struct with nested array parsed as %+v", rec)
+	}
+	// An unreadable declaration degrades to text rather than panicking.
+	if f := FieldFromContract("x", "wibble<"); f.Kind != KindString {
+		t.Errorf("garbage should degrade to string, got %v", f.Kind)
+	}
+}
