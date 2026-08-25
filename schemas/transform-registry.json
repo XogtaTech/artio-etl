@@ -183,6 +183,13 @@
       "signature": "array_repeat(element, count)"
     },
     {
+      "name": "array_sort",
+      "group": "array",
+      "description": "Sorts the array's elements ascending; nulls last.",
+      "returnType": "array",
+      "arguments": []
+    },
+    {
       "name": "array_union",
       "group": "custom",
       "description": "Returns an array of the elements in the union of array1 and array2, without duplicates.",
