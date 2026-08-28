@@ -11,9 +11,13 @@ import subprocess
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# The Spark catalog this is measured against, vendored in schemas/ rather than
+# read out of the PySpark engine's checkout: this repository has to be
+# self-contained, and a report that silently stops working when a sibling
+# folder moves is a report nobody can trust. Identical to that engine's
+# transform-registry.json — same 410 functions, same Spark version.
 REG = os.environ.get(
-    "SPARK_REGISTRY",
-    "/home/artio/Desktop/xogtatech-source-only/etl-engine/schemas/transform-registry.json",
+    "SPARK_REGISTRY", os.path.join(ROOT, "schemas", "transform-registry.spark.json")
 )
 
 
