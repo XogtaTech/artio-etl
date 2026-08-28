@@ -125,6 +125,10 @@ export const defaultLoad = (mode: LoadMode, columns: string[]): Load => {
         keys: [first ?? 'id'],
         trackedColumns: [second ?? 'value'],
         effectiveFrom: columns.find((name) => /(_dt|_ts|date|time)$/i.test(name)) ?? first ?? 'updated_dt',
+        effectiveTo: 'effective_to',
+        currentFlag: 'is_current',
+        deletedFlag: 'is_deleted',
+        deletes: { detectedBy: 'none' },
       }
     case 'cdc':
       return {

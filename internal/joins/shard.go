@@ -7,9 +7,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
-	"github.com/xogtatech/etl-engine-go/internal/memory"
-	"github.com/xogtatech/etl-engine-go/internal/spill"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/snook-etl/internal/spill"
 )
 
 // The sharded join: both sides co-partitioned on the join key, on the way in.

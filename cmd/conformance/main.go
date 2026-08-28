@@ -15,8 +15,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
-	"github.com/xogtatech/etl-engine-go/internal/transforms"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/transforms"
 )
 
 // Case is one function applied to one set of literal arguments. The owning

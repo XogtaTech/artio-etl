@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 func lit(v any) Arg    { return Arg{Kind: ArgLiteral, Value: v} }

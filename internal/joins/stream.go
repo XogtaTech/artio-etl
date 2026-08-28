@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // The streaming join: the probe side arrives a batch at a time and the output

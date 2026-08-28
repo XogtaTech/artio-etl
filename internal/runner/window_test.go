@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/etl-engine-go/internal/contract"
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // A block declaring a window function is planned whole-frame: the projection

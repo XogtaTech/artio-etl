@@ -1,4 +1,4 @@
-// Command etlgo runs a pipeline document without a JVM.
+// Command snook-etl runs a pipeline document without a JVM.
 //
 // The verbs mirror the PySpark engine's on purpose — validate, plan, lineage,
 // run — so the same document can be pointed at either engine and the outputs
@@ -18,11 +18,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/xogtatech/etl-engine-go/internal/contract"
-	"github.com/xogtatech/etl-engine-go/internal/guards"
-	"github.com/xogtatech/etl-engine-go/internal/memory"
-	"github.com/xogtatech/etl-engine-go/internal/runner"
-	"github.com/xogtatech/etl-engine-go/internal/sources"
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/guards"
+	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/snook-etl/internal/runner"
+	"github.com/xogtatech/snook-etl/internal/sources"
 )
 
 func main() {
@@ -283,12 +283,12 @@ func fatalErr(err error) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `etlgo — run a pipeline document without a JVM
+	fmt.Fprintln(os.Stderr, `snook-etl — run a pipeline document without a JVM
 
-  etlgo validate --file p.json
-  etlgo plan     --file p.json
-  etlgo lineage  --file p.json
-  etlgo run      --file p.json --connections-file connections.json \
-                 --warehouse ./warehouse [--catalogs-file catalogs.json]
-                 [--format csv|jsonl|parquet] [--manifest-dir m] [--dry-run]`)
+  snook-etl validate --file p.json
+  snook-etl plan     --file p.json
+  snook-etl lineage  --file p.json
+  snook-etl run      --file p.json --connections-file connections.json \
+                     --warehouse ./warehouse [--catalogs-file catalogs.json]
+                     [--format csv|jsonl|parquet] [--manifest-dir m] [--dry-run]`)
 }

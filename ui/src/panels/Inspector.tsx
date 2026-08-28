@@ -37,6 +37,7 @@ import {
   type Aggregate,
   type Block,
   type Column,
+  type DeleteDetection,
   type FileFormat,
   type Join,
   type Load,
@@ -1082,7 +1083,115 @@ const TargetEditor = ({
               onChange={(event) => setLoad({ effectiveFrom: event.target.value })}
             />
           </div>
-          <p className="hint">Keys and tracked columns must be disjoint, and both name input columns.</p>
+          <div className="field-row">
+            <label>Effective to</label>
+            <input
+              type="text"
+              className="mono"
+              value={load.effectiveTo ?? ''}
+              onChange={(event) => setLoad({ effectiveTo: event.target.value })}
+            />
+          </div>
+          <div className="field-row">
+            <label>Current flag</label>
+            <input
+              type="text"
+              className="mono"
+              value={load.currentFlag ?? ''}
+              onChange={(event) => setLoad({ currentFlag: event.target.value })}
+            />
+          </div>
+          <div className="field-row">
+            <label>Deleted flag</label>
+            <input
+              type="text"
+              className="mono"
+              value={load.deletedFlag ?? ''}
+              onChange={(event) => setLoad({ deletedFlag: event.target.value })}
+            />
+          </div>
+          <p className="hint">
+            Keys and tracked columns must be disjoint, and both name input columns. The deleted flag
+            is a target column: a deletion closes the open version and marks it there, so no row is
+            ever removed to express one.
+          </p>
+
+          <div className="field-row">
+            <label>Deletes arrive by</label>
+            <select
+              value={load.deletes?.detectedBy ?? 'none'}
+              onChange={(event) =>
+                setLoad({
+                  // A whole delete source, not a patch: each case forbids the
+                  // others' fields, so switching must not leave the previous
+                  // one's behind.
+                  deletes: { detectedBy: event.target.value as DeleteDetection },
+                })
+              }
+            >
+              <option value="operation">an operation code</option>
+              <option value="absence">absence from a full snapshot</option>
+              <option value="none">this source never deletes</option>
+            </select>
+          </div>
+
+          {load.deletes?.detectedBy === 'operation' && (
+            <>
+              <div className="field-row">
+                <label>Operation column</label>
+                <input
+                  type="text"
+                  className="mono"
+                  value={load.deletes.operationColumn ?? ''}
+                  onChange={(event) =>
+                    setLoad({ deletes: { ...load.deletes!, operationColumn: event.target.value } })
+                  }
+                />
+              </div>
+              <div className="field-row">
+                <label>Delete codes</label>
+                <input
+                  type="text"
+                  className="mono"
+                  value={(load.deletes.codes ?? []).join(', ')}
+                  onChange={(event) =>
+                    setLoad({ deletes: { ...load.deletes!, codes: list(event.target.value) } })
+                  }
+                />
+              </div>
+            </>
+          )}
+
+          {load.deletes?.detectedBy === 'absence' && (
+            <>
+              <div className="field-row">
+                <label>Snapshot-at parameter</label>
+                <input
+                  type="text"
+                  className="mono"
+                  value={load.deletes.snapshotAtParameter ?? ''}
+                  onChange={(event) =>
+                    setLoad({
+                      deletes: { ...load.deletes!, snapshotAtParameter: event.target.value },
+                    })
+                  }
+                />
+              </div>
+              <p className="hint warn">
+                Every run must carry the whole population. A partial batch loaded this way closes
+                every key it omits, because absence is the delete signal. The parameter dates those
+                closures — an empty snapshot deletes everything and has no row to read an instant
+                from.
+              </p>
+            </>
+          )}
+
+          {load.deletes?.detectedBy === 'none' && (
+            <p className="hint">
+              Nothing in this source ever deletes. If records can disappear from it, say how above —
+              they would otherwise stay open forever.
+            </p>
+          )}
         </>
       )}
 

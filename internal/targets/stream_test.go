@@ -18,8 +18,8 @@ import (
 	"github.com/apache/arrow-go/v18/parquet/file"
 	"github.com/apache/arrow-go/v18/parquet/pqarrow"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
-	"github.com/xogtatech/etl-engine-go/internal/transforms"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/transforms"
 )
 
 func fixture(t *testing.T, rows int) *frame.Frame {

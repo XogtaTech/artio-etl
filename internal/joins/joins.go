@@ -21,8 +21,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
-	"github.com/xogtatech/etl-engine-go/internal/memory"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/memory"
 )
 
 // Type is a join kind from the contract.

@@ -1,7 +1,7 @@
-# etl-engine-go
+# Snook ETL Engine
 
-A second execution engine for the xogtatech pipeline contract, in pure Go, with
-no JVM.
+`snook-etl` — a second execution engine for the xogtatech pipeline contract, in
+pure Go, with no JVM.
 
 It is **not** a replacement for the PySpark engine and does not modify it. Both
 read the same pipeline document; they differ only in how they execute it. The
@@ -55,16 +55,28 @@ same pipeline documents the PySpark engine runs:
 - **Window functions**: `row_number`, `rank`, `dense_rank`, `percent_rank`,
   `cume_dist`, `ntile`, `lag`, `lead`, `nth_value` over declared
   partition/order clauses.
-- **Nested types**: lists, structs and maps stored child-column style,
-  read from Iceberg/Parquet container columns, landed back as native
-  Parquet containers (JSON text in CSV, native structures in JSONL), and
-  declarable in documents as `array<string>`, `map<string,bigint>`,
-  `struct<...>`.
 - **`when` guards** on blocks, joins and targets; a skipped target leaves no
   lineage edge.
 - **Quality gates**: six column rule kinds, row predicates, tolerance, and a
   dead-letter that appends.
-- **Iceberg sources**, read through the catalog rather than by path.
+- **Iceberg catalogs**: `hadoop`, `rest` and `glue`, each carrying its own
+  properties, so a warehouse on `s3://`, `gs://` or `abfss://` is reachable —
+  a hadoop catalog is local-filesystem only by construction. REST covers
+  Polaris, BigLake, Unity Catalog reads, Nessie and Gravitino. Sources are read
+  through the catalog rather than by path, so an overwritten table returns the
+  current snapshot instead of every generation at once.
+  A catalog **declares** whether this engine may write through it, defaulting
+  to read-only: a Databricks UniForm or Snowflake-managed table accepts data
+  files while the metadata that decides the table's contents ignores them, and
+  there is no reliable signal to detect that (ADR 0001).
+- **Single-table SCD2 over Iceberg** — built and tested, *not yet reachable
+  from a document* (see below). Close-and-insert, so a superseded version is
+  re-emitted carrying its end date rather than discarded; soft deletes, where a
+  deletion marks the closed row instead of removing it; deletion by absence for
+  snapshot sources; change detection over tracked columns, so a daily snapshot
+  does not reopen every key; and both merge encodings, chosen by the target's
+  format version and reported in the result (ADR 0002). Verified against real
+  v1 and v2 tables, not mocks.
 - **Parquet output**, verified readable by Spark with nulls intact.
 - **Nested types end to end**: lists, structs and maps stored child-column
   style, read from Iceberg/Parquet container columns, navigated by ~20
@@ -79,15 +91,23 @@ same pipeline documents the PySpark engine runs:
   engine.
 
 Against the 25 real pipeline documents in the e2e suite: **25 validate, 23 run**.
-The two that do not are `customer_scd2` and `orders_cdc`, both needing MERGE.
+The two that do not are `customer_scd2` and `orders_cdc`.
 
 ## What is deliberately not here
 
-- **Governed-table commits.** `pushparq` already commits landed Parquet into
-  Iceberg and Delta without a JVM, including copy-on-write upsert. This engine
-  lands files and a manifest; committing them is that tool's job.
-- **SCD2 and CDC.** They need MERGE semantics and a watermark. The design is
-  sketched in `docs/FEASIBILITY.md`; nothing is half-implemented here.
+- **Governed-table commits from a document.** `pushparq` commits landed
+  Parquet into Iceberg and Delta without a JVM, and for plain output that
+  remains its job: this engine lands files and a manifest.
+  The exception is a historized merge, which cannot be done from landed files
+  alone — closing a row needs the row's current values, and pruning that read
+  by the incoming keys needs the catalog. That path lives here.
+- **SCD2 and CDC from a document.** The reason is no longer MERGE semantics;
+  that claim was stale. `iceberg-go` is already a direct dependency and ships
+  row deltas, equality deletes, data-file replacement and `SnapshotAsOf`, and
+  the merge itself is built and tested. What is missing is the wiring between
+  the load spec and the writer. The contract now carries what it needs
+  (version 1.6: `deletedFlag`, and a `deletes` object saying how a deletion
+  arrives), and the UI asks for both. See `docs/adr/`.
 - **Higher-order functions.** `transform`, `filter`, `exists` and their kin
   arrive in v1.1 as generic UDF support — named expression functions plus
   function-name-based array operations — rather than lambda syntax that
@@ -122,6 +142,42 @@ other engine:
 }
 ```
 
+## Catalogs
+
+Iceberg tables are reached through a catalogs file, passed with
+`--catalogs-file`. `properties` is handed to the catalog untouched and carries
+both its auth and its object-store configuration, because `iceberg-go` reads
+both from one map:
+
+```json
+{
+  "lake":   {"kind": "rest",
+             "access": "readwrite",
+             "warehouse": "s3://lake/warehouse",
+             "properties": {"uri": "https://polaris.internal/api/catalog",
+                            "credential": "client:secret",
+                            "s3.region": "eu-west-1"}},
+  "glue_eu": {"kind": "glue",
+              "warehouse": "s3://eu-lake/warehouse",
+              "properties": {"glue.region": "eu-west-1"}},
+  "local":  {"kind": "hadoop", "warehouse": "/var/lake"}
+}
+```
+
+`access` is `read` (the default) or `readwrite`, and is **declared, never
+detected**. Some platforms accept a write and ignore it: a Databricks UniForm
+table publishes Iceberg metadata beside a Delta log that remains the source of
+truth, and a Snowflake-managed table keeps its metadata in Snowflake. Both let
+an outside writer put files in object storage and report success while the
+metadata that decides the table's contents ignores them — the right row count,
+the wrong contents. There is no reliable negative signal to probe for, so the
+only trustworthy source is a person saying so.
+
+Reading works everywhere. Writing is for catalogs you own: Glue, Polaris or
+another spec REST catalog, or a self-managed Iceberg table that BigQuery or
+Snowflake reads as external. Databricks stays readable over the
+`databricks://` connection above, which involves no catalog at all.
+
 Partitioned reads (splitting one table across connections) are Postgres-only;
 every other dialect streams over a single connection, which is the default
 anyway because splitting gives up the order rows arrive in.
@@ -129,19 +185,36 @@ anyway because splitting gives up the order rows arrive in.
 ## Usage
 
 ```bash
-go build ./cmd/etlgo
+go build ./cmd/snook-etl
 
 W=~/Desktop/xogtatech-e2e/live/work
-./etlgo validate --file $W/join_inner.pipeline.json
-./etlgo plan     --file $W/join_inner.pipeline.json
-./etlgo lineage  --file $W/join_inner.pipeline.json
-./etlgo run      --file $W/join_inner.pipeline.json \
-                 --connections-file $W/connections.json \
-                 --warehouse ./warehouse --format jsonl
+./snook-etl validate --file $W/join_inner.pipeline.json
+./snook-etl plan     --file $W/join_inner.pipeline.json
+./snook-etl lineage  --file $W/join_inner.pipeline.json
+./snook-etl run      --file $W/join_inner.pipeline.json \
+                     --connections-file $W/connections.json \
+                     --warehouse ./warehouse --format jsonl
+
+# An Iceberg source needs its catalogs file; a `parameter` guard needs its
+# parameters, which are supplied per run rather than written into the document.
+./snook-etl run      --file $W/guarded_load.pipeline.json \
+                     --connections-file $W/connections.json \
+                     --catalogs-file $W/catalogs.json \
+                     --param load_mode=full --param min_balance=100 \
+                     --warehouse ./warehouse
+
+# A run may be given a ceiling it must not exceed. It spills rather than
+# breaking it, and says so in the result.
+./snook-etl run --memory 4GiB --spill-dir /var/tmp/snook-etl \
+                --file $W/join_inner.pipeline.json \
+                --connections-file $W/connections.json --warehouse ./warehouse
 ```
 
 `run` prints a JSON result carrying per-node row counts, what was written, and a
-typed error when it fails. Write it to a file with `--manifest-dir`.
+typed error when it fails. Write it to a file with `--manifest-dir`, or resolve
+and compute without writing anything with `--dry-run`. `docs/MEMORY.md` covers
+`--memory`, spilling and the throughput flags (`--shard-size`,
+`--source-readers`, `--target-writers`, `--join-workers`).
 
 Point `--warehouse` somewhere of your own. The Go engine never writes into the
 shared lake that the e2e stack asserts against.
@@ -149,12 +222,18 @@ shared lake that the e2e stack asserts against.
 ## Testing
 
 ```bash
-go test ./...
+go test ./...          # the engine
+cd ui && npx vitest run # the designer, against the same schema
 ```
 
 The join tests encode the guide's answer key directly, against the fixture rows
-by hand. `docs/CONFORMANCE.md` explains how to re-run the whole set against the
-live databases.
+by hand. The Iceberg tests build real tables — a real catalog, a real snapshot,
+real Parquet — in a temp warehouse rather than stubbing the format, so the merge
+paths are exercised without needing the live lake. `docs/CONFORMANCE.md`
+explains how to re-run the whole set against the live databases.
+
+The UI validates against `schemas/pipeline.schema.json`, the same file the
+engine reads, so the designer cannot emit a document the engine would reject.
 
 ## Layout
 
@@ -165,9 +244,13 @@ live databases.
 | `internal/joins` | the eight join types as hash joins |
 | `internal/transforms` | the curated function registry |
 | `internal/predicate` | the small closed grammar a passthrough filter is written in |
-| `internal/sources` | JDBC reads, projection pushed down |
-| `internal/targets` | landed files |
+| `internal/sources` | JDBC reads with the projection pushed down, Iceberg catalogs and their access declaration |
+| `internal/targets` | landed files, and the Iceberg merge: close-and-insert, soft deletes, both encodings |
 | `internal/aggregate` | grouping and the seven registered aggregates |
 | `internal/guards` | `when` conditions, and why an unresolvable one errors |
 | `internal/quality` | rules, tolerance, and the dead-letter's evidence columns |
 | `internal/runner` | eager execution, and the capability check that refuses what it cannot honour |
+
+Decisions with reasoning behind them are in `docs/adr/`: catalog access and
+cloud writes (0001), how a merge is encoded and why history survives compaction
+(0002), and how an `scd2` load declares the way deletions arrive (0003).

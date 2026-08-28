@@ -6,15 +6,43 @@ are by *what the Go engine would have to acquire* to implement the function, not
 by how hard the function itself looks.
 """
 import json
-import re
-import sys
+import os
+import subprocess
+import tempfile
 
-REG = "/home/artio/Desktop/xogtatech-source-only/etl-engine/schemas/transform-registry.json"
-GO = "/home/artio/.claude/jobs/ba13b2c8/tmp/go_fns.txt"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REG = os.environ.get(
+    "SPARK_REGISTRY",
+    "/home/artio/Desktop/xogtatech-source-only/etl-engine/schemas/transform-registry.json",
+)
+
+
+def go_registry():
+    """The Go side, asked of the engine rather than read from a file.
+
+    This used to read a list dumped by hand into a temp directory, which froze
+    the answer the day it was written: the report kept saying 140 while the
+    registry grew past 240, and regenerating reproduced the stale number
+    instead of correcting it. TestDumpNames writes what is actually
+    registered — loop registrations included, which a grep cannot see — so ask
+    it every run.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "go_fns.txt")
+        subprocess.run(
+            ["go", "test", "./internal/transforms/", "-run", "TestDumpNames"],
+            cwd=ROOT,
+            env={**os.environ, "DUMP_TRANSFORMS": path},
+            check=True,
+            capture_output=True,
+        )
+        with open(path) as fh:
+            return {line.strip() for line in fh if line.strip()}
+
 
 reg = json.load(open(REG))
 fns = {f["name"]: f for f in reg["functions"]}
-go_done = {l.strip() for l in open(GO) if l.strip()}
+go_done = go_registry()
 
 # --- Tier D: not scalar. These are window or sketch/aggregate functions; they
 # do not map onto "a value per row" at all, so the transform layer is the wrong
@@ -137,13 +165,16 @@ for name in fns:
 order = ["0-done", "A-mechanical", "B-datetime-dialect", "C-needs-complex-types",
          "D-not-scalar", "E-not-portable", "?-unclassified"]
 total = len(fns)
-print("Transform registry: %d functions (Spark %s)\n" % (total, reg["sparkVersion"]))
+extra = sorted(go_done - set(fns))
+print("Transform registry: %d functions (Spark %s)" % (total, reg["sparkVersion"]))
+print("Go registry: %d functions, %d of them outside this catalog\n"
+      % (len(go_done), len(extra)))
 print("%-24s %5s  %s" % ("TIER", "COUNT", "WHAT IT NEEDS"))
 need = {
     "0-done": "already implemented in Go",
     "A-mechanical": "a Go stdlib call + a conformance test",
     "B-datetime-dialect": "Spark's date/format/zone semantics pinned by test",
-    "C-needs-complex-types": "array/map/struct/variant in the frame first",
+    "C-needs-complex-types": "a codec (xml/csv/protobuf/xpath) or the variant type",
     "D-not-scalar": "a window/aggregate engine — wrong layer entirely",
     "E-not-portable": "cluster runtime or a domain we do not model",
     "?-unclassified": "manual review",

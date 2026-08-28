@@ -22,16 +22,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xogtatech/etl-engine-go/internal/aggregate"
-	"github.com/xogtatech/etl-engine-go/internal/contract"
-	"github.com/xogtatech/etl-engine-go/internal/frame"
-	"github.com/xogtatech/etl-engine-go/internal/guards"
-	"github.com/xogtatech/etl-engine-go/internal/joins"
-	"github.com/xogtatech/etl-engine-go/internal/memory"
-	"github.com/xogtatech/etl-engine-go/internal/predicate"
-	"github.com/xogtatech/etl-engine-go/internal/quality"
-	"github.com/xogtatech/etl-engine-go/internal/sources"
-	"github.com/xogtatech/etl-engine-go/internal/targets"
+	"github.com/xogtatech/snook-etl/internal/aggregate"
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/guards"
+	"github.com/xogtatech/snook-etl/internal/joins"
+	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/snook-etl/internal/predicate"
+	"github.com/xogtatech/snook-etl/internal/quality"
+	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/snook-etl/internal/targets"
 )
 
 // Result is everything a run produced.

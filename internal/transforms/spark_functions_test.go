@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 func d(s string) frame.Value {

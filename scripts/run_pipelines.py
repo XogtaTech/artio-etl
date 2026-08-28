@@ -2,13 +2,13 @@
 """Run every test pipeline against a live database and verify its outputs.
 
 The database is seeded first (testdata/pipelines/fixtures.sql). Each pipeline
-document is validated and executed through etlgo; row counts on every target
+document is validated and executed through snook-etl; row counts on every target
 are compared against expectations.json, which carries the answer key from the
 manual testing guide plus the derived counts for the newer pipelines.
 
 Usage:
-    go build -o ./etlgo ./cmd/etlgo
-    python3 scripts/run_pipelines.py --etlgo ./etlgo \
+    go build -o ./snook-etl ./cmd/snook-etl
+    python3 scripts/run_pipelines.py --snook-etl ./snook-etl \
         --connections testdata/pipelines/connections.json \
         --warehouse /tmp/pipeline-test-wh \
         --param run_mode=full
@@ -25,7 +25,7 @@ DOCS = os.path.join(HERE, "..", "testdata", "pipelines")
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--etlgo", default="./etlgo")
+    ap.add_argument("--snook-etl", default="./snook-etl")
     ap.add_argument("--connections", required=True)
     ap.add_argument("--warehouse", required=True)
     ap.add_argument("--param", action="append", default=[],
@@ -48,7 +48,7 @@ def main():
             continue
 
         # Validate first: a capability refusal there is an answer, not a run.
-        v = subprocess.run([args.etlgo, "validate", "--file",
+        v = subprocess.run([args.snook_etl, "validate", "--file",
                             os.path.join(DOCS, doc)],
                            capture_output=True, text=True)
         if v.returncode != 0:
@@ -56,7 +56,7 @@ def main():
             failed += 1
             continue
 
-        cmd = [args.etlgo, "run", "--file", os.path.join(DOCS, doc),
+        cmd = [args.snook_etl, "run", "--file", os.path.join(DOCS, doc),
                "--connections-file", args.connections,
                "--warehouse", args.warehouse,
                "--format", "parquet"] + params

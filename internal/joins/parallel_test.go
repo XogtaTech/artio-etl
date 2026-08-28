@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // bigSides builds inputs past parallelThreshold, with the awkward cases the

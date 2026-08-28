@@ -166,6 +166,26 @@ export const groupedOutput = (join: Join): string[] => [
   ...(join.aggregates ?? []).map(aggregateOutputName),
 ]
 
+/**
+ * How a deletion reaches an scd2 load.
+ *
+ * A batch does not reveal this and it cannot be inferred: a delta and a full
+ * snapshot look identical, and guessing "snapshot" for a delta closes every key
+ * the batch omits. So the designer asks, and the answer is part of the
+ * document (ADR 0003).
+ */
+export type DeleteDetection = 'operation' | 'absence' | 'none'
+
+export interface DeleteSource {
+  detectedBy: DeleteDetection
+  /** `operation`: the input column carrying the operation code. */
+  operationColumn?: string
+  /** `operation`: the codes that mean delete. */
+  codes?: string[]
+  /** `absence`: the run parameter carrying when the snapshot was taken. */
+  snapshotAtParameter?: string
+}
+
 export interface Load {
   mode: LoadMode
   strategy?: string
@@ -174,6 +194,10 @@ export interface Load {
   effectiveFrom?: string
   effectiveTo?: string
   currentFlag?: string
+  /** scd2: target column marking a version closed by a deletion. */
+  deletedFlag?: string
+  /** scd2: how a deletion arrives. */
+  deletes?: DeleteSource
   operationColumn?: string
   sequenceColumn?: string
   operations?: Record<string, string[]>

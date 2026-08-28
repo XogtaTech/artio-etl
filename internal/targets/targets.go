@@ -11,7 +11,7 @@
 package targets
 
 import (
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // Written records one target's output.

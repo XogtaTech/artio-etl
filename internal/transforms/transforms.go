@@ -26,7 +26,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // patternCache holds compiled regexes keyed by the literal pattern. The

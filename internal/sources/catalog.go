@@ -1,0 +1,167 @@
+package sources
+
+// The catalogs file, and the one thing it must say that a protocol cannot.
+//
+// A catalog entry names how to reach an Iceberg catalog — its kind, its
+// warehouse, and whatever credentials that kind needs. It also declares
+// something no amount of protocol support can answer: whether this engine is
+// allowed to *write* through it.
+//
+// That distinction is not pedantry. Every platform worth naming speaks a
+// catalog protocol we can implement, and they disagree only about who may
+// commit. Databricks UniForm publishes Iceberg metadata beside a Delta log that
+// remains the source of truth; a Snowflake-managed table keeps its metadata in
+// Snowflake. Both will let an outside writer put data files in object storage
+// and report success, while the metadata that decides what the table contains
+// ignores them entirely — the right row count, the wrong contents.
+//
+// There is no reliable negative signal to probe for, so the access level is
+// declared and never inferred, and it defaults to read-only. This is upstream
+// ADR 0004's reasoning one layer down: that record refused to detect a target's
+// merge capability and silently fall back, because doing so turns an atomic
+// write into a non-atomic one without anyone deciding to. See
+// docs/adr/0001-iceberg-writes-without-spark.md.
+
+import (
+	"context"
+	"fmt"
+	"sort"
+
+	"github.com/apache/iceberg-go"
+	icecatalog "github.com/apache/iceberg-go/catalog"
+
+	// Registered for their init side effects: each catalog kind adds itself to
+	// the registry that catalog.Load dispatches through.
+	_ "github.com/apache/iceberg-go/catalog/glue"
+	_ "github.com/apache/iceberg-go/catalog/hadoop"
+	_ "github.com/apache/iceberg-go/catalog/rest"
+)
+
+// Access levels a catalog entry may declare.
+const (
+	// AccessRead is the default: tables may be read, never written.
+	AccessRead = "read"
+	// AccessReadWrite permits this engine to commit to the catalog.
+	AccessReadWrite = "readwrite"
+)
+
+// supportedCatalogKinds maps what a catalogs file may say to the type
+// iceberg-go dispatches on. "iceberg-hadoop" is accepted because documents
+// written against the other engine spell it that way.
+//
+// hive and sql exist in the dependency and are deliberately absent: surface
+// with no deployment behind it is surface that cannot be tested.
+var supportedCatalogKinds = map[string]string{
+	"hadoop":         "hadoop",
+	"iceberg-hadoop": "hadoop",
+	"rest":           "rest",
+	"glue":           "glue",
+}
+
+// Catalogs is the catalogs file: a catalog name to its definition.
+type Catalogs map[string]CatalogDef
+
+// CatalogDef is one catalog entry.
+type CatalogDef struct {
+	Kind      string `json:"kind"`
+	Warehouse string `json:"warehouse"`
+
+	// Access is "read" (the default) or "readwrite". An empty value reads as
+	// "read", so a catalogs file written before this field existed keeps
+	// working and keeps refusing writes.
+	Access string `json:"access,omitempty"`
+
+	// Properties is passed to the catalog constructor untouched. It carries
+	// both catalog auth (uri, credential, token, scope) and FileIO
+	// configuration (s3.*, gcs.*, adls.*), because iceberg-go reads both from
+	// one map. Same shape as contract.Connection.Properties.
+	Properties map[string]string `json:"properties,omitempty"`
+}
+
+// CanWrite reports whether the entry declares itself writable.
+func (d CatalogDef) CanWrite() bool { return d.Access == AccessReadWrite }
+
+// Validate reports whether the entry is one this engine can act on at all.
+func (d CatalogDef) Validate(name string) error {
+	if _, ok := supportedCatalogKinds[d.Kind]; !ok {
+		return fmt.Errorf(
+			"UNSUPPORTED_CATALOG: catalog %q is kind %q; this engine supports %s",
+			name, d.Kind, kindList())
+	}
+	switch d.Access {
+	case "", AccessRead, AccessReadWrite:
+	default:
+		return fmt.Errorf(
+			"UNSUPPORTED_CATALOG: catalog %q declares access %q; expected %q or %q",
+			name, d.Access, AccessRead, AccessReadWrite)
+	}
+	return nil
+}
+
+// kindList renders the accepted kinds for an error message, in a stable order
+// so the text does not depend on map iteration.
+func kindList() string {
+	seen := map[string]bool{}
+	var kinds []string
+	for k := range supportedCatalogKinds {
+		if !seen[k] {
+			seen[k] = true
+			kinds = append(kinds, k)
+		}
+	}
+	sort.Strings(kinds)
+	out := ""
+	for i, k := range kinds {
+		switch {
+		case i == 0:
+			out = k
+		case i == len(kinds)-1:
+			out += " and " + k
+		default:
+			out += ", " + k
+		}
+	}
+	return out
+}
+
+// catalogProps renders an entry as the property map iceberg-go dispatches on.
+//
+// The map is built fresh rather than aliasing the entry's own: catalog.Load
+// writes uri, credential and warehouse back into whatever it is handed, and a
+// run must not mutate the parsed catalogs file.
+//
+// "type" is always set from the declared kind. Left unset, iceberg-go infers
+// the kind from the scheme of the uri, so a REST endpoint reached over https
+// would select a catalog by how its address happens to be spelled rather than
+// by what the operator declared.
+func catalogProps(kind string, def CatalogDef) iceberg.Properties {
+	props := iceberg.Properties{}
+	for k, v := range def.Properties {
+		props[k] = v
+	}
+	props["type"] = kind
+	if def.Warehouse != "" {
+		props["warehouse"] = def.Warehouse
+	}
+	return props
+}
+
+// openCatalog builds the catalog an entry describes.
+//
+// Everything goes through catalog.Load rather than each kind's own constructor:
+// the registry is the path the dependency maintains, and it converts a property
+// map into whichever option set a kind wants. The type is always set
+// explicitly, so a warehouse or uri that happens to carry a scheme can never
+// select a different kind than the one declared.
+func openCatalog(ctx context.Context, name string, def CatalogDef) (icecatalog.Catalog, error) {
+	kind, ok := supportedCatalogKinds[def.Kind]
+	if !ok {
+		return nil, def.Validate(name)
+	}
+
+	cat, err := icecatalog.Load(ctx, name, catalogProps(kind, def))
+	if err != nil {
+		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: catalog %q: %v", name, err)
+	}
+	return cat, nil
+}

@@ -28,9 +28,9 @@ import (
 	_ "github.com/snowflakedb/gosnowflake"
 	_ "github.com/trinodb/trino-go-client/trino"
 
-	"github.com/xogtatech/etl-engine-go/internal/contract"
-	"github.com/xogtatech/etl-engine-go/internal/predicate"
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/predicate"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // Dataset is the lineage name for what was read, alongside the rows.

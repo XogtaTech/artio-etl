@@ -3,7 +3,7 @@ package transforms
 import (
 	"testing"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // The classic window fixture: two departments, salaries chosen so the

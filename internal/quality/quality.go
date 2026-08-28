@@ -23,8 +23,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
-	"github.com/xogtatech/etl-engine-go/internal/predicate"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/predicate"
 )
 
 // Column names carrying a rejected row's evidence. These match the PySpark

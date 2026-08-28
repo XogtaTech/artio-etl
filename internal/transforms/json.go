@@ -23,7 +23,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 func init() {

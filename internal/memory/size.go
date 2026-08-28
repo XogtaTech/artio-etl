@@ -3,7 +3,7 @@ package memory
 import (
 	"unsafe"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // ValueSize is what one materialised cell costs in the row view.

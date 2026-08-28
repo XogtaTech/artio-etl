@@ -73,6 +73,13 @@ export const load = (mode: string): Load => {
         keys: ['cust_id'],
         trackedColumns: ['email'],
         effectiveFrom: 'updated_dt',
+        effectiveTo: 'effective_to',
+        currentFlag: 'is_current',
+        deletedFlag: 'is_deleted',
+        // Required, and deliberately not guessed: `none` is the author
+        // stating this source does not delete, which is the only answer
+        // safe to start from. See ADR 0003.
+        deletes: { detectedBy: 'none' },
       } as Load
     case 'cdc':
       return {

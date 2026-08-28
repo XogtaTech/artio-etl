@@ -37,6 +37,8 @@ const SCREENS: Array<{ id: ScreenName; label: string; icon: JSX.Element; eyebrow
   { id: 'settings', label: 'Settings', icon: <SettingsIcon />, eyebrow: 'workspace' },
 ]
 
+// Deliberately unrenamed: this is a localStorage key, and changing it would
+// silently reset the saved theme for everyone who has already chosen one.
 const THEME_KEY = 'etl-engine-theme'
 
 export const App = () => {
@@ -74,7 +76,7 @@ export const App = () => {
         <div className="brand">
           <div className="brand-tile">E</div>
           <div>
-            <div className="brand-name">ETL Engine</div>
+            <div className="brand-name">Snook ETL</div>
             <div className="brand-by">BY XOGTATECH</div>
           </div>
         </div>

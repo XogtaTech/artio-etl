@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 func TestParseSizeReadsBothConventions(t *testing.T) {

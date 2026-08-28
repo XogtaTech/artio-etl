@@ -13,22 +13,22 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/xogtatech/etl-engine-go/internal/contract"
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // The decode path is measured against a live database, because what it costs is
 // the driver's work and this engine's conversion together and separating them
-// on synthetic data would measure neither. Set ETLGO_BENCH_CONNECTIONS to a
+// on synthetic data would measure neither. Set SNOOK_ETL_BENCH_CONNECTIONS to a
 // connections file to run it.
 //
-//	ETLGO_BENCH_CONNECTIONS=.../connections.json go test ./internal/sources/ \
+//	SNOOK_ETL_BENCH_CONNECTIONS=.../connections.json go test ./internal/sources/ \
 //	    -run XXX -bench Decode -benchtime 1x
 func benchSource(b *testing.B, table string, cols []contract.Column) *Streamed {
 	b.Helper()
-	path := os.Getenv("ETLGO_BENCH_CONNECTIONS")
+	path := os.Getenv("SNOOK_ETL_BENCH_CONNECTIONS")
 	if path == "" {
-		b.Skip("set ETLGO_BENCH_CONNECTIONS to a connections file")
+		b.Skip("set SNOOK_ETL_BENCH_CONNECTIONS to a connections file")
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -87,9 +87,9 @@ func BenchmarkDecodeWide(b *testing.B) {
 // query, scanned into holders, with no conversion and no frame built. The gap
 // between this and BenchmarkDecodeWide is what this package is responsible for.
 func BenchmarkDriverScanOnly(b *testing.B) {
-	path := os.Getenv("ETLGO_BENCH_CONNECTIONS")
+	path := os.Getenv("SNOOK_ETL_BENCH_CONNECTIONS")
 	if path == "" {
-		b.Skip("set ETLGO_BENCH_CONNECTIONS to a connections file")
+		b.Skip("set SNOOK_ETL_BENCH_CONNECTIONS to a connections file")
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -154,9 +154,9 @@ func benchQuery(cols []contract.Column) string {
 
 func benchDSN(b *testing.B) string {
 	b.Helper()
-	path := os.Getenv("ETLGO_BENCH_CONNECTIONS")
+	path := os.Getenv("SNOOK_ETL_BENCH_CONNECTIONS")
 	if path == "" {
-		b.Skip("set ETLGO_BENCH_CONNECTIONS to a connections file")
+		b.Skip("set SNOOK_ETL_BENCH_CONNECTIONS to a connections file")
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {

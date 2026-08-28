@@ -22,21 +22,11 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/iceberg-go"
-	icebergcat "github.com/apache/iceberg-go/catalog/hadoop"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/etl-engine-go/internal/contract"
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
-
-// Catalogs is the catalogs file: a catalog name to its kind and warehouse.
-type Catalogs map[string]CatalogDef
-
-// CatalogDef is one catalog entry.
-type CatalogDef struct {
-	Kind      string `json:"kind"`
-	Warehouse string `json:"warehouse"`
-}
 
 // readIceberg materialises a governed table through its catalog.
 func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt ReadOptions) (*Streamed, error) {
@@ -46,9 +36,8 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt
 	if !ok {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: no catalog named %q", src.Catalog)
 	}
-	if def.Kind != "iceberg-hadoop" && def.Kind != "hadoop" {
-		return nil, fmt.Errorf(
-			"UNSUPPORTED_CATALOG: %q is %q; this engine reads iceberg-hadoop catalogs", src.Catalog, def.Kind)
+	if err := def.Validate(src.Catalog); err != nil {
+		return nil, err
 	}
 
 	parts := strings.Split(src.Table, ".")
@@ -58,9 +47,9 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt
 	}
 
 	ctx := context.Background()
-	cat, err := icebergcat.NewCatalog(src.Catalog, def.Warehouse, nil)
+	cat, err := openCatalog(ctx, src.Catalog, def)
 	if err != nil {
-		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: %v", err)
+		return nil, err
 	}
 
 	tbl, err := cat.LoadTable(ctx, icetable.Identifier(parts))
@@ -260,6 +249,64 @@ func selectedFields(schema *iceberg.Schema, cols []contract.Column) ([]string, e
 				"COLUMN_NOT_FOUND: the table has no column %q", c.Name)
 		}
 		out = append(out, name)
+	}
+	return out, nil
+}
+
+// ScanTable materialises rows from an already-opened Iceberg table.
+//
+// It exists for the merge path, which has to read a table it is about to write
+// to: closing a row means re-emitting it with an end date, and that needs the
+// row's current values. Reading it here rather than in the writer keeps one
+// implementation of Arrow-to-frame conversion, so a merge and a source read
+// cannot disagree about a type or a null.
+//
+// The filter is pushed into the scan, so a merge reads the open rows for the
+// keys it carries rather than the table.
+func ScanTable(ctx context.Context, tbl *icetable.Table, filter iceberg.BooleanExpression) (*frame.Frame, error) {
+	options := []icetable.ScanOption{}
+	if filter != nil {
+		options = append(options, icetable.WithRowFilter(filter))
+	}
+	schema, records, err := tbl.Scan(options...).ToArrowRecords(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("READ_FAILED: %v", err)
+	}
+
+	fields := make([]frame.Field, len(schema.Fields()))
+	for i, f := range schema.Fields() {
+		if isContainerArrow(f.Type) {
+			fields[i] = fieldFromArrow(f.Name, f.Type)
+			continue
+		}
+		fields[i] = frame.Field{Name: f.Name, Kind: kindFromArrow(f.Type)}
+	}
+
+	out := frame.New(fields)
+	var scanErr error
+	records(func(rec arrow.RecordBatch, err error) bool {
+		if err != nil {
+			scanErr = fmt.Errorf("READ_FAILED: %v", err)
+			return false
+		}
+		n := int(rec.NumRows())
+		for c := range fields {
+			col := rec.Column(c)
+			if isContainerArrow(col.DataType()) {
+				if err := fillColumn(out.Col(c), col, fields[c]); err != nil {
+					scanErr = err
+					return false
+				}
+				continue
+			}
+			for r := 0; r < n; r++ {
+				out.Col(c).Append(valueFromArrow(col, r, fields[c].Kind))
+			}
+		}
+		return true
+	})
+	if scanErr != nil {
+		return nil, scanErr
 	}
 	return out, nil
 }

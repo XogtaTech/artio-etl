@@ -281,7 +281,7 @@ really are all expressible in Go, and the fixture semantics come out right.
 | Lineage (OpenLineage) | easy | it is JSON over HTTP, and needs no run |
 | Run manifests | easy | already emitted by the prototype |
 | **CDC apply** | moderate | needs sequence ordering and a watermark; `pushparq upsert` does the commit |
-| **SCD2** | moderate–hard | MERGE semantics, effective-from/to, tracked-column comparison |
+| **SCD2** | built, unwired | close-and-insert, soft deletes, absence detection and tracked-column comparison all live in `internal/targets`; see `docs/adr/0002`. This row read "needs MERGE semantics" until `iceberg-go` turned out to ship them already. |
 | **Quality gates + dead-letter** | moderate | Deequ is Spark-based; rules would be reimplemented |
 | **Delta upsert** | hard | `pushparq` supports Delta append only |
 | **Spill to disk** | hard | the real boundary — see below |

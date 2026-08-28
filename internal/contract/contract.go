@@ -16,8 +16,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/xogtatech/etl-engine-go/internal/guards"
-	"github.com/xogtatech/etl-engine-go/internal/quality"
+	"github.com/xogtatech/snook-etl/internal/guards"
+	"github.com/xogtatech/snook-etl/internal/quality"
 )
 
 // Error is a typed failure with a pointer into the document.

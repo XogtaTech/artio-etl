@@ -1,11 +1,23 @@
 # Transform parity with the PySpark engine
 
-The registry declares **410 functions** (harvested from Spark 4.2's catalog) plus
-7 aggregates. This is the plan for matching them, and the reason the answer is
-not a single number.
+The registry declares **410 functions** (harvested from Spark 4.2's catalog).
+This is the plan for matching them, and the reason the answer is not a single
+number.
 
-**Where it stands: 140 of 410 implemented, all differentially verified against
-Spark.** Up from 35.
+**Where it stands: 236 of 410 implemented, all differentially verified against
+Spark.** Up from 35, then 140. The Go registry holds **249** scalar functions —
+the 236 plus 13 that Spark 4.2's catalog does not list under those names
+(`mod`, `now`, `sha256`, `shiftleft`, `uuid` and their kin). Window functions
+are counted separately: nine are implemented, in the window engine rather than
+here, for the reason §1 gives. Aggregates are a separate family again — 25 of
+them, swept in §8.
+
+Regenerate every number on this page with `python3 scripts/coverage_transforms.py`.
+It asks the engine what it has registered rather than reading a list, which is
+why this page was wrong for a while: the count came from a file dumped by hand
+into a temp directory in August, so the report kept saying 140 while the
+registry grew past 240, and regenerating reproduced the stale figure instead of
+correcting it.
 
 ---
 
@@ -16,28 +28,42 @@ Counting them together produces a plan that is wrong for most of them. Sorted by
 
 | tier | count | what it needs |
 |---|---:|---|
-| **done** | **140** | implemented and verified |
-| **A — mechanical** | 42 | a Go stdlib call + a conformance case |
-| **B — datetime dialect** | 65 | Spark's format/zone/interval semantics pinned by test |
-| **C — needs complex types** | 78 | arrays, maps, structs, variants in the frame first |
-| **D — not scalar** | 61 | a window/aggregate engine — the wrong layer entirely |
-| **E — not portable** | 24 | cluster runtime, or a domain we do not model |
+| **done** | **236** | implemented and verified |
+| **A — mechanical** | 16 | a Go stdlib call + a conformance case |
+| **B — datetime dialect** | 29 | Spark's format/zone/interval semantics pinned by test |
+| **C — a codec, mostly** | 46 | see below — no longer the value model |
+| **D — not scalar** | 61 | a window or sketch engine — the wrong layer entirely |
+| **E — not portable** | 22 | cluster runtime, or a domain we do not model |
 
-Regenerate with `python3 scripts/coverage_transforms.py`.
+**Two of these tiers have moved since they were written.**
+
+**C is no longer "needs complex types".** The frame has lists, structs and maps,
+so the value model stopped being the blocker — the array, map and struct
+functions that were waiting on it are in the 236. What is left under C is mostly
+**format codecs**: `from_xml`, `to_protobuf`, `from_csv`, the `xpath_*` family
+and the whole `variant` family. Those need a codec or a type the engine has no
+reason to carry yet, not a change to how a row is stored.
+
+**D contains nine functions this engine has**, in the right place. `rank`,
+`dense_rank`, `row_number`, `percent_rank`, `cume_dist`, `ntile`, `lag`, `lead`
+and `nth_value` are implemented in the window engine, which is why they are not
+in this registry: they answer a question about position among peers, and a
+transform layer claiming them would be lying about what it is. The rest of D —
+the sketch, bitmap and `session_window` families — is genuinely absent.
 
 **What the ceiling actually is:**
 
-- **247 of 410 (60%)** is reachable with the value model the engine has today —
-  the 140 done, plus A and B.
-- **325 of 410 (79%)** if arrays, maps and structs are added to the frame.
-- **85 (21%) will never belong here.** Tier D is `rank`, `lag`, `row_number`,
-  `percent_rank` and the sketch families — they are window and aggregate
-  functions, not transforms, and a transform layer that implemented them would
-  be lying about what it is. Tier E is `input_file_name`, `spark_partition_id`,
-  `current_path`, the geospatial `st_*` set and the ML `vector_*` set.
+- **281 of 410 (69%)** is reachable with what the engine has today: the 236
+  done, plus A and B.
+- **327 of 410 (80%)** with the codecs and the variant type in tier C.
+- **83 (20%) will never belong here.** Tier D's sketch and bitmap families are
+  aggregate state, not values per row. Tier E is `current_path`,
+  `python_worker_logs`, `collation`, the geospatial `st_*` set and the ML
+  `vector_*` set.
 
-So the honest target is **not "all 410"**. It is 247 with the current frame, and
-the question worth deciding is whether tier C's 78 justify adding nested types.
+So the honest target is still **not "all 410"**. It is 281 with the engine as it
+stands, and the question worth deciding is whether tier C's codecs are worth
+carrying at all — a narrower question than the one this section used to ask.
 
 ---
 
@@ -112,17 +138,21 @@ the reasoning that "SQL returns null for a domain error". Spark returns NaN.
 
 ## 4. Suggested order
 
-1. **Finish tier A (42 left).** Same pattern, same harness. Roughly a day.
-2. **Tier B, datetime (65).** Slower per function — Spark's format strings,
+1. **Finish tier A (16 left).** Same pattern, same harness. Mostly the
+   `to_char`/`to_number` formatting family and the UTF-8 validators.
+2. **Tier B, datetime (29).** Slower per function — Spark's format strings,
    `try_*` variants and interval types each need cases — but no new machinery.
-3. **Decide on tier C (78).** This is the real fork: adding arrays, maps and
-   structs is a change to the value model. The columnar rewrite it was going to
-   interact with has since landed (`FEASIBILITY.md` §2b), so the question is now
-   concrete rather than hypothetical: a nested type needs a child-column layout
-   in `internal/frame`, not another member on `frame.Value`.
-4. **Never do D and E (85).** Route any pipeline declaring one to the PySpark
+3. **Decide on tier C (46).** This was "the real fork" when it meant adding
+   nested types to the value model. That fork was taken: lists, structs and maps
+   landed child-column style, and the functions waiting on them are done. What
+   remains is narrower and easier to decline — XML, CSV and Protobuf codecs, the
+   `xpath_*` family, and Spark's `variant` type, which is a type this engine has
+   no other reason to carry.
+4. **Never do D and E (83).** Route any pipeline declaring one to the PySpark
    engine; the capability check in `internal/runner/capability.go` already
-   refuses unknown functions with a typed error, so this is already safe.
+   refuses unknown functions with a typed error, so this is already safe. Note
+   that nine of D's entries are implemented — the window functions, which live
+   in the window engine and are refused here only as *transforms*.
 
 ## 5. What is not covered yet
 
@@ -135,12 +165,17 @@ The harness compares scalar results for literal inputs. It does not yet cover:
 - **Decimal** — the Go frame holds `numeric` as float64, so anything depending
   on exact decimal arithmetic will diverge and is out of scope until a decimal
   type exists.
-- **The 7 aggregates** — covered by `internal/aggregate` and its own tests, not
-  by this harness.
+- **The 25 aggregates** — covered by `internal/aggregate` and swept separately
+  in §8, not by this harness.
+- **Window functions** — nine of them, verified by `internal/transforms`'
+  own tests against declared partition/order clauses rather than differentially,
+  because a window result depends on the frame around it and not on one row.
 
 ## 6. Conformance sweep, 2026-08-24 (Spark 4.2.0, local)
 
-The registry now holds 197 scalar functions. 274 deterministic cases were run
+The registry held 197 scalar functions on the day of this sweep; it holds 249
+now, and the figures below are the record of that run rather than a current
+count. 274 deterministic cases were run
 through both engines (`scripts/gen_cases.py` → `cmd/conformance` →
 `scripts/spark_eval.py` → `scripts/compare.py`, under `TZ=UTC`):
 

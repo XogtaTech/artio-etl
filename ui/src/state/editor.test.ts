@@ -211,3 +211,85 @@ describe('the document is the only state', () => {
     expect(next.document.version).toBe(requiredVersion(next.document))
   })
 })
+
+describe('scd2 declares how deletes arrive', () => {
+  const scd2Load = (doc: ReturnType<typeof document>) => doc.pipeline.targets[0].load
+
+  it('starts a new scd2 load with every required field, deletes included', () => {
+    const next = apply(document(), { type: 'setLoadMode', index: 0, mode: 'scd2' })
+    const load = scd2Load(next.document)
+    expect(load.deletedFlag).toBeTruthy()
+    expect(load.deletes?.detectedBy).toBe('none')
+    expect(invalid(next.document)).toEqual([])
+  })
+
+  // The default must be the author affirming "this source does not delete",
+  // never a guess at snapshot or operation semantics: reading a delta as a
+  // snapshot closes every key the batch omits.
+  it('never defaults to a delete detection the author did not choose', () => {
+    const next = apply(document(), { type: 'setLoadMode', index: 0, mode: 'scd2' })
+    expect(scd2Load(next.document).deletes?.detectedBy).not.toBe('snapshot')
+    expect(scd2Load(next.document).deletes?.detectedBy).not.toBe('absence')
+    expect(scd2Load(next.document).deletes?.detectedBy).not.toBe('operation')
+  })
+
+  it('rejects an scd2 load that does not say how deletes arrive', () => {
+    const doc = apply(document(), { type: 'setLoadMode', index: 0, mode: 'scd2' }).document
+    delete (doc.pipeline.targets[0].load as { deletes?: unknown }).deletes
+    expect(invalid(doc).length).toBeGreaterThan(0)
+  })
+
+  it('rejects an scd2 load with no deleted flag', () => {
+    const doc = apply(document(), { type: 'setLoadMode', index: 0, mode: 'scd2' }).document
+    delete (doc.pipeline.targets[0].load as { deletedFlag?: unknown }).deletedFlag
+    expect(invalid(doc).length).toBeGreaterThan(0)
+  })
+
+  it('requires the operation column and codes when deletes arrive as events', () => {
+    const doc = apply(document(), { type: 'setLoadMode', index: 0, mode: 'scd2' }).document
+    doc.pipeline.targets[0].load.deletes = { detectedBy: 'operation' }
+    expect(invalid(doc).length).toBeGreaterThan(0)
+
+    doc.pipeline.targets[0].load.deletes = {
+      detectedBy: 'operation',
+      operationColumn: 'op',
+      codes: ['D'],
+    }
+    expect(invalid(doc)).toEqual([])
+  })
+
+  // An absent key has no incoming row to be dated from, and an empty snapshot
+  // deletes everything while carrying no row at all.
+  it('requires a snapshot instant when deletes arrive as absence', () => {
+    const doc = apply(document(), { type: 'setLoadMode', index: 0, mode: 'scd2' }).document
+    doc.pipeline.targets[0].load.deletes = { detectedBy: 'absence' }
+    expect(invalid(doc).length).toBeGreaterThan(0)
+
+    doc.pipeline.targets[0].load.deletes = {
+      detectedBy: 'absence',
+      snapshotAtParameter: 'snapshot_at',
+    }
+    expect(invalid(doc)).toEqual([])
+  })
+
+  // The load def promises each variant carries only its own fields. Without
+  // this the union only adds requirements, so switching detection in the
+  // panel could leave the previous case's columns behind and a reader could
+  // not tell which one the author meant.
+  it('refuses fields belonging to another detection case', () => {
+    const doc = apply(document(), { type: 'setLoadMode', index: 0, mode: 'scd2' }).document
+    doc.pipeline.targets[0].load.deletes = {
+      detectedBy: 'none',
+      snapshotAtParameter: 'snapshot_at',
+      operationColumn: 'op',
+    } as never
+    expect(invalid(doc).length).toBeGreaterThan(0)
+
+    doc.pipeline.targets[0].load.deletes = {
+      detectedBy: 'absence',
+      snapshotAtParameter: 'snapshot_at',
+      operationColumn: 'op',
+    } as never
+    expect(invalid(doc).length).toBeGreaterThan(0)
+  })
+})

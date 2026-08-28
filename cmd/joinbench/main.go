@@ -17,9 +17,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
-	"github.com/xogtatech/etl-engine-go/internal/joins"
-	"github.com/xogtatech/etl-engine-go/internal/memory"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/joins"
+	"github.com/xogtatech/snook-etl/internal/memory"
 )
 
 // peakRSS is the process high-water resident size in bytes. Linux reports

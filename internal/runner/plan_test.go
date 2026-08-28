@@ -6,10 +6,10 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/xogtatech/etl-engine-go/internal/contract"
-	"github.com/xogtatech/etl-engine-go/internal/frame"
-	"github.com/xogtatech/etl-engine-go/internal/guards"
-	"github.com/xogtatech/etl-engine-go/internal/quality"
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/guards"
+	"github.com/xogtatech/snook-etl/internal/quality"
 )
 
 func cols(names ...string) []contract.Column {

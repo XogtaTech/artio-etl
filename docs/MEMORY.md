@@ -25,7 +25,7 @@ the part `--memory` was always able to govern.
 ## 1. The budget
 
 ```
-etlgo --memory 4GiB --spill-dir /var/tmp/etlgo run pipeline.json
+snook-etl --memory 4GiB --spill-dir /var/tmp/snook-etl run pipeline.json
 ```
 
 `--memory` is the ceiling a run is allowed to hold. It is optional; with no
@@ -612,7 +612,7 @@ timestamp that differ by construction between any two runs.
 The sharded path is reached by a declared pipeline rather than only by a test:
 
 ```
-$ etlgo run --file join_inner.pipeline.json --memory 1 ...
+$ snook-etl run --file join_inner.pipeline.json --memory 1 ...
 { "spilled": ["df_j (128 shards, 5 build rows)"] }
 ```
 
@@ -1145,11 +1145,11 @@ Worth noting how that was established: two benchmarks and half a minute, against
 the hour it would have taken to write the columnar decoder and the day it would
 have taken to notice it had achieved nothing. `BenchmarkDecodeWide` and
 `BenchmarkDriverScanOnly` are kept for that reason and skip unless
-`ETLGO_BENCH_CONNECTIONS` names a connections file.
+`SNOOK_ETL_BENCH_CONNECTIONS` names a connections file.
 
 ### Crossover, end to end through the runner
 
-Everything above measures operators. This measures a *pipeline*: `etlgo run`
+Everything above measures operators. This measures a *pipeline*: `snook-etl run`
 against `etl-engine run`, same declaration, same Postgres, from process start to
 the last byte written. Twenty million orders joined to four million customers on
 `cust_id`, every twentieth key null, both engines returning **19,000,000 rows**
@@ -1411,7 +1411,7 @@ go run ./cmd/streambench -rows 20000000 -match 0 -out /tmp/sb
 #   CREATE TABLE bench.orders   AS SELECT ... FROM generate_series(1, 20000000) i;
 #   CREATE TABLE bench.customers AS SELECT ... FROM generate_series(1, 4000000) i;
 # then the same pipeline document through each engine.
-etlgo run --file bench.pipeline.json --connections-file ... --warehouse /tmp/wh
+snook-etl run --file bench.pipeline.json --connections-file ... --warehouse /tmp/wh
 etl-engine run --file bench.pipeline.json --connections-file ... --master 'local[12]'
 
 # Crossover at the operator, Go side.
@@ -1425,10 +1425,10 @@ PYTHONPATH=~/Desktop/etl-engine/engine/src \
 
 # What the read costs, and what splitting it buys. Needs a connections file
 # with `finance_pg` and the bench tables; the partitioned read is Postgres only.
-ETLGO_BENCH_CONNECTIONS=.../connections.json go test ./internal/sources/ \
+SNOOK_ETL_BENCH_CONNECTIONS=.../connections.json go test ./internal/sources/ \
   -run XXX -bench 'DecodeWide|DriverScanOnly|Pgx|ParallelRead' -benchtime 1x
 
 # And that splitting it changes nothing but the order.
-ETLGO_BENCH_CONNECTIONS=.../connections.json go test ./internal/sources/ \
+SNOOK_ETL_BENCH_CONNECTIONS=.../connections.json go test ./internal/sources/ \
   -run PartitionedRead
 ```

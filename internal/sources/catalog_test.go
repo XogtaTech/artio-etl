@@ -1,0 +1,124 @@
+package sources
+
+import (
+	"strings"
+	"testing"
+)
+
+// A catalogs file written before `access` existed must keep reading and must
+// not acquire the right to write by omission. Read-only is the safe default,
+// so it is the one an absent field means.
+func TestACatalogIsReadOnlyUnlessItSaysOtherwise(t *testing.T) {
+	for _, access := range []string{"", AccessRead} {
+		def := CatalogDef{Kind: "rest", Access: access}
+		if def.CanWrite() {
+			t.Fatalf("access %q must not permit writes", access)
+		}
+	}
+	if !(CatalogDef{Kind: "rest", Access: AccessReadWrite}).CanWrite() {
+		t.Fatal("a catalog declaring readwrite must permit writes")
+	}
+}
+
+func TestEverySupportedKindValidates(t *testing.T) {
+	for _, kind := range []string{"hadoop", "iceberg-hadoop", "rest", "glue"} {
+		if err := (CatalogDef{Kind: kind}).Validate("lake"); err != nil {
+			t.Fatalf("kind %q: %v", kind, err)
+		}
+	}
+}
+
+// hive and sql are in the dependency but not wired here, so they must be
+// refused rather than reaching a constructor nothing has exercised.
+func TestAnUnsupportedKindIsRefusedByName(t *testing.T) {
+	err := (CatalogDef{Kind: "hive"}).Validate("lake")
+	if err == nil {
+		t.Fatal("hive must be refused")
+	}
+	for _, want := range []string{"UNSUPPORTED_CATALOG", `"lake"`, `"hive"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q missing %s", err, want)
+		}
+	}
+}
+
+func TestAnUnknownAccessLevelIsRefused(t *testing.T) {
+	err := (CatalogDef{Kind: "rest", Access: "write"}).Validate("lake")
+	if err == nil {
+		t.Fatal(`access "write" must be refused; it is read or readwrite`)
+	}
+	if !strings.Contains(err.Error(), "UNSUPPORTED_CATALOG") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// catalog.Load writes back into the property map it is given. Handing it the
+// parsed catalogs file directly would let one block's read edit the
+// configuration the next block reads.
+func TestBuildingCatalogPropertiesDoesNotMutateTheEntry(t *testing.T) {
+	def := CatalogDef{
+		Kind:       "rest",
+		Warehouse:  "s3://lake/warehouse",
+		Properties: map[string]string{"uri": "https://polaris.internal/api/catalog"},
+	}
+	props := catalogProps("rest", def)
+	props["credential"] = "written-back-by-load"
+
+	if _, leaked := def.Properties["credential"]; leaked {
+		t.Fatal("catalogProps aliased the entry's map; a write leaked into the parsed file")
+	}
+	if len(def.Properties) != 1 {
+		t.Fatalf("entry properties changed: %v", def.Properties)
+	}
+}
+
+// The kind an operator declared decides the catalog, never the scheme its
+// address happens to use — a REST catalog is reached over https, and inferring
+// from that would pick a catalog by spelling.
+func TestTheDeclaredKindDecidesTheCatalogNotTheURIScheme(t *testing.T) {
+	def := CatalogDef{
+		Kind:       "glue",
+		Properties: map[string]string{"uri": "https://glue.eu-west-1.amazonaws.com"},
+	}
+	if got := catalogProps("glue", def)["type"]; got != "glue" {
+		t.Fatalf("type = %q, want glue", got)
+	}
+}
+
+func TestTheWarehouseReachesTheCatalogProperties(t *testing.T) {
+	def := CatalogDef{Kind: "hadoop", Warehouse: "/tmp/warehouse"}
+	if got := catalogProps("hadoop", def)["warehouse"]; got != "/tmp/warehouse" {
+		t.Fatalf("warehouse = %q", got)
+	}
+}
+
+// An empty warehouse must not be forwarded as an empty string: a REST catalog
+// takes its warehouse from the server, and an explicit "" is not the same as
+// asking for the default.
+func TestAnAbsentWarehouseIsNotForwarded(t *testing.T) {
+	def := CatalogDef{Kind: "rest", Properties: map[string]string{"uri": "https://x/api"}}
+	if _, present := catalogProps("rest", def)["warehouse"]; present {
+		t.Fatal("an unset warehouse must not appear in the properties")
+	}
+}
+
+// Cloud FileIO configuration travels in the same map as catalog auth, because
+// iceberg-go reads both from one place. Losing the s3.* keys would leave a
+// catalog that resolves tables it cannot then read.
+func TestFileIOConfigurationSurvivesIntoTheProperties(t *testing.T) {
+	def := CatalogDef{
+		Kind:      "glue",
+		Warehouse: "s3://lake/warehouse",
+		Properties: map[string]string{
+			"s3.region":        "eu-west-1",
+			"s3.access-key-id": "AKIA",
+			"glue.region":      "eu-west-1",
+		},
+	}
+	props := catalogProps("glue", def)
+	for k, want := range def.Properties {
+		if props[k] != want {
+			t.Fatalf("property %q = %q, want %q", k, props[k], want)
+		}
+	}
+}

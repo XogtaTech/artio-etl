@@ -3,8 +3,8 @@ package runner
 import (
 	"testing"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
-	"github.com/xogtatech/etl-engine-go/internal/predicate"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/predicate"
 )
 
 func TestDebugPushSides(t *testing.T) {

@@ -22,8 +22,8 @@ import (
 	"os"
 	"sort"
 
-	"github.com/xogtatech/etl-engine-go/internal/aggregate"
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/aggregate"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 type column struct {

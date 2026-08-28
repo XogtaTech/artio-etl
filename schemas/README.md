@@ -24,6 +24,7 @@ the contract does not invalidate every pipeline that ignores it:
 | `1.3` | a `passthrough` join — a dataframe derived from one input (ADR 0007) |
 | `1.4` | `groupBy` / `aggregates` / `having` on a derived dataframe (ADR 0008) |
 | `1.5` | an Iceberg or Delta catalog table as a block source |
+| `1.6` | an `scd2` load declaring `deletedFlag` and how deletes arrive (ADR 0003) |
 
 `1.4` and `1.5` were built in parallel and both originally claimed `1.4`. They
 are numbered separately because the claim is what a reader uses to decide

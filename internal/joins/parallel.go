@@ -31,7 +31,7 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // parallelThreshold is the row count below which partitioning costs more than

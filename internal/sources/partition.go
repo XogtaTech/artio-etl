@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/xogtatech/etl-engine-go/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/contract"
 )
 
 // A table read is one connection, one server backend and one core on each side,

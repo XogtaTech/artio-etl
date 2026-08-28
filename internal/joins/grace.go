@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
-	"github.com/xogtatech/etl-engine-go/internal/memory"
-	"github.com/xogtatech/etl-engine-go/internal/spill"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/snook-etl/internal/spill"
 )
 
 // The spilling join, for when the build side does not fit in the budget.

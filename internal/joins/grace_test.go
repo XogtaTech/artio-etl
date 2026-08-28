@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
-	"github.com/xogtatech/etl-engine-go/internal/memory"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/memory"
 )
 
 // spillWith runs a join under a budget small enough to force the disk path, and

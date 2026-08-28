@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 const payload = `{"store":{"book":[{"title":"A","price":10},{"title":"B","price":20}]},"name":"Acme","open":true}`

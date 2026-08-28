@@ -3,7 +3,7 @@ package transforms
 import (
 	"testing"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // The nested-type vertical slice: split produces a list, size reads one,

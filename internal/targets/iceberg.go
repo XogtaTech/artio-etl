@@ -1,0 +1,980 @@
+package targets
+
+// Merging a frame into a governed Iceberg table, both ways.
+//
+// The encoding is chosen in merge.go; this file is what each one actually does.
+// Both land the same logical result in one commit, and the difference is only
+// in what the commit contains:
+//
+//   - **copy-on-write** overwrites the rows whose keys the batch carries and
+//     adds the batch, in a single snapshot. Iceberg resolves that to rewriting
+//     the data files those keys live in, so the table afterwards holds nothing
+//     but data files and any reader can read it.
+//   - **merge-on-read** writes the batch as new data files and an equality
+//     delete keyed on the merge columns, committed together as a row delta.
+//     Nothing is rewritten, so the write costs what the batch costs.
+//
+// The order of the two halves of a merge-on-read commit is load-bearing, and
+// getting it backwards fails silently in the worst direction: an equality
+// delete applies to every data file whose sequence number is below its own, so
+// appending the new rows before committing the delete makes the merge erase
+// exactly what it just wrote. The table loses the updated row and the inserted
+// one, and reports success. TestBothEncodingsProduceTheSameTable is what caught
+// it, and is the reason both encodings are checked against the same expected
+// table rather than each against its own.
+
+import (
+	"context"
+	"fmt"
+	"iter"
+
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+	arrowmem "github.com/apache/arrow-go/v18/arrow/memory"
+	"github.com/apache/iceberg-go"
+	icetable "github.com/apache/iceberg-go/table"
+
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/sources"
+)
+
+// Retention says what a merge is allowed to do to the versions already there.
+// It has no default: see MergeSpec.Retention.
+const (
+	// RetainNothing is a type-1 upsert. A key's previous values are gone after
+	// the merge, and no record of them survives.
+	RetainNothing = "replace"
+	// RetainHistory supersedes only the row a key currently has open. Closed
+	// versions are never matched, so nothing that already carries an end date
+	// can be touched by a later run.
+	RetainHistory = "historized"
+)
+
+// MergeSpec is what a load declares about merging into a governed table.
+type MergeSpec struct {
+	// Keys identify a row across runs. Required: a merge with no key is an
+	// append wearing the wrong name.
+	Keys []string
+	// Strategy is "auto" (the default), "copy-on-write" or "merge-on-read".
+	Strategy string
+
+	// Retention is "replace" or "historized", and is required.
+	//
+	// There is deliberately no default, because the two differ in whether the
+	// table's earlier versions still exist afterwards and the safe one cannot
+	// be guessed. A merge keyed on `cust_id` alone matches *every* version of
+	// that customer, not just the open one — so run against a historized
+	// dimension it discards the history and reports success. Under
+	// merge-on-read the equality delete supersedes those versions and the next
+	// compaction makes it permanent, which is the point at which the data is
+	// actually unrecoverable.
+	//
+	// Making this explicit is the only way the destructive reading cannot be
+	// reached by leaving a field out.
+	Retention string
+
+	// History names the columns that mark a row's open interval, and is
+	// required when Retention is "historized". Either is enough: the open row
+	// is the one whose CurrentFlag is true, or whose EffectiveTo is null.
+	History *HistorySpec
+
+	// Deletes says which incoming rows are deletions. Optional: a batch that
+	// only inserts and updates does not need it. When set, a delete closes the
+	// key's open row and marks it deleted; it never removes anything.
+	Deletes *DeleteSpec
+
+	// Completeness says whether the batch is the whole population or part of
+	// it, and it decides what a key's *absence* means. See the constants.
+	Completeness string
+
+	// SnapshotAt is when the snapshot was taken, and is required for one.
+	// A key deleted by absence has no incoming row, so it has no effectiveFrom
+	// to be closed at; the snapshot's own instant is the only defensible end
+	// date for it.
+	SnapshotAt *frame.Value
+
+	// TrackedColumns are the columns whose change opens a new version. Empty
+	// means every non-metadata column is tracked.
+	//
+	// Without this a snapshot source rewrites the entire dimension every run:
+	// each key's open row is closed and reopened even when nothing about it
+	// changed, so a daily load makes a year of identical versions.
+	TrackedColumns []string
+}
+
+// Completeness values. The distinction only matters for what absence means,
+// and it is the difference between a missed delete and a mass deletion.
+const (
+	// Delta is a partial batch: it carries the rows that changed, and a key it
+	// does not mention is a key it says nothing about. The default.
+	Delta = "delta"
+	// Snapshot is the whole population as of an instant: a key absent from it
+	// has been deleted at the source, and the merge closes it.
+	Snapshot = "snapshot"
+)
+
+// HistorySpec names the interval columns of a historized table. They are the
+// contract's `currentFlag` and `effectiveTo`.
+type HistorySpec struct {
+	CurrentFlag string
+	EffectiveTo string
+	// EffectiveFrom is the input column carrying when the incoming version
+	// starts. Closing a row writes that instant into its EffectiveTo, so the
+	// two versions meet without a gap and without overlapping.
+	EffectiveFrom string
+	// DeletedFlag marks a version that was ended by a deletion rather than
+	// superseded by a newer one. Required on a historized merge, so a delete
+	// has somewhere to be recorded and can never be expressed by removing the
+	// row. See DeleteSpec.
+	DeletedFlag string
+}
+
+// DeleteSpec says how an incoming row announces that it is a deletion. It
+// mirrors the contract's `operationColumn` and `operations.delete`.
+type DeleteSpec struct {
+	OperationColumn string
+	Codes           []string
+}
+
+// isDelete reports whether a row carries one of the delete codes.
+func (d *DeleteSpec) isDelete(f *frame.Frame, r int) bool {
+	if d == nil {
+		return false
+	}
+	j := indexOfField(f, d.OperationColumn)
+	if j < 0 {
+		return false
+	}
+	v := f.Col(j).At(r)
+	if v.Null || v.Kind != frame.KindString {
+		return false
+	}
+	for _, c := range d.Codes {
+		if v.S == c {
+			return true
+		}
+	}
+	return false
+}
+
+// validate reports a spec that cannot be acted on safely.
+func (s MergeSpec) validate() error {
+	switch s.Retention {
+	case RetainNothing:
+	case RetainHistory:
+		if s.History == nil || (s.History.CurrentFlag == "" && s.History.EffectiveTo == "") {
+			return fmt.Errorf(
+				"MISSING_HISTORY_COLUMNS: a %q merge must name currentFlag or effectiveTo, "+
+					"so the open row can be told from the closed ones", RetainHistory)
+		}
+		if s.History.EffectiveTo != "" && s.History.EffectiveFrom == "" {
+			return fmt.Errorf(
+				"MISSING_EFFECTIVE_FROM: closing a row needs the instant the new version " +
+					"starts, so effectiveFrom must be named alongside effectiveTo")
+		}
+		switch s.Completeness {
+		case "", Delta:
+		case Snapshot:
+			if s.SnapshotAt == nil {
+				return fmt.Errorf(
+					"MISSING_SNAPSHOT_AT: a %q merge closes keys that are absent, and an "+
+						"absent key has no row to take an effectiveFrom from; the "+
+						"snapshot's own instant must be given", Snapshot)
+			}
+		default:
+			return fmt.Errorf(
+				"UNSUPPORTED_COMPLETENESS: %q is not a completeness; it is %q or %q",
+				s.Completeness, Delta, Snapshot)
+		}
+		if s.History.DeletedFlag == "" {
+			// Required even for a batch that carries no deletes today. A
+			// dimension acquires one eventually, and a table without the column
+			// leaves removing the row as the only way to express it — which is
+			// the loss this whole retention model exists to prevent. Adding the
+			// column later means rewriting the table.
+			return fmt.Errorf(
+				"MISSING_DELETED_FLAG: a %q merge must name a deletedFlag column, so a "+
+					"deletion is recorded on the row rather than by removing it",
+				RetainHistory)
+		}
+	case "":
+		return fmt.Errorf(
+			"MISSING_RETENTION: a merge must declare retention %q or %q; there is no "+
+				"default because %q discards a key's earlier versions",
+			RetainHistory, RetainNothing, RetainNothing)
+	default:
+		return fmt.Errorf(
+			"UNSUPPORTED_RETENTION: %q is not a retention; it is %q or %q",
+			s.Retention, RetainHistory, RetainNothing)
+	}
+	return nil
+}
+
+// openRow is the predicate isolating the version a key currently has open, or
+// nil when the merge is not historized.
+func (s MergeSpec) openRow() iceberg.BooleanExpression {
+	if s.Retention != RetainHistory || s.History == nil {
+		return nil
+	}
+	if s.History.CurrentFlag != "" {
+		return iceberg.EqualTo(iceberg.Reference(s.History.CurrentFlag), true)
+	}
+	return iceberg.IsNull(iceberg.Reference(s.History.EffectiveTo))
+}
+
+// MergeResult reports what a merge did, including which encoding it used.
+//
+// The encoding is reported rather than assumed because it can be chosen by
+// detection: an operator reading a manifest must be able to see which one ran
+// without re-deriving it from the table's format version at the time.
+type MergeResult struct {
+	Table         string   `json:"table"`
+	Encoding      Encoding `json:"encoding"`
+	FormatVersion int      `json:"formatVersion"`
+	RowsWritten   int      `json:"rowsWritten"`
+	// RowsClosed counts open versions re-emitted with an end date, which is
+	// how much history this merge preserved that a replace would have dropped.
+	RowsClosed int `json:"rowsClosed,omitempty"`
+	// RowsDeleted counts the closed rows that were closed by a deletion. No
+	// row was removed to produce them.
+	RowsDeleted int `json:"rowsDeleted,omitempty"`
+	// MissingDeletes counts deletes for keys the table held no open row for.
+	MissingDeletes int `json:"missingDeletes,omitempty"`
+	// AbsentDeletes counts keys closed because a snapshot stopped carrying
+	// them — the delete that arrives as silence rather than as an event.
+	AbsentDeletes int `json:"absentDeletes,omitempty"`
+	// RowsUnchanged counts keys whose tracked columns matched, so no version
+	// was opened and the row already there still stands.
+	RowsUnchanged int `json:"rowsUnchanged,omitempty"`
+	DeleteFiles   int `json:"deleteFiles,omitempty"`
+}
+
+// MergeIceberg merges a frame into an Iceberg table by its declared keys.
+func MergeIceberg(ctx context.Context, tbl *icetable.Table, f *frame.Frame, spec MergeSpec) (*MergeResult, error) {
+	if len(spec.Keys) == 0 {
+		return nil, fmt.Errorf("MISSING_MERGE_KEYS: a merge needs at least one key column")
+	}
+	if err := spec.validate(); err != nil {
+		return nil, err
+	}
+	if err := keysExist(f, spec.Keys); err != nil {
+		return nil, err
+	}
+
+	capability := TargetCapability{FormatVersion: tbl.Metadata().Version()}
+	encoding, err := SelectEncoding(spec.Strategy, capability)
+	if err != nil {
+		return nil, err
+	}
+
+	// An empty batch supersedes nothing and adds nothing. Short-circuited here
+	// because the Parquet writer underneath panics on a zero-row record rather
+	// than writing an empty file, and because a merge that does nothing should
+	// not produce a snapshot saying it did.
+	if f.NumRows() == 0 {
+		return &MergeResult{
+			Table:         tbl.Identifier()[len(tbl.Identifier())-1],
+			Encoding:      encoding,
+			FormatVersion: capability.FormatVersion,
+		}, nil
+	}
+
+	// A historized merge writes more rows than it was handed: each open row it
+	// supersedes is re-emitted carrying an end date, so the version it held
+	// survives as data. `f` stays the authority on which rows to supersede —
+	// the expanded set includes closed rows, which must never widen the filter.
+	// `supersede` is the open rows this merge actually replaces, and it — not
+	// the incoming batch — is what the overwrite filter and the equality delete
+	// are built from. A snapshot closes keys the batch never mentions, and
+	// leaves unchanged keys alone; neither set can be derived from the batch.
+	toWrite, supersede := f, f
+	var counts historyCounts
+	if spec.Retention == RetainHistory {
+		toWrite, supersede, counts, err = closeAndInsert(ctx, tbl, f, spec)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	res := &MergeResult{
+		Table:          tbl.Identifier()[len(tbl.Identifier())-1],
+		Encoding:       encoding,
+		FormatVersion:  capability.FormatVersion,
+		RowsWritten:    toWrite.NumRows(),
+		RowsClosed:     counts.Closed,
+		RowsDeleted:    counts.Deleted,
+		MissingDeletes: counts.MissingDeletes,
+		AbsentDeletes:  counts.AbsentDeletes,
+		RowsUnchanged:  counts.Unchanged,
+	}
+
+	// The batch had rows but they resolved to nothing to write: a delete for a
+	// key the table holds no open row for is the case that reaches here. It is
+	// a no-op by design — replaying a delete must stay harmless — so it is
+	// reported and not committed. Guarding on the incoming frame alone would
+	// miss it, and the writer panics on a zero-row record rather than writing
+	// an empty file.
+	if toWrite.NumRows() == 0 {
+		return res, nil
+	}
+
+	switch encoding {
+	case MergeOnRead:
+		return res, mergeOnRead(ctx, tbl, supersede, toWrite, spec, res)
+	default:
+		return res, copyOnWrite(ctx, tbl, supersede, toWrite, spec)
+	}
+}
+
+// copyOnWrite replaces the rows the batch supersedes and adds the batch, as one
+// snapshot.
+//
+// The overwrite filter is built from the keys the batch actually carries, not
+// from AlwaysTrue: an unfiltered overwrite would replace the whole table, which
+// is a different operation that happens to succeed on a batch covering every
+// key.
+func copyOnWrite(ctx context.Context, tbl *icetable.Table, incoming, toWrite *frame.Frame, spec MergeSpec) error {
+	filter, err := keyFilter(incoming, spec)
+	if err != nil {
+		return err
+	}
+	rec, err := frameRecord(toWrite)
+	if err != nil {
+		return err
+	}
+	defer rec.Release()
+
+	rdr, err := array.NewRecordReader(rec.Schema(), []arrow.Record{rec})
+	if err != nil {
+		return fmt.Errorf("WRITE_FAILED: %v", err)
+	}
+	defer rdr.Release()
+
+	txn := tbl.NewTransaction()
+	if err := txn.Overwrite(ctx, rdr, nil, icetable.WithOverwriteFilter(filter)); err != nil {
+		return fmt.Errorf("WRITE_FAILED: copy-on-write overwrite: %v", err)
+	}
+	if _, err := txn.Commit(ctx); err != nil {
+		return fmt.Errorf("WRITE_FAILED: %v", err)
+	}
+	return nil
+}
+
+// mergeOnRead writes the batch plus an equality delete on its keys, committed
+// together.
+func mergeOnRead(ctx context.Context, tbl *icetable.Table, incoming, toWrite *frame.Frame, spec MergeSpec, res *MergeResult) error {
+	// The delete is keyed on the merge keys *plus* the current flag when the
+	// table is historized, so it supersedes only the open version. Keyed on the
+	// merge keys alone it would match every version of the key, and the next
+	// compaction would make that permanent.
+	deleteKeys, err := spec.mergeOnReadDeleteKeys()
+	if err != nil {
+		return err
+	}
+	fieldIDs, err := equalityFieldIDs(tbl, deleteKeys)
+	if err != nil {
+		return err
+	}
+
+	txn := tbl.NewTransaction()
+
+	// The delete carries only the key columns: it identifies rows to supersede,
+	// and any other column in it would be read as part of the match.
+	var keyRec arrow.Record
+	if incoming.NumRows() > 0 {
+		keyRec, err = keyRecord(incoming, spec, deleteKeys)
+		if err != nil {
+			return err
+		}
+		defer keyRec.Release()
+	}
+
+	var deletes []iceberg.DataFile
+	if incoming.NumRows() > 0 {
+		// Nothing is superseded when the batch is all inserts, or when a
+		// snapshot changed nothing. There is then no delete to write, and an
+		// equality delete over zero rows is not an empty delete — the writer
+		// refuses a record with no rows at all.
+		deletes, err = txn.WriteEqualityDeletes(ctx, fieldIDs, oneBatch(keyRec))
+		if err != nil {
+			return fmt.Errorf("WRITE_FAILED: equality deletes: %v", err)
+		}
+	}
+	res.DeleteFiles = len(deletes)
+
+	// The delete is committed before the rows, and the order is the whole
+	// correctness argument.
+	//
+	// An equality delete applies to data files whose sequence number is below
+	// its own. Operations within a transaction take increasing sequence
+	// numbers, so appending first puts the new rows *under* the delete and the
+	// merge erases exactly what it just wrote — three rows in, a table missing
+	// them afterwards. Committing the delta first leaves the append above it,
+	// where the delete cannot reach.
+	if len(deletes) > 0 {
+		if err := txn.NewRowDelta(nil).AddDeletes(deletes...).Commit(ctx); err != nil {
+			return fmt.Errorf("WRITE_FAILED: row delta: %v", err)
+		}
+	}
+
+	rec, err := frameRecord(toWrite)
+	if err != nil {
+		return err
+	}
+	defer rec.Release()
+
+	rdr, err := array.NewRecordReader(rec.Schema(), []arrow.Record{rec})
+	if err != nil {
+		return fmt.Errorf("WRITE_FAILED: %v", err)
+	}
+	defer rdr.Release()
+
+	if err := txn.Append(ctx, rdr, nil); err != nil {
+		return fmt.Errorf("WRITE_FAILED: %v", err)
+	}
+	if _, err := txn.Commit(ctx); err != nil {
+		return fmt.Errorf("WRITE_FAILED: %v", err)
+	}
+	return nil
+}
+
+// keysExist reports a merge key the frame does not carry, before any write
+// begins rather than as a column-not-found inside a transaction.
+func keysExist(f *frame.Frame, keys []string) error {
+	for _, k := range keys {
+		if indexOfField(f, k) < 0 {
+			return fmt.Errorf("UNKNOWN_MERGE_KEY: %q is not a column of the frame being written", k)
+		}
+	}
+	return nil
+}
+
+func indexOfField(f *frame.Frame, name string) int {
+	for i, fl := range f.Fields {
+		if fl.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// equalityFieldIDs resolves the merge keys to the table's own field IDs, which
+// is what an equality delete is written against — names are a schema's current
+// spelling, IDs are what survives a rename.
+func equalityFieldIDs(tbl *icetable.Table, keys []string) ([]int, error) {
+	schema := tbl.Schema()
+	ids := make([]int, len(keys))
+	for i, k := range keys {
+		fld, ok := schema.FindFieldByName(k)
+		if !ok {
+			return nil, fmt.Errorf(
+				"UNKNOWN_MERGE_KEY: %q is not a column of table %s", k, tbl.Identifier())
+		}
+		ids[i] = fld.ID
+	}
+	return ids, nil
+}
+
+// keyFilter builds the predicate matching every key the batch carries.
+//
+// A single key becomes one IN, which Iceberg prunes manifests and files with. A
+// composite key becomes an OR of ANDs — one term per row — because there is no
+// row-constructor IN in the expression grammar, and an IN per column would
+// match the cross product rather than the rows.
+func keyFilter(f *frame.Frame, spec MergeSpec) (iceberg.BooleanExpression, error) {
+	keys := spec.Keys
+	if f.NumRows() == 0 {
+		// Nothing to supersede. AlwaysFalse leaves the table untouched, where
+		// AlwaysTrue would empty it.
+		return iceberg.AlwaysFalse{}, nil
+	}
+
+	idx := make([]int, len(keys))
+	for i, k := range keys {
+		idx[i] = indexOfField(f, k)
+	}
+
+	var out iceberg.BooleanExpression
+	seen := make(map[string]bool, f.NumRows())
+	for r := 0; r < f.NumRows(); r++ {
+		var row iceberg.BooleanExpression
+		sig := ""
+		for i, ci := range idx {
+			v := f.Col(ci).At(r)
+			if v.Null {
+				// A null key matches nothing under SQL semantics, so a row
+				// carrying one supersedes nothing and must not widen the
+				// filter. Skipping it here keeps that rule in one place.
+				row = nil
+				break
+			}
+			term, s, err := keyEqual(keys[i], v)
+			if err != nil {
+				return nil, err
+			}
+			sig += s + "|"
+			if row == nil {
+				row = term
+			} else {
+				row = iceberg.NewAnd(row, term)
+			}
+		}
+		if row == nil || seen[sig] {
+			continue
+		}
+		seen[sig] = true
+		if out == nil {
+			out = row
+		} else {
+			out = iceberg.NewOr(out, row)
+		}
+	}
+	if out == nil {
+		return iceberg.AlwaysFalse{}, nil
+	}
+	// Scoped to the open row last, so it constrains every key term rather than
+	// only the final one. Without it the filter matches a key's closed versions
+	// too, and a copy-on-write merge overwrites the history it was supposed to
+	// extend.
+	if open := spec.openRow(); open != nil {
+		out = iceberg.NewAnd(out, open)
+	}
+	return out, nil
+}
+
+// keyEqual builds the equality term for one key column of one row, and a
+// signature that identifies the value so duplicate keys in a batch collapse to
+// one term.
+//
+// Iceberg's EqualTo is generic over its literal types, so the predicate has to
+// be built inside the type switch rather than from a value carried out of it.
+//
+// Only int, string and bool are accepted. A float key is refused for the reason
+// the join's fast path refuses one — every NaN bit pattern compares alike — and
+// date and timestamp are refused because the unit the frame stores them in
+// (microseconds since epoch) has not been round-tripped against Iceberg's own
+// date and timestamp literals here; a key that is silently a thousand times off
+// would match nothing and supersede nothing. Both are additions waiting on a
+// test, not exclusions on principle.
+func keyEqual(name string, v frame.Value) (iceberg.BooleanExpression, string, error) {
+	ref := iceberg.Reference(name)
+	switch v.Kind {
+	case frame.KindInt:
+		return iceberg.EqualTo(ref, v.I), fmt.Sprintf("i:%d", v.I), nil
+	case frame.KindString:
+		return iceberg.EqualTo(ref, v.S), "s:" + v.S, nil
+	case frame.KindBool:
+		return iceberg.EqualTo(ref, v.B), fmt.Sprintf("b:%t", v.B), nil
+	default:
+		return nil, "", fmt.Errorf(
+			"UNSUPPORTED_MERGE_KEY: column %q is %s; a merge key is int, string or bool",
+			name, v.Kind)
+	}
+}
+
+// frameRecord materialises a frame as one Arrow record, reusing the schema and
+// column conversion the Parquet writer already defines so a merge and a landed
+// file cannot disagree about a type or a null.
+func frameRecord(f *frame.Frame) (arrow.Record, error) {
+	return recordOf(f.Fields, f)
+}
+
+// mergeOnReadDeleteKeys is what the equality delete matches on.
+//
+// A historized merge adds the current flag, so only the open version is
+// superseded. It has to be the flag rather than the end date: an equality
+// delete matches values, and "the row whose effectiveTo is null" is not a value
+// every reader agrees to match on. A historized table with only an end date can
+// still merge — under copy-on-write, whose filter does express IS NULL.
+func (s MergeSpec) mergeOnReadDeleteKeys() ([]string, error) {
+	if s.Retention != RetainHistory {
+		return s.Keys, nil
+	}
+	if s.History.CurrentFlag == "" {
+		return nil, fmt.Errorf(
+			"UNSUPPORTED_MERGE_ENCODING: a historized merge-on-read needs a currentFlag "+
+				"column to isolate the open row; %q alone is expressible only under %q",
+			s.History.EffectiveTo, EncodingCopyOnWrite)
+	}
+	return append(append([]string{}, s.Keys...), s.History.CurrentFlag), nil
+}
+
+// keyRecord materialises only the columns the delete matches on.
+//
+// The current flag is synthesised rather than read from the frame: the batch
+// carries incoming rows, which have no opinion about the flag on the rows they
+// supersede. What the delete needs is "the open one", which is the flag set
+// true for every row.
+func keyRecord(f *frame.Frame, spec MergeSpec, deleteKeys []string) (arrow.Record, error) {
+	fields := make([]frame.Field, 0, len(deleteKeys))
+	cols := make([]*frame.Column, 0, len(deleteKeys))
+	for _, k := range deleteKeys {
+		if spec.Retention == RetainHistory && k == spec.History.CurrentFlag {
+			fld := frame.Field{Name: k, Kind: frame.KindBool}
+			c := frame.NewColumnFor(fld, f.NumRows())
+			for i := 0; i < f.NumRows(); i++ {
+				c.Append(frame.Bool(true))
+			}
+			fields = append(fields, fld)
+			cols = append(cols, c)
+			continue
+		}
+		j := indexOfField(f, k)
+		fields = append(fields, f.Fields[j])
+		cols = append(cols, f.Col(j))
+	}
+	return recordOfColumns(fields, cols, f.NumRows())
+}
+
+func recordOf(fields []frame.Field, f *frame.Frame) (arrow.Record, error) {
+	cols := make([]*frame.Column, len(fields))
+	for i := range fields {
+		cols[i] = f.Col(i)
+	}
+	return recordOfColumns(fields, cols, f.NumRows())
+}
+
+func recordOfColumns(fields []frame.Field, cols []*frame.Column, rows int) (arrow.Record, error) {
+	schema := arrowSchemaOf(fields)
+	bld := array.NewRecordBuilder(arrowmem.NewGoAllocator(), schema)
+	defer bld.Release()
+	for i := range fields {
+		appendColumn(bld.Field(i), cols[i], fields[i].Kind)
+	}
+	rec := bld.NewRecord()
+	if int(rec.NumRows()) != rows {
+		rec.Release()
+		return nil, fmt.Errorf(
+			"WRITE_FAILED: built %d rows from a frame of %d", rec.NumRows(), rows)
+	}
+	return rec, nil
+}
+
+// oneBatch adapts a single record to the sequence the delete writer consumes.
+func oneBatch(rec arrow.Record) iter.Seq2[arrow.RecordBatch, error] {
+	return func(yield func(arrow.RecordBatch, error) bool) {
+		yield(rec, nil)
+	}
+}
+
+// closeAndInsert builds what a historized merge actually writes.
+//
+// This is the half of SCD2 that keeps the merge non-destructive, and the reason
+// it is safe under compaction. Superseding the open row on its own discards the
+// values it held. Reading it first and re-emitting it — same values, its
+// current flag cleared, its end date set to when the incoming version starts —
+// turns the old version into an ordinary data row that stands on its own. The
+// original is then free to be superseded and compacted away, because nothing
+// unique to it remains there.
+//
+// So the merge writes two rows per changed key where it previously wrote one:
+//
+//	(2, Lyon, is_current=true,  effective_to=null)   read, then superseded
+//	(2, Lyon, is_current=false, effective_to=T)      re-emitted, keeps the past
+//	(2, Nice, is_current=true,  effective_to=null)   the incoming version
+//
+// A key the batch carries that the table has no open row for is an insert, and
+// contributes only its own row.
+func closeAndInsert(ctx context.Context, tbl *icetable.Table, incoming *frame.Frame, spec MergeSpec) (*frame.Frame, *frame.Frame, historyCounts, error) {
+	// What the scan may prune, and the one case where it may prune nothing.
+	//
+	// A delta batch says nothing about keys it omits, so only the open rows for
+	// its own keys are of interest and the scan is bounded by them. A snapshot
+	// is the whole population, so a key it omits has been deleted — and absence
+	// cannot be pushed into a predicate. Finding what is not there means
+	// reading every open row. That read is the floor for snapshot sources and
+	// no pushdown can lower it.
+	var (
+		filter iceberg.BooleanExpression
+		err    error
+	)
+	if spec.Completeness == Snapshot {
+		filter = spec.openRow()
+	} else if filter, err = keyFilter(incoming, spec); err != nil {
+		return nil, nil, historyCounts{}, err
+	}
+
+	open, err := sources.ScanTable(ctx, tbl, filter)
+	if err != nil {
+		return nil, nil, historyCounts{}, err
+	}
+
+	starts, err := startsByKey(incoming, spec)
+	if err != nil {
+		return nil, nil, historyCounts{}, err
+	}
+
+	// Where each key's incoming row is, and which keys are explicit deletions.
+	at := map[string]int{}
+	deleted := map[string]bool{}
+	for r := 0; r < incoming.NumRows(); r++ {
+		sig, ok := rowKey(incoming, spec.Keys, r)
+		if !ok {
+			continue
+		}
+		at[sig] = r
+		if spec.Deletes.isDelete(incoming, r) {
+			deleted[sig] = true
+		}
+	}
+
+	out := frame.New(incoming.Fields)
+	supersede := frame.New(open.Fields)
+	settled := map[string]bool{}
+	var counts historyCounts
+
+	for r := 0; r < open.NumRows(); r++ {
+		sig, ok := rowKey(open, spec.Keys, r)
+		if !ok {
+			continue
+		}
+		ir, present := at[sig]
+
+		end := frame.Value{}
+		wasDeleted := false
+		switch {
+		case !present && spec.Completeness == Snapshot:
+			// Deleted by absence. The commonest delete there is, and the only
+			// one with no incoming row to be dated from.
+			end, wasDeleted = *spec.SnapshotAt, true
+			counts.AbsentDeletes++
+
+		case !present:
+			// A delta said nothing about this key, so neither does the merge.
+			continue
+
+		case deleted[sig]:
+			end, wasDeleted = starts[sig], true
+
+		case unchangedFrom(open, r, incoming, ir, spec):
+			// Nothing tracked changed, so there is no new version to open and
+			// the row already there is still correct. Left alone — not
+			// superseded, so it must not reach the filter either, or a
+			// copy-on-write overwrite would remove a row nothing replaces.
+			settled[sig] = true
+			counts.Unchanged++
+			continue
+
+		default:
+			end = starts[sig]
+		}
+
+		row, err := closedRow(open, incoming.Fields, spec, r, end, wasDeleted)
+		if err != nil {
+			return nil, nil, historyCounts{}, err
+		}
+		if err := out.Append(row); err != nil {
+			return nil, nil, historyCounts{}, err
+		}
+		keep := make([]frame.Value, len(open.Fields))
+		open.RowInto(r, keep)
+		if err := supersede.Append(append([]frame.Value{}, keep...)); err != nil {
+			return nil, nil, historyCounts{}, err
+		}
+		counts.Closed++
+		if wasDeleted {
+			counts.Deleted++
+		}
+		settled[sig] = true
+	}
+
+	// A deletion contributes no open version: the key's history ends with the
+	// row just closed, carrying its end date and the deleted flag. That is the
+	// whole of a soft delete — the values are still there, and nothing was
+	// removed to express it.
+	for r := 0; r < incoming.NumRows(); r++ {
+		sig, ok := rowKey(incoming, spec.Keys, r)
+		if !ok {
+			continue
+		}
+		if deleted[sig] {
+			if !settled[sig] {
+				// Replaying a delete must stay harmless, so a delete for a key
+				// with no open row is counted, not failed — the asymmetry the
+				// PySpark engine records as missingDeletes.
+				counts.MissingDeletes++
+			}
+			continue
+		}
+		if counts.Unchanged > 0 && settled[sig] && !rowWasSuperseded(supersede, spec.Keys, sig) {
+			continue // unchanged: its open row stands
+		}
+		row := make([]frame.Value, len(incoming.Fields))
+		incoming.RowInto(r, row)
+		if err := out.Append(append([]frame.Value{}, row...)); err != nil {
+			return nil, nil, historyCounts{}, err
+		}
+	}
+	return out, supersede, counts, nil
+}
+
+// rowWasSuperseded reports whether a key is among the open rows being replaced.
+func rowWasSuperseded(supersede *frame.Frame, keys []string, sig string) bool {
+	for r := 0; r < supersede.NumRows(); r++ {
+		if s, ok := rowKey(supersede, keys, r); ok && s == sig {
+			return true
+		}
+	}
+	return false
+}
+
+// unchangedFrom reports whether every tracked column agrees between the open
+// row and the incoming one, so no new version is warranted.
+//
+// Equality is null-safe: a value that becomes null, or stops being null, is a
+// change. Columns the merge itself maintains are never compared — the open row
+// has a null end date and the incoming row does not carry one, and treating
+// that as a difference would make every row look changed.
+func unchangedFrom(open *frame.Frame, or int, incoming *frame.Frame, ir int, spec MergeSpec) bool {
+	tracked := spec.TrackedColumns
+	if len(tracked) == 0 {
+		for _, f := range incoming.Fields {
+			if spec.isMetadataColumn(f.Name) {
+				continue
+			}
+			tracked = append(tracked, f.Name)
+		}
+	}
+	for _, name := range tracked {
+		oi, ii := indexOfField(open, name), indexOfField(incoming, name)
+		if oi < 0 || ii < 0 {
+			return false
+		}
+		if !sameValue(open.Col(oi).At(or), incoming.Col(ii).At(ir)) {
+			return false
+		}
+	}
+	return true
+}
+
+// isMetadataColumn reports a column the merge maintains rather than carries.
+func (s MergeSpec) isMetadataColumn(name string) bool {
+	if s.History == nil {
+		return false
+	}
+	if s.Deletes != nil && name == s.Deletes.OperationColumn {
+		return true
+	}
+	switch name {
+	case s.History.CurrentFlag, s.History.EffectiveTo,
+		s.History.EffectiveFrom, s.History.DeletedFlag:
+		return true
+	}
+	return false
+}
+
+// sameValue is null-safe equality over the kinds a tracked column may hold.
+// Containers compare unequal, which errs toward opening a version rather than
+// missing one.
+func sameValue(a, b frame.Value) bool {
+	if a.Null || b.Null {
+		return a.Null && b.Null
+	}
+	if a.Kind != b.Kind {
+		return false
+	}
+	switch a.Kind {
+	case frame.KindInt, frame.KindTimestamp, frame.KindDate:
+		return a.I == b.I
+	case frame.KindString:
+		return a.S == b.S
+	case frame.KindBool:
+		return a.B == b.B
+	case frame.KindFloat:
+		return a.F == b.F
+	default:
+		return false
+	}
+}
+
+// historyCounts is what a historized merge did beyond writing the batch.
+type historyCounts struct {
+	// Closed is open versions re-emitted carrying an end date.
+	Closed int
+	// Deleted is how many of those were closed by a deletion rather than
+	// superseded.
+	Deleted int
+	// MissingDeletes is deletes for keys with no open row. Harmless by design
+	// — replaying a delete must stay a no-op — but counted, because a batch
+	// full of them usually means the keys are wrong.
+	MissingDeletes int
+	// AbsentDeletes is keys closed because a snapshot stopped carrying them.
+	AbsentDeletes int
+	// Unchanged is keys whose tracked columns matched, so no version opened.
+	Unchanged int
+}
+
+// startsByKey maps each incoming key to the instant its version begins.
+func startsByKey(incoming *frame.Frame, spec MergeSpec) (map[string]frame.Value, error) {
+	fromIdx := indexOfField(incoming, spec.History.EffectiveFrom)
+	if fromIdx < 0 {
+		return nil, fmt.Errorf(
+			"UNKNOWN_EFFECTIVE_FROM: %q is not a column of the frame being written",
+			spec.History.EffectiveFrom)
+	}
+	out := make(map[string]frame.Value, incoming.NumRows())
+	for r := 0; r < incoming.NumRows(); r++ {
+		sig, ok := rowKey(incoming, spec.Keys, r)
+		if !ok {
+			continue
+		}
+		v := incoming.Col(fromIdx).At(r)
+		if v.Null {
+			return nil, fmt.Errorf(
+				"NULL_EFFECTIVE_FROM: %q is null on an incoming row; a version with no "+
+					"start cannot close the one before it", spec.History.EffectiveFrom)
+		}
+		out[sig] = v
+	}
+	return out, nil
+}
+
+// closedRow re-emits an open row as a closed one: every value it held, its
+// current flag cleared, its end date set.
+func closedRow(open *frame.Frame, fields []frame.Field, spec MergeSpec, r int, end frame.Value, wasDeleted bool) ([]frame.Value, error) {
+	row := make([]frame.Value, len(fields))
+	for i, f := range fields {
+		switch f.Name {
+		case spec.History.CurrentFlag:
+			row[i] = frame.Bool(false)
+		case spec.History.EffectiveTo:
+			row[i] = end
+		case spec.History.DeletedFlag:
+			// The flag distinguishes a version ended by a deletion from one
+			// ended by being superseded, which is the only difference between
+			// the two once both are closed rows.
+			row[i] = frame.Bool(wasDeleted)
+		default:
+			j := indexOfField(open, f.Name)
+			if j < 0 {
+				return nil, fmt.Errorf(
+					"SCHEMA_MISMATCH: the table has no column %q to carry into its closed row",
+					f.Name)
+			}
+			row[i] = open.Col(j).At(r)
+		}
+	}
+	return row, nil
+}
+
+// rowKey renders a row's key columns as a signature. A null in any key column
+// means the row participates in no match, under the same rule the join obeys.
+func rowKey(f *frame.Frame, keys []string, r int) (string, bool) {
+	sig := ""
+	for _, k := range keys {
+		j := indexOfField(f, k)
+		if j < 0 {
+			return "", false
+		}
+		v := f.Col(j).At(r)
+		if v.Null {
+			return "", false
+		}
+		_, s, err := keyEqual(k, v)
+		if err != nil {
+			return "", false
+		}
+		sig += s + "|"
+	}
+	return sig, true
+}

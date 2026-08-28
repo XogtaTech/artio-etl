@@ -25,7 +25,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // Spec is one aggregation. The owning column is the implicit and only argument.

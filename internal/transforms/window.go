@@ -27,7 +27,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // Window is this package's own shape for an OVER clause, deliberately

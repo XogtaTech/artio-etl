@@ -51,6 +51,56 @@ the project's core promise, for expressiveness the UDF path delivers anyway.
 Spark-routed documents using real lambdas remain a typed refusal naming the
 feature.
 
+## v1.2 — governed writes: the blocker moved
+
+SCD2 and CDC are still absent, but **not for the reason `docs/FEASIBILITY.md`
+and the README give**. `iceberg-go` is already a direct dependency and ships
+row deltas, equality deletes, data-file replacement and `SnapshotAsOf`, so
+MERGE semantics are no longer what is missing. Nor are the SCD2 semantics open:
+the contract's `loadScd2` already fixes `effectiveFrom` as an input column and
+`effectiveTo`/`currentFlag` as stored interval metadata.
+
+What is actually missing is catalog access and a merge strategy. See
+[ADR 0001](adr/0001-iceberg-writes-without-spark.md).
+
+- **Done.** Catalog kinds `rest` and `glue` beside `hadoop`, with per-catalog
+  `properties` carrying auth and cloud FileIO config — so `s3://`, `gs://` and
+  `abfss://` warehouses are reachable, which a hadoop catalog cannot be. A
+  catalog declares `access`, defaulting to read-only.
+- **Done.** Both merge encodings, selected by the target's Iceberg format
+  version and reported in the result — v2 and later take merge-on-read, v1
+  takes copy-on-write, and an explicit merge-on-read on v1 is refused rather
+  than silently downgraded. See
+  [ADR 0002](adr/0002-merge-encoding-follows-the-target.md).
+- **Done.** Retention is declared per merge and has no default: a `historized`
+  merge supersedes only the row a key has open, so closed versions can never be
+  matched. The first cut matched every version of a key and destroyed history —
+  see ADR 0002's addendum.
+- **Done.** Close-and-insert: the open version is read and re-emitted carrying
+  its end date before the new version lands, so nothing is discarded and
+  compaction has nothing unique left to reclaim. Both encodings, verified
+  against real v1 and v2 tables.
+- **Done.** Soft deletes, and they are the only kind: a mandatory `deletedFlag`
+  means a deletion closes and marks the open version instead of removing it.
+  The contract's `deleteMode: "soft"` had no reference implementation — upstream
+  parses it and never reads it — so the semantics are defined in ADR 0002.
+- **Done.** Deletion by absence: a merge declares whether its batch is a `delta`
+  or a full `snapshot`, and a key missing from a snapshot is closed and marked
+  deleted. With change detection over tracked columns, so a daily snapshot does
+  not reopen every key every run.
+- **Proposed.** The contract change that unblocks documents: `loadScd2` gains a
+  required `deletedFlag` and a required `deletes` object declaring how a
+  deletion arrives — an explicit operation code, absence from a full snapshot,
+  or none at all. A batch does not reveal which, and guessing "snapshot" for a
+  delta closes every key the batch omits. See
+  [ADR 0003](adr/0003-scd2-declares-how-deletes-arrive.md) and
+  [the patch](proposals/loadScd2.proposed.json). Needs the contract owner's
+  agreement: the schema lives in the PySpark engine's repo.
+- **Next, once that lands.** Runner and load-spec wiring, where the read-only
+  catalog refusal from ADR 0001 becomes enforceable.
+- **Open.** Late-arriving rows, whose `effectiveFrom` precedes the current open
+  interval, split history rather than close it. Refused until designed.
+
 ## Final-phase items (scheduled, not started)
 
 - Live verification of the five non-Postgres connection dialects against real

@@ -6,13 +6,13 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/xogtatech/etl-engine-go/internal/aggregate"
-	"github.com/xogtatech/etl-engine-go/internal/contract"
-	"github.com/xogtatech/etl-engine-go/internal/frame"
-	"github.com/xogtatech/etl-engine-go/internal/guards"
-	"github.com/xogtatech/etl-engine-go/internal/joins"
-	"github.com/xogtatech/etl-engine-go/internal/predicate"
-	"github.com/xogtatech/etl-engine-go/internal/transforms"
+	"github.com/xogtatech/snook-etl/internal/aggregate"
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/guards"
+	"github.com/xogtatech/snook-etl/internal/joins"
+	"github.com/xogtatech/snook-etl/internal/predicate"
+	"github.com/xogtatech/snook-etl/internal/transforms"
 )
 
 // node is a named intermediate in a run: a block's output or a join's.

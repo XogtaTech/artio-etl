@@ -36,7 +36,7 @@ feature and its JSON pointer.
 
 | pipeline | refused because | what it would take |
 |---|---|---|
-| `customer_scd2` | load mode `scd2` | MERGE semantics, effective-from/to, tracked-column comparison |
+| `customer_scd2` | load mode `scd2` | the merge itself is built (`internal/targets`, ADR 0002); what is missing is the wiring from the load spec |
 | `orders_cdc` | load mode `cdc` | sequence ordering + a watermark; `pushparq upsert` already does the commit |
 
 Both remaining refusals are the same underlying gap: row-level MERGE. Everything

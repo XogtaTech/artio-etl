@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/xogtatech/etl-engine-go/internal/contract"
-	"github.com/xogtatech/etl-engine-go/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // bounds reads the page numbers back out of a predicate, as (lo, hi) with -1
@@ -127,9 +127,9 @@ func streamChecksum(t *testing.T, s *Streamed) (uint64, int) {
 // from the ordering. A ctid range that is off by a page would drop or duplicate
 // rows silently, which is exactly the failure this has to rule out.
 func TestAPartitionedReadReturnsTheSameRows(t *testing.T) {
-	path := os.Getenv("ETLGO_BENCH_CONNECTIONS")
+	path := os.Getenv("SNOOK_ETL_BENCH_CONNECTIONS")
 	if path == "" {
-		t.Skip("set ETLGO_BENCH_CONNECTIONS to a connections file")
+		t.Skip("set SNOOK_ETL_BENCH_CONNECTIONS to a connections file")
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {

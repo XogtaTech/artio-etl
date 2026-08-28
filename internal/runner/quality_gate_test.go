@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/etl-engine-go/internal/frame"
-	"github.com/xogtatech/etl-engine-go/internal/quality"
-	"github.com/xogtatech/etl-engine-go/internal/targets"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/quality"
+	"github.com/xogtatech/snook-etl/internal/targets"
 )
 
 func gateFixture(t *testing.T) *frame.Frame {

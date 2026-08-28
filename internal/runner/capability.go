@@ -17,10 +17,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/xogtatech/etl-engine-go/internal/aggregate"
-	"github.com/xogtatech/etl-engine-go/internal/contract"
-	"github.com/xogtatech/etl-engine-go/internal/joins"
-	"github.com/xogtatech/etl-engine-go/internal/transforms"
+	"github.com/xogtatech/snook-etl/internal/aggregate"
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/joins"
+	"github.com/xogtatech/snook-etl/internal/transforms"
 )
 
 // supportedLoadModes are the write modes this engine honours end to end.
@@ -96,8 +96,17 @@ func Check(doc *contract.Document) error {
 	for i, t := range doc.Pipeline.Targets {
 		where := fmt.Sprintf("/pipeline/targets/%d", i)
 		if !supportedLoadModes[t.Load.Mode] {
-			// The important one. scd2 and cdc need MERGE semantics and a
-			// watermark; writing the frame plainly would look like success.
+			// The important one: writing the frame plainly would look like
+			// success.
+			//
+			// The reason has moved, though, and the old one is worth not
+			// repeating. scd2 and cdc no longer wait on MERGE semantics —
+			// internal/targets implements close-and-insert over Iceberg both
+			// ways, with soft deletes and history that survives compaction
+			// (ADR 0002). What they wait on is the contract: `loadScd2` sets
+			// additionalProperties:false and has no `deletedFlag`, so a
+			// document cannot name the column a historized merge requires.
+			// That is a change to the shared schema, not to this engine.
 			bad = append(bad, fmt.Sprintf("load mode %q at %s", t.Load.Mode, where))
 		}
 	}
