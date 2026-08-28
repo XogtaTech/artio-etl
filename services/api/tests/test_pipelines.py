@@ -17,7 +17,10 @@ def read(client, path="customer_dim_load.pipeline.json"):
 def test_list_returns_the_seeded_pipelines(client) -> None:
     listing = client.get("/v1/pipelines").json()
 
-    assert {entry["name"] for entry in listing} == {"customer_dim_load", "orders_cdc_load"}
+    assert {entry["name"] for entry in listing} == {
+        "customer_dim_load", "orders_cdc_load", "revenue_by_region_rollup",
+        "zone_to_zone_load",
+    }
     assert all(entry["commitSha"] for entry in listing)
 
 

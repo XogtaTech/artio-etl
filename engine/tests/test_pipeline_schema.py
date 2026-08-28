@@ -26,6 +26,7 @@ EXPECTED_ERROR = {
     "db_table_mode_with_sql": ("/pipeline/blocks/0/source", "not"),
     "db_sql_mode_with_table": ("/pipeline/blocks/0/source", "not"),
     "db_mode_table_without_table": ("/pipeline/blocks/0/source", "required"),
+    "table_source_without_catalog": ("/pipeline/blocks/0/source", "required"),
     "connection_is_a_url": ("/pipeline/blocks/0/source/connection", "not"),
     "ebcdic_without_copybook_ref": ("/pipeline/blocks/1/source/layout", "required"),
     "ebcdic_with_wrong_layout_kind": ("/pipeline/blocks/1/source/layout/kind", "const"),

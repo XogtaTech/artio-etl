@@ -2,8 +2,8 @@
 
 The live cases here read a real EBCDIC file with a real copybook, which is the
 only way to know the option mapping is right — a fake would happily accept
-options Cobrix ignores. They need the spark-cobol jar, so the session is built
-per test module and skips when `ETL_ENGINE_COBRIX_PACKAGE` is unset.
+options Cobrix ignores. They need the spark-cobol jar, which the shared Spark
+fixture resolves before its single session starts.
 """
 
 import os
@@ -21,16 +21,13 @@ from etl_engine.sources.cobrix import (
     decode_copybook,
 )
 from etl_engine.sources.connections import Connection, MappingConnectionResolver
-from etl_engine.spark_env import configure_environment
+from etl_engine.spark_packages import COBRIX_PACKAGE_VARIABLE, SPARK_PACKAGE_VARIABLES
 
 COPYBOOK = """
         01  CUSTOMER-RECORD.
            05  CUST-ID     PIC X(4).
            05  CUST-NAME   PIC X(10).
 """
-
-COBRIX_PACKAGE_VARIABLE = "ETL_ENGINE_COBRIX_PACKAGE"
-
 
 def block(file_format="ebcdic", path="landing/accounts", ref="layouts/accounts.cpy", options=None):
     layout_kind = "copybook" if file_format == "ebcdic" else "file-layout"
@@ -184,7 +181,7 @@ def test_the_registry_covers_every_file_format() -> None:
     registry = build_source_registry(object(), MappingConnectionResolver({}))
 
     assert set(registry.supported) == {
-        "jdbc", "odbc",
+        "iceberg", "delta", "jdbc", "odbc",
         "file/parquet", "file/orc", "file/avro", "file/csv", "file/ebcdic", "file/fixed",
     }
 
@@ -194,36 +191,22 @@ def test_mainframe_formats_are_exactly_the_ones_spark_cannot_read() -> None:
     assert set(DEFAULT_ENCODING) == set(MAINFRAME_FORMATS)
 
 
+def test_the_shared_spark_session_resolves_cobrix_before_startup() -> None:
+    assert COBRIX_PACKAGE_VARIABLE in SPARK_PACKAGE_VARIABLES
+
+
 # --- against a real Cobrix reader -------------------------------------------
 
 @pytest.fixture(scope="module")
-def cobrix_spark():
-    """A session with spark-cobol on the classpath, or a skip."""
-    package = os.environ.get(COBRIX_PACKAGE_VARIABLE)
-    if not package:
+def cobrix_spark(spark):
+    """The shared session, once spark-cobol is known to be on its classpath."""
+    if not os.environ.get(COBRIX_PACKAGE_VARIABLE):
         pytest.skip(
             "set {} (e.g. za.co.absa.cobrix:spark-cobol_2.13:2.9.9) to read EBCDIC".format(
                 COBRIX_PACKAGE_VARIABLE
             )
         )
-    pytest.importorskip("pyspark")
-    if not configure_environment():
-        pytest.skip("a JDK is required to start a Spark session")
-
-    from pyspark.sql import SparkSession
-
-    session = (
-        SparkSession.builder.master("local[1]")
-        .appName("etl-engine-cobrix-tests")
-        .config("spark.jars.packages", package)
-        .config("spark.ui.enabled", "false")
-        .getOrCreate()
-    )
-    session.sparkContext.setLogLevel("ERROR")
-    try:
-        yield session
-    finally:
-        session.stop()
+    return spark
 
 
 def write_ebcdic(directory, records) -> str:

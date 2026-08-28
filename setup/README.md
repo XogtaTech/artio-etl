@@ -42,6 +42,21 @@ knobs are deliberately left to the operator:
   load. Naming the version is a decision, not a default.
 - `CONTROL_PLANE_ENGINE_TOKEN` — run ingestion stays closed until it is set.
 
+For Spark 4.2 before an Iceberg release is available, build the pinned upstream
+PR revision outside the repository and pass its path to the installer:
+
+```sh
+JAVA_HOME=/path/to/jdk-21 setup/build-iceberg-spark42.sh /opt/etl-engine/jars
+ETL_ENGINE_ICEBERG_JAR=/opt/etl-engine/jars/iceberg-spark-runtime-4.2_2.13-fd0d03b.jar \
+  bash setup/install.sh
+```
+
+The generated `engine.env` retains the JAR path and the runtime session loads it
+before catalogs are configured. Do not also set `ETL_ENGINE_ICEBERG_VERSION` or
+put an Iceberg runtime in `ETL_ENGINE_PACKAGES`. This artifact is commit-pinned,
+checksummed, and validated locally, but remains unreleased; replace it with the
+Maven release when upstream ships Spark 4.2 support.
+
 `doctor.py` separates required checks (Python, JDK, pyspark, the contracts, the
 examples) from optional ones (Cobrix, Iceberg, a reachable control plane), so a
 design workstation reports healthy without a table format installed. `--json`

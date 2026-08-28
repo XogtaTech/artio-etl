@@ -108,7 +108,8 @@ The *outcomes* are covered too, through the rewrite strategy against real tables
 batch leaving history alone, CDC insert/update/delete, replay idempotence. Those
 rules are strategy-independent, so what they prove holds for `merge` as well.
 
-What remains unproven is the `merge` **commit** itself. Those tests exist
-(`test_targets_registry.py`) and need an Iceberg runtime built for the installed
-Spark — set `ETL_ENGINE_ICEBERG_PACKAGE` to the matching coordinate. They skip
-when it is unset, which today is always: no Iceberg release targets Spark 4.2.
+The `merge` **commit** is proven by `test_targets_registry.py` against the pinned
+source build of Apache Iceberg PR #14984 for Spark 4.2. Set
+`ETL_ENGINE_ICEBERG_JAR` to that shaded runtime, or set
+`ETL_ENGINE_ICEBERG_PACKAGE` once a matching release exists. The tests skip when
+neither is configured; no released Iceberg artifact targets Spark 4.2 today.

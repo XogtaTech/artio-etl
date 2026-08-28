@@ -1,0 +1,31 @@
+{
+  "version": "1.5",
+  "pipeline": {
+    "name": "zone_to_zone_load",
+    "description": "Read the governed bronze Iceberg table and publish the curated silver zone as Delta without returning to the original source",
+    "blocks": [
+      {
+        "name": "df_bronze_orders",
+        "source": {
+          "kind": "iceberg",
+          "catalog": "lake",
+          "table": "bronze.orders"
+        },
+        "columns": [
+          { "name": "order_id", "type": "bigint", "keep": true },
+          { "name": "order_date", "type": "date", "keep": true },
+          { "name": "amount", "type": "decimal(12,2)", "keep": true }
+        ]
+      }
+    ],
+    "targets": [
+      {
+        "block": "df_bronze_orders",
+        "format": "delta",
+        "catalog": "lake",
+        "table": "silver.orders",
+        "load": { "mode": "append" }
+      }
+    ]
+  }
+}

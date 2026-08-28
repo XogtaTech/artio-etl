@@ -106,6 +106,7 @@ class StageResult:
     cached: bool = False
     #: Why a guard ruled this stage out, in the guard's own terms.
     skip_reason: Optional[str] = None
+    details: Mapping[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         result = {
@@ -389,6 +390,7 @@ def execute_plan(
                     # own aggregation, so prefer that over nothing when the
                     # writer could not say.
                     rows_written=result.rows_written or _counted_rows(reports, target.block),
+                    details=result.details,
                 )
             else:
                 settle(name, "target", SKIPPED, started, skip_reason=reason)

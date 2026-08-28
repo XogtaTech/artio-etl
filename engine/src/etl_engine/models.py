@@ -30,6 +30,8 @@ class SourceKind(StrEnum):
     JDBC = "jdbc"
     ODBC = "odbc"
     FILE = "file"
+    ICEBERG = "iceberg"
+    DELTA = "delta"
 
 
 class DatabaseMode(StrEnum):
@@ -329,11 +331,40 @@ class FileSource:
         return result
 
 
+@dataclass(frozen=True, slots=True)
+class TableSource:
+    kind: SourceKind
+    catalog: str
+    table: str
+    options: Mapping[str, JsonValue] = field(default_factory=dict)
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "TableSource":
+        return TableSource(
+            kind=SourceKind(document["kind"]),
+            catalog=document["catalog"],
+            table=document["table"],
+            options=_freeze(document.get("options", {})),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {
+            "kind": str(self.kind),
+            "catalog": self.catalog,
+            "table": self.table,
+        }
+        if self.options:
+            result["options"] = _thaw(self.options)
+        return result
+
+
 def parse_source(document: Mapping[str, JsonValue]):
     """Dispatch on the discriminator, matching the schema's if/then encoding."""
     kind = SourceKind(document["kind"])
     if kind is SourceKind.FILE:
         return FileSource.parse(document)
+    if kind in {SourceKind.ICEBERG, SourceKind.DELTA}:
+        return TableSource.parse(document)
     return DatabaseSource.parse(document)
 
 

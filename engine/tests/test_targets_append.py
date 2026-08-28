@@ -69,6 +69,17 @@ class FakeCatalog:
 class FakeSpark:
     def __init__(self, existing=()) -> None:
         self.catalog = FakeCatalog(existing)
+        self.queries = []
+
+    def sql(self, statement):
+        self.queries.append(statement)
+
+        class Result:
+            @staticmethod
+            def collect():
+                return [(918273645, "s3://warehouse/metadata/snap-918273645.avro")]
+
+        return Result()
 
 
 QUALIFIED = "`polaris_prod`.`gold`.`customer_dim`"
@@ -78,6 +89,19 @@ QUALIFIED = "`polaris_prod`.`gold`.`customer_dim`"
 
 def test_catalog_and_table_are_joined_and_quoted() -> None:
     assert qualified_name(target()) == QUALIFIED
+
+
+def test_iceberg_write_binds_committed_snapshot_metadata() -> None:
+    spark = FakeSpark(existing=(QUALIFIED,))
+    result = AppendTargetWriter(spark).write(FakeFrame(), target())
+
+    assert result.details["snapshotId"] == 918273645
+    assert result.details["manifestListPath"].endswith("snap-918273645.avro")
+    assert spark.queries == [
+        "SELECT snapshot_id FROM {}.`snapshots` LIMIT 0".format(QUALIFIED),
+        "SELECT snapshot_id, manifest_list FROM {}.`snapshots` "
+        "ORDER BY committed_at DESC LIMIT 1".format(QUALIFIED)
+    ]
 
 
 def test_a_single_part_table_still_qualifies() -> None:
@@ -169,6 +193,44 @@ def test_create_missing_creates_the_table() -> None:
     assert result.details["action"] == "create"
 
 
+def test_create_missing_reuses_a_local_v1_table() -> None:
+    class UnsupportedV2Writer(FakeWriterBuilder):
+        def append(self):
+            raise RuntimeError("Cannot write into v1 table")
+
+    class LegacyWriter:
+        def __init__(self, frame) -> None:
+            self.frame = frame
+
+        def mode(self, value):
+            self.frame.legacy_mode = value
+            return self
+
+        def insertInto(self, name):  # noqa: N802 - mirrors Spark's API
+            self.frame.identifier = name
+            self.frame.actions.append("insertInto")
+
+    class LocalFrame(FakeFrame):
+        legacy_mode = None
+
+        def writeTo(self, name):  # noqa: N802 - mirrors Spark's API
+            self.identifier = name
+            return UnsupportedV2Writer(self)
+
+        @property
+        def write(self):
+            return LegacyWriter(self)
+
+    frame = LocalFrame()
+    result = AppendTargetWriter(
+        FakeSpark(existing={QUALIFIED}), create_missing=True
+    ).write(frame, target("append"))
+
+    assert frame.actions == ["insertInto"]
+    assert frame.legacy_mode == "append"
+    assert result.details["action"] == "append-v1-local"
+
+
 def test_row_counts_are_not_reported_by_default() -> None:
     # Counting would cost an extra Spark action (blueprint §12).
     frame, spark = FakeFrame(), FakeSpark(existing={QUALIFIED})
@@ -201,6 +263,43 @@ def test_create_then_append_accumulates_rows(spark, iceberg, tmp_path) -> None:
     writer.write(customers(spark), spec)
 
     assert spark.table("{}.gold.append_target".format(iceberg)).count() == 4
+
+
+def test_create_then_append_accumulates_rows_in_local_catalog(spark) -> None:
+    name = "local_v1_append_target"
+    spark.sql("DROP TABLE IF EXISTS spark_catalog.default.{}".format(name))
+    spec = target(catalog="spark_catalog", table="default." + name)
+    writer = AppendTargetWriter(spark, create_missing=True)
+
+    try:
+        writer.write(customers(spark), spec)
+        result = writer.write(customers(spark), spec)
+
+        assert result.details["action"] == "append-v1-local"
+        assert spark.table("spark_catalog.default." + name).count() == 4
+    finally:
+        spark.sql("DROP TABLE IF EXISTS spark_catalog.default.{}".format(name))
+
+
+def test_create_then_overwrite_replaces_rows_in_local_catalog(spark) -> None:
+    name = "local_v1_overwrite_target"
+    spark.sql("DROP TABLE IF EXISTS spark_catalog.default.{}".format(name))
+    spec = target(
+        "overwrite",
+        catalog="spark_catalog",
+        table="default." + name,
+        strategy="table",
+    )
+    writer = AppendTargetWriter(spark, create_missing=True)
+
+    try:
+        writer.write(customers(spark), spec)
+        result = writer.write(customers(spark).limit(1), spec)
+
+        assert result.details["action"] == "overwrite-v1-local"
+        assert spark.table("spark_catalog.default." + name).count() == 1
+    finally:
+        spark.sql("DROP TABLE IF EXISTS spark_catalog.default.{}".format(name))
 
 
 def test_overwrite_replaces_the_contents(spark, iceberg) -> None:

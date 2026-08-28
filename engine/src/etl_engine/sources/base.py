@@ -22,12 +22,13 @@ from etl_engine.errors import (
     ValidationError,
     pointer,
 )
-from etl_engine.models import BlockSpec, DatabaseSource, FileFormat, FileSource, SourceKind
+from etl_engine.models import BlockSpec, DatabaseSource, FileFormat, FileSource, SourceKind, TableSource
 
 #: Layout artifacts fetched at the pinned commit, keyed by repository path.
 ArtifactMap = Mapping[str, bytes]
 
 DATABASE_KINDS = frozenset({SourceKind.JDBC, SourceKind.ODBC})
+TABLE_KINDS = frozenset({SourceKind.ICEBERG, SourceKind.DELTA})
 
 #: Formats whose schema is carried by the data itself.
 SELF_DESCRIBING = frozenset({FileFormat.AVRO, FileFormat.PARQUET, FileFormat.ORC})
@@ -74,6 +75,10 @@ class SourceReaderRegistry:
     def register_file(self, reader: SourceReader, formats: Iterable[FileFormat]) -> None:
         for file_format in formats:
             self.register(ReaderKey(SourceKind.FILE, file_format), reader)
+
+    def register_table(self, reader: SourceReader, kinds: Iterable[SourceKind] = TABLE_KINDS) -> None:
+        for kind in kinds:
+            self.register(ReaderKey(kind), reader)
 
     def supports(self, block: BlockSpec) -> bool:
         return reader_key(block) in self._readers
@@ -166,4 +171,6 @@ def describe_source(block: BlockSpec) -> str:
         return "{} ({})".format(source.kind, source.mode)
     if isinstance(source, FileSource):
         return "file ({})".format(source.format)
+    if isinstance(source, TableSource):
+        return "{} table".format(source.kind)
     return "unknown"

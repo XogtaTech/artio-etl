@@ -14,8 +14,9 @@ Every piece of development on this product is tracked in **Jira** and versioned 
 - Default branch `main` is protected; all work goes through pull requests.
 - **Branch naming carries the Jira key**: `feature/ETL-123-transform-registry`, `fix/ETL-207-scd2-closeout`. Jira and Bitbucket are natively integrated — branches, commits, and PRs containing the key auto-link to the issue (enable the DVCS/Atlassian link between your Jira and Bitbucket sites). That's what makes "every development tracked" automatic rather than a discipline problem.
 - **Commit messages start with the Jira key**: `ETL-123: generate registry from spark catalog`. Smart commits (`ETL-123 #close`) work out of the box.
+- **Every outside contribution is DCO-signed**: read Developer Certificate of Origin 1.1 at <https://developercertificate.org/> and use `git commit -s`. Maintainers must not merge a commit without a valid `Signed-off-by: Name <email>` trailer.
 - PRs: reference the Jira key in the title; require the CI **dry-run gate** (Bitbucket Pipelines running engine validate + plan on a local driver) once M2 lands.
 
 ## Workflow summary
 
-Jira issue → branch with key → commits with key → Bitbucket PR (dry-run CI gate) → merge → Jira transitions via smart commit or PR automation.
+Jira issue → branch with key → DCO-signed commits with key → Bitbucket PR (dry-run CI gate) → merge → Jira transitions via smart commit or PR automation.

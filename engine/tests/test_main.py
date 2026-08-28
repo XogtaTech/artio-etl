@@ -7,6 +7,7 @@ launched the way an operator launches it.
 """
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -23,10 +24,19 @@ EXAMPLE = REPOSITORY_ROOT / "examples/customer_dim_load.pipeline.json"
 
 def launch(*argv, timeout=180):
     """Run the entrypoint in a fresh interpreter, as an operator would."""
+    environment = {
+        "PYTHONPATH": str(SOURCE_ROOT),
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(Path.home()),
+    }
+    java_home = os.environ.get("JAVA_HOME")
+    if java_home:
+        environment["JAVA_HOME"] = java_home
+        environment["PATH"] = "{}:/usr/bin:/bin".format(Path(java_home) / "bin")
     return subprocess.run(
         [sys.executable, "-m", "etl_engine.main", *argv],
         cwd=REPOSITORY_ROOT,
-        env={"PYTHONPATH": str(SOURCE_ROOT), "PATH": "/usr/bin:/bin", "HOME": str(Path.home())},
+        env=environment,
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -104,8 +114,9 @@ def test_source_registry_covers_every_reader() -> None:
 
     # Mainframe formats included: Cobrix reads what Spark has no reader for.
     assert registry.supported == (
+        "delta",
         "file/avro", "file/csv", "file/ebcdic", "file/fixed", "file/orc", "file/parquet",
-        "jdbc", "odbc",
+        "iceberg", "jdbc", "odbc",
     )
 
 

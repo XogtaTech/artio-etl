@@ -36,6 +36,7 @@ def raaga_context() -> RaagaContext:
         environment_id="onprem-prod",
         identity_audit_handle="sha256:identity",
         component_version="0.1.0",
+        container_image_digest="sha256:" + "a" * 64,
         definition_version="git:abc123",
     )
 
@@ -86,6 +87,7 @@ def test_success_bundle_contains_api_ready_governance_and_native_lineage(tmp_pat
     assert len(bundle["dataset_versions"]) == 1
     assert bundle["evidence_events"][0]["operation_type"] == "TRANSFORM"
     assert bundle["evidence_events"][0]["status"] == "SUCCEEDED"
+    assert bundle["evidence_events"][0]["container_image_digest"] == "sha256:" + "a" * 64
     assert [event["eventType"] for event in bundle["openlineage_events"]] == [
         "START", "COMPLETE",
     ]

@@ -95,7 +95,9 @@ const uniqueName = (document: PipelineDocument, stem: string): string => {
 
 /** Schema-valid placeholders: an author edits them, the validator stays quiet. */
 export const newSource = (kind: SourceKind): Source =>
-  kind === 'file'
+  kind === 'iceberg' || kind === 'delta'
+    ? { kind, catalog: 'catalog', table: 'schema.table' }
+    : kind === 'file'
     ? { kind: 'file', connection: 'new_connection', format: 'parquet', path: 'landing/data' }
     : { kind, connection: 'new_connection', mode: 'table', table: 'schema.table' }
 
@@ -213,7 +215,11 @@ export const editorReducer = (state: EditorState, action: EditorAction): EditorS
 
     case 'addBlock': {
       const block = newBlock(state.document, action.kind)
-      return withPipeline(state, { blocks: [...pipeline.blocks, block] }, block.name)
+      const next = withPipeline(state, { blocks: [...pipeline.blocks, block] }, block.name)
+      return {
+        ...next,
+        document: { ...next.document, version: requiredVersion(next.document) },
+      }
     }
 
     case 'addJoin': {
@@ -253,7 +259,11 @@ export const editorReducer = (state: EditorState, action: EditorAction): EditorS
             : 'true',
         ],
       }
-      return withPipeline(state, { joins: [...(pipeline.joins ?? []), node] }, node.name)
+      const next = withPipeline(state, { joins: [...(pipeline.joins ?? []), node] }, node.name)
+      return {
+        ...next,
+        document: { ...next.document, version: requiredVersion(next.document) },
+      }
     }
 
     case 'renameNode': {
@@ -284,12 +294,17 @@ export const editorReducer = (state: EditorState, action: EditorAction): EditorS
       )
     }
 
-    case 'setSource':
-      return withPipeline(state, {
+    case 'setSource': {
+      const next = withPipeline(state, {
         blocks: pipeline.blocks.map((block) =>
           block.name === action.block ? { ...block, source: action.source } : block,
         ),
       })
+      return {
+        ...next,
+        document: { ...next.document, version: requiredVersion(next.document) },
+      }
+    }
 
     case 'setCache':
       return withPipeline(state, {

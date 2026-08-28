@@ -23,6 +23,7 @@ from etl_engine.models import (
     LoadMode,
     PipelineDefinition,
     SourceKind,
+    TableSource,
     TargetFormat,
     parse_pipeline,
     parse_source,
@@ -91,6 +92,22 @@ def test_source_dispatch_matches_the_discriminator() -> None:
     assert database.mode is DatabaseMode.SQL
     assert isinstance(file_source, FileSource)
     assert file_source.format is FileFormat.PARQUET
+
+
+@pytest.mark.parametrize("kind", ["iceberg", "delta"])
+def test_table_source_dispatch_preserves_catalog_identity(kind) -> None:
+    document = {
+        "kind": kind,
+        "catalog": "bronze",
+        "table": "sales.orders",
+        "options": {"snapshot-id": 42} if kind == "iceberg" else {"versionAsOf": 3},
+    }
+
+    source = parse_source(document)
+
+    assert isinstance(source, TableSource)
+    assert source.kind is SourceKind(kind)
+    assert source.to_dict() == document
 
 
 def test_column_output_name_prefers_the_alias() -> None:

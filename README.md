@@ -32,3 +32,17 @@ A visual, metadata-driven ETL platform. Pipelines are designed on a block canvas
 
 Start with [`docs/SPEC.md`](docs/SPEC.md).
 Implement from [`docs/IMPLEMENTATION_BLUEPRINT.md`](docs/IMPLEMENTATION_BLUEPRINT.md), which freezes the v1 contracts, algorithms, and file-by-file order.
+
+## Local development
+
+The governance binding is bundled with the source-only delivery and is not
+fetched from PyPI. From the delivery root, install it and the engine in order:
+
+```bash
+./bootstrap-python.sh etl-engine
+etl-engine/engine/.venv/bin/python -m pytest etl-engine/engine/tests
+```
+
+For a manual install from `etl-engine/engine`, install
+`../../xogtatech-platform-shared/governance-contract/generated/python` before
+running `python -m pip install -e '.[dev]'`.

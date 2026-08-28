@@ -35,6 +35,10 @@ from etl_engine.errors import (
 )
 from etl_engine.interpreter.execute import WriteResult
 from etl_engine.models import LoadMode, LoadSpec, TargetFormat, TargetSpec
+from etl_engine.targets.iceberg import (
+    committed_snapshot_evidence,
+    supports_snapshot_metadata,
+)
 from etl_engine.targets.append import IDENTIFIER_PART, qualified_name
 
 #: What one incoming row does to the target.
@@ -520,20 +524,27 @@ class Scd2TargetWriter:
         self._verify_input(dataframe, columns, index)
         self._verify_target(table, columns, index)
 
+        capture_snapshot = target.format is TargetFormat.ICEBERG and (
+            supports_snapshot_metadata(self._spark, table)
+        )
+
         if self._strategy == REWRITE:
             applied = self._rewrite(dataframe, columns, table, target, index)
         else:
-            staged = self._stage(dataframe, columns)
+            staged = self._stage(dataframe, columns, table)
             statement = merge_statement(
                 table, staged, columns, self._insert_columns(dataframe, columns)
             )
             applied = self._commit(statement, target, index)
 
+        details = {"table": table, "mode": "scd2", "strategy": self._strategy, **applied}
+        if capture_snapshot:
+            details.update(committed_snapshot_evidence(self._spark, table))
         return WriteResult(
             # Present when the strategy already knew the number; a merge does
             # not, and inventing one would cost the extra pass §12 avoids.
             rows_written=applied.pop("rowsWritten", None),
-            details={"table": table, "mode": "scd2", "strategy": self._strategy, **applied},
+            details=details,
         )
 
     def _rewrite(
@@ -699,25 +710,38 @@ class Scd2TargetWriter:
     def _insert_columns(self, dataframe: Any, columns: Scd2Columns) -> List[str]:
         return [name for name in dataframe.columns] + list(columns.metadata)
 
-    def _stage(self, dataframe: Any, columns: Scd2Columns) -> str:
+    def _stage(self, dataframe: Any, columns: Scd2Columns, table: str) -> str:
         """Register the staged rows as a temporary view for the merge.
 
-        Each row appears twice: once to close the current version and once to
-        insert the new one, distinguished by the merge key being null.
+        Changed rows appear twice: once to close the current version and once
+        to insert the new one. New rows appear only as inserts, and unchanged
+        rows do not enter the merge.
         """
         from pyspark.sql import functions as F  # noqa: N812
 
-        base = dataframe
-        close_rows = base.select(
-            *base.columns,
-            F.lit(None).cast(base.schema[columns.effective_from].dataType).alias(columns.effective_to),
+        keys = list(columns.keys)
+        current = self._spark.table(table).filter(F.col(columns.current_flag) == True)  # noqa: E712
+        matched = current.alias("t").join(dataframe.alias("s"), keys, "inner")
+        differs = None
+        for name in columns.tracked:
+            condition = ~F.col("t.{}".format(name)).eqNullSafe(F.col("s.{}".format(name)))
+            differs = condition if differs is None else (differs | condition)
+        changed = matched.filter(differs).select(
+            *[F.col("s.{}".format(name)).alias(name) for name in dataframe.columns]
+        )
+        unseen = dataframe.join(current.select(*keys), keys, "left_anti")
+        inserting = changed.unionByName(unseen)
+
+        close_rows = changed.select(
+            *changed.columns,
+            F.lit(None).cast(dataframe.schema[columns.effective_from].dataType).alias(columns.effective_to),
             F.lit(False).alias(columns.current_flag),
             F.concat_ws("\x1f", *[F.col(key).cast("string") for key in columns.keys]).alias(MERGE_KEY),
             F.lit("close").alias(ACTION_COLUMN),
         )
-        insert_rows = base.select(
-            *base.columns,
-            F.lit(None).cast(base.schema[columns.effective_from].dataType).alias(columns.effective_to),
+        insert_rows = inserting.select(
+            *inserting.columns,
+            F.lit(None).cast(dataframe.schema[columns.effective_from].dataType).alias(columns.effective_to),
             F.lit(True).alias(columns.current_flag),
             F.lit(None).cast("string").alias(MERGE_KEY),
             F.lit("insert").alias(ACTION_COLUMN),

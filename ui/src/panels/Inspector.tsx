@@ -29,6 +29,7 @@ import {
   groupedOutput,
   isAggregating,
   isFileSource,
+  isTableSource,
   outputColumns,
   preGroupColumns,
   producedColumns,
@@ -303,11 +304,14 @@ const SourceSection = ({ block, dispatch }: SourceSectionProps) => {
     if (kind === source.kind) return
     // Each source variant forbids the other's fields, so this builds a fresh
     // source rather than patching across the discriminator.
-    set(
-      kind === 'file'
-        ? { kind: 'file', connection: source.connection, format: 'parquet', path: 'landing/data' }
-        : { kind, connection: source.connection, mode: 'table', table: 'schema.table' },
-    )
+    if (kind === 'iceberg' || kind === 'delta') {
+      set({ kind, catalog: 'catalog', table: 'schema.table' })
+      return
+    }
+    const connection = isTableSource(source) ? 'new_connection' : source.connection
+    set(kind === 'file'
+      ? { kind: 'file', connection, format: 'parquet', path: 'landing/data' }
+      : { kind, connection, mode: 'table', table: 'schema.table' })
   }
 
   return (
@@ -320,19 +324,42 @@ const SourceSection = ({ block, dispatch }: SourceSectionProps) => {
           <option value="jdbc">jdbc</option>
           <option value="odbc">odbc</option>
           <option value="file">file</option>
+          <option value="iceberg">iceberg</option>
+          <option value="delta">delta</option>
         </select>
       </div>
 
-      <div className="field-row">
-        <label>Connection</label>
-        <input
-          type="text"
-          value={source.connection}
-          onChange={(event) => set({ ...source, connection: event.target.value })}
-        />
-      </div>
+      {!isTableSource(source) && (
+        <div className="field-row">
+          <label>Connection</label>
+          <input
+            type="text"
+            value={source.connection}
+            onChange={(event) => set({ ...source, connection: event.target.value })}
+          />
+        </div>
+      )}
 
-      {isFileSource(source) ? (
+      {isTableSource(source) ? (
+        <>
+          <div className="field-row">
+            <label>Catalog</label>
+            <input
+              type="text"
+              value={source.catalog}
+              onChange={(event) => set({ ...source, catalog: event.target.value })}
+            />
+          </div>
+          <div className="field-row">
+            <label>Table</label>
+            <input
+              type="text"
+              value={source.table}
+              onChange={(event) => set({ ...source, table: event.target.value })}
+            />
+          </div>
+        </>
+      ) : isFileSource(source) ? (
         <>
           <div className="field-row">
             <label>Format</label>
@@ -457,8 +484,9 @@ const SourceSection = ({ block, dispatch }: SourceSectionProps) => {
       </div>
 
       <p className="hint">
-        Credentials live in the connection registry, never in the pipeline JSON — a block names a
-        connection and nothing more.
+        {isTableSource(source)
+          ? 'Catalog credentials and endpoints live in deployment configuration, never in pipeline JSON.'
+          : 'Credentials live in the connection registry, never in pipeline JSON.'}
       </p>
     </div>
   )

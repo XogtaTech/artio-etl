@@ -30,6 +30,10 @@ from etl_engine.errors import (
 )
 from etl_engine.interpreter.execute import WriteResult
 from etl_engine.models import LoadMode, TargetFormat, TargetSpec
+from etl_engine.targets.iceberg import (
+    committed_snapshot_evidence,
+    supports_snapshot_metadata,
+)
 
 #: Modes this writer implements. Anything else is refused, not approximated.
 SUPPORTED_MODES = frozenset({LoadMode.APPEND, LoadMode.OVERWRITE})
@@ -39,6 +43,11 @@ SUPPORTED_MODES = frozenset({LoadMode.APPEND, LoadMode.OVERWRITE})
 SUPPORTED_OVERWRITE_STRATEGIES = frozenset({"table"})
 
 SUPPORTED_FORMATS = frozenset({TargetFormat.ICEBERG, TargetFormat.DELTA})
+
+V1_WRITE_MARKERS = (
+    "cannot write into v1 table",
+    "does not support replace table as select",
+)
 
 #: One part of a table identifier. Parts are backtick-quoted, so a backtick or a
 #: dot inside a part cannot be expressed and is rejected instead.
@@ -114,6 +123,10 @@ class AppendTargetWriter:
         name = qualified_name(target, index)
         exists = self._table_exists(name)
 
+        capture_snapshot = target.format is TargetFormat.ICEBERG and (
+            not exists or supports_snapshot_metadata(self._spark, name)
+        )
+
         if not exists and not self._create_missing:
             raise RuntimeExecutionError([
                 ValidationError(
@@ -125,21 +138,33 @@ class AppendTargetWriter:
             ])
 
         writer = dataframe.writeTo(name)
-        if not exists:
-            writer.create()
-            action = "create"
-        elif target.load.mode is LoadMode.APPEND:
-            writer.append()
-            action = "append"
-        else:
-            # Full-table replace, committed by the table format rather than by
-            # deleting files and hoping the next read sees the new ones.
-            writer.replace()
-            action = "replace"
+        try:
+            if not exists:
+                writer.create()
+                action = "create"
+            elif target.load.mode is LoadMode.APPEND:
+                writer.append()
+                action = "append"
+            else:
+                # Full-table replace, committed by the table format rather than by
+                # deleting files and hoping the next read sees the new ones.
+                writer.replace()
+                action = "replace"
+        except Exception as failure:  # noqa: BLE001 - capability mismatch is inspected below
+            if not (self._create_missing and exists and _is_v1_write_failure(failure)):
+                raise
+            legacy = dataframe.write.mode(
+                "append" if target.load.mode is LoadMode.APPEND else "overwrite"
+            )
+            legacy.insertInto(name)
+            action = "append-v1-local" if target.load.mode is LoadMode.APPEND else "overwrite-v1-local"
 
+        details = {"table": name, "mode": str(target.load.mode), "action": action}
+        if capture_snapshot:
+            details.update(committed_snapshot_evidence(self._spark, name))
         return WriteResult(
             rows_written=None,
-            details={"table": name, "mode": str(target.load.mode), "action": action},
+            details=details,
         )
 
     def _table_exists(self, name: str) -> bool:
@@ -151,6 +176,11 @@ class AppendTargetWriter:
             return bool(exists(name))
         except Exception:  # noqa: BLE001 - an unreachable catalog fails on write
             return False
+
+
+def _is_v1_write_failure(failure: BaseException) -> bool:
+    message = str(failure).lower()
+    return any(marker in message for marker in V1_WRITE_MARKERS)
 
 
 def writer_for(target: TargetSpec) -> Optional[str]:

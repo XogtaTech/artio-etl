@@ -23,6 +23,13 @@ the contract does not invalidate every pipeline that ignores it:
 | `1.2` | `when` — conditional execution guards (ADR 0006) |
 | `1.3` | a `passthrough` join — a dataframe derived from one input (ADR 0007) |
 | `1.4` | `groupBy` / `aggregates` / `having` on a derived dataframe (ADR 0008) |
+| `1.5` | an Iceberg or Delta catalog table as a block source |
+
+`1.4` and `1.5` were built in parallel and both originally claimed `1.4`. They
+are numbered separately because the claim is what a reader uses to decide
+whether an engine can run a document: one number covering two unrelated
+features would have told an engine that supports grouping that it also speaks
+to a catalog, which is a promise neither feature made.
 
 The editor computes this from the document rather than pinning a constant, so
 removing the last guard takes a document back to 1.1 or 1.0.

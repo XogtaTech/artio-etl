@@ -145,7 +145,7 @@ Rules baked into the schema:
 1. `version` is mandatory — the engine dispatches on it as the schema evolves.
 2. Block and join output names are unique within a pipeline. The UI and engine semantic validators enforce this cross-array rule after JSON Schema shape validation.
 3. **No secrets in the JSON.** `connection` is a name; the engine resolves credentials from its own connection store/vault at run time.
-4. `source.kind` ∈ {`jdbc`, `odbc`, `file`}; **ODBC is used only where JDBC isn't supported** — JDBC is the default database path. File layouts come from a copybook, a user-supplied file layout, or are extracted from self-describing formats (Avro/Parquet/ORC).
+4. `source.kind` ∈ {`jdbc`, `odbc`, `file`, `iceberg`, `delta`}; **ODBC is used only where JDBC isn't supported** — JDBC is the default database path. File layouts come from a copybook, a user-supplied file layout, or are extracted from self-describing formats (Avro/Parquet/ORC). Iceberg and Delta sources name a configured Spark `catalog` and logical `table`, so pipelines can move data between governed zones without rereading the original source.
 5. Transforms reference **registered Spark SQL functions** by name with arguments — the engine never evals arbitrary code.
 6. `targets` is an **array**, and **any named dataframe can be a target load** — a target's `block` may reference any source block or join output, not only terminal ones; selecting target load in the UI prompts for load type (append/SCD), keys, dimensions, and effective-date fields. Multi-target is no different from single-target (the engine loops the writers, and auto-caching covers dataframes feeding several targets). `load.mode` ∈ {`append`, `overwrite`, `scd2`, `cdc`}; `cdc` applies change captures to Iceberg (first-class) or Delta (append-basic).
 7. Caching is not declared by the user: the engine detects any dataframe referenced more than once and caches it automatically. (An optional per-block `cache: true` override is reserved in the schema.)
@@ -163,6 +163,8 @@ The backend resolves all column/table details the UI displays. Two paths:
 
 **Files:** copybooks and EBCDIC layouts are parsed with **Cobrix**; user-supplied file layouts are parsed directly; Avro/Parquet/ORC schemas are extracted from the files themselves.
 
+**Catalog tables (Iceberg/Delta):** the configured Spark catalog resolves the logical table and returns its schema. Optional time-travel reader options are audited per format (`snapshot-id`/`as-of-timestamp` for Iceberg, `versionAsOf`/`timestampAsOf` for Delta).
+
 The API service queues a discovery request, spins up the on-demand Spark driver, and returns `[{name, type}]` to the UI, which populates the block's column panel. Discovery results may be cached per (connection, table/sql/layout) with manual Refresh in the UI.
 
 ---
@@ -174,7 +176,7 @@ The engine is a generic PySpark application (Spark 4.2), launched as a **Raaga j
 1. **Fetch** — pull the pipeline JSON from Bitbucket at a given ref (branch/tag/commit); record the commit SHA in the run manifest.
 2. **Validate** — against `pipeline.schema.json`; hard-fail on violation. Verify every declared parameter has a value from Raaga; substitute `${name}` references.
 3. **Plan** — build the dataframe DAG from blocks and joins; topologically order; detect dataframes referenced more than once and mark them for caching.
-4. **Read sources** — JDBC/ODBC reads (table or SQL pushdown); file reads via Spark readers; EBCDIC via Cobrix with the referenced copybook.
+4. **Read sources** — JDBC/ODBC reads (table or SQL pushdown); file reads via Spark readers; EBCDIC via Cobrix with the referenced copybook; Iceberg/Delta tables through their configured Spark catalogs.
 5. **Project & transform** — apply keep/drop, then per-column transforms as Spark SQL function calls (`F.expr` over the registered vocabulary).
 6. **Join** — apply join type, keys, and filters per join node.
 7. **Write targets** — loop over the `targets` array (multi-target is just more iterations; source dataframes feeding several targets are already cached): Iceberg or Delta through the configured catalog (Polaris or Unity Catalog):

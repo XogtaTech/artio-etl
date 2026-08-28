@@ -11,8 +11,8 @@
   "properties": {
     "version": {
       "type": "string",
-      "pattern": "^1\\.[0-4]$",
-      "description": "1.0; 1.1 for `quality`; 1.2 for `when`; 1.3 for a `passthrough` join; 1.4 for `groupBy`/`aggregates` on a join. The engine reads all of them."
+      "pattern": "^1\\.[0-5]$",
+      "description": "1.0; 1.1 for `quality`; 1.2 for `when`; 1.3 for a `passthrough` join; 1.4 for `groupBy`/`aggregates` on a join; 1.5 for Iceberg or Delta table sources. The engine reads all of them."
     },
     "pipeline": {
       "type": "object",
@@ -410,7 +410,9 @@
           "enum": [
             "jdbc",
             "odbc",
-            "file"
+            "file",
+            "iceberg",
+            "delta"
           ]
         }
       },
@@ -446,6 +448,24 @@
           },
           "then": {
             "$ref": "#/$defs/fileSource"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "iceberg",
+                  "delta"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/tableSource"
           }
         }
       ]
@@ -707,6 +727,35 @@
           }
         }
       ],
+      "additionalProperties": false
+    },
+    "tableSource": {
+      "type": "object",
+      "description": "A governed Iceberg or Delta table in a configured Spark catalog. Catalog and table identity are preserved for zone-to-zone lineage.",
+      "required": [
+        "kind",
+        "catalog",
+        "table"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "iceberg",
+            "delta"
+          ]
+        },
+        "catalog": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z_0-9-]*$"
+        },
+        "table": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z_0-9-]*(\\.[A-Za-z_][A-Za-z_0-9-]*)*$"
+        },
+        "options": {
+          "$ref": "#/$defs/options"
+        }
+      },
       "additionalProperties": false
     },
     "column": {

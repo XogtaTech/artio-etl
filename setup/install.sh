@@ -76,10 +76,20 @@ say "Spark $SPARK_VERSION (Scala $SCALA_SUFFIX)"
 
 COBRIX_VERSION="${ETL_ENGINE_COBRIX_VERSION:-2.9.9}"
 ICEBERG_VERSION="${ETL_ENGINE_ICEBERG_VERSION:-}"
+ICEBERG_JAR="${ETL_ENGINE_ICEBERG_JAR:-}"
+
+if [[ -n "$ICEBERG_VERSION" && -n "$ICEBERG_JAR" ]]; then
+  fail "set only one of ETL_ENGINE_ICEBERG_VERSION and ETL_ENGINE_ICEBERG_JAR"
+fi
+if [[ -n "$ICEBERG_JAR" && ! -f "$ICEBERG_JAR" ]]; then
+  fail "ETL_ENGINE_ICEBERG_JAR does not exist: $ICEBERG_JAR"
+fi
 
 PACKAGES="za.co.absa.cobrix:spark-cobol_${SCALA_SUFFIX}:${COBRIX_VERSION}"
 if [[ -n "$ICEBERG_VERSION" ]]; then
   PACKAGES="$PACKAGES,org.apache.iceberg:iceberg-spark-runtime-${SPARK_MAJOR_MINOR}_${SCALA_SUFFIX}:${ICEBERG_VERSION}"
+elif [[ -n "$ICEBERG_JAR" ]]; then
+  say "Iceberg runtime: $ICEBERG_JAR"
 else
   # No Iceberg release targets every Spark line on the day it ships, and a
   # runtime built for a different minor fails at class load. Naming the version
@@ -106,6 +116,7 @@ export PYSPARK_PYTHON="$VENV/bin/python"
 export PYSPARK_DRIVER_PYTHON="$VENV/bin/python"
 export PYTHONPATH="$ROOT/engine/src:$ROOT/services/api/src"
 export ETL_ENGINE_PACKAGES="$PACKAGES"
+export ETL_ENGINE_ICEBERG_JAR="$ICEBERG_JAR"
 # Set before serving the control plane; run ingestion stays closed without it.
 # export CONTROL_PLANE_ENGINE_TOKEN=change-me
 # Bitbucket repository holding the pipeline documents.

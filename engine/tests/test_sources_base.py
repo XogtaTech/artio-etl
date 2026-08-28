@@ -44,13 +44,22 @@ def file_block(name: str = "df_f", file_format: str = "parquet", layout=None) ->
     return BlockSpec.parse({"name": name, "source": source})
 
 
-def registry_with(*, database=None, files=None) -> SourceReaderRegistry:
+def table_block(name: str = "df_table", kind: str = "iceberg") -> BlockSpec:
+    return BlockSpec.parse({
+        "name": name,
+        "source": {"kind": kind, "catalog": "lake", "table": "bronze.orders"},
+    })
+
+
+def registry_with(*, database=None, files=None, tables=None) -> SourceReaderRegistry:
     registry = SourceReaderRegistry()
     if database is not None:
         registry.register_database(database)
     if files:
         for reader, formats in files:
             registry.register_file(reader, formats)
+    if tables is not None:
+        registry.register_table(tables)
     return registry
 
 
@@ -76,6 +85,14 @@ def test_file_formats_dispatch_separately() -> None:
         file_block(file_format="ebcdic", layout={"kind": "copybook", "ref": "l.cpy"}),
         {"l.cpy": b"01 R."},
     ) == "ebcdic:df_f"
+
+
+def test_table_kinds_share_a_closed_catalog_reader() -> None:
+    reader = FakeReader("table")
+    registry = registry_with(tables=reader)
+
+    assert registry.read(table_block(kind="iceberg"), {}) == "table:df_table"
+    assert registry.read(table_block(kind="delta"), {}) == "table:df_table"
 
 
 def test_unsupported_combination_is_a_typed_error() -> None:
@@ -119,6 +136,7 @@ def test_registering_twice_is_refused() -> None:
 def test_reader_key_distinguishes_files_by_format() -> None:
     assert reader_key(database_block()) == ReaderKey(SourceKind.JDBC)
     assert reader_key(file_block(file_format="orc")) == ReaderKey(SourceKind.FILE, FileFormat.ORC)
+    assert reader_key(table_block(kind="iceberg")) == ReaderKey(SourceKind.ICEBERG)
 
 
 def test_supports_reports_without_raising() -> None:

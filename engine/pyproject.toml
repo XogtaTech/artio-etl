@@ -7,6 +7,7 @@ dependencies = [
   "pyspark==4.2.*",
   "jsonschema>=4",
   "requests>=2",
+  "xogtatech-governance-bindings==1.1.0",
 ]
 
 [project.optional-dependencies]

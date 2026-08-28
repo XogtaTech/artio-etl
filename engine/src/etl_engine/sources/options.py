@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import Dict, Mapping, Optional, Tuple
 
 from etl_engine.errors import ErrorCode, ValidationError, pointer
-from etl_engine.models import DatabaseSource, FileFormat, FileSource
+from etl_engine.models import DatabaseSource, FileFormat, FileSource, SourceKind, TableSource
 
 #: JDBC/ODBC read options. Partitioning and fetch tuning only.
 DATABASE_OPTIONS = frozenset({
@@ -87,6 +87,11 @@ FILE_OPTIONS: Mapping[FileFormat, frozenset] = {
     }),
 }
 
+TABLE_OPTIONS: Mapping[SourceKind, frozenset] = {
+    SourceKind.ICEBERG: frozenset({"as-of-timestamp", "branch", "snapshot-id", "tag"}),
+    SourceKind.DELTA: frozenset({"timestampAsOf", "versionAsOf"}),
+}
+
 #: Options refused with a specific reason, so the message is actionable.
 REFUSED: Mapping[str, str] = {
     "dbtable": "the engine derives it from the source mode",
@@ -106,6 +111,8 @@ def allowed_options(source) -> frozenset:
     """The option names a source may set."""
     if isinstance(source, FileSource):
         return COMMON_FILE_OPTIONS | FILE_OPTIONS.get(source.format, frozenset())
+    if isinstance(source, TableSource):
+        return TABLE_OPTIONS.get(source.kind, frozenset())
     return DATABASE_OPTIONS
 
 
@@ -206,5 +213,7 @@ def format_of(source) -> Optional[str]:
     if isinstance(source, FileSource):
         return str(source.format)
     if isinstance(source, DatabaseSource):
+        return str(source.kind)
+    if isinstance(source, TableSource):
         return str(source.kind)
     return None

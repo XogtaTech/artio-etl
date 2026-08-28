@@ -361,18 +361,36 @@ def customers(spark, rows=None):
     )
 
 
+def current_customers(spark):
+    return spark.createDataFrame(
+        [(1, "ada.old@example.com", "SAVINGS", "2026-07-01", None, True)],
+        "cust_id bigint, email string, acct_type string, updated_dt string, "
+        "effective_to string, is_current boolean",
+    )
+
+
 class NoTableSpark:
     """A session whose target does not exist; enough to reach the checks."""
 
-    def __init__(self, session) -> None:
+    def __init__(self, session, current=None) -> None:
         self._session = session
+        self._current = current
         self.statements = []
 
     def sql(self, statement: str):
+        if statement.startswith("SELECT snapshot_id, manifest_list"):
+            class Result:
+                @staticmethod
+                def collect():
+                    return [(918273645, "s3://warehouse/metadata/snap-918273645.avro")]
+
+            return Result()
         self.statements.append(statement)
         return None
 
     def table(self, name: str):
+        if self._current is not None:
+            return self._current
         raise RuntimeError("no such table {}".format(name))
 
 
@@ -420,21 +438,24 @@ def test_a_missing_declared_column_is_reported(spark) -> None:
 
 
 def test_a_clean_batch_reaches_the_merge(spark) -> None:
-    session = NoTableSpark(spark)
+    session = NoTableSpark(spark, current_customers(spark))
 
     result = Scd2TargetWriter(session).write(customers(spark), target())
 
-    assert len(session.statements) == 1
-    assert "MERGE INTO `polaris_prod`.`gold`.`customer_dim`" in session.statements[0]
+    assert len(session.statements) == 2
+    assert session.statements[0].endswith(".`snapshots` LIMIT 0")
+    assert "MERGE INTO `polaris_prod`.`gold`.`customer_dim`" in session.statements[1]
     assert result.details["mode"] == "scd2"
 
 
 def test_the_staged_rows_carry_a_close_and_an_insert(spark) -> None:
-    session = NoTableSpark(spark)
+    session = NoTableSpark(spark, current_customers(spark))
     writer = Scd2TargetWriter(session)
     from etl_engine.targets.scd2 import resolve_columns as resolve
 
-    view = writer._stage(customers(spark), resolve(target().load))
+    view = writer._stage(
+        customers(spark), resolve(target().load), "`polaris_prod`.`gold`.`customer_dim`"
+    )
     staged = spark.table(view).collect()
 
     assert sorted(row["__scd2_action"] for row in staged) == ["close", "insert"]

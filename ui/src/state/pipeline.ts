@@ -11,7 +11,7 @@
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 
-export type SourceKind = 'jdbc' | 'odbc' | 'file'
+export type SourceKind = 'jdbc' | 'odbc' | 'file' | 'iceberg' | 'delta'
 export type FileFormat = 'ebcdic' | 'csv' | 'fixed' | 'avro' | 'parquet' | 'orc'
 export type JoinType =
   | 'inner'
@@ -61,7 +61,14 @@ export interface FileSource {
   options?: Record<string, string | number | boolean>
 }
 
-export type Source = DatabaseSource | FileSource
+export interface TableSource {
+  kind: 'iceberg' | 'delta'
+  catalog: string
+  table: string
+  options?: Record<string, string | number | boolean>
+}
+
+export type Source = DatabaseSource | FileSource | TableSource
 
 export type GuardKind = 'parameter' | 'rowCount'
 export type GuardOperator =
@@ -223,8 +230,8 @@ export interface PipelineBody {
 }
 
 export interface PipelineDocument {
-  /** 1.1 `quality`, 1.2 `when`, 1.3 `passthrough`, 1.4 grouping (ADR 0008). */
-  version: '1.0' | '1.1' | '1.2' | '1.3' | '1.4'
+  /** 1.1 `quality`, 1.2 `when`, 1.3 `passthrough`, 1.4 grouping (ADR 0008), 1.5 table sources. */
+  version: '1.0' | '1.1' | '1.2' | '1.3' | '1.4' | '1.5'
   pipeline: PipelineBody
 }
 
@@ -237,6 +244,8 @@ export interface EditorState {
 }
 
 export const isFileSource = (source: Source): source is FileSource => source.kind === 'file'
+export const isTableSource = (source: Source): source is TableSource =>
+  source.kind === 'iceberg' || source.kind === 'delta'
 
 /** Blocks first, then joins — declaration order, which is presentation order. */
 export const dataframeNames = (document: PipelineDocument): string[] => [
@@ -336,8 +345,9 @@ export const ruleNames = (quality?: Quality): string[] => [
  */
 export const requiredVersion = (
   document: PipelineDocument,
-): '1.0' | '1.1' | '1.2' | '1.3' | '1.4' => {
+): '1.0' | '1.1' | '1.2' | '1.3' | '1.4' | '1.5' => {
   const body = document.pipeline
+  if (body.blocks.some((block) => isTableSource(block.source))) return '1.5'
   if ((body.joins ?? []).some(isAggregating)) return '1.4'
   if ((body.joins ?? []).some((join) => join.type === 'passthrough')) return '1.3'
   const usesGuards =
@@ -387,6 +397,7 @@ export const guardOf = (document: PipelineDocument, name: string): Guard | undef
 
 /** A short, credential-free description of where a block reads from. */
 export const describeSource = (source: Source): string => {
+  if (isTableSource(source)) return `${source.catalog}.${source.table}`
   if (isFileSource(source)) return `${source.format} · ${source.path}`
   return source.mode === 'sql' ? 'sql query' : `table ${source.table ?? ''}`
 }

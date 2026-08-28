@@ -150,6 +150,13 @@ def target_records(
         }
         if stage is not None and stage.rows_written is not None:
             record["rowsWritten"] = stage.rows_written
+        if stage is not None:
+            if "action" in stage.details:
+                record["action"] = stage.details["action"]
+            if "snapshotId" in stage.details:
+                record["snapshotId"] = stage.details["snapshotId"]
+            if "manifestListPath" in stage.details:
+                record["manifestListPath"] = stage.details["manifestListPath"]
         records.append(record)
     return records
 

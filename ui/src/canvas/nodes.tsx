@@ -11,6 +11,7 @@ import { TargetIcon } from '../shell/icons'
 import {
   describeGuard,
   describeSource,
+  isTableSource,
   ruleCount,
   type Block,
   type Guard,
@@ -92,8 +93,10 @@ export const BlockNode = ({ data, selected }: NodeProps) => {
             <span className="value">{describeSource(block.source)}</span>
           </div>
           <div className="node-meta-row">
-            <span className="key">via</span>
-            <span className="value">{block.source.connection}</span>
+            <span className="key">{isTableSource(block.source) ? 'catalog' : 'via'}</span>
+            <span className="value">
+              {isTableSource(block.source) ? block.source.catalog : block.source.connection}
+            </span>
           </div>
         </div>
         <div className="node-foot">

@@ -39,6 +39,7 @@ from etl_engine.models import (
     JoinSpec,
     JoinType,
     PipelineDefinition,
+    TableSource,
     TargetSpec,
 )
 
@@ -120,6 +121,10 @@ def dataset_for_source(
     wrong warehouse.
     """
     source = block.source
+
+    if isinstance(source, TableSource):
+        return DatasetRef("{}://{}".format(str(source.kind), source.catalog), source.table)
+
     connection = (connections or {}).get(source.connection)
     url = getattr(connection, "url", None) if connection is not None else None
 
@@ -137,7 +142,7 @@ def dataset_for_source(
         path = "/".join(part for part in (base, source.path.strip("/")) if part)
         return DatasetRef(namespace, path)
 
-    return DatasetRef("connection://{}".format(source.connection), block.name)
+    return DatasetRef("unknown", block.name)
 
 
 def dataset_for_target(target: TargetSpec) -> DatasetRef:
@@ -458,6 +463,14 @@ def _outputs(
             "facets": facets,
             "outputFacets": {},
         })
+        if target.quality is not None:
+            dead_letter = target.quality.dead_letter
+            outputs.append({
+                "namespace": "{}://{}".format(dead_letter.format, dead_letter.catalog),
+                "name": dead_letter.table,
+                "facets": facets,
+                "outputFacets": {},
+            })
     return outputs
 
 

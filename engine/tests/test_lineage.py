@@ -239,6 +239,49 @@ def test_a_target_is_named_by_its_catalog_and_table() -> None:
     assert dataset.name == "gold.customer_dim"
 
 
+def test_a_quality_dead_letter_table_is_a_lineage_output(validator) -> None:
+    document = json.loads((REPOSITORY_ROOT / "examples/customer_dim_load.pipeline.json").read_text())
+    document["pipeline"]["targets"][0]["quality"] = {
+        "deadLetter": {
+            "format": "iceberg",
+            "catalog": "polaris_prod",
+            "table": "quarantine.customer_rejected",
+        },
+        "onFailure": "quarantine",
+        "columns": [{"column": "email", "kind": "notNull"}],
+    }
+    pipeline = parse_pipeline(document)
+    event = job_event(pipeline)
+
+    outputs = {(output["namespace"], output["name"]): output for output in event["outputs"]}
+    dead_letter = pipeline.targets[0].quality.dead_letter
+    key = ("{}://{}".format(dead_letter.format, dead_letter.catalog), dead_letter.table)
+
+    assert key in outputs
+    assert outputs[key]["facets"]["columnLineage"]
+    check(validator, event, "JobEvent")
+
+
+@pytest.mark.parametrize("kind", ["iceberg", "delta"])
+def test_a_table_source_is_named_by_its_catalog_and_table(kind) -> None:
+    document = {
+        "name": "df_orders",
+        "source": {"kind": kind, "catalog": "bronze", "table": "sales.orders"},
+    }
+
+    dataset = dataset_for_source(parse_pipeline({
+        "version": "1.5",
+        "pipeline": {
+            "name": "zone_move",
+            "blocks": [document],
+            "targets": [],
+        },
+    }).blocks[0])
+
+    assert dataset.namespace == "{}://bronze".format(kind)
+    assert dataset.name == "sales.orders"
+
+
 def test_a_sql_source_names_the_query_rather_than_a_table() -> None:
     # There is no table to name; pretending otherwise would invent a dataset.
     assert dataset_for_source(load().blocks[0]).name == "query:df_customers"

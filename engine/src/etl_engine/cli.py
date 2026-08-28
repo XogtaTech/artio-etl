@@ -156,6 +156,88 @@ def command_plan(arguments, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
+def _build_cost_report(arguments, out: TextIO, err: TextIO):
+    result = _load_and_validate(arguments, out, err)
+    if result is None:
+        return None
+    pipeline, _ = result
+
+    try:
+        plan = build_plan(pipeline)
+    except PipelineValidationError as failure:
+        _report(failure.errors, arguments.as_json, err, "plan errors")
+        return None
+
+    from etl_engine.allocation import ClusterBudget, allocate, history_from_manifests
+    from etl_engine.cost import estimate_cost, pricing_from_document
+
+    budget = ClusterBudget()
+    if arguments.cluster_budget:
+        budget = ClusterBudget.parse(_read_json(Path(arguments.cluster_budget), err))
+    history = history_from_manifests(
+        Path(arguments.history_dir) if arguments.history_dir else None,
+        pipeline.name,
+    )
+    allocation = allocate(plan, pipeline, budget, history)
+    try:
+        pricing = pricing_from_document(_read_json(Path(arguments.pricing_file), err))
+        return estimate_cost(plan, pipeline, allocation, pricing, history)
+    except ValueError as failure:
+        print("invalid cost configuration: {}".format(failure), file=err)
+        raise SystemExit(EXIT_USAGE)
+
+
+def command_cost_estimate(arguments, out: TextIO, err: TextIO) -> int:
+    """Estimate scan, shuffle, runtime, and cost before execution."""
+    report = _build_cost_report(arguments, out, err)
+    if report is None:
+        return EXIT_INVALID
+    if arguments.as_json:
+        print(json.dumps(report.to_dict(), indent=2, sort_keys=True), file=out)
+    else:
+        print("{} cost estimate ({}, {} bytes scanned, {} bytes shuffled):".format(
+            report.pipeline, report.confidence.lower(), report.bytes_scanned, report.shuffle_bytes
+        ), file=out)
+        for estimate in report.environments:
+            print("  {}: ${:.2f}/run".format(
+                estimate.environment, estimate.estimated_usd
+            ), file=out)
+        for assumption in report.assumptions:
+            print("  assumption: {}".format(assumption), file=out)
+    return EXIT_OK
+
+
+def command_cost_gate(arguments, out: TextIO, err: TextIO) -> int:
+    """Fail CI when estimated run cost violates preventive policy."""
+    report = _build_cost_report(arguments, out, err)
+    if report is None:
+        return EXIT_INVALID
+
+    from etl_engine.cost import CostGatePolicy, evaluate_cost_gate
+
+    gate = evaluate_cost_gate(
+        report,
+        arguments.environment,
+        CostGatePolicy(
+            max_cost_per_run_usd=arguments.max_cost_per_run,
+            max_increase_percent=arguments.max_increase_percent,
+            max_increase_usd=arguments.max_increase_usd,
+        ),
+        baseline_usd=arguments.baseline_cost,
+    )
+    if arguments.as_json:
+        print(json.dumps(gate.to_dict(), indent=2, sort_keys=True), file=out)
+    elif gate.passed:
+        print("cost gate passed: {} estimated at ${:.2f}/run".format(
+            gate.environment, gate.proposed_usd
+        ), file=out)
+    else:
+        print("cost gate failed:", file=err)
+        for reason in gate.reasons:
+            print("  {}".format(reason), file=err)
+    return EXIT_OK if gate.passed else EXIT_INVALID
+
+
 def command_dry_run(arguments, out: TextIO, err: TextIO) -> int:
     """Analyse a pipeline against a fixture bundle. Needs Spark; writes nothing."""
     result = _load_and_validate(arguments, out, err)
@@ -196,6 +278,80 @@ def command_dry_run(arguments, out: TextIO, err: TextIO) -> int:
             # decision as work that happened (ADR 0006).
             note = " SKIPPED: {}".format(stage.skip_reason) if stage.skip_reason else ""
             print("  {} ({}){}".format(stage.name, stage.kind, note), file=out)
+    return EXIT_OK
+
+
+def command_scaffold_fixtures(arguments, out: TextIO, err: TextIO) -> int:
+    """Generate a local fixture skeleton without Spark or network access."""
+    result = _load_and_validate(arguments, out, err)
+    if result is None:
+        return EXIT_INVALID
+    pipeline, _ = result
+
+    from etl_engine.fixture_scaffold import FixtureScaffoldError, scaffold_fixtures
+
+    try:
+        written = scaffold_fixtures(
+            pipeline,
+            Path(arguments.output_dir),
+            force=arguments.force,
+        )
+    except (FixtureScaffoldError, OSError) as failure:
+        print("fixtures not scaffolded: {}".format(failure), file=err)
+        return EXIT_USAGE
+    if arguments.as_json:
+        print(json.dumps({"pipeline": pipeline.name, "files": [str(path) for path in written]}, indent=2, sort_keys=True), file=out)
+    else:
+        print("{} fixture files written to {}".format(len(written), arguments.output_dir), file=out)
+        print(
+            "next: etl-engine dry-run --file {} --fixtures {}".format(
+                arguments.file, arguments.output_dir
+            ),
+            file=out,
+        )
+    return EXIT_OK
+
+
+def command_skew_report(arguments, out: TextIO, err: TextIO) -> int:
+    """Diagnose task and shuffle skew from a completed Spark event log."""
+    from etl_engine.skew import SkewReportError, analyze_event_log
+
+    try:
+        report = analyze_event_log(Path(arguments.event_log))
+    except (SkewReportError, ValueError) as failure:
+        print("skew report not generated: {}".format(failure), file=err)
+        return EXIT_USAGE
+
+    if arguments.as_json:
+        print(json.dumps(report, indent=2, sort_keys=True), file=out)
+        return EXIT_OK
+
+    findings = report["skewedStages"]
+    print(
+        "skew report: {} of {} analyzed stages flagged".format(
+            len(findings), report["stagesAnalyzed"]
+        ),
+        file=out,
+    )
+    for finding in findings:
+        print(
+            "  stage {}.{} {}: {}".format(
+                finding["stageId"],
+                finding["stageAttemptId"],
+                finding["name"],
+                ", ".join(finding["signals"]),
+            ),
+            file=out,
+        )
+        print(
+            "    task duration max/median: {:.2f}x; shuffle read max/median: {:.2f}x".format(
+                finding["durationMs"]["maxToMedianRatio"],
+                finding["shuffleReadBytes"]["maxToMedianRatio"],
+            ),
+            file=out,
+        )
+        for hint in finding["hints"]:
+            print("    hint: {}".format(hint), file=out)
     return EXIT_OK
 
 
@@ -323,7 +479,10 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     registry_path = Path(arguments.registry) if arguments.registry else DEFAULT_REGISTRY
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
 
-    supplied = _read_json(Path(arguments.parameters_file), err) if arguments.parameters_file else {}
+    supplied = dict(
+        _read_json(Path(arguments.parameters_file), err) if arguments.parameters_file else {}
+    )
+    backfill = _prepare_backfill(arguments, pipeline.name, commit_sha, supplied, err)
     try:
         parameters = parse_parameters(pipeline.parameters, supplied)
     except ParameterError as failure:
@@ -352,8 +511,6 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
         sink=sink,
         parameters=parameters,
     )
-    recorder.start()
-
     # Stages are collected as they settle, so a failed run's manifest still
     # shows how far it got.
     progress: List[Any] = []
@@ -367,6 +524,11 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     allocation = _allocate(arguments, plan, pipeline, err)
     settings = dict(allocation.settings) if allocation else {}
     settings.update(_conf_overrides(getattr(arguments, "conf", None) or [], err))
+    if backfill is not None and not _gate_backfill_cost(
+        arguments, plan, pipeline, allocation, backfill.identity, err
+    ):
+        return EXIT_INVALID
+    recorder.start()
 
     # Catalogs and jars are applied at session build: a jar cannot join a
     # running JVM, and a catalog configured late would not exist at write time.
@@ -563,6 +725,87 @@ def _allocate(arguments, plan, pipeline, err: TextIO):
     return allocation
 
 
+def _prepare_backfill(arguments, pipeline_name, commit_sha, supplied, err: TextIO):
+    values = (
+        getattr(arguments, "backfill_start", None),
+        getattr(arguments, "backfill_end", None),
+        getattr(arguments, "backfill_start_parameter", None),
+        getattr(arguments, "backfill_end_parameter", None),
+        getattr(arguments, "backfill_pricing_file", None),
+        getattr(arguments, "backfill_environment", None),
+        getattr(arguments, "backfill_max_cost", None),
+    )
+    if not any(value is not None for value in values):
+        return None
+    if not all(value is not None for value in values):
+        print(
+            "backfill requires start, end, parameter names, pricing, environment, and max cost",
+            file=err,
+        )
+        raise SystemExit(EXIT_USAGE)
+
+    from etl_engine.backfill import BackfillRequest
+
+    try:
+        request = BackfillRequest.parse(
+            pipeline_name,
+            commit_sha,
+            arguments.backfill_start,
+            arguments.backfill_end,
+            arguments.backfill_max_hours,
+        )
+        injected = request.parameters(
+            arguments.backfill_start_parameter, arguments.backfill_end_parameter
+        )
+    except ValueError as failure:
+        print("invalid backfill: {}".format(failure), file=err)
+        raise SystemExit(EXIT_USAGE)
+    conflicts = sorted(set(injected).intersection(supplied))
+    if conflicts:
+        print(
+            "backfill parameters must not also appear in --parameters-file: {}".format(
+                ", ".join(conflicts)
+            ),
+            file=err,
+        )
+        raise SystemExit(EXIT_USAGE)
+    supplied.update(injected)
+    print("backfill identity: {}".format(request.identity), file=err)
+    return request
+
+
+def _gate_backfill_cost(arguments, plan, pipeline, allocation, identity, err: TextIO) -> bool:
+    from etl_engine.cost import CostGatePolicy, estimate_cost, evaluate_cost_gate, pricing_from_document
+
+    if allocation is None:
+        print("backfill requires --allocate auto for its pre-launch cost estimate", file=err)
+        raise SystemExit(EXIT_USAGE)
+    try:
+        pricing = pricing_from_document(
+            _read_json(Path(arguments.backfill_pricing_file), err)
+        )
+        estimate = estimate_cost(plan, pipeline, allocation, pricing, allocation.history)
+        gate = evaluate_cost_gate(
+            estimate,
+            arguments.backfill_environment,
+            CostGatePolicy(max_cost_per_run_usd=arguments.backfill_max_cost),
+        )
+    except (KeyError, ValueError) as failure:
+        print("invalid backfill cost configuration: {}".format(failure), file=err)
+        raise SystemExit(EXIT_USAGE)
+    print(
+        "backfill estimate {}: ${:.2f} in {} ({})".format(
+            identity, gate.proposed_usd, gate.environment, estimate.confidence.lower()
+        ),
+        file=err,
+    )
+    if gate.passed:
+        return True
+    for reason in gate.reasons:
+        print("  {}".format(reason), file=err)
+    return False
+
+
 def _quality_evaluator(arguments, spark, parameters):
     """The evaluator a run's quality rules are judged by.
 
@@ -623,11 +866,52 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--parameters-file", help="runtime parameter values as a JSON object")
     plan.add_argument("--commit", help="commit SHA to record in the plan")
 
+    def cost_common(subparser) -> None:
+        common(subparser)
+        subparser.add_argument("--pricing-file", required=True, help="environment rates JSON")
+        subparser.add_argument("--history-dir", help="successful run manifests for measured sizing")
+        subparser.add_argument("--cluster-budget", help="JSON ceiling for executors, cores, and memory")
+
+    cost_estimate = commands.add_parser(
+        "cost-estimate", help="Estimate bytes scanned, shuffle volume, and cost per run"
+    )
+    cost_common(cost_estimate)
+
+    cost_gate = commands.add_parser(
+        "cost-gate", help="Fail when an estimated run violates cost policy"
+    )
+    cost_common(cost_gate)
+    cost_gate.add_argument("--environment", required=True, help="pricing environment to gate")
+    cost_gate.add_argument("--max-cost-per-run", required=True, type=float)
+    cost_gate.add_argument("--baseline-cost", type=float)
+    cost_gate.add_argument("--max-increase-percent", type=float, default=20.0)
+    cost_gate.add_argument("--max-increase-usd", type=float, default=50.0)
+
     dry = commands.add_parser("dry-run", help="Analyse against a fixture bundle; writes nothing")
     common(dry)
     dry.add_argument("--fixtures", required=True, help="fixture bundle directory")
     dry.add_argument("--parameters-file", help="runtime parameter values as a JSON object")
     dry.add_argument("--master", default="local[*]", help="Spark master (default local[*])")
+
+    scaffold = commands.add_parser(
+        "scaffold-fixtures",
+        help="Generate local dry-run fixture schemas and empty row files",
+    )
+    common(scaffold)
+    scaffold.add_argument("--parameters-file", help="runtime parameter values as a JSON object")
+    scaffold.add_argument("--output-dir", required=True, help="fixture bundle directory")
+    scaffold.add_argument("--force", action="store_true", help="replace existing fixture files")
+
+    skew = commands.add_parser(
+        "skew-report",
+        help="Identify skewed Spark stages and print remediation hints",
+    )
+    skew.add_argument(
+        "--event-log",
+        required=True,
+        help="uncompressed Spark event-log file or directory",
+    )
+    skew.add_argument("--json", action="store_true", dest="as_json")
 
     lineage = commands.add_parser(
         "lineage", help="Emit OpenLineage for a pipeline; needs neither Spark nor a run"
@@ -718,6 +1002,19 @@ def build_parser() -> argparse.ArgumentParser:
             "or rewrite (portable, replaces the whole table)"
         ),
     )
+    run.add_argument("--backfill-start", help="inclusive ISO-8601 backfill boundary")
+    run.add_argument("--backfill-end", help="exclusive ISO-8601 backfill boundary")
+    run.add_argument("--backfill-start-parameter", help="pipeline timestamp parameter for start")
+    run.add_argument("--backfill-end-parameter", help="pipeline timestamp parameter for end")
+    run.add_argument(
+        "--backfill-max-hours",
+        type=float,
+        default=168.0,
+        help="maximum permitted window duration (default 168 hours)",
+    )
+    run.add_argument("--backfill-pricing-file", help="environment rates for pre-launch estimate")
+    run.add_argument("--backfill-environment", help="pricing environment to gate")
+    run.add_argument("--backfill-max-cost", type=float, help="maximum estimated USD for the run")
     return parser
 
 
@@ -734,7 +1031,11 @@ def main(
     handlers = {
         "validate": command_validate,
         "plan": command_plan,
+        "cost-estimate": command_cost_estimate,
+        "cost-gate": command_cost_gate,
         "dry-run": command_dry_run,
+        "scaffold-fixtures": command_scaffold_fixtures,
+        "skew-report": command_skew_report,
         "lineage": command_lineage,
         "run": command_run,
     }

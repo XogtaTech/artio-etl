@@ -119,8 +119,21 @@
         "catalog": { "type": "string", "minLength": 1 },
         "format": { "enum": ["iceberg", "delta"] },
         "mode": { "enum": ["append", "overwrite", "scd2", "cdc"] },
+        "action": {
+          "enum": ["create", "append", "replace", "append-v1-local", "overwrite-v1-local"],
+          "description": "Physical write path reported by the target writer; v1-local values identify the explicit local-development fallback"
+        },
         "status": { "enum": ["succeeded", "failed", "skipped"] },
         "rowsWritten": { "type": "integer", "minimum": 0 },
+        "snapshotId": {
+          "type": ["string", "integer"],
+          "description": "Committed Iceberg snapshot ID; absent for non-Iceberg targets"
+        },
+        "manifestListPath": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Iceberg manifest-list metadata path for the committed snapshot"
+        },
         "watermark": {
           "type": ["string", "number", "null"],
           "description": "Greatest applied CDC sequence for this target, when the mode maintains one"

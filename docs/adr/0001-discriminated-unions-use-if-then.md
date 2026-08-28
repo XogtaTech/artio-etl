@@ -38,12 +38,14 @@ discriminator:
 {
   "type": "object",
   "required": ["kind"],
-  "properties": { "kind": { "enum": ["jdbc", "odbc", "file"] } },
+  "properties": { "kind": { "enum": ["jdbc", "odbc", "file", "iceberg", "delta"] } },
   "allOf": [
     { "if": { "properties": { "kind": { "enum": ["jdbc", "odbc"] } }, "required": ["kind"] },
       "then": { "$ref": "#/$defs/databaseSource" } },
     { "if": { "properties": { "kind": { "const": "file" } }, "required": ["kind"] },
-      "then": { "$ref": "#/$defs/fileSource" } }
+      "then": { "$ref": "#/$defs/fileSource" } },
+    { "if": { "properties": { "kind": { "enum": ["iceberg", "delta"] } }, "required": ["kind"] },
+      "then": { "$ref": "#/$defs/tableSource" } }
   ]
 }
 ```

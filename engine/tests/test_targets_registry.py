@@ -89,7 +89,7 @@ def scd2_target(iceberg, table):
         "block": "df_cust",
         "format": "iceberg",
         "catalog": iceberg,
-        "table": table,
+        "table": "gold.{}".format(table),
         "load": {
             "mode": "scd2",
             "keys": ["cust_id"],
@@ -138,12 +138,29 @@ def test_an_unchanged_batch_leaves_the_dimension_alone(spark, iceberg) -> None:
     assert len(rows) == 1 and rows[0].is_current
 
 
+def test_a_new_key_is_inserted_once_as_current(spark, iceberg) -> None:
+    seed_dimension(spark, iceberg, "scd2_new_key")
+    incoming = spark.createDataFrame(
+        [(2, "bo@example.com", "2026-07-30")],
+        "cust_id bigint, email string, updated_dt string",
+    )
+
+    Scd2TargetWriter(spark).write(incoming, scd2_target(iceberg, "scd2_new_key"))
+
+    rows = (
+        spark.table("{}.gold.scd2_new_key".format(iceberg))
+        .filter("cust_id = 2")
+        .collect()
+    )
+    assert len(rows) == 1 and rows[0].is_current and rows[0].effective_to is None
+
+
 def cdc_target(iceberg, table):
     return TargetSpec.parse({
         "block": "df_orders",
         "format": "iceberg",
         "catalog": iceberg,
-        "table": table,
+        "table": "gold.{}".format(table),
         "load": {"mode": "cdc", **CDC, "deleteMode": "hard"},
     })
 

@@ -34,13 +34,22 @@ which on macOS is the system 3.9 and fails inside PySpark. The tests and the
 dry-run CLI both use it, so a local session starts the same way either side.
 Tests that need a session skip cleanly when no JDK is installed.
 
-Tests that need a real table format are opt-in, because no Iceberg runtime
-targets Spark 4.2 yet and jars cannot be added after a session starts:
+Tests that need a real table format are opt-in. No released Iceberg runtime
+targets Spark 4.2 yet, but Apache Iceberg PR #14984 contains the compatibility
+work. Build its pinned, CI-passing revision outside the repository and load the
+shaded runtime before Spark starts:
 
 ```bash
-ETL_ENGINE_ICEBERG_PACKAGE=org.apache.iceberg:iceberg-spark-runtime-4.2_2.13:<version> \
-  .venv/bin/python -m pytest engine/tests/test_targets_append.py
+JAVA_HOME=/path/to/jdk-21 setup/build-iceberg-spark42.sh /tmp/iceberg-runtime
+ETL_ENGINE_ICEBERG_JAR=/tmp/iceberg-runtime/iceberg-spark-runtime-4.2_2.13-fd0d03b.jar \
+  .venv/bin/python -m pytest engine/tests/test_targets_append.py engine/tests/test_targets_registry.py
 ```
+
+The script pins commit `fd0d03b72b263471935f9acd45ed9bafb5f052b3`, refuses a
+moved PR head, verifies the reproducible JAR checksum, and writes provenance
+beside the artifact. The JAR is an unreleased internal build, not an Apache
+release. Use `ETL_ENGINE_ICEBERG_PACKAGE` instead once a compatible release is
+available; package and local-JAR modes are mutually exclusive.
 
 Dry-run an example against its fixture bundle:
 
@@ -49,6 +58,52 @@ PYTHONPATH=engine/src .venv/bin/python -m etl_engine.cli dry-run \
   --file examples/customer_dim_load.pipeline.json \
   --fixtures examples/fixtures/customer_dim_load
 ```
+
+Scaffold a new fixture bundle directly from a validated pipeline, then add tiny
+representative rows or keep the generated empty row files for analysis-only
+checks:
+
+```bash
+PYTHONPATH=engine/src .venv/bin/python -m etl_engine.cli scaffold-fixtures \
+  --file pipelines/customer.json \
+  --output-dir fixtures/customer
+
+PYTHONPATH=engine/src .venv/bin/python -m etl_engine.cli dry-run \
+  --file pipelines/customer.json \
+  --fixtures fixtures/customer \
+  --master 'local[2]'
+```
+
+The scaffold command needs neither Spark nor a network connection. It writes a
+schema and empty rows file for every source block and refuses to overwrite
+fixtures unless `--force` is explicit. `dry-run` then uses local Spark and the
+same validator, planner, transforms, joins, and target analysis as a real run;
+source connections and target writes are replaced by fixtures and analysis.
+
+### Post-run skew diagnosis
+
+Enable an uncompressed Spark event log for a run, then analyze it after Spark
+has closed the log:
+
+```bash
+etl-engine run --file pipelines/customer.json \
+  --conf spark.eventLog.enabled=true \
+  --conf spark.eventLog.compress=false \
+  --conf spark.eventLog.dir=file:///var/log/etl-engine/spark-events \
+  --manifest-dir /var/run/etl-engine/manifests
+
+etl-engine skew-report \
+  --event-log /var/log/etl-engine/spark-events/eventlog_v2_<application-id>
+```
+
+`skew-report --json` emits the contract in `schemas/skew-report.schema.json`.
+The analyzer considers only successful task attempts and only stages with at
+least four tasks. It flags a slow task at three times the median with at least a
+one-second gap, or a shuffle reader at three times the median and at least 64
+MiB. Findings include the measured max/median distributions and remediation
+hints for partition keys, dominant-key salting, adaptive skew splitting, UDFs,
+and external I/O. It is diagnostic: adding executors is not presented as a cure
+for uneven partitions.
 
 Most tests run without Spark: the transform registry is generated from a
 committed catalog snapshot (`schemas/fixtures/registry/spark-catalog.json`), so
@@ -63,10 +118,45 @@ JAVA_HOME=... PYTHONPATH=engine/src .venv/bin/python -m etl_engine.registry.gene
 
 ## Commands
 
+### Bounded backfills
+
+`run` can execute an operator-bounded backfill without introducing a separate
+execution path. The pipeline must declare two `timestamp` parameters and use
+them to constrain its source query to an inclusive start and exclusive end.
+Every backfill requires a pricing environment and cost ceiling; validation,
+planning, allocation, and cost gating finish before Spark starts.
+
+```bash
+etl-engine run --file pipeline.json \
+  --parameters-file normal-parameters.json \
+  --backfill-start 2026-08-01T00:00:00Z \
+  --backfill-end 2026-08-02T00:00:00Z \
+  --backfill-start-parameter window_start \
+  --backfill-end-parameter window_end \
+  --backfill-max-hours 48 \
+  --backfill-pricing-file pricing.json \
+  --backfill-environment emr-prod \
+  --backfill-max-cost 100
+```
+
+The engine rejects partial, reversed, offset-free, or oversized intervals and
+refuses backfill parameters duplicated in `--parameters-file`. It prints a
+stable `backfill-<sha256>` identity derived from the pipeline, resolved commit,
+and normalized UTC window. Replaying that identity supplies the same bounds;
+CDC targets remain idempotent through sequence deduplication and post-commit
+watermarks. Pipelines using append targets must provide their own natural-key
+deduplication and should not be described as replay-safe.
+
+The estimate uses the normal source hints/history allocator and therefore
+reports its confidence. It is preventive, not a guarantee of the final cloud
+bill. Backfills require `--allocate auto` so the estimate cannot be bypassed.
+
 ```sh
 etl-engine validate --file pipelines/customer.json
 etl-engine plan     --file pipelines/customer.json --json
+etl-engine scaffold-fixtures --file pipelines/customer.json --output-dir fixtures/customer
 etl-engine dry-run  --file pipelines/customer.json --fixtures fixtures/customer
+etl-engine skew-report --event-log spark-events/eventlog_v2_<application-id>
 etl-engine lineage  --file pipelines/customer.json --connections-file connections.json
 etl-engine run      --pipeline pipelines/customer.json --ref main \
                     --parameters-file /run/raaga/parameters.json \
@@ -193,7 +283,7 @@ Layout:
 - `src/etl_engine/` — package root; `main.py` is the entrypoint (`python -m etl_engine.main <command>`)
   - `fetcher/` — Bitbucket fetch + schema validation
   - `interpreter/` — JSON → execution plan (DAG building, cache detection)
-  - `sources/` — JDBC/ODBC readers, file readers, Cobrix/EBCDIC
+  - `sources/` — JDBC/ODBC readers, catalog-table readers for Iceberg/Delta, file readers, Cobrix/EBCDIC
   - `transforms/` — registered Spark SQL function application
   - `targets/` — Iceberg/Delta writers: append, overwrite, SCD2 merge, CDC apply; Polaris & Unity Catalog wiring
   - `metadata/` — schema discovery jobs (the on-demand driver the API service launches)

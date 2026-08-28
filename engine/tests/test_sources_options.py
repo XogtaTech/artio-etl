@@ -31,6 +31,13 @@ def file_source(file_format="parquet", options=None, layout=None):
     return BlockSpec.parse({"name": "df_f", "source": source}).source
 
 
+def table_source(kind="iceberg", options=None):
+    source = {"kind": kind, "catalog": "bronze", "table": "sales.orders"}
+    if options:
+        source["options"] = options
+    return BlockSpec.parse({"name": "df_table", "source": source}).source
+
+
 # --- allowed ----------------------------------------------------------------
 
 def test_documented_database_options_are_allowed() -> None:
@@ -45,6 +52,12 @@ def test_documented_csv_options_are_allowed() -> None:
 def test_common_file_options_apply_to_every_format() -> None:
     for file_format in ("parquet", "orc", "avro"):
         assert option_errors(file_source(file_format, {"recursiveFileLookup": True})) == ()
+
+
+def test_table_time_travel_options_are_audited_per_format() -> None:
+    assert option_errors(table_source("iceberg", {"snapshot-id": 42})) == ()
+    assert option_errors(table_source("delta", {"versionAsOf": 3})) == ()
+    assert option_errors(table_source("delta", {"snapshot-id": 42})) != ()
 
 
 def test_no_options_is_no_errors() -> None:

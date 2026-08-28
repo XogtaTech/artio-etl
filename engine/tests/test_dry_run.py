@@ -28,7 +28,7 @@ REGISTRY = json.loads((REPOSITORY_ROOT / "schemas/transform-registry.json").read
 EXAMPLES = REPOSITORY_ROOT / "examples"
 FIXTURES = EXAMPLES / "fixtures"
 
-EXAMPLE_NAMES = ["customer_dim_load", "orders_cdc_load"]
+EXAMPLE_NAMES = ["customer_dim_load", "orders_cdc_load", "zone_to_zone_load"]
 
 
 def load(name):

@@ -477,12 +477,17 @@ def test_a_merge_reports_nothing_rather_than_guessing(spark, tmp_path) -> None:
     # pass the manifest contract exists to avoid.
     from etl_engine.targets.scd2 import MERGE, Scd2TargetWriter
 
+    current = spark.createDataFrame(
+        [(1, "ada.old@example.com", "SAVINGS", "2026-07-01", None, True)],
+        DIMENSION_SCHEMA,
+    )
+
     class SilentSpark:
         def sql(self, statement):
             return None
 
         def table(self, name):
-            raise RuntimeError("no table")
+            return current
 
     frame = spark.createDataFrame(
         [(1, "ada@example.com", "SAVINGS", "2026-07-31")], INCOMING_SCHEMA

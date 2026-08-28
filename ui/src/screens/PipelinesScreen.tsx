@@ -176,6 +176,8 @@ const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => 
               <option value="jdbc">jdbc</option>
               <option value="odbc">odbc</option>
               <option value="file">file</option>
+              <option value="iceberg">iceberg</option>
+              <option value="delta">delta</option>
             </select>
           </div>
 

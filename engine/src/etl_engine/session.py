@@ -17,6 +17,7 @@ import os
 from typing import Any, Dict, List, Mapping, Optional
 
 from etl_engine.spark_env import configure_environment
+from etl_engine.spark_packages import ICEBERG_JAR_VARIABLE
 
 #: Comma-separated Maven coordinates added to every session.
 PACKAGES_VARIABLE = "ETL_ENGINE_PACKAGES"
@@ -31,6 +32,33 @@ def configured_packages(environ: Optional[Mapping[str, str]] = None) -> List[str
     environ = environ if environ is not None else dict(os.environ)
     raw = environ.get(PACKAGES_VARIABLE, "")
     return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def configured_iceberg_jar(environ: Optional[Mapping[str, str]] = None) -> str:
+    environ = environ if environ is not None else dict(os.environ)
+    return environ.get(ICEBERG_JAR_VARIABLE, "").strip()
+
+
+def runtime_jar_configuration(
+    packages: List[str], environ: Optional[Mapping[str, str]] = None
+) -> Dict[str, str]:
+    settings = {}
+    if packages:
+        settings["spark.jars.packages"] = ",".join(packages)
+    iceberg_jar = configured_iceberg_jar(environ)
+    has_iceberg_package = any(
+        coordinate.startswith("org.apache.iceberg:iceberg-spark-runtime-")
+        for coordinate in packages
+    )
+    if iceberg_jar and has_iceberg_package:
+        raise ValueError(
+            "{} cannot be combined with an Iceberg runtime in {}".format(
+                ICEBERG_JAR_VARIABLE, PACKAGES_VARIABLE
+            )
+        )
+    if iceberg_jar:
+        settings["spark.jars"] = iceberg_jar
+    return settings
 
 
 def build_session(
@@ -55,8 +83,7 @@ def build_session(
     settings.update(configuration or {})
 
     coordinates = list(packages if packages is not None else configured_packages())
-    if coordinates:
-        settings["spark.jars.packages"] = ",".join(coordinates)
+    settings.update(runtime_jar_configuration(coordinates))
 
     for key, value in settings.items():
         builder = builder.config(key, value)

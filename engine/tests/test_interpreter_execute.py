@@ -89,16 +89,17 @@ class FakeReader:
 
 
 class FakeWriter:
-    def __init__(self, rows=None, fail_on=None) -> None:
+    def __init__(self, rows=None, fail_on=None, details=None) -> None:
         self.writes = []
         self.rows = rows
         self.fail_on = fail_on
+        self.details = details or {}
 
     def write(self, dataframe, target):
         if self.fail_on == target.table:
             raise RuntimeError("catalog unavailable")
         self.writes.append((target.block, target.table, dataframe))
-        return WriteResult(rows_written=self.rows)
+        return WriteResult(rows_written=self.rows, details=self.details)
 
 
 def frames_for(document):
@@ -144,6 +145,18 @@ def test_every_node_runs_in_plan_order() -> None:
 
     assert [stage.name for stage in result.stages][:3] == ["df_customers", "df_accounts", "df_cust_acct"]
     assert result.status == "succeeded"
+
+
+def test_target_writer_metadata_reaches_the_stage_result() -> None:
+    details = {
+        "snapshotId": 918273645,
+        "manifestListPath": "s3://warehouse/metadata/snap-918273645.avro",
+    }
+
+    result = run(load(), writer=FakeWriter(details=details))
+
+    target = next(stage for stage in result.stages if stage.kind == "target")
+    assert target.details == details
 
 
 def test_sources_are_read_once_each() -> None:

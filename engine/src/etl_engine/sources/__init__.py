@@ -28,9 +28,11 @@ def build_source_registry(
     from etl_engine.sources.cobrix import MAINFRAME_FORMATS, CobrixSourceReader
     from etl_engine.sources.files import NATIVE_FORMATS, FileSourceReader
     from etl_engine.sources.jdbc import JdbcSourceReader
+    from etl_engine.sources.tables import TableSourceReader
 
     registry = SourceReaderRegistry()
     registry.register_database(JdbcSourceReader(spark, connections, parameters))
+    registry.register_table(TableSourceReader(spark))
     registry.register_file(FileSourceReader(spark, connections, parameters), NATIVE_FORMATS)
     # Cobrix reads the mainframe formats Spark has no native reader for; it
     # needs its jar on the classpath, which the session builder supplies.

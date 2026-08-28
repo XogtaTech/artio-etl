@@ -102,6 +102,58 @@ def test_a_successful_manifest_validates() -> None:
     assert manifest["finishedAt"] == "2026-07-30T10:01:02Z"
 
 
+def test_iceberg_target_binds_snapshot_and_manifest_list() -> None:
+    completed = execution(rows=1200)
+    stages = list(completed.stages)
+    stages[-1] = StageResult(
+        "df_cust_acct -> gold.customer_dim",
+        "target",
+        "succeeded",
+        4.0,
+        rows_written=1200,
+        details={
+            "snapshotId": 918273645,
+            "manifestListPath": "s3://warehouse/metadata/snap-918273645.avro",
+        },
+    )
+    manifest = build_manifest(
+        context(),
+        pipeline(),
+        ExecutionResult(completed.pipeline_name, completed.status, tuple(stages)),
+        run_id=RUN_ID,
+        started_at=START,
+        finished_at=END,
+    )
+
+    validate(manifest)
+    assert manifest["targets"][0]["snapshotId"] == 918273645
+    assert manifest["targets"][0]["manifestListPath"].endswith(".avro")
+
+
+def test_target_manifest_records_the_physical_write_action() -> None:
+    completed = execution()
+    stages = list(completed.stages)
+    stages[-1] = StageResult(
+        "df_cust_acct -> gold.customer_dim",
+        "target",
+        "succeeded",
+        4.0,
+        details={"action": "append-v1-local"},
+    )
+
+    manifest = build_manifest(
+        context(),
+        pipeline(),
+        ExecutionResult(completed.pipeline_name, completed.status, tuple(stages)),
+        run_id=RUN_ID,
+        started_at=START,
+        finished_at=END,
+    )
+
+    validate(manifest)
+    assert manifest["targets"][0]["action"] == "append-v1-local"
+
+
 def test_a_failed_manifest_validates_and_carries_one_error() -> None:
     failure = SemanticValidationError([
         ValidationError(

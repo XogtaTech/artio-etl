@@ -359,6 +359,13 @@ class FakeSpark:
         self.statements = []
 
     def sql(self, statement: str):
+        if statement.startswith("SELECT snapshot_id, manifest_list"):
+            class Result:
+                @staticmethod
+                def collect():
+                    return [(918273645, "s3://warehouse/metadata/snap-918273645.avro")]
+
+            return Result()
         self.statements.append(statement)
         return None
 
@@ -381,8 +388,9 @@ def test_a_batch_reaches_the_merge_and_records_a_watermark(spark) -> None:
 
     result = CdcTargetWriter(session, watermarks).write(orders(spark), target())
 
-    assert len(session.statements) == 1
-    assert "MERGE INTO `polaris_prod`.`gold`.`orders`" in session.statements[0]
+    assert len(session.statements) == 2
+    assert session.statements[0].endswith(".`snapshots` LIMIT 0")
+    assert "MERGE INTO `polaris_prod`.`gold`.`orders`" in session.statements[1]
     assert watermarks.get("`polaris_prod`.`gold`.`orders`") == 1
     assert result.details["inserted"] == 1
 

@@ -34,6 +34,10 @@ from etl_engine.errors import (
 )
 from etl_engine.interpreter.execute import WriteResult
 from etl_engine.models import LoadMode, LoadSpec, TargetFormat, TargetSpec
+from etl_engine.targets.iceberg import (
+    committed_snapshot_evidence,
+    supports_snapshot_metadata,
+)
 from etl_engine.targets.append import qualified_name
 from etl_engine.targets.scd2 import (
     MAX_COMMIT_RETRIES,
@@ -497,22 +501,29 @@ class CdcTargetWriter:
             raise ResolutionError(problems)
 
         applied: Dict[str, Any] = {}
+        capture_snapshot = False
         if decided.watermark_candidates:
+            capture_snapshot = target.format is TargetFormat.ICEBERG and (
+                supports_snapshot_metadata(self._spark, table)
+            )
             applied = self._apply(dataframe, decided, columns, table, target, index)
 
         # After the commit, never before: a watermark ahead of the table would
         # skip events that were never applied.
         self._watermarks.set(table, next_watermark(decided.watermark_candidates, columns, watermark))
 
+        details = {
+            "table": table,
+            "mode": "cdc",
+            "strategy": self._strategy,
+            **decided.to_dict(),
+            **applied,
+        }
+        if capture_snapshot:
+            details.update(committed_snapshot_evidence(self._spark, table))
         return WriteResult(
             rows_written=len(decided.inserts) + len(decided.updates),
-            details={
-                "table": table,
-                "mode": "cdc",
-                "strategy": self._strategy,
-                **decided.to_dict(),
-                **applied,
-            },
+            details=details,
         )
 
     def _apply(

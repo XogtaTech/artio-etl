@@ -17,6 +17,13 @@ import os
 import pytest
 
 from etl_engine.spark_env import configure_environment
+from etl_engine.spark_packages import (
+    COBRIX_PACKAGE_VARIABLE,
+    DEEQU_PACKAGE_VARIABLE,
+    ICEBERG_JAR_VARIABLE,
+    ICEBERG_PACKAGE_VARIABLE,
+    SPARK_PACKAGE_VARIABLES,
+)
 
 #: Set to a Maven coordinate — e.g.
 #: `org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0` — to run the
@@ -24,12 +31,6 @@ from etl_engine.spark_env import configure_environment
 #: runtime must match the installed Spark exactly: a runtime built for a
 #: different minor version fails at class-load time, and jars cannot be added to
 #: a session after it starts.
-ICEBERG_PACKAGE_VARIABLE = "ETL_ENGINE_ICEBERG_PACKAGE"
-
-#: Set to a Deequ coordinate — e.g. `com.amazon.deequ:deequ:2.0.18-spark-4.1` —
-#: to run the quality tests against Deequ as well as the native evaluator.
-DEEQU_PACKAGE_VARIABLE = "ETL_ENGINE_DEEQU_PACKAGE"
-
 #: Catalog name the Iceberg-backed tests use.
 ICEBERG_CATALOG = "lake"
 
@@ -55,14 +56,23 @@ def spark(tmp_path_factory):
     # resolved here, before the one session starts.
     packages = [
         os.environ.get(variable)
-        for variable in (ICEBERG_PACKAGE_VARIABLE, DEEQU_PACKAGE_VARIABLE)
+        for variable in SPARK_PACKAGE_VARIABLES
     ]
     coordinates = ",".join(package for package in packages if package)
     if coordinates:
         builder = builder.config("spark.jars.packages", coordinates)
 
     package = os.environ.get(ICEBERG_PACKAGE_VARIABLE)
-    if package:
+    jar = os.environ.get(ICEBERG_JAR_VARIABLE)
+    if package and jar:
+        raise pytest.UsageError(
+            "set only one of {} and {}".format(
+                ICEBERG_PACKAGE_VARIABLE, ICEBERG_JAR_VARIABLE
+            )
+        )
+    if jar:
+        builder = builder.config("spark.jars", jar)
+    if package or jar:
         warehouse = tmp_path_factory.mktemp("iceberg-warehouse")
         builder = (
             builder
@@ -88,12 +98,22 @@ def spark(tmp_path_factory):
 def iceberg(spark):
     """The catalog name for tests that need a real table format.
 
-    Skips unless the session was started with a compatible Iceberg runtime; see
-    `ICEBERG_PACKAGE_VARIABLE`. Writes are exercised against fakes as well, so
+    Skips unless the session was started with a compatible Iceberg Maven
+    package or source-built JAR. Writes are exercised against fakes as well, so
     the absence of a runtime never leaves the write path untested — only the
     commit semantics go unproven.
     """
-    if not os.environ.get(ICEBERG_PACKAGE_VARIABLE):
+    if not (
+        os.environ.get(ICEBERG_PACKAGE_VARIABLE)
+        or os.environ.get(ICEBERG_JAR_VARIABLE)
+    ):
+        if spark.version.startswith("4.2"):
+            pytest.skip(
+                "Iceberg on Spark 4.2 is opt-in: set {} to the pinned PR #14984 "
+                "source build, or set {} when a compatible release exists".format(
+                    ICEBERG_JAR_VARIABLE, ICEBERG_PACKAGE_VARIABLE
+                )
+            )
         pytest.skip(
             "set {} to a runtime matching Spark {} to test against Iceberg".format(
                 ICEBERG_PACKAGE_VARIABLE, spark.version
