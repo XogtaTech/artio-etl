@@ -5,8 +5,13 @@ pure Go, with no JVM.
 
 It is **not** a replacement for the PySpark engine and does not modify it. Both
 read the same pipeline document; they differ only in how they execute it. The
-PySpark engine remains the reference implementation and the one that owns the
-hard cases — SCD2, CDC, quality gates, governed-table writes at scale.
+PySpark engine remains the reference implementation, and it owns CDC and
+governed-table writes at cluster scale.
+
+Where the two have diverged, this file says so rather than implying parity.
+Quality gates and SCD2 are implemented here, and the historized merge below
+goes further than the other engine in one respect: it soft-deletes, where
+`cdc.py` always hard-deletes.
 
 ## Why a second engine
 
@@ -86,7 +91,11 @@ same pipeline documents the PySpark engine runs:
 - **Test pipelines** (`testdata/pipelines/`): five documents with pinned
   expectations and a one-command runner against a seeded Postgres database.
 - **UI**: a block-canvas pipeline designer (`ui/`) whose function catalog is
-  generated from this engine's own registry.
+  generated from this engine's own registry. It validates against
+  `schemas/pipeline.schema.json` — the same file the engine reads, not a copy —
+  so it cannot author a document the engine would reject. An `scd2` load is
+  asked how deletions arrive, because that is the one thing a batch cannot
+  reveal (contract 1.6, ADR 0003).
 - **CLI**: `validate`, `plan`, `lineage`, `run` — the same verbs as the PySpark
   engine.
 
