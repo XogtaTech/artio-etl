@@ -383,6 +383,48 @@ type fieldOrigin struct {
 // pushSides names the sides of a join whose rows are preserved. A predicate
 // pushes only to a preserved side: pre-pruning an unpreserved side would
 // change which null-padded rows survive the join.
+// nullKeyPrunable reports the sides of a join whose null-keyed rows cannot
+// reach the output, and which may therefore be left unread.
+//
+// This is deliberately not pushSides, and the difference is not cosmetic. For a
+// left join pushSides answers {left}, while the side that can be pruned is
+// {right}: a null-keyed left row still reaches the output, padded, so dropping
+// it at the scan would lose a row that a row count would then never account
+// for. Anti is inverted the same way, and semi prunes both where pushSides
+// prunes one.
+//
+// Measured against Spark 4.2 for every join type before this was written:
+//
+//	           left null key kept   right null key kept
+//	inner            no                   no
+//	left             YES                  no
+//	right            no                   YES
+//	full             YES                  YES
+//	semi             no                   no
+//	anti             YES                  no
+func nullKeyPrunable(t string) map[string]bool {
+	switch t {
+	case "inner", "semi":
+		return map[string]bool{"left": true, "right": true}
+	case "left", "anti":
+		return map[string]bool{"right": true}
+	case "right":
+		return map[string]bool{"left": true}
+	}
+	// A full join pads both sides, so neither can be pruned. Cross and
+	// passthrough have no keys to infer from.
+	return nil
+}
+
+func hasClause(clauses []string, want string) bool {
+	for _, c := range clauses {
+		if c == want {
+			return true
+		}
+	}
+	return false
+}
+
 func pushSides(t string) map[string]bool {
 	switch t {
 	case "inner", "cross", "passthrough":
@@ -538,6 +580,33 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			}
 		}
 		nodeOrigin[j.Name] = combined
+
+		// Constraint inference, Catalyst's InferFiltersFromConstraints applied
+		// to the one constraint this contract can always prove: an equi-join
+		// key that is null matches nothing. On the sides whose unmatched rows
+		// cannot reach the output, those rows need never be read at all, so the
+		// constraint becomes a WHERE clause on the source rather than a filter
+		// after the transfer.
+		//
+		// Unlike the filter routing below, this needs no declared filter and
+		// applies to a grouping node too: the join happens before the grouping
+		// either way.
+		if prunable := nullKeyPrunable(j.Type); len(prunable) > 0 {
+			for _, k := range j.Using {
+				for _, o := range combined {
+					if o.sourceName != k && o.exposed != k {
+						continue
+					}
+					if !prunable[o.side] {
+						continue
+					}
+					clause := o.sourceName + " IS NOT NULL"
+					if !hasClause(p.pushed[o.block], clause) {
+						p.pushed[o.block] = append(p.pushed[o.block], clause)
+					}
+				}
+			}
+		}
 
 		// Route each declared filter's conjuncts independently — Catalyst's
 		// conjunct splitting. A conjunct goes to the scan that owns its one

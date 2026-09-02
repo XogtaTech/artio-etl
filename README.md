@@ -92,6 +92,14 @@ same pipeline documents the PySpark engine runs:
   is both the useful reading and the one `nth_value` already took. An `orderBy`
   is required where Spark would allow its absence, because without one "first"
   means whatever order the rows happened to arrive in. `docs/PARITY.md` §9.
+- **Plan rewriting**, following Catalyst where it is provable: conjunct
+  splitting routes each part of a compound filter to the scan that owns its
+  columns; a filter on a join key infers its twin on the far side; and a null
+  equi-join key, which can match nothing, becomes an `IS NOT NULL` pushed into
+  the sources whose unmatched rows cannot reach the output. Which sides those
+  are is **not** the set a filter may push to — for a left join it is the
+  opposite one — so it is its own table, measured against Spark 4.2 per join
+  type. `docs/PARITY.md` §13.
 - **`when` guards** on blocks, joins and targets; a skipped target leaves no
   lineage edge.
 - **Quality gates**: six column rule kinds, row predicates, tolerance, and a

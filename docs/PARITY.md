@@ -484,3 +484,49 @@ named function costs no new grammar while covering what lambdas are used for
 here. Phase A (named expression UDFs, parsed by GoSQLX) and phase C (external
 code) are still ahead. A Spark-routed document carrying a real lambda stays a
 typed refusal naming the feature.
+
+
+## 13. Null-key constraint inference, 2026-09-02
+
+Catalyst's `InferFiltersFromConstraints`, narrowed to the one constraint this
+contract can always prove: **an equi-join key that is null matches nothing.**
+On the sides whose unmatched rows cannot reach the output, those rows need
+never be read at all, so the constraint becomes a `WHERE` clause on the source
+rather than a filter applied after the transfer.
+
+Reading `EXPLAIN` on a naive join makes the rule visible — Catalyst pushes each
+filter to the side owning its columns, prunes columns before the join, and
+infers `isnotnull` on both the filtered columns and the join key. The first two
+this planner already did; the third is what this adds.
+
+### The prunable side is not the pushable side
+
+This is the trap, and it is silent if got wrong — a dropped row changes no
+error, only the count. Measured against Spark 4.2, whether a null-keyed row
+survives to the output:
+
+| join | left null key kept | right null key kept | prunable | `pushSides` says |
+|---|---|---|---|---|
+| inner | no | no | both | both |
+| **left** | **YES** | no | **right only** | left ← opposite |
+| right | no | **YES** | left only | right ← opposite |
+| full | **YES** | **YES** | neither | neither |
+| semi | no | no | both | left ← too narrow |
+| **anti** | **YES** | no | **right only** | left ← opposite |
+
+A left join keeps its null-keyed left rows, padded, so pruning them at the scan
+would lose output. Anti is inverted the same way — a left row that matches
+nothing is exactly what an anti join returns. Reusing `pushSides` here would
+have dropped rows on three of the six join types, which is why
+`nullKeyPrunable` is its own table with the measurement written above it.
+
+Unlike the filter routing, this needs no declared filter and applies to a
+grouping node too: the join happens before the grouping either way.
+
+### What it cost the existing tests
+
+Three assertions counted or indexed the pushed clauses and had to be retargeted
+at the clause they actually meant. One of them —
+`TestJoinKeyInferencePrunesBothScans` — asserted only that something was pushed
+to both sides, which this rule would have satisfied vacuously without the twin
+inference it is named for ever running. It now names the twin.

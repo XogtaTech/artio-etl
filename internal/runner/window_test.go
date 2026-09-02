@@ -174,6 +174,19 @@ func pushdownDoc(mutate func(*contract.Document)) *contract.Document {
 	})
 }
 
+// mentions reports whether any pushed clause refers to want. Pushed clauses are
+// searched rather than indexed or counted throughout this file: join-key
+// constraint inference contributes isnotnull clauses of its own, so neither
+// position nor length says anything about the clause a test means.
+func mentions(clauses []string, want string) bool {
+	for _, c := range clauses {
+		if strings.Contains(c, want) {
+			return true
+		}
+	}
+	return false
+}
+
 // A passthrough filter over one block's own columns pushes into that block's
 // read — the source never delivers the rows the filter discards.
 func TestPassthroughFilterPushesToTheSource(t *testing.T) {
@@ -181,10 +194,8 @@ func TestPassthroughFilterPushesToTheSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := pl.pushed["orders"]
-	want := []string{"order_id > 100"}
-	if len(got) != 1 || got[0] != want[0] {
-		t.Fatalf("pushed = %v, want %v", got, want)
+	if got := pl.pushed["orders"]; !mentions(got, "order_id > 100") {
+		t.Fatalf("pushed = %v, want it to carry %q", got, "order_id > 100")
 	}
 }
 
@@ -226,7 +237,8 @@ func TestJoinTypeDecidesPushdownSides(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s %s: %v", c.joinType, c.col, err)
 		}
-		got := len(pl.pushed["orders"]) > 0 || len(pl.pushed["customers"]) > 0
+		// Whether *this filter's* column reached a scan, not whether anything did.
+		got := mentions(pl.pushed["orders"], c.col) || mentions(pl.pushed["customers"], c.col)
 		if got != c.want {
 			t.Errorf("%s join, filter on %s: pushed=%v, want %v",
 				c.joinType, c.col, got, c.want)
@@ -256,10 +268,17 @@ func TestNullTolerantPredicatesDoNotPushThroughOuterJoins(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s %s: %v", c.joinType, c.col, err)
 		}
-		if got := len(pl.pushed["orders"]) + len(pl.pushed["customers"]); got != 0 {
-			t.Errorf("%s join, %s is not null: pushed=%d conjuncts; "+
-				"null-tolerant predicates must not prune a padded side",
-				c.joinType, c.col, got)
+		// The property is that this predicate did not reach a scan — not that
+		// nothing did. Join-key constraint inference legitimately pushes
+		// isnotnull on the key to a side whose unmatched rows cannot reach the
+		// output, which for a left join is the right one.
+		all := append(append([]string{}, pl.pushed["orders"]...), pl.pushed["customers"]...)
+		for _, got := range all {
+			if strings.Contains(got, c.col) {
+				t.Errorf("%s join, %s is not null: %q reached a scan; "+
+					"null-tolerant predicates must not prune a padded side",
+					c.joinType, c.col, got)
+			}
 		}
 	}
 }
@@ -274,11 +293,13 @@ func TestJoinKeyInferencePrunesBothScans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pushedLeft := len(pl.pushed["orders"]) > 0
-	pushedRight := len(pl.pushed["customers"]) > 0
+	// The twin itself, not merely something: isnotnull inference would make a
+	// length check pass without the twin ever being derived.
+	pushedLeft := mentions(pl.pushed["orders"], "cust_id > 100")
+	pushedRight := mentions(pl.pushed["customers"], "cust_id > 100")
 	if !pushedLeft || !pushedRight {
-		t.Errorf("key inference: left=%v right=%v, want both pruned",
-			pushedLeft, pushedRight)
+		t.Errorf("key inference: left=%v right=%v, want the twin on both\n  left=%v\n  right=%v",
+			pushedLeft, pushedRight, pl.pushed["orders"], pl.pushed["customers"])
 	}
 }
 
@@ -297,12 +318,97 @@ func TestConjunctSplittingRoutesEachPart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Searched rather than indexed: join-key constraint inference also pushes
+	// clauses to these blocks, so position says nothing.
+	anyContains := func(clauses []string, want string) bool {
+		for _, c := range clauses {
+			if strings.Contains(c, want) {
+				return true
+			}
+		}
+		return false
+	}
 	left := pl.pushed["orders"]
 	right := pl.pushed["customers"]
-	if len(left) == 0 || !strings.Contains(left[0], "order_id") {
+	if !anyContains(left, "order_id") {
 		t.Errorf("the order_id conjunct did not reach the orders block: %v", left)
 	}
-	if len(right) == 0 || !strings.Contains(right[0], "region") {
+	if !anyContains(right, "region") {
 		t.Errorf("the region conjunct did not reach the customers block: %v", right)
+	}
+}
+
+// A null equi-join key matches nothing, so on the sides whose unmatched rows
+// cannot reach the output those rows need never be read. The prunable side is
+// not the same as the pushable side, and for a left join it is the opposite
+// one: a null-keyed left row still reaches the output padded.
+//
+// The table is Spark 4.2's, measured before the rule was written — for each
+// join type, whether a null-keyed row on that side survives to the output:
+//
+//	           left null key kept   right null key kept
+//	inner            no                   no
+//	left             YES                  no
+//	right            no                   YES
+//	full             YES                  YES
+//	semi             no                   no
+//	anti             YES                  no
+func TestNullKeyPruningFollowsTheJoinType(t *testing.T) {
+	for _, c := range []struct {
+		joinType      string
+		leftPrunable  bool
+		rightPrunable bool
+	}{
+		{"inner", true, true},
+		{"left", false, true},
+		{"right", true, false},
+		{"full", false, false},
+		{"semi", true, true},
+		{"anti", false, true},
+	} {
+		d := doc(func(d *contract.Document) { d.Pipeline.Joins[0].Type = c.joinType })
+		pl, err := planRun(d, false)
+		if err != nil {
+			t.Fatalf("%s: %v", c.joinType, err)
+		}
+		gotLeft := mentions(pl.pushed["orders"], "IS NOT NULL")
+		gotRight := mentions(pl.pushed["customers"], "IS NOT NULL")
+		if gotLeft != c.leftPrunable {
+			t.Errorf("%s join: left pruned=%v, want %v (%v)",
+				c.joinType, gotLeft, c.leftPrunable, pl.pushed["orders"])
+		}
+		if gotRight != c.rightPrunable {
+			t.Errorf("%s join: right pruned=%v, want %v (%v)",
+				c.joinType, gotRight, c.rightPrunable, pl.pushed["customers"])
+		}
+	}
+}
+
+// The inference needs no declared filter — it is a property of the join.
+func TestNullKeyPruningNeedsNoDeclaredFilter(t *testing.T) {
+	d := doc(func(d *contract.Document) { d.Pipeline.Joins[0].Type = "inner" })
+	d.Pipeline.Joins[0].Filters = nil
+	pl, err := planRun(d, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mentions(pl.pushed["orders"], "cust_id IS NOT NULL") {
+		t.Errorf("no filter declared, inference did not fire: %v", pl.pushed["orders"])
+	}
+}
+
+// The same clause is not pushed twice when several joins share a key.
+func TestNullKeyPruningDoesNotRepeatAClause(t *testing.T) {
+	d := doc(func(d *contract.Document) { d.Pipeline.Joins[0].Type = "inner" })
+	pl, err := planRun(d, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, c := range pl.pushed["orders"] {
+		seen[c]++
+		if seen[c] > 1 {
+			t.Errorf("clause %q pushed %d times: %v", c, seen[c], pl.pushed["orders"])
+		}
 	}
 }
