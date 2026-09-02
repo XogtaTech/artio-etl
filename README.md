@@ -40,10 +40,11 @@ same pipeline documents the PySpark engine runs:
 - **SQL null semantics**: a null key never matches, which is why an inner join
   drops the null-customer order and an anti join keeps it. Outer joins pad with
   typed nulls.
-- **Transforms**: **~251 functions** (247 scalar + window functions), each
+- **Transforms**: **~252 functions** (248 scalar + window functions), each
   verified against Spark by a differential harness rather than against a
   reading of the docs — string, math, datetime, hash (bit-exact keyed
-  hashing), bitwise, conditional, JSON extraction and Avro codecs, with null
+  hashing), bitwise, conditional, JSON extraction and rendering (`to_json`
+  over structs, arrays and maps) and Avro codecs, with null
   propagation, tagged literal/column arguments, and function calls usable
   inside filter expressions. See `docs/PARITY.md`.
 - **Sources**: native connections to Postgres, MySQL, ClickHouse, Trino/Presto,

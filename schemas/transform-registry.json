@@ -2816,6 +2816,18 @@
       "enabled": true
     },
     {
+      "name": "to_json",
+      "group": "custom",
+      "description": "Returns a JSON string with a given struct value.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "to_json(expr[, options])"
+    },
+    {
       "name": "to_timestamp",
       "group": "datetime",
       "description": "Parses the column into a timestamp.",

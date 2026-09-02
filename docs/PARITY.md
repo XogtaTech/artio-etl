@@ -386,3 +386,54 @@ A cast's result type is its argument, not its name. `cast` is registered as a
 string function, and the schema is derived from a transform's registered kind,
 so `cast(x, 'bigint')` produced an integer value in a column the schema called
 a string. `KindFor` now resolves cast and try_cast through the target table.
+
+
+## 11. to_json, 2026-09-02
+
+Renders a container as JSON text. Measured against Spark 4.2 with the session
+zone pinned to UTC, which is what this engine pins too.
+
+**The null rule is not uniform, and it is the part most easily got wrong:**
+
+| | Spark 4.2 | why it differs |
+|---|---|---|
+| `named_struct('a',null,'b',2)` | `{"b":2}` | a struct omits its null fields entirely |
+| `array(1,null,3)` | `[1,null,3]` | an array keeps its nulls positionally |
+| `map('k',null,'j',1)` | `{"k":null,"j":1}` | a map keeps its null values |
+
+A struct whose every field is null renders `{}`, not `null`. A null container
+renders as SQL NULL, not as the text `null`.
+
+Scalar rendering:
+
+| value | renders |
+|---|---|
+| `1.0` (double) | `1.0` — a decimal point is always present |
+| `2.5` | `2.5` |
+| date | `"2026-09-02"` |
+| timestamp | `"2026-09-02T10:11:12.000Z"` — always three decimals |
+| `he said "hi"` | `"he said \"hi\""` |
+
+HTML escaping is off: Go's `encoding/json` turns `<`, `>` and `&` into
+`\u003c` and friends by default, which is right for embedding in a page and
+wrong for matching another engine.
+
+Spark refuses a scalar at analysis time — "Input schema INT must be a struct,
+an array, a map or a variant". This engine refuses it at the row, which is
+where it learns the value's kind. Either way it is a typed refusal.
+
+### json_tuple is absent, deliberately
+
+`json_tuple('{"a":1,"b":"x"}','a','b')` produces **two columns** in Spark —
+`struct<c0:string,c1:string>` — from a single call. A transform in this
+contract owns exactly one column, so that shape cannot be declared at all.
+
+Two columns each calling `get_json_object` with their own path is the same work
+and the same result, and needs nothing new. So the function is absent rather
+than approximated into something that would answer for one field and silently
+drop the rest. `TestTwoGetJsonObjectsDoWhatJsonTupleWouldHave` checks the
+substitute rather than leaving it a claim, and asserts json_tuple stays
+unregistered so the picker cannot offer it.
+
+Multi-column output is the same constraint that keeps `explode` out, and it is
+the one architectural gap left in the transform layer.
