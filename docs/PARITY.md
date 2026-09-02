@@ -350,3 +350,39 @@ A partition holding nothing but nulls answers NULL under either.
 `nth_value` previously read only its position argument and silently ignored a
 third, so a document declaring `ignoreNulls` on it got the answer for a document
 that had not. It now honours it.
+
+
+## 10. cast and try_cast, 2026-09-02
+
+Spark 4.2 runs ANSI mode on by default, which splits the two:
+
+| | Spark 4.2, ANSI on | this engine |
+|---|---|---|
+| `cast('abc' as int)` | raises `CAST_INVALID_INPUT` | NULL |
+| `try_cast('abc' as int)` | NULL | NULL |
+| `try_cast('42' as boolean)` | NULL | NULL |
+
+This engine's `cast` has no raising mode — every conversion answers null on
+input it cannot read — so `try_cast` is an alias of it rather than a second
+implementation, the same arrangement `try_to_date` and `try_mod` already had.
+A document written either way runs the same here.
+
+**The divergence is on `cast`, not `try_cast`.** A document that relies on a
+malformed cast failing the run will not get that here; it gets nulls, and a
+quality gate is the way to make that loud. This is pre-existing behaviour,
+documented now rather than changed, because making `cast` raise would change
+what already-running pipelines do.
+
+### Two things fixed on the way
+
+The type table was a group check — "is this name registered in the conversion
+group?" — and a group is how the registry is organised for the catalog, not a
+statement about what is a type. `to_date` lives in the datetime group, so
+`cast(x, 'date')` was refused as an unknown type while every numeric spelling
+worked. It is an explicit table now, and reaches date and timestamp along with
+Spark's alternate spellings: `integer`, `long`, `bool`.
+
+A cast's result type is its argument, not its name. `cast` is registered as a
+string function, and the schema is derived from a transform's registered kind,
+so `cast(x, 'bigint')` produced an integer value in a column the schema called
+a string. `KindFor` now resolves cast and try_cast through the target table.

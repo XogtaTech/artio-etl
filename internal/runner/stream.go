@@ -226,7 +226,7 @@ func projectedFields(cols []contract.Column) ([]frame.Field, error) {
 		input := frame.FieldFromContract(c.Output(), c.Type)
 		kind := input.Kind
 		if c.Transform != nil {
-			k, ok := transforms.KindFor(c.Transform.Fn, kind)
+			k, ok := transforms.KindFor(c.Transform.Fn, kind, literalArgs(c.Transform.Args)...)
 			if !ok {
 				return nil, fmt.Errorf("TRANSFORM_NOT_FOUND: %q", c.Transform.Fn)
 			}

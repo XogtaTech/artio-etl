@@ -191,7 +191,21 @@ func ResultKind(name string) (frame.Kind, bool) {
 // KindFor resolves a declared column's output kind, covering both registries:
 // scalar functions by their own result kind, window functions relative to the
 // column they run on (the navigational three carry the input's kind through).
-func KindFor(fn string, input frame.Kind) (frame.Kind, bool) {
+//
+// args are the call's declared arguments, and matter for exactly one function:
+// a cast's result type is its argument rather than its name, so cast and
+// try_cast are resolved through the target table. Variadic so every other
+// caller reads unchanged.
+func KindFor(fn string, input frame.Kind, args ...Arg) (frame.Kind, bool) {
+	if fn == "cast" || fn == "try_cast" {
+		if len(args) > 0 && args[0].Kind == ArgLiteral {
+			if name, ok := args[0].Value.(string); ok {
+				if k, ok := CastTargetKind(strings.ToLower(strings.TrimSpace(name))); ok {
+					return k, true
+				}
+			}
+		}
+	}
 	if WindowKnown(fn) {
 		return WindowResultKind(fn, input), true
 	}

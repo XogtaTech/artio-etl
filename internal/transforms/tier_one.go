@@ -155,18 +155,32 @@ func init() {
 	// ---- cast(expr, 'type') -------------------------------------------------
 	// The declared type name routes to the same conversion the named cast
 	// uses, so cast(x, 'bigint') and bigint(x) cannot drift apart.
+	//
+	// An explicit table rather than the group check this used to do. A group is
+	// how the registry is organised for the catalog, not a statement about what
+	// is a type, and the group check got exactly that wrong: to_date lives in
+	// datetime, so cast(x, 'date') was refused as an unknown type while every
+	// numeric spelling was accepted.
 	register("cast", "conversion", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
 		if len(args) < 1 {
 			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: cast needs a type name")
 		}
 		typeName := strings.ToLower(strings.TrimSpace(args[0].asString()))
-		entry, ok := registry[typeName]
-		if !ok || entry.group != "conversion" && typeName != "boolean" {
+		target, ok := castTargets[typeName]
+		if !ok {
 			return frame.Value{}, fmt.Errorf(
 				"UNKNOWN_TYPE: %q is not a type this engine casts to", args[0].asString())
 		}
-		return entry.fn(o, nil)
+		return registry[target].fn(o, nil)
 	})
+
+	// try_cast answers null where an ANSI cast would raise. This engine's cast
+	// already answers null on malformed input — it has no raising mode — so the
+	// two are the same function here, exactly as try_to_date and try_mod above
+	// are the same as what they alias. Registering both keeps documents
+	// portable either way. Registered after cast, since alias reads the
+	// registry as it stands.
+	alias("try_cast", "cast")
 
 	// ---- assert_true / raise_error ------------------------------------------
 	// Control-flow pair: assert_true raises when the condition is false and

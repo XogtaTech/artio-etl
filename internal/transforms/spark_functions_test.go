@@ -391,3 +391,81 @@ func TestAssertTrueAndRaiseErrorStopTheRunOnDemand(t *testing.T) {
 		t.Errorf("raise_error should carry its message, got %v", err)
 	}
 }
+
+// try_cast is cast under another name here, because this engine's cast already
+// answers null on input it cannot read rather than raising. Spark 4 runs ANSI
+// on by default, where cast('abc' as int) is an error and only try_cast
+// tolerates it; a document written either way runs the same here.
+func TestTryCastIsCastAndAnswersNullOnMalformedInput(t *testing.T) {
+	for _, fn := range []string{"cast", "try_cast"} {
+		if got := apply(t, fn, frame.Str("42"), lit("int")); got.I != 42 {
+			t.Errorf("%s('42','int') = %v, want 42", fn, got)
+		}
+		if got := apply(t, fn, frame.Str("abc"), lit("int")); !got.Null {
+			t.Errorf("%s('abc','int') = %v, want NULL", fn, got)
+		}
+		// Spark's try_cast('42' as boolean) is NULL too: a number is not a
+		// boolean spelling.
+		if got := apply(t, fn, frame.Str("42"), lit("boolean")); !got.Null {
+			t.Errorf("%s('42','boolean') = %v, want NULL", fn, got)
+		}
+	}
+}
+
+// The group check this replaced refused a date: to_date lives in the datetime
+// group, so cast(x,'date') was an unknown type while every numeric was fine.
+func TestCastReachesDateAndTimestampAndTheSpellingPairs(t *testing.T) {
+	if got := apply(t, "try_cast", frame.Str("2026-09-02"), lit("date")); got.Null {
+		t.Error("try_cast to date = NULL, want a date")
+	}
+	if got := apply(t, "try_cast", frame.Str("nonsense"), lit("date")); !got.Null {
+		t.Errorf("try_cast('nonsense','date') = %v, want NULL", got)
+	}
+	if got := apply(t, "try_cast", frame.Str("2026-09-02 10:11:12"), lit("timestamp")); got.Null {
+		t.Error("try_cast to timestamp = NULL, want a timestamp")
+	}
+	// Spark treats each pair as one type.
+	for _, pair := range [][2]string{{"int", "integer"}, {"bigint", "long"}, {"boolean", "bool"}} {
+		a := apply(t, "cast", frame.Str("1"), lit(pair[0]))
+		b := apply(t, "cast", frame.Str("1"), lit(pair[1]))
+		if a.Kind != b.Kind || a.I != b.I {
+			t.Errorf("cast to %q and %q disagree: %v vs %v", pair[0], pair[1], a, b)
+		}
+	}
+}
+
+// A cast's result type is its argument, not its name. Registered as a string
+// function, cast reported every target as a string, so a document casting to
+// bigint got an integer value in a column the schema called a string.
+func TestCastReportsTheKindItActuallyProduces(t *testing.T) {
+	for _, c := range []struct {
+		typeName string
+		want     frame.Kind
+	}{
+		{"int", frame.KindInt},
+		{"bigint", frame.KindInt},
+		{"double", frame.KindFloat},
+		{"boolean", frame.KindBool},
+		{"date", frame.KindDate},
+		{"timestamp", frame.KindTimestamp},
+		{"string", frame.KindString},
+	} {
+		for _, fn := range []string{"cast", "try_cast"} {
+			got, ok := KindFor(fn, frame.KindString, lit(c.typeName))
+			if !ok {
+				t.Errorf("%s to %q: not resolvable", fn, c.typeName)
+				continue
+			}
+			if got != c.want {
+				t.Errorf("%s to %q reports %v, want %v", fn, c.typeName, got, c.want)
+			}
+		}
+	}
+}
+
+func TestCastStillRefusesATypeItHasNoConversionFor(t *testing.T) {
+	if _, err := Apply(Call{Fn: "try_cast", Args: []Arg{lit("wibble")}},
+		frame.Str("x"), nil, map[string]int{}); err == nil {
+		t.Error("try_cast to an unknown type must be refused")
+	}
+}

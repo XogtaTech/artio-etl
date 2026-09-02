@@ -40,7 +40,7 @@ same pipeline documents the PySpark engine runs:
 - **SQL null semantics**: a null key never matches, which is why an inner join
   drops the null-customer order and an anti join keeps it. Outer joins pad with
   typed nulls.
-- **Transforms**: **~250 functions** (246 scalar + window functions), each
+- **Transforms**: **~251 functions** (247 scalar + window functions), each
   verified against Spark by a differential harness rather than against a
   reading of the docs — string, math, datetime, hash (bit-exact keyed
   hashing), bitwise, conditional, JSON extraction and Avro codecs, with null
@@ -53,6 +53,13 @@ same pipeline documents the PySpark engine runs:
   pushed into the database; partitioned reads split one table across
   connections on Postgres.
 - **Targets**: landed CSV/JSONL files plus a run manifest.
+- **Casting**: `cast(x, 'type')` and `try_cast`, over string, boolean/bool,
+  int/integer, bigint/long, double, float, decimal, date and timestamp.
+  **This engine's `cast` answers null on input it cannot read; it has no
+  raising mode.** Spark 4 runs ANSI on by default, where `cast('abc' as int)`
+  is an error and only `try_cast` tolerates it — so the two are the same
+  function here, and a document written either way runs the same.
+  `docs/PARITY.md` §10.
 - **Aggregation**: `groupBy`/`aggregates`/`having` (ADR 0008) with 28
   aggregate functions including median, mode, first/last, bit and boolean
   families, skewness/kurtosis, approx_count_distinct, the two collectors and

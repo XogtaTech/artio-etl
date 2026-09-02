@@ -28,6 +28,10 @@ REGISTRY_OUT = "schemas/transform-registry.json"
 # Descriptions match the behaviour implemented in internal/transforms, not a
 # reading of Spark's docs.
 EXTRA = [
+    {"name": "try_cast", "group": "conversion",
+     "description": "Converts to the named type, answering null on input it cannot read. Identical to cast here: this engine's cast has no raising mode, where Spark 4 runs ANSI on and only try_cast tolerates malformed input. Types: string, boolean/bool, int/integer, bigint/long, double, float, decimal, date, timestamp.",
+     "returnType": "any",
+     "arguments": [{"name": "type", "kind": "literal", "types": ["string"], "required": True}]},
     {"name": "get_json_object", "group": "json",
      "description": "Extracts a value from a JSON payload by path ($.a.b, $.list[0], $.list[*]). Strings render bare; missing paths answer null.",
      "returnType": "string",

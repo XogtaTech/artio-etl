@@ -312,3 +312,44 @@ func TestIgnoreNullsChangesFirstAndLastAtTheEdges(t *testing.T) {
 		t.Errorf("last_value(ignoreNulls) = %q, want \"c\"", got[0].S)
 	}
 }
+
+// percent_rank divides by n-1, which is zero for a lone row. Spark answers 0.0
+// there, and cume_dist answers 1.0 — the whole partition is at or below the
+// only row in it. Both measured against Spark 4.2.
+func TestPercentRankAndCumeDistOnASingleRowPartition(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "dept", Kind: frame.KindString},
+		{Name: "salary", Kind: frame.KindInt},
+	})
+	if err := f.Append([]frame.Value{frame.Str("x"), frame.Int(1)}); err != nil {
+		t.Fatal(err)
+	}
+	idx := map[string]int{"dept": 0, "salary": 1}
+	w := Window{PartitionBy: []string{"dept"}, OrderBy: []WindowOrder{{Column: "salary"}}}
+
+	if got := compute(t, f, idx, "percent_rank", "salary", w); got[0].F != 0 {
+		t.Errorf("percent_rank of a lone row = %v, want 0", got[0].F)
+	}
+	if got := compute(t, f, idx, "cume_dist", "salary", w); got[0].F != 1 {
+		t.Errorf("cume_dist of a lone row = %v, want 1", got[0].F)
+	}
+}
+
+// The second partition of the shared fixture, which the ranking test leaves
+// unasserted: ops is dave 80 then erin 70 descending, with no tie.
+func TestPercentRankAndCumeDistOverAnUntiedPartition(t *testing.T) {
+	f, idx := windowFixture(t)
+	w := Window{
+		PartitionBy: []string{"dept"},
+		OrderBy:     []WindowOrder{{Column: "salary", Desc: true}},
+	}
+	pr := compute(t, f, idx, "percent_rank", "salary", w)
+	cd := compute(t, f, idx, "cume_dist", "salary", w)
+	// Rows 3 and 4 are dave and erin.
+	if pr[3].F != 0 || pr[4].F != 1 {
+		t.Errorf("percent_rank ops = %v,%v, want 0,1", pr[3].F, pr[4].F)
+	}
+	if cd[3].F != 0.5 || cd[4].F != 1 {
+		t.Errorf("cume_dist ops = %v,%v, want 0.5,1", cd[3].F, cd[4].F)
+	}
+}
