@@ -49,7 +49,7 @@ type WindowOrder struct {
 func WindowKnown(fn string) bool {
 	switch fn {
 	case "row_number", "rank", "dense_rank", "percent_rank", "cume_dist",
-		"ntile", "lag", "lead", "nth_value":
+		"ntile", "lag", "lead", "nth_value", "first_value", "last_value":
 		return true
 	}
 	return false
@@ -168,8 +168,8 @@ func partitionRows(in *frame.Frame, partIdx []int, order []windowOrderCol) []*or
 	return groups
 }
 
-func (p *orderedPartition) size() int          { return len(p.rows) }
-func (p *orderedPartition) at(pos int) int     { return p.rows[pos] }
+func (p *orderedPartition) size() int               { return len(p.rows) }
+func (p *orderedPartition) at(pos int) int          { return p.rows[pos] }
 func (p *orderedPartition) ownerCol() *frame.Column { return nil } // unused; see evalPartition
 
 // peer reports whether two positions are full peers: equal on every order
@@ -217,6 +217,58 @@ func evalPartition(
 		}
 	}
 
+	argLiteralBool := func(i int) (bool, error) {
+		if len(call.Args) <= i {
+			return false, nil
+		}
+		a := call.Args[i]
+		if a.Kind != ArgLiteral {
+			return false, fmt.Errorf(
+				"ARGUMENT_TYPE: %s's ignoreNulls must be a literal, not %q", call.Fn, a.Kind)
+		}
+		switch v := a.Value.(type) {
+		case bool:
+			return v, nil
+		case string:
+			switch v {
+			case "true":
+				return true, nil
+			case "false":
+				return false, nil
+			}
+		}
+		return false, fmt.Errorf(
+			"ARGUMENT_TYPE: %s's ignoreNulls must be true or false, got %v", call.Fn, a.Value)
+	}
+
+	// pick answers the k-th value of the partition, counting from one, from
+	// either end. With ignoreNulls set it counts only the values that are not
+	// null, which is what Spark's third argument to these three means: not
+	// "return null if the answer is null" but "do not count nulls at all".
+	//
+	// first_value, last_value and nth_value are one operation between them —
+	// first is the first from the front, last the first from the back, nth the
+	// k-th from the front — so they share this rather than three walks that
+	// could drift apart.
+	pick := func(k int, ignoreNulls, fromEnd bool) (frame.Value, bool) {
+		seen := 0
+		for i := 0; i < n; i++ {
+			pos := i
+			if fromEnd {
+				pos = n - 1 - i
+			}
+			v := owner(pos)
+			if ignoreNulls && v.Null {
+				continue
+			}
+			seen++
+			if seen == k {
+				return v, true
+			}
+		}
+		return frame.Value{}, false
+	}
+
 	// Rank, dense rank and peer extents in one pass over the sorted partition.
 	rankOf := make([]int, n)
 	denseOf := make([]int, n)
@@ -253,23 +305,24 @@ func evalPartition(
 		for i := 0; i < n; i++ {
 			out[p.at(i)] = frame.Float(float64(rankOf[i]-1) / den)
 		}
-	case "cume_dist": {
-		// The fraction of the partition at or below this row's peer group;
-		// computed per run rather than per row.
-		end := 0
-		for i := 0; i < n; i++ {
-			if i+1 > end {
-				end = i + 1
-			}
-			if i == n-1 || !p.peer(i, i+1, in) {
-				frac := float64(end) / float64(n)
-				for j := runStart[i]; j <= i; j++ {
-					out[p.at(j)] = frame.Float(frac)
+	case "cume_dist":
+		{
+			// The fraction of the partition at or below this row's peer group;
+			// computed per run rather than per row.
+			end := 0
+			for i := 0; i < n; i++ {
+				if i+1 > end {
+					end = i + 1
 				}
-				end = i + 1
+				if i == n-1 || !p.peer(i, i+1, in) {
+					frac := float64(end) / float64(n)
+					for j := runStart[i]; j <= i; j++ {
+						out[p.at(j)] = frame.Float(frac)
+					}
+					end = i + 1
+				}
 			}
 		}
-	}
 	case "ntile":
 		k, ok, err := argLiteralInt(0)
 		if err != nil {
@@ -325,21 +378,40 @@ func evalPartition(
 				out[p.at(i)] = owner(pos)
 			}
 		}
-	case "nth_value":
-		k, ok, err := argLiteralInt(0)
+	case "first_value", "last_value", "nth_value":
+		// The frame this answers over is the whole partition, which is worth
+		// stating because Spark's default frame is not. Given an orderBy and no
+		// explicit frame, Spark reads `range between unbounded preceding and
+		// current row`, under which last_value returns the *current* row —
+		// famously, the column back unchanged. This contract has no way to
+		// declare a frame, so the choice is between that and the whole
+		// partition, and the whole partition is both the useful reading and
+		// the one nth_value already took. Stated in README and PARITY.md §9.
+		// The owner column is not in Args, so ignoreNulls sits at index 0 for
+		// first_value and last_value, and after the position for nth_value.
+		k, ignoreArg := 1, 0
+		if call.Fn == "nth_value" {
+			var ok bool
+			var err error
+			k, ok, err = argLiteralInt(0)
+			if err != nil {
+				return err
+			}
+			if !ok || k < 1 {
+				return fmt.Errorf("ARGUMENT_TYPE: nth_value needs a positive position")
+			}
+			ignoreArg = 1
+		}
+		ignoreNulls, err := argLiteralBool(ignoreArg)
 		if err != nil {
 			return err
 		}
-		if !ok || k < 1 {
-			return fmt.Errorf("ARGUMENT_TYPE: nth_value needs a positive position")
+		v, found := pick(k, ignoreNulls, call.Fn == "last_value")
+		if !found {
+			v = frame.NullOf(in.Col(ownerIdx).Kind())
 		}
-		kind := in.Col(ownerIdx).Kind()
 		for i := 0; i < n; i++ {
-			if k-1 < n {
-				out[p.at(i)] = owner(k - 1)
-			} else {
-				out[p.at(i)] = frame.NullOf(kind)
-			}
+			out[p.at(i)] = v
 		}
 	default:
 		return fmt.Errorf("UNKNOWN_TRANSFORM: %q is not a window function", call.Fn)

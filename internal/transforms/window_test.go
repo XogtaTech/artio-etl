@@ -175,3 +175,140 @@ func TestWindowKindsFollowTheFunction(t *testing.T) {
 		t.Errorf("cume_dist kind = %v, want float", k)
 	}
 }
+
+// nullableFixture has one partition with a null in the middle and one whose
+// every value is null, which is what the ignoreNulls argument is about.
+func nullableFixture(t *testing.T) (*frame.Frame, map[string]int) {
+	t.Helper()
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "o", Kind: frame.KindInt},
+		{Name: "v", Kind: frame.KindString},
+	})
+	rows := [][]frame.Value{
+		{frame.Str("k"), frame.Int(1), frame.Str("a")},
+		{frame.Str("k"), frame.Int(2), frame.NullOf(frame.KindString)},
+		{frame.Str("k"), frame.Int(3), frame.Str("c")},
+		{frame.Str("k"), frame.Int(4), frame.Str("d")},
+		{frame.Str("z"), frame.Int(1), frame.NullOf(frame.KindString)},
+	}
+	for _, r := range rows {
+		if err := f.Append(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f, map[string]int{"g": 0, "o": 1, "v": 2}
+}
+
+func orderedByO() Window {
+	return Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o"}}}
+}
+
+// Both answer over the whole partition, so every row of a partition carries the
+// same value. This is the deliberate divergence: under Spark's default frame
+// last_value would answer the current row, handing back the column unchanged.
+func TestFirstAndLastValueAnswerOverTheWholePartition(t *testing.T) {
+	f, idx := nullableFixture(t)
+	first := compute(t, f, idx, "first_value", "v", orderedByO())
+	last := compute(t, f, idx, "last_value", "v", orderedByO())
+	for i := 0; i < 4; i++ {
+		if first[i].S != "a" {
+			t.Errorf("first_value row %d = %q, want \"a\"", i, first[i].S)
+		}
+		if last[i].S != "d" {
+			t.Errorf("last_value row %d = %q, want \"d\"", i, last[i].S)
+		}
+	}
+}
+
+// Without ignoreNulls a null is a value like any other and is returned as one.
+func TestFirstValueReturnsANullItLandsOn(t *testing.T) {
+	f, idx := nullableFixture(t)
+	got := compute(t, f, idx, "first_value", "v", Window{
+		PartitionBy: []string{"g"},
+		OrderBy:     []WindowOrder{{Column: "o", Desc: true}},
+	})
+	// k descending: d, c, null, a → first is "d"; partition z is a lone null.
+	if got[0].S != "d" {
+		t.Errorf("first_value desc = %q, want \"d\"", got[0].S)
+	}
+	if !got[4].Null {
+		t.Errorf("all-null partition = %v, want NULL", got[4])
+	}
+}
+
+// ignoreNulls does not mean "null-safe result", it means the nulls are not
+// counted at all — so nth_value(2) skips past them rather than landing on one.
+func TestIgnoreNullsSkipsRatherThanCounts(t *testing.T) {
+	f, idx := nullableFixture(t)
+	// v ordered is a, NULL, c, d. Position 2 is the null; ignoring nulls it is "c".
+	if got := compute(t, f, idx, "nth_value", "v", orderedByO(), lit(2)); !got[0].Null {
+		t.Errorf("nth_value(2) = %q, want NULL", got[0].S)
+	}
+	got := compute(t, f, idx, "nth_value", "v", orderedByO(), lit(2), Arg{Kind: ArgLiteral, Value: true})
+	if got[0].S != "c" {
+		t.Errorf("nth_value(2, ignoreNulls) = %q, want \"c\"", got[0].S)
+	}
+	// A partition with nothing but nulls has no non-null to answer with.
+	if !got[4].Null {
+		t.Errorf("all-null partition with ignoreNulls = %v, want NULL", got[4])
+	}
+}
+
+func TestFirstAndLastValueAreKnownWindowFunctions(t *testing.T) {
+	for _, fn := range []string{"first_value", "last_value"} {
+		if !WindowKnown(fn) {
+			t.Errorf("%s is not registered as a window function", fn)
+		}
+		if got := WindowResultKind(fn, frame.KindString); got != frame.KindString {
+			t.Errorf("%s result kind = %v, want the input's", fn, got)
+		}
+	}
+}
+
+func TestIgnoreNullsMustBeABoolean(t *testing.T) {
+	f, idx := nullableFixture(t)
+	_, err := ComputeWindow(
+		Call{Fn: "first_value", Args: []Arg{{Kind: ArgLiteral, Value: "yes"}}},
+		orderedByO(), idx["v"], f, idx)
+	if err == nil {
+		t.Error("first_value with a non-boolean ignoreNulls must be refused")
+	}
+}
+
+// With a null at each end, ignoreNulls is the whole difference between the
+// answer being the null it landed on and the nearest value that is not one.
+// Measured against Spark 4.2 over an explicit whole-partition frame.
+func TestIgnoreNullsChangesFirstAndLastAtTheEdges(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "o", Kind: frame.KindInt},
+		{Name: "v", Kind: frame.KindString},
+	})
+	rows := [][]frame.Value{
+		{frame.Str("k"), frame.Int(1), frame.NullOf(frame.KindString)},
+		{frame.Str("k"), frame.Int(2), frame.Str("b")},
+		{frame.Str("k"), frame.Int(3), frame.Str("c")},
+		{frame.Str("k"), frame.Int(4), frame.NullOf(frame.KindString)},
+	}
+	for _, r := range rows {
+		if err := f.Append(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idx := map[string]int{"g": 0, "o": 1, "v": 2}
+	yes := Arg{Kind: ArgLiteral, Value: true}
+
+	if got := compute(t, f, idx, "first_value", "v", orderedByO()); !got[0].Null {
+		t.Errorf("first_value = %q, want NULL", got[0].S)
+	}
+	if got := compute(t, f, idx, "first_value", "v", orderedByO(), yes); got[0].S != "b" {
+		t.Errorf("first_value(ignoreNulls) = %q, want \"b\"", got[0].S)
+	}
+	if got := compute(t, f, idx, "last_value", "v", orderedByO()); !got[0].Null {
+		t.Errorf("last_value = %q, want NULL", got[0].S)
+	}
+	if got := compute(t, f, idx, "last_value", "v", orderedByO(), yes); got[0].S != "c" {
+		t.Errorf("last_value(ignoreNulls) = %q, want \"c\"", got[0].S)
+	}
+}

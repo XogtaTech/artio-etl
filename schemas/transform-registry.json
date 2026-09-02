@@ -3324,6 +3324,42 @@
       "windowOnly": true
     },
     {
+      "name": "first_value",
+      "group": "window",
+      "description": "The first value of the ordered partition. Answers over the whole partition, not Spark's default frame; with ignoreNulls it takes the first value that is not null.",
+      "returnType": "any",
+      "arguments": [
+        {
+          "name": "ignoreNulls",
+          "kind": "literal",
+          "types": [
+            "boolean"
+          ],
+          "required": false
+        }
+      ],
+      "enabled": true,
+      "windowOnly": true
+    },
+    {
+      "name": "last_value",
+      "group": "window",
+      "description": "The last value of the ordered partition. Answers over the whole partition, so unlike Spark's default frame it does not hand back the current row; with ignoreNulls it takes the last value that is not null.",
+      "returnType": "any",
+      "arguments": [
+        {
+          "name": "ignoreNulls",
+          "kind": "literal",
+          "types": [
+            "boolean"
+          ],
+          "required": false
+        }
+      ],
+      "enabled": true,
+      "windowOnly": true
+    },
+    {
       "name": "nth_value",
       "group": "window",
       "description": "The value at position n of the ordered partition; null past the end.",
@@ -3336,6 +3372,14 @@
             "integer"
           ],
           "required": true
+        },
+        {
+          "name": "ignoreNulls",
+          "kind": "literal",
+          "types": [
+            "boolean"
+          ],
+          "required": false
         }
       ],
       "enabled": true,

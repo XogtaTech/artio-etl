@@ -101,7 +101,8 @@ type Transform struct {
 	Args []Arg  `json:"args,omitempty"`
 	// Window is the OVER clause a window function runs under. Present only on
 	// the window functions — row_number, rank, dense_rank, percent_rank,
-	// cume_dist, ntile, lag, lead, nth_value — and refused on anything else,
+	// cume_dist, ntile, lag, lead, nth_value, first_value, last_value — and
+	// refused on anything else,
 	// because a window on a scalar function does not mean anything.
 	Window *Window `json:"window,omitempty"`
 }

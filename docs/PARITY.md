@@ -300,3 +300,53 @@ against 600 rows, where compression is aggressive: there Go and Spark agree
 value for value across p=0.25, p=0.5, p=0.9 and both tails. A port that merged
 differently would answer a visibly different value, not a marginally different
 one, so this is evidence of a faithful port and not merely of a valid sketch.
+
+
+## 9. Window value functions, 2026-09-02
+
+`first_value` and `last_value` join `nth_value`, and all three take Spark's
+optional `ignoreNulls`. They are one operation with three entry points — first
+from the front, first from the back, k-th from the front — and share a single
+walk so they cannot drift apart.
+
+### The frame, which is where the divergence is
+
+Spark's default window frame depends on whether the window is ordered. Ordered,
+it is `range between unbounded preceding and current row`; unordered, the whole
+partition. Measured on `v = [a, NULL, c, d]` ordered by `o`:
+
+| | Spark, default frame | Spark, explicit whole partition | this engine |
+|---|---|---|---|
+| `first_value(v)` | `a a a a` | `a a a a` | `a a a a` |
+| `last_value(v)` | `a NULL c d` | `d d d d` | `d d d d` |
+| `nth_value(v,2)` | `NULL NULL NULL NULL` | `NULL NULL NULL NULL` | `NULL NULL NULL NULL` |
+
+`first_value` is unambiguous: it answers the same under every frame, so there is
+nothing to choose. `last_value` is the one that differs, and under Spark's
+default it hands back the column unchanged — the behaviour Spark users hit and
+then fix by writing an explicit frame.
+
+This contract has no way to declare a frame. So the engine answers over the
+whole partition, which is the useful reading, and says so here rather than
+implying parity. **This is not a new divergence:** `nth_value` shipped with the
+whole-partition frame already and it was undocumented until now. Spark also
+rejects `nth_value` without an `ORDER BY`; this engine requires one for every
+window function, which is stricter, not different.
+
+### ignoreNulls
+
+It does not mean "return null-safely". It means the nulls are not counted at
+all, so the walk skips past them rather than landing on one. On
+`v = [NULL, b, c, NULL]` over the whole partition:
+
+| | plain | `ignoreNulls` |
+|---|---|---|
+| `first_value(v)` | `NULL` | `b` |
+| `last_value(v)` | `NULL` | `c` |
+| `nth_value(v,2)` | `b` | `c` |
+
+A partition holding nothing but nulls answers NULL under either.
+
+`nth_value` previously read only its position argument and silently ignored a
+third, so a document declaring `ignoreNulls` on it got the answer for a document
+that had not. It now honours it.

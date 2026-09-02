@@ -73,8 +73,17 @@ same pipeline documents the PySpark engine runs:
   rerun no diff can be read against. Neither engine promises an order, so the
   conformance harness compares that column as the set it is.
 - **Window functions**: `row_number`, `rank`, `dense_rank`, `percent_rank`,
-  `cume_dist`, `ntile`, `lag`, `lead`, `nth_value` over declared
-  partition/order clauses.
+  `cume_dist`, `ntile`, `lag`, `lead`, `nth_value`, `first_value`, `last_value`
+  over declared partition/order clauses. `first_value`, `last_value` and
+  `nth_value` take an optional `ignoreNulls`.
+  **The value family answers over the whole partition, which is a deliberate
+  divergence.** Given an order and no explicit frame, Spark reads `range between
+  unbounded preceding and current row`, under which `last_value` returns the
+  current row — the column back unchanged. This contract cannot declare a frame,
+  so the choice is between that and the whole partition, and the whole partition
+  is both the useful reading and the one `nth_value` already took. An `orderBy`
+  is required where Spark would allow its absence, because without one "first"
+  means whatever order the rows happened to arrive in. `docs/PARITY.md` §9.
 - **`when` guards** on blocks, joins and targets; a skipped target leaves no
   lineage edge.
 - **Quality gates**: six column rule kinds, row predicates, tolerance, and a
