@@ -412,3 +412,43 @@ func TestNullKeyPruningDoesNotRepeatAClause(t *testing.T) {
 		}
 	}
 }
+
+// A NOT wrapped around a subtree is often unrenderable, so before
+// simplification a negated filter simply failed to push and was evaluated
+// after the transfer. With the NOT driven to the leaves it is an ordinary
+// comparison and reaches the source.
+func TestNegatedFiltersReachTheSourceOnceSimplified(t *testing.T) {
+	d := doc(func(d *contract.Document) {
+		d.Pipeline.Joins[0].Type = "inner"
+		d.Pipeline.Joins[0].Filters = []string{"NOT (order_id <= 100)"}
+	})
+	pl, err := planRun(d, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mentions(pl.pushed["orders"], "order_id > 100") {
+		t.Errorf("negated filter did not reach the orders block: %v", pl.pushed["orders"])
+	}
+}
+
+// An unsatisfiable conjunction pushes both its halves, which is the better
+// outcome rather than a missed one: conjuncts split before they are simplified,
+// so each half reaches the source on its own and the source's own
+// `WHERE order_id = 1 AND order_id = 2` returns nothing without transferring a
+// row. Simplify's contradiction detection is for the cases splitting cannot
+// reach — a contradiction inside one branch of an OR, and a whole-filter
+// verdict for a future skip-the-read path.
+func TestUnsatisfiableConjunctionPushesBothHalves(t *testing.T) {
+	d := doc(func(d *contract.Document) {
+		d.Pipeline.Joins[0].Type = "inner"
+		d.Pipeline.Joins[0].Filters = []string{"order_id = 1 AND order_id = 2"}
+	})
+	pl, err := planRun(d, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mentions(pl.pushed["orders"], "order_id = 1") ||
+		!mentions(pl.pushed["orders"], "order_id = 2") {
+		t.Errorf("both halves should reach the source: %v", pl.pushed["orders"])
+	}
+}

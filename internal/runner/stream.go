@@ -674,7 +674,17 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 					if !intolerant && !sides[side] {
 						continue
 					}
-					text, rerr := predicate.RenderNode(conjunct)
+					// Simplified before rendering: a NOT wrapped around a
+					// subtree often cannot be rendered at all, where the same
+					// filter with the NOT pushed to its leaves is a comparison
+					// with a flipped operator and pushes cleanly.
+					simplified, tri := predicate.Simplify(conjunct)
+					if tri != predicate.Unknown {
+						// Decidable without a row. Nothing useful to push: the
+						// local filter already drops everything or nothing.
+						continue
+					}
+					text, rerr := predicate.RenderNode(simplified)
 					if rerr != nil {
 						continue
 					}

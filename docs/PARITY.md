@@ -530,3 +530,55 @@ at the clause they actually meant. One of them —
 `TestJoinKeyInferencePrunesBothScans` — asserted only that something was pushed
 to both sides, which this rule would have satisfied vacuously without the twin
 inference it is named for ever running. It now names the twin.
+
+
+## 14. Filter simplification, 2026-09-02
+
+Catalyst's `BooleanSimplification` and `SimplifyBinaryComparison`, over the
+compiled filter tree.
+
+**NOT is pushed to the leaves.** This is the one that pays: a NOT wrapped
+around a subtree often cannot be rendered into a source's `WHERE` at all, so a
+negated filter was evaluated after the transfer. Driven inward it becomes an
+ordinary comparison and pushes.
+
+**Unsatisfiable conjunctions are reported** — two different equalities on a
+column, an equality against its own negation, a null test against its opposite,
+and numeric ranges that cannot meet.
+
+### Why the rewrites are safe under three-valued logic
+
+Two separate arguments, both verified against Spark 4.2 on `a = [1, 7, NULL]`:
+
+| | rows kept | | rows kept | same |
+|---|---|---|---|---|
+| `NOT (a > 5)` | `[1]` | `a <= 5` | `[1]` | yes |
+| `NOT (a = 1)` | `[7]` | `a != 1` | `[7]` | yes |
+| `NOT (a = 1 AND a = 7)` | `[1,7]` | `a != 1 OR a != 7` | `[1,7]` | yes |
+| `NOT (a IS NULL)` | `[1,7]` | `a IS NOT NULL` | `[1,7]` | yes |
+
+De Morgan and operator negation hold because a null operand answers UNKNOWN on
+both sides.
+
+The second argument is the one that looks wrong until stated: **a filter keeps
+a row only when the predicate answers TRUE, so FALSE and UNKNOWN are
+indistinguishable to it.** That is what licenses calling `a = 1 AND a = 2`
+AlwaysFalse even though it is strictly UNKNOWN when `a` is null. Verified —
+every unsatisfiable form keeps nothing, and `a >= 7 AND a <= 7`, which meets at
+one inclusive point, correctly keeps a row:
+
+    a = 1 AND a = 2               -> []
+    a > 5 AND a < 3               -> []
+    a IS NULL AND a IS NOT NULL   -> []
+    a > 5 AND a < 5               -> []
+    a >= 7 AND a <= 7             -> [7]      the rule must not fire here
+    a > 5 AND a > 3               -> [7]
+
+### Where contradiction detection actually applies
+
+Not to the ordinary pushdown path. Conjuncts split at the top-level ANDs
+*before* simplification, so `order_id = 1 AND order_id = 2` pushes both halves
+independently and the source's own `WHERE` returns nothing without transferring
+a row — the better outcome. The detection is for what splitting cannot reach: a
+contradiction inside one branch of an OR, and a whole-filter verdict for a
+skip-the-read path that does not exist yet.

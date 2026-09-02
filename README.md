@@ -100,6 +100,12 @@ same pipeline documents the PySpark engine runs:
   are is **not** the set a filter may push to — for a left join it is the
   opposite one — so it is its own table, measured against Spark 4.2 per join
   type. `docs/PARITY.md` §13.
+- **Filter simplification**: NOT driven to the leaves, so a negated filter
+  reaches the source's `WHERE` instead of being evaluated after the transfer;
+  and unsatisfiable conjunctions reported without reading a row. Safe under
+  three-valued logic for two reasons, both measured: De Morgan and operator
+  negation answer UNKNOWN on both sides for a null, and a filter keeps a row
+  only on TRUE, so FALSE and UNKNOWN are the same to it. `docs/PARITY.md` §14.
 - **`when` guards** on blocks, joins and targets; a skipped target leaves no
   lineage edge.
 - **Quality gates**: six column rule kinds, row predicates, tolerance, and a
