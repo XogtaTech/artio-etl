@@ -179,6 +179,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				Readers: opts.SourceReaders,
 				Ctx:     opts.Ctx,
 				Filters: append(b.Filters, pl.pushed[b.Name]...),
+				Limit:   rowLimit(b.Limit),
 			})
 		if err != nil {
 			return fail(res, started, "READ_FAILED", "", err)
@@ -610,4 +611,14 @@ func applyFilters(f *frame.Frame, filters []string) (*frame.Frame, error) {
 		}
 	}
 	return out, nil
+}
+
+// rowLimit reads a block's declared cap. Absent is zero, which every source
+// reads as "no cap"; the contract refuses a declared zero, so the two cannot
+// be confused.
+func rowLimit(n *int) int {
+	if n == nil {
+		return 0
+	}
+	return *n
 }

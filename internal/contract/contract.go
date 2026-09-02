@@ -58,7 +58,12 @@ type Block struct {
 	// clause of a database read, compiled into an Iceberg scan filter that
 	// prunes manifests, partitions and data files before any byte moves.
 	// They reference declared column names.
-	Filters []string      `json:"filters,omitempty"`
+	Filters []string `json:"filters,omitempty"`
+	// Limit caps how many rows this block reads. It is pushed into the source
+	// where the dialect can express it, and enforced over the batch stream
+	// regardless, so the cap holds for every source kind rather than only the
+	// ones that can say LIMIT.
+	Limit   *int          `json:"limit,omitempty"`
 	When    *guards.Guard `json:"when,omitempty"`
 	Quality *quality.Spec `json:"quality,omitempty"`
 }
@@ -247,6 +252,10 @@ func (d *Document) Validate() error {
 	names := map[string]string{} // node name -> what defined it
 	for i, b := range p.Blocks {
 		ptr := fmt.Sprintf("/pipeline/blocks/%d", i)
+		if b.Limit != nil && *b.Limit <= 0 {
+			return errAt("INVALID_LIMIT", ptr+"/limit",
+				"a limit reads a positive number of rows; %d reads nothing", *b.Limit)
+		}
 		if b.Name == "" {
 			return errAt("MISSING_NAME", ptr+"/name", "a block needs a name")
 		}

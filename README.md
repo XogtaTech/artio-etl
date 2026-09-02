@@ -106,6 +106,11 @@ same pipeline documents the PySpark engine runs:
   three-valued logic for two reasons, both measured: De Morgan and operator
   negation answer UNKNOWN on both sides for a null, and a filter keeps a row
   only on TRUE, so FALSE and UNKNOWN are the same to it. `docs/PARITY.md` §14.
+- **`limit` on a block**, pushed into the source read — a trailing `LIMIT` for
+  six dialects, `TOP (n)` for SQL Server — and enforced over the batch stream
+  as well, so the cap holds for Iceberg and for `mode: "sql"`, whose query is
+  never rewritten. A limited read is never partitioned: N readers each capped
+  at the limit would return N times it. `docs/PARITY.md` §15.
 - **`when` guards** on blocks, joins and targets; a skipped target leaves no
   lineage edge.
 - **Quality gates**: six column rule kinds, row predicates, tolerance, and a

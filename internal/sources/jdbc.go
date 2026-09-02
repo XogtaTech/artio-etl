@@ -29,8 +29,8 @@ import (
 	_ "github.com/trinodb/trino-go-client/trino"
 
 	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/predicate"
 	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/predicate"
 )
 
 // Dataset is the lineage name for what was read, alongside the rows.
@@ -119,6 +119,9 @@ type ReadOptions struct {
 	// clause so unread rows cost nothing. They are compiled by this package
 	// and validated against the declared columns before a connection opens.
 	Filters []string
+	// Limit caps the rows this read yields. Pushed into the query where the
+	// dialect can say it, and enforced over the batch stream regardless.
+	Limit int
 }
 
 // Open prepares a block's source for streaming.
@@ -129,15 +132,30 @@ func Open(
 	if opt.Ctx == nil {
 		opt.Ctx = context.Background()
 	}
+	var (
+		s   *Streamed
+		err error
+	)
 	switch src.Kind {
 	case "jdbc", "odbc":
-		return openJDBC(src, cols, conns, opt)
+		s, err = openJDBC(src, cols, conns, opt)
 	case "iceberg":
-		return openIceberg(src, cols, cats, opt)
+		s, err = openIceberg(src, cols, cats, opt)
 	default:
 		return nil, fmt.Errorf(
 			"UNSUPPORTED_SOURCE: %q is not implemented by the Go engine yet", src.Kind)
 	}
+	if err != nil {
+		return nil, err
+	}
+	// The cap is applied here as well as pushed, so it holds for a source whose
+	// dialect cannot express it and for mode "sql", whose query is the
+	// document's own and must not be rewritten. Where it was pushed this
+	// truncates nothing, because the rows never arrived.
+	if opt.Limit > 0 {
+		s.Batches = limitStream(s.Batches, opt.Limit)
+	}
+	return s, nil
 }
 
 // Read materialises a block's source.
@@ -375,12 +393,19 @@ func openJDBC(
 	if err != nil {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: %v", err)
 	}
-	query, ds, err := buildQueryWithFilters(src, cols, conn, opt.Filters)
+	query, ds, err := buildQueryWithFilters(src, cols, conn, opt.Filters, driver, opt.Limit)
 	if err != nil {
 		return nil, err
 	}
 
-	parts := planPartitions(opt.Ctx, db, driver, src, opt.Readers)
+	// A limited read is never partitioned. Each reader carries the whole query,
+	// so N readers each capped at the limit would return N times it — and a
+	// read of at most a few rows has nothing to gain from parallelism anyway.
+	readers := opt.Readers
+	if opt.Limit > 0 {
+		readers = 1
+	}
+	parts := planPartitions(opt.Ctx, db, driver, src, readers)
 	db.SetMaxOpenConns(max(4, len(parts)))
 
 	// The query runs here rather than inside the stream so that a failure to
@@ -550,7 +575,6 @@ func readParts(
 	}
 }
 
-
 // datasetOf names the source for lineage: host namespace, table or query.
 func datasetOf(src contract.Source, conn contract.Connection) Dataset {
 	host := conn.URL
@@ -568,15 +592,18 @@ func datasetOf(src contract.Source, conn contract.Connection) Dataset {
 // only what survives.
 func buildQueryWithFilters(
 	src contract.Source, cols []contract.Column, conn contract.Connection,
-	filters []string,
+	filters []string, driver string, limit int,
 ) (string, Dataset, error) {
 	ds := datasetOf(src, conn)
 	if src.Mode == "sql" {
 		if len(filters) > 0 {
 			return "", ds, fmt.Errorf(
-				"UNSUPPORTED_SOURCE: mode \"sql\" carries its own WHERE clause; "+
+				"UNSUPPORTED_SOURCE: mode \"sql\" carries its own WHERE clause; " +
 					"declare block filters on table reads instead")
 		}
+		// A document's own query is returned untouched: appending a clause to
+		// arbitrary SQL is wrong for a UNION, for a query that already limits,
+		// and for anything with a trailing comment. The stream cap covers it.
 		return src.SQL, ds, nil
 	}
 	names := make([]string, 0, len(cols))
@@ -586,9 +613,10 @@ func buildQueryWithFilters(
 	if len(names) == 0 {
 		names = append(names, "*")
 	}
-	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(names, ", "), src.Table)
+	top, tail := limitSyntax(driver, limit)
+	query := fmt.Sprintf("SELECT %s%s FROM %s", top, strings.Join(names, ", "), src.Table)
 	if len(filters) == 0 {
-		return query, ds, nil
+		return query + tail, ds, nil
 	}
 	clauses := make([]string, 0, len(filters))
 	for _, text := range filters {
@@ -602,7 +630,59 @@ func buildQueryWithFilters(
 		}
 		clauses = append(clauses, sql)
 	}
-	return query + " WHERE " + strings.Join(clauses, " AND "), ds, nil
+	return query + " WHERE " + strings.Join(clauses, " AND ") + tail, ds, nil
+}
+
+// limitSyntax renders a row cap for one dialect, as a SELECT prefix or a
+// trailing clause.
+//
+// Six of the seven dialects this engine speaks take a trailing LIMIT. SQL
+// Server has none and wants TOP (n) after the SELECT instead; its OFFSET/FETCH
+// form is not used because it wants an ORDER BY, which a block read has no
+// reason to carry.
+func limitSyntax(driver string, limit int) (top, tail string) {
+	if limit <= 0 {
+		return "", ""
+	}
+	if driver == "sqlserver" {
+		return fmt.Sprintf("TOP (%d) ", limit), ""
+	}
+	return "", fmt.Sprintf(" LIMIT %d", limit)
+}
+
+// limitStream stops a stream once it has yielded limit rows, truncating the
+// batch that crosses the line.
+func limitStream(s frame.Stream, limit int) frame.Stream {
+	return func(yield func(*frame.Frame, error) bool) {
+		seen := 0
+		for f, err := range s {
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if seen >= limit {
+				return
+			}
+			if f != nil && seen+f.NumRows() > limit {
+				f = headRows(f, limit-seen)
+			}
+			if f != nil {
+				seen += f.NumRows()
+			}
+			if !yield(f, nil) {
+				return
+			}
+		}
+	}
+}
+
+// headRows copies the first n rows of a frame into a new one.
+func headRows(f *frame.Frame, n int) *frame.Frame {
+	out := f.CloneEmpty(n)
+	for r := 0; r < n; r++ {
+		out.AppendCells(0, f, r, nil)
+	}
+	return out
 }
 
 // quoteIdent quotes an identifier so a column named like a keyword still reads.

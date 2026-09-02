@@ -53,3 +53,28 @@ func TestAnInvalidQualitySpecIsRefusedAtParseTime(t *testing.T) {
 		t.Fatalf("a block's invalid quality spec parsed: %v", err)
 	}
 }
+
+// A limit reads a positive number of rows; zero reads nothing and is a
+// declaration mistake rather than an instruction.
+func TestBlockLimitMustBePositive(t *testing.T) {
+	for _, lim := range []string{"0", "-1"} {
+		raw := strings.Replace(validDoc,
+			`"columns": [{"name": "id", "type": "int"}]`,
+			`"columns": [{"name": "id", "type": "int"}], "limit": `+lim, 1)
+		if _, err := Parse([]byte(raw)); err == nil {
+			t.Errorf("limit %s was accepted", lim)
+		} else if !strings.Contains(err.Error(), "INVALID_LIMIT") {
+			t.Errorf("limit %s: %v, want INVALID_LIMIT", lim, err)
+		}
+	}
+	raw := strings.Replace(validDoc,
+		`"columns": [{"name": "id", "type": "int"}]`,
+		`"columns": [{"name": "id", "type": "int"}], "limit": 10`, 1)
+	d, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("limit 10 was refused: %v", err)
+	}
+	if d.Pipeline.Blocks[0].Limit == nil || *d.Pipeline.Blocks[0].Limit != 10 {
+		t.Errorf("limit did not parse onto the block: %v", d.Pipeline.Blocks[0].Limit)
+	}
+}

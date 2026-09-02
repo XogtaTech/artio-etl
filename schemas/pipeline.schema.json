@@ -371,6 +371,11 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Caps how many rows this block reads. Pushed into the source where the dialect can express it (a trailing LIMIT, or TOP (n) on SQL Server) and enforced over the batch stream regardless, so the cap holds for every source kind. A limited read is never partitioned."
         }
       },
       "allOf": [

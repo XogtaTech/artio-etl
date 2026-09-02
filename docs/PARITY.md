@@ -582,3 +582,49 @@ independently and the source's own `WHERE` returns nothing without transferring
 a row — the better outcome. The detection is for what splitting cannot reach: a
 contradiction inside one branch of an OR, and a whole-filter verdict for a
 skip-the-read path that does not exist yet.
+
+
+## 15. Limit pushdown, 2026-09-02
+
+`limit` is declared on a block and pushed into the source read. It lives in the
+contract rather than a flag because this engine is contract-driven: a run is
+what the document says, and a cap that only a command line could express would
+not survive being handed to the other engine.
+
+### Dialect
+
+Six of the seven dialects take a trailing `LIMIT n`. SQL Server has no `LIMIT`
+and takes `TOP (n)` after the SELECT instead; its `OFFSET … FETCH` form is not
+used because it wants an `ORDER BY`, which a block read has no reason to carry.
+
+    postgres, mysql, clickhouse,     SELECT id FROM orders WHERE … LIMIT 5
+    trino, snowflake, databricks
+    sqlserver                        SELECT TOP (5) id FROM orders WHERE …
+
+### Two things it must not do
+
+**A limited read is never partitioned.** Each reader carries the whole query,
+so N readers each capped at the limit would return N times it. When a limit is
+declared the read drops to one reader — and a read of a few rows has nothing to
+gain from parallelism anyway.
+
+**`mode: "sql"` is never rewritten.** The document's own query is returned
+untouched: appending a clause to arbitrary SQL is wrong for a UNION, for a
+query that already limits, and for anything ending in a comment.
+
+### The cap is enforced twice, on purpose
+
+Pushing it is an optimisation; honouring it is a correctness property. So the
+batch stream is truncated as well, which is what makes the cap hold for a
+source whose dialect cannot express it, for `mode: "sql"`, and for Iceberg.
+Where the limit was pushed the truncation finds nothing to do, because the rows
+never arrived.
+
+### Not version-gated
+
+Same reasoning as aggregate arguments in §8: `supportedVersions` mirrors the
+PySpark engine's range and stops at 1.4, so minting a version here for a field
+that engine does not have is the fork its comment warns about. The field is
+additive and older documents do not carry it. **Which contract version
+introduces `limit` is a decision for both engines together, and it is still
+open.**
