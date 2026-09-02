@@ -197,6 +197,15 @@ func ResultKind(name string) (frame.Kind, bool) {
 // try_cast are resolved through the target table. Variadic so every other
 // caller reads unchanged.
 func KindFor(fn string, input frame.Kind, args ...Arg) (frame.Kind, bool) {
+	// array_aggregate answers whatever its named function answers, the same
+	// way a cast answers its named type: the result kind is in the argument.
+	if fn == "array_aggregate" && len(args) > 0 && args[0].Kind == ArgLiteral {
+		if name, ok := args[0].Value.(string); ok {
+			if k, ok := ResultKind(name); ok {
+				return k, true
+			}
+		}
+	}
 	if fn == "cast" || fn == "try_cast" {
 		if len(args) > 0 && args[0].Kind == ArgLiteral {
 			if name, ok := args[0].Value.(string); ok {

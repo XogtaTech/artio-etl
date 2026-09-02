@@ -63,6 +63,39 @@
       "signature": "array(expr, ...)"
     },
     {
+      "name": "array_aggregate",
+      "group": "array",
+      "description": "Folds the array through a named function called as fn(accumulator, element), starting from the given value. An empty array answers the start; a null element propagates through the accumulator.",
+      "returnType": "any",
+      "arguments": [
+        {
+          "name": "function",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": true
+        },
+        {
+          "name": "start",
+          "kind": "literal",
+          "types": [
+            "any"
+          ],
+          "required": true
+        },
+        {
+          "name": "more",
+          "kind": "literal",
+          "types": [
+            "any"
+          ],
+          "required": false,
+          "variadic": true
+        }
+      ]
+    },
+    {
       "name": "array_contains",
       "group": "custom",
       "description": "Returns true if the array contains the value.",
@@ -97,6 +130,31 @@
       "enabled": true,
       "curated": false,
       "signature": "array_except(array1, array2)"
+    },
+    {
+      "name": "array_filter",
+      "group": "array",
+      "description": "Keeps the elements a named predicate answers true for. Only true keeps an element, so a predicate answering null drops it.",
+      "returnType": "array",
+      "arguments": [
+        {
+          "name": "predicate",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": true
+        },
+        {
+          "name": "more",
+          "kind": "literal",
+          "types": [
+            "any"
+          ],
+          "required": false,
+          "variadic": true
+        }
+      ]
     },
     {
       "name": "array_intersect",
@@ -188,6 +246,31 @@
       "description": "Sorts the array's elements ascending; nulls last.",
       "returnType": "array",
       "arguments": []
+    },
+    {
+      "name": "array_transform",
+      "group": "array",
+      "description": "Applies a named function to every element. Takes a function name rather than a lambda: array_transform(items, 'upper'). A null element is passed to the function like any other value.",
+      "returnType": "array",
+      "arguments": [
+        {
+          "name": "function",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": true
+        },
+        {
+          "name": "more",
+          "kind": "literal",
+          "types": [
+            "any"
+          ],
+          "required": false,
+          "variadic": true
+        }
+      ]
     },
     {
       "name": "array_union",

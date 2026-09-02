@@ -437,3 +437,50 @@ unregistered so the picker cannot offer it.
 
 Multi-column output is the same constraint that keeps `explode` out, and it is
 the one architectural gap left in the transform layer.
+
+
+## 12. Higher-order array functions, 2026-09-02
+
+Phase B of the extensibility plan in `docs/ROADMAP.md`: forms taking a
+*function name* where Spark takes a lambda.
+
+| Spark | this engine |
+|---|---|
+| `transform(items, x -> upper(x))` | `array_transform(items, 'upper')` |
+| `filter(xs, x -> x is not null)` | `array_filter(xs, 'isnotnull')` |
+| `aggregate(xs, 0, (acc,x) -> acc+x)` | `array_aggregate(xs, 'try_add', 0)` |
+
+`array_aggregate` calls its function as `fn(accumulator, element)` — the
+accumulator owns the call and the element is its first argument, matching
+Spark's `(acc, x)` merge lambda.
+
+### The null rules are not uniform across the three
+
+This is the part worth measuring rather than assuming. Spark 4.2:
+
+| | result |
+|---|---|
+| `transform(array('a',null), x -> upper(x))` | `['A', null]` — the element is passed in, and upper's own null rule answers |
+| `filter(array(1,null,3), x -> x > 1)` | `[3]` — only true keeps; a null predicate **drops** the element |
+| `aggregate(array(1,null,3), 0, (acc,x) -> acc+x)` | `NULL` — one null element **poisons** the fold |
+| any of the three over a NULL array | `NULL` |
+| any of the three over an empty array | `[]`, `[]`, and the start value |
+
+So a null element is transformed, dropped, and fatal, depending on which form
+reads it. All three are pinned by test.
+
+### Two typed refusals
+
+A predicate that does not answer a boolean is refused rather than treated as
+false, so `array_filter(xs, 'upper')` is an error and not a silently empty
+array. And a window function named as the callee is refused: `row_number`
+answers about a position in a partition, not about one element.
+
+### Why not lambdas
+
+The contract is shared with the PySpark engine, which cannot honour a lambda
+this engine invented; cross-engine portability is the project's promise, and a
+named function costs no new grammar while covering what lambdas are used for
+here. Phase A (named expression UDFs, parsed by GoSQLX) and phase C (external
+code) are still ahead. A Spark-routed document carrying a real lambda stays a
+typed refusal naming the feature.

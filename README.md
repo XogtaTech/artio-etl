@@ -40,7 +40,7 @@ same pipeline documents the PySpark engine runs:
 - **SQL null semantics**: a null key never matches, which is why an inner join
   drops the null-customer order and an anti join keeps it. Outer joins pad with
   typed nulls.
-- **Transforms**: **~252 functions** (248 scalar + window functions), each
+- **Transforms**: **~255 functions** (251 scalar + window functions), each
   verified against Spark by a differential harness rather than against a
   reading of the docs — string, math, datetime, hash (bit-exact keyed
   hashing), bitwise, conditional, JSON extraction and rendering (`to_json`
@@ -149,11 +149,21 @@ The two that do not are `customer_scd2` and `orders_cdc`.
   the load spec and the writer. The contract now carries what it needs
   (version 1.6: `deletedFlag`, and a `deletes` object saying how a deletion
   arrives), and the UI asks for both. See `docs/adr/`.
-- **Higher-order functions.** `transform`, `filter`, `exists` and their kin
-  arrive in v1.1 as generic UDF support — named expression functions plus
-  function-name-based array operations — rather than lambda syntax that
-  would fork the document contract from the other engine.
-  See `docs/ROADMAP.md`.
+- **Lambda syntax.** Still absent, and still deliberately: a lambda this
+  engine invented would fork the document contract from the PySpark engine,
+  which cannot honour it, and cross-engine portability is the promise. What
+  has landed is phase B of that plan — `array_transform`, `array_filter` and
+  `array_aggregate`, which take a **function name** where Spark takes a
+  lambda:
+
+      array_transform(items, 'upper')
+      array_filter(entries, 'isnotnull')
+      array_aggregate(amounts, 'try_add', 0)
+
+  No new grammar, and every built-in is callable. Phase A (named expression
+  UDFs) and phase C (external code) are still ahead; a Spark-routed document
+  carrying a real lambda remains a typed refusal naming the feature.
+  See `docs/ROADMAP.md` and `docs/PARITY.md` §12.
 - **Direct MPP writes.** Reads go over native connections; writes land
   columnar files plus a manifest, and `pushparq` commits them into Iceberg,
   Delta and the warehouses that read from those. Writing *into* a warehouse

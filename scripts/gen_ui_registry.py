@@ -28,6 +28,22 @@ REGISTRY_OUT = "schemas/transform-registry.json"
 # Descriptions match the behaviour implemented in internal/transforms, not a
 # reading of Spark's docs.
 EXTRA = [
+    {"name": "array_transform", "group": "array",
+     "description": "Applies a named function to every element. Takes a function name rather than a lambda: array_transform(items, 'upper'). A null element is passed to the function like any other value.",
+     "returnType": "array",
+     "arguments": [{"name": "function", "kind": "literal", "types": ["string"], "required": True},
+                   {"name": "more", "kind": "literal", "types": ["any"], "required": False, "variadic": True}]},
+    {"name": "array_filter", "group": "array",
+     "description": "Keeps the elements a named predicate answers true for. Only true keeps an element, so a predicate answering null drops it.",
+     "returnType": "array",
+     "arguments": [{"name": "predicate", "kind": "literal", "types": ["string"], "required": True},
+                   {"name": "more", "kind": "literal", "types": ["any"], "required": False, "variadic": True}]},
+    {"name": "array_aggregate", "group": "array",
+     "description": "Folds the array through a named function called as fn(accumulator, element), starting from the given value. An empty array answers the start; a null element propagates through the accumulator.",
+     "returnType": "any",
+     "arguments": [{"name": "function", "kind": "literal", "types": ["string"], "required": True},
+                   {"name": "start", "kind": "literal", "types": ["any"], "required": True},
+                   {"name": "more", "kind": "literal", "types": ["any"], "required": False, "variadic": True}]},
     {"name": "try_cast", "group": "conversion",
      "description": "Converts to the named type, answering null on input it cannot read. Identical to cast here: this engine's cast has no raising mode, where Spark 4 runs ANSI on and only try_cast tolerates malformed input. Types: string, boolean/bool, int/integer, bigint/long, double, float, decimal, date, timestamp.",
      "returnType": "any",
