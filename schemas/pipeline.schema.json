@@ -11,8 +11,8 @@
   "properties": {
     "version": {
       "type": "string",
-      "pattern": "^1\\.[0-6]$",
-      "description": "1.0; 1.1 for `quality`; 1.2 for `when`; 1.3 for a `passthrough` join; 1.4 for `groupBy`/`aggregates` on a join; 1.5 for Iceberg or Delta table sources; 1.6 for an scd2 load declaring how deletes arrive. The engine reads all of them."
+      "pattern": "^1\\.[0-7]$",
+      "description": "1.0; 1.1 for `quality`; 1.2 for `when`; 1.3 for a `passthrough` join; 1.4 for `groupBy`/`aggregates` on a join; 1.5 for Iceberg or Delta table sources; 1.6 for an scd2 load declaring how deletes arrive; 1.7 for aggregate arguments and a block `limit`. The engine reads all of them."
     },
     "pipeline": {
       "type": "object",

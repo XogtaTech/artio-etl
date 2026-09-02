@@ -628,3 +628,49 @@ that engine does not have is the fork its comment warns about. The field is
 additive and older documents do not carry it. **Which contract version
 introduces `limit` is a decision for both engines together, and it is still
 open.**
+
+
+## 16. The contract version ladder, 2026-09-02
+
+    1.0  base
+    1.1  quality
+    1.2  when
+    1.3  a passthrough join
+    1.4  groupBy / aggregates on a join
+    1.5  Iceberg or Delta table sources
+    1.6  an scd2 load declaring how deletes arrive
+    1.7  aggregate arguments, and a block limit
+
+**This engine now reads all of them.** It previously accepted only 1.0 through
+1.4, which was a latent bug rather than a conservative choice: Iceberg sources
+need 1.5, and this engine has read Iceberg since before it accepted that
+version — so every correctly-versioned Iceberg pipeline was refused at the door
+with UNSUPPORTED_VERSION. No fixture caught it because there is no Iceberg
+pipeline in testdata.
+
+Refusing a whole version was the wrong instrument anyway. `capability.go`
+already refuses by feature — "this engine may be incomplete, never quietly
+wrong" — so an scd2 load in a 1.6 document stops the run naming scd2, which is
+a better error than refusing the version and saying nothing about why. Reading
+the version and refusing the feature is the model; the version map was simply
+lagging behind it.
+
+### Why the new features are gated
+
+A version gate exists for one reason: an engine that predates a field does not
+refuse it, it ignores it. A `limit` ignored reads the whole table. A
+percentile's `args` ignored answers a different percentile. Both look like
+results. So `limit` and aggregate `args` require 1.7, and a document carrying
+either at an older version is an UNDECLARED_FEATURE refusal naming the version
+it needs.
+
+This closes the two items left open in §8 and §15, where the fields were added
+without a version because assigning one was a joint decision with the PySpark
+engine.
+
+### One thing to know about the comparison
+
+Versions are compared as strings, which is the existing idiom (`d.Version <
+"1.4"`). That is correct while the ladder stays single-digit and the schema
+constrains it to `^1\.[0-7]$`. At 1.10 it would break, because `"1.10" <
+"1.4"` lexically — worth changing before that rung.

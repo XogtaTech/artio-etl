@@ -106,6 +106,10 @@ same pipeline documents the PySpark engine runs:
   three-valued logic for two reasons, both measured: De Morgan and operator
   negation answer UNKNOWN on both sides for a null, and a filter keeps a row
   only on TRUE, so FALSE and UNKNOWN are the same to it. `docs/PARITY.md` §14.
+- **Contract versions 1.0 through 1.7**, all read. What the engine cannot
+  honour is refused by feature and by name rather than by version — an scd2
+  load stops the run naming scd2 — which is why reading the whole ladder is
+  safe. `limit` and aggregate arguments declare 1.7. `docs/PARITY.md` §16.
 - **`limit` on a block**, pushed into the source read — a trailing `LIMIT` for
   six dialects, `TOP (n)` for SQL Server — and enforced over the batch stream
   as well, so the cap holds for Iceberg and for `mode: "sql"`, whose query is

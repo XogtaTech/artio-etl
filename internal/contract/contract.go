@@ -231,8 +231,21 @@ func Parse(raw []byte) (*Document, error) {
 // supportedVersions are the contract versions this engine reads. It deliberately
 // mirrors the PySpark engine's range: a document valid for one must be valid for
 // the other, or the two engines have silently forked.
+// The ladder, which the shared schema states: 1.1 quality, 1.2 when, 1.3 a
+// passthrough join, 1.4 groupBy/aggregates on a join, 1.5 Iceberg or Delta
+// sources, 1.6 an scd2 load declaring how deletes arrive, 1.7 aggregate
+// arguments and a block limit.
+//
+// Every one of them is READ. A version this engine could not read at all would
+// refuse an Iceberg pipeline outright — Iceberg sources need 1.5, and this
+// engine has read them since before it accepted the version, which made every
+// such document unrunnable here. What the engine cannot honour is refused by
+// name instead, by the capability check: an scd2 load is not in
+// supportedLoadModes and stops the run naming the feature. Incomplete, never
+// quietly wrong.
 var supportedVersions = map[string]bool{
 	"1.0": true, "1.1": true, "1.2": true, "1.3": true, "1.4": true,
+	"1.5": true, "1.6": true, "1.7": true,
 }
 
 // Validate checks the document's structure, returning the first typed error.
@@ -252,6 +265,12 @@ func (d *Document) Validate() error {
 	names := map[string]string{} // node name -> what defined it
 	for i, b := range p.Blocks {
 		ptr := fmt.Sprintf("/pipeline/blocks/%d", i)
+		// An engine that predates the field would read the whole table rather
+		// than the cap, which is the failure a version gate exists to prevent.
+		if b.Limit != nil && d.Version < "1.7" {
+			return errAt("UNDECLARED_FEATURE", ptr+"/limit",
+				"a block limit needs version 1.7; this document declares %s", d.Version)
+		}
 		if b.Limit != nil && *b.Limit <= 0 {
 			return errAt("INVALID_LIMIT", ptr+"/limit",
 				"a limit reads a positive number of rows; %d reads nothing", *b.Limit)
@@ -390,14 +409,14 @@ func (d *Document) Validate() error {
 				return errAt("MISSING_FUNCTION", aptr+"/fn", "an aggregate needs a function")
 			}
 			// Arguments are validated by the aggregate package, which owns what
-			// each function takes and what each one means.
-			//
-			// Deliberately not version-gated. supportedVersions mirrors the
-			// PySpark engine's range, so minting a version here for a feature
-			// that engine does not have is the fork the comment on that map
-			// warns about. The field is additive and older documents simply do
-			// not carry it; which contract version introduces aggregate
-			// arguments is a decision for both engines together.
+			// each function takes and what each one means. The version gate is
+			// what belongs here: an engine that predates the field would ignore
+			// a percentage and answer a different number, so a document that
+			// carries one has to say which contract it was written against.
+			if len(a.Args) > 0 && d.Version < "1.7" {
+				return errAt("UNDECLARED_FEATURE", aptr+"/args",
+					"aggregate arguments need version 1.7; this document declares %s", d.Version)
+			}
 		}
 		names[j.Name] = "join"
 	}
