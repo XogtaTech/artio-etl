@@ -48,15 +48,18 @@ func (s Spec) OutputName() string {
 // Supported lists the registered aggregate names, matching the `aggregates`
 // array in transform-registry.json.
 //
-// The set is the scalar-compatible slice of Spark's aggregate list. The ones
-// missing — collect_list, collect_set, percentile (it takes a fraction
-// argument this Spec cannot carry), and the histogram family — either return
-// types this frame does not have or need arguments plumbed through the
-// contract; declaring one is a typed refusal, not an approximation.
+// The set is the scalar-compatible slice of Spark's aggregate list, plus the
+// two collectors, which return a list of the column they read. The ones still
+// missing — percentile and percentile_approx (they take a fraction argument
+// this Spec cannot carry), the regression and covariance family (they read two
+// columns where a Spec names one), and the histogram family — need arguments
+// plumbed through the contract before they can be declared at all; declaring
+// one is a typed refusal, not an approximation.
 var Supported = map[string]bool{
 	"any": true, "approx_count_distinct": true, "avg": true,
 	"bit_and": true, "bit_or": true, "bit_xor": true,
-	"bool_and": true, "bool_or": true, "count": true,
+	"bool_and": true, "bool_or": true, "collect_list": true,
+	"collect_set": true, "count": true,
 	"every": true, "first": true, "kurtosis": true,
 	"last": true, "max": true, "median": true, "min": true, "mode": true,
 	"skewness": true, "stddev": true, "stddev_pop": true, "stddev_samp": true, "sum": true,
@@ -76,6 +79,22 @@ func resultKind(fn string, input frame.Kind) frame.Kind {
 	default: // min, max, median, mode, first, last keep the column's type
 		return input
 	}
+}
+
+// aggField is the output field an aggregate produces from the field it reads.
+//
+// Most aggregates produce a scalar, for which a Kind is the whole answer. The
+// collectors produce a list, and a list field is incomplete without Elem: the
+// column cannot be built at all without knowing what it holds, so these two
+// need the input Field rather than just its Kind.
+func aggField(name, fn string, in frame.Field) frame.Field {
+	switch fn {
+	case "collect_list", "collect_set":
+		elem := in
+		elem.Name = ""
+		return frame.Field{Name: name, Kind: frame.KindList, Elem: &elem}
+	}
+	return frame.Field{Name: name, Kind: resultKind(fn, in.Kind)}
 }
 
 // OutputFields is the schema a grouping produces, from the input schema alone.
@@ -143,7 +162,7 @@ func resolve(
 				"DUPLICATE_COLUMN: %q collides with a group key or another aggregate; alias it", name)
 		}
 		seen[name] = true
-		fields = append(fields, frame.Field{Name: name, Kind: resultKind(s.Fn, in[specIdx[i]].Kind)})
+		fields = append(fields, aggField(name, s.Fn, in[specIdx[i]]))
 	}
 	return fields, keyIdx, specIdx, nil
 }
@@ -206,15 +225,23 @@ func Apply(f *frame.Frame, groupBy []string, specs []Spec) (*frame.Frame, error)
 	// byte-identical files and a diff means something.
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].order < ordered[j].order })
 
+	// Written a column at a time rather than a row at a time. A collected list
+	// has no frame.Value that could carry it through Append: a Value's
+	// container view is a read-only window onto a column that already holds the
+	// elements, so the only way to produce a list cell is to append it to its
+	// column directly.
 	out := frame.New(fields)
 	for _, g := range ordered {
-		row := make([]frame.Value, 0, len(fields))
-		row = append(row, g.key...)
-		for i, s := range specs {
-			row = append(row, g.accum[i].result(s.Fn, fields[len(groupBy)+i].Kind))
+		for i, v := range g.key {
+			out.AppendValueAt(i, v)
 		}
-		if err := out.Append(row); err != nil {
-			return nil, err
+		for i, s := range specs {
+			c := len(groupBy) + i
+			if a := g.accum[i]; a.collect {
+				out.Col(c).AppendList(a.collected)
+				continue
+			}
+			out.AppendValueAt(c, g.accum[i].result(s.Fn, fields[c].Kind))
 		}
 	}
 	return out, nil
@@ -227,16 +254,16 @@ func Apply(f *frame.Frame, groupBy []string, specs []Spec) (*frame.Frame, error)
 // when a spec actually names that function, so a pipeline grouping by
 // sum(amount) does not pay for median's value buffer.
 type accumulator struct {
-	fn    string // which aggregate this is for; add() consults it at the edges
-	n     int64  // non-null count
-	nf    int64  // non-null numeric count, which avg and variance divide by
-	sum   float64
-	mean  float64 // Welford's running mean
-	m2    float64 // Welford's sum of squared deviations from the mean
-	min   frame.Value
-	max   frame.Value
-	seen  bool
-	num   bool // whether any non-null value was numeric
+	fn   string // which aggregate this is for; add() consults it at the edges
+	n    int64  // non-null count
+	nf   int64  // non-null numeric count, which avg and variance divide by
+	sum  float64
+	mean float64 // Welford's running mean
+	m2   float64 // Welford's sum of squared deviations from the mean
+	min  frame.Value
+	max  frame.Value
+	seen bool
+	num  bool // whether any non-null value was numeric
 
 	// median's values, kept sorted at result time. This is a memory-bound
 	// aggregate: every non-null value in the group is resident until Apply
@@ -249,12 +276,12 @@ type accumulator struct {
 	bestV  frame.Value
 	bestN  int
 
-	wantFirst  bool        // set by newAccumulator for `first`
-	firstV     frame.Value
-	seenFirst  bool
-	wantLast   bool        // set for `last`
-	lastV      frame.Value
-	seenLast   bool
+	wantFirst bool // set by newAccumulator for `first`
+	firstV    frame.Value
+	seenFirst bool
+	wantLast  bool // set for `last`
+	lastV     frame.Value
+	seenLast  bool
 
 	bitAcc  int64
 	haveBit bool
@@ -267,6 +294,15 @@ type accumulator struct {
 	trues, falses int64
 
 	distinct map[string]struct{}
+
+	// collected holds what a collector keeps, in the order the values were
+	// seen. collect arms the branch in add, in the style of moment above, so
+	// the other aggregates do not pay a comparison per value. collectSeen
+	// dedupes for collect_set and stays nil for collect_list, which keeps its
+	// duplicates.
+	collect     bool
+	collected   []frame.Value
+	collectSeen map[string]struct{}
 }
 
 func newAccumulator(fn string) *accumulator {
@@ -274,6 +310,14 @@ func newAccumulator(fn string) *accumulator {
 	switch fn {
 	case "median":
 		a.vals = make([]float64, 0, 16)
+	case "collect_list", "collect_set":
+		// Non-nil and empty: a group whose every value was null collects an
+		// empty list, not a null one. Measured against Spark 4.2.
+		a.collect = true
+		a.collected = make([]frame.Value, 0, 16)
+		if fn == "collect_set" {
+			a.collectSeen = map[string]struct{}{}
+		}
 	case "mode":
 		a.counts = map[string]int{}
 	case "approx_count_distinct":
@@ -297,6 +341,9 @@ func (a *accumulator) add(v frame.Value) {
 		return
 	}
 	a.n++
+	if a.collect {
+		a.collectAdd(v)
+	}
 	if f, ok := v.AsFloat(); ok {
 		a.num = true
 		a.nf++
@@ -391,6 +438,26 @@ func (a *accumulator) add(v frame.Value) {
 	if a.distinct != nil {
 		a.distinct[v.String()] = struct{}{}
 	}
+}
+
+// collectAdd keeps one non-null value for a collector. collect_list keeps
+// every value including duplicates and in input order; collect_set keeps the
+// first sighting of each distinct value. Spark leaves collect_set's order
+// unspecified — it collects into a hash set — so first-seen is this engine's
+// choice, made because a pipeline that produces a different file on a rerun of
+// the same input is not one a diff can be read against.
+func (a *accumulator) collectAdd(v frame.Value) {
+	if a.collectSeen != nil {
+		k, ok := v.Key()
+		if !ok {
+			k = v.String()
+		}
+		if _, dup := a.collectSeen[k]; dup {
+			return
+		}
+		a.collectSeen[k] = struct{}{}
+	}
+	a.collected = append(a.collected, v)
 }
 
 func (a *accumulator) result(fn string, kind frame.Kind) frame.Value {

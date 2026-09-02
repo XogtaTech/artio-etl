@@ -21,6 +21,7 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/xogtatech/snook-etl/internal/aggregate"
 	"github.com/xogtatech/snook-etl/internal/frame"
@@ -200,6 +201,14 @@ func canonical(v frame.Value) string {
 			return "true"
 		}
 		return "false"
+	case frame.KindList:
+		// A collector's cell, rendered elementwise so the comparison is on the
+		// elements and their order rather than on either engine's formatting.
+		parts := make([]string, 0, v.ListLen())
+		for i := 0; i < v.ListLen(); i++ {
+			parts = append(parts, canonical(v.ListAt(i)))
+		}
+		return "[" + strings.Join(parts, ",") + "]"
 	default:
 		return v.String()
 	}

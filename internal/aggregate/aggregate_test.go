@@ -522,3 +522,110 @@ func TestSkewnessAndKurtosisOfATinyGroupAreNull(t *testing.T) {
 			out.At(0, 1).String(), out.At(0, 2).String())
 	}
 }
+
+// listOf reads a list cell into a comparable Go slice. A list Value is a view
+// over the column that holds the elements, so it is read through ListAt rather
+// than unwrapped.
+func listOf(v frame.Value) []string {
+	if v.Null {
+		return nil
+	}
+	out := make([]string, 0, v.ListLen())
+	for i := 0; i < v.ListLen(); i++ {
+		e := v.ListAt(i)
+		if e.Null {
+			out = append(out, "<null>")
+			continue
+		}
+		out = append(out, e.String())
+	}
+	return out
+}
+
+// Spark 4.2: collect_list drops nulls, keeps duplicates, and preserves the
+// order the values arrived in. EU's null email is absent rather than collected
+// as a null element.
+func TestCollectListDropsNullsAndKeepsOrder(t *testing.T) {
+	rows := groupByRegion(t, Spec{Column: "email", Fn: "collect_list", Alias: "emails"})
+	if got, want := listOf(rows["EU"][1]), []string{"cy@example.com"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("EU = %v, want %v", got, want)
+	}
+	if got, want := listOf(rows["US"][1]), []string{"ada@example.com", "bo@example.com"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("US = %v, want %v", got, want)
+	}
+}
+
+func repeats() *frame.Frame {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "v", Kind: frame.KindInt},
+	})
+	mustSet(f, [][]frame.Value{
+		{frame.Str("k"), frame.Int(2)},
+		{frame.Str("k"), frame.Int(1)},
+		{frame.Str("k"), frame.NullOf(frame.KindInt)},
+		{frame.Str("k"), frame.Int(2)},
+		{frame.Str("k"), frame.Int(1)},
+		{frame.Str("z"), frame.NullOf(frame.KindInt)},
+	})
+	return f
+}
+
+func collected(t *testing.T, fn string) map[string]frame.Value {
+	t.Helper()
+	out, err := Apply(repeats(), []string{"g"}, []Spec{{Column: "v", Fn: fn, Alias: "c"}})
+	if err != nil {
+		t.Fatalf("aggregate: %v", err)
+	}
+	by := map[string]frame.Value{}
+	for _, row := range out.AllRows() {
+		by[row[0].String()] = row[1]
+	}
+	return by
+}
+
+// collect_list keeps every sighting; collect_set keeps the first of each. Spark
+// leaves the set's order unspecified, so this pins the engine's own choice.
+func TestCollectListKeepsDuplicatesAndCollectSetDoesNot(t *testing.T) {
+	if got, want := listOf(collected(t, "collect_list")["k"]), []string{"2", "1", "2", "1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("collect_list = %v, want %v", got, want)
+	}
+	if got, want := listOf(collected(t, "collect_set")["k"]), []string{"2", "1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("collect_set = %v, want %v", got, want)
+	}
+}
+
+// The edge a row count never catches: a group whose every value was null
+// collects an empty list. Spark returns [] here, not NULL, and the difference
+// only shows up in a downstream size() or explode.
+func TestAllNullGroupCollectsEmptyListNotNull(t *testing.T) {
+	for _, fn := range []string{"collect_list", "collect_set"} {
+		v := collected(t, fn)["z"]
+		if v.Null {
+			t.Errorf("%s of an all-null group is NULL, want an empty list", fn)
+		}
+		if v.ListLen() != 0 {
+			t.Errorf("%s of an all-null group has %d elements, want 0", fn, v.ListLen())
+		}
+	}
+}
+
+// A collector's output field is a list of the column it read, and the element
+// type has to be on the field: a list column cannot be built without it.
+func TestCollectedFieldIsAListOfTheColumnType(t *testing.T) {
+	fields, err := OutputFields(repeats().Fields, []string{"g"},
+		[]Spec{{Column: "v", Fn: "collect_list", Alias: "c"}})
+	if err != nil {
+		t.Fatalf("OutputFields: %v", err)
+	}
+	got := fields[1]
+	if got.Kind != frame.KindList {
+		t.Fatalf("kind = %v, want KindList", got.Kind)
+	}
+	if got.Elem == nil {
+		t.Fatal("list field has no Elem; the column cannot be built")
+	}
+	if got.Elem.Kind != frame.KindInt {
+		t.Errorf("element kind = %v, want KindInt", got.Elem.Kind)
+	}
+}

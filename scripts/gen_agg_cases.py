@@ -7,6 +7,20 @@ import json
 
 CASES = [
     {
+        # Duplicates, a null, and a group whose every value is null: the three
+        # things the collectors have to agree with Spark about.
+        "name": "collectors_by_group",
+        "columns": [{"name": "g", "type": "string"},
+                    {"name": "v", "type": "bigint"}],
+        "rows": [["k", 2], ["k", 1], ["k", None], ["k", 2], ["k", 1],
+                 ["z", None]],
+        "groupBy": ["g"],
+        "aggs": [
+            {"column": "v", "fn": "collect_list"},
+            {"column": "v", "fn": "collect_set"},
+        ],
+    },
+    {
         "name": "moments_by_region",
         "columns": [{"name": "region", "type": "string"},
                     {"name": "balance", "type": "double"}],

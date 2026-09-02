@@ -3417,6 +3417,24 @@
       "enabled": true
     },
     {
+      "name": "collect_list",
+      "description": "Collects the group's non-null values into an array, keeping duplicates and input order.",
+      "returnType": "array",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true
+    },
+    {
+      "name": "collect_set",
+      "description": "Collects the group's distinct non-null values into an array, in first-seen order.",
+      "returnType": "array",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true
+    },
+    {
       "name": "count",
       "description": "Counts the rows in each group where the column is not null.",
       "returnType": "integer",

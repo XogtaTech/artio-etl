@@ -43,6 +43,8 @@ def canonical(v):
         if math.isinf(v):
             return "Infinity" if v > 0 else "-Infinity"
         return "%.9g" % v
+    if isinstance(v, list):
+        return "[" + ",".join(canonical(x) for x in v) + "]"
     return str(v)
 
 
@@ -112,6 +114,24 @@ for c in cases:
 print(json.dumps(results, indent=1))
 spark.stop()
 
+def as_sets(rows, cols):
+    """Re-render the named columns as sorted elements, so an unordered
+    aggregate is compared on its members rather than on either engine's
+    bucket order."""
+    if not rows or not cols:
+        return rows
+    out = []
+    for row in rows:
+        row = list(row)
+        for c in cols:
+            if c < len(row) and isinstance(row[c], str) and row[c].startswith("["):
+                inner = row[c][1:-1]
+                parts = sorted(inner.split(",")) if inner else []
+                row[c] = "[" + ",".join(parts) + "]"
+        out.append(row)
+    return out
+
+
 # ---- inline comparison -----------------------------------------------------
 print("\n== comparison (Go vs Spark) ==", file=sys.stderr)
 agree = differ = errors = 0
@@ -122,6 +142,17 @@ for r in results:
         print(f"  ERROR  {r['name']}: go={g.get('error')} spark={r.get('error')}", file=sys.stderr)
         continue
     gr, sr = g.get("rows"), r.get("rows")
+    # collect_set's element order is unspecified on both sides. Spark collects
+    # into an OpenHashSet and hands back bucket order — [500,3,71,12] comes back
+    # as [3,500,71,12], which is neither sorted nor insertion order and moves
+    # with partitioning and version. This engine returns first-seen order
+    # instead, because a rerun that produces a different file is a rerun no diff
+    # can be read against. Neither promises an order, so the column is compared
+    # as the set it is.
+    case = next((c for c in cases if c["name"] == r["name"]), None)
+    unordered = [i + len(case["groupBy"]) for i, a in enumerate(case["aggs"])
+                 if a["fn"] == "collect_set"] if case else []
+    gr, sr = as_sets(gr, unordered), as_sets(sr, unordered)
     if sorted(gr or []) == sorted(sr or []):
         agree += 1
         print(f"  AGREE  {r['name']}", file=sys.stderr)

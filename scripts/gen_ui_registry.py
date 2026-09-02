@@ -98,6 +98,8 @@ AGGREGATES = [
     ("bit_xor", "Bitwise XOR of the group's integer values.", "integer", ["integer"]),
     ("bool_and", "True only when every non-null value in the group is true.", "boolean", ["boolean"]),
     ("bool_or", "True when any non-null value in the group is true.", "boolean", ["boolean"]),
+    ("collect_list", "Collects the group's non-null values into an array, keeping duplicates and input order.", "array", ["any"]),
+    ("collect_set", "Collects the group's distinct non-null values into an array, in first-seen order.", "array", ["any"]),
     ("count", "Counts the rows in each group where the column is not null.", "integer", ["any"]),
     ("every", "True only when every non-null value in the group is true.", "boolean", ["boolean"]),
     ("first", "The group's first non-null value.", "any", ["any"]),

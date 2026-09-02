@@ -165,7 +165,7 @@ The harness compares scalar results for literal inputs. It does not yet cover:
 - **Decimal** — the Go frame holds `numeric` as float64, so anything depending
   on exact decimal arithmetic will diverge and is out of scope until a decimal
   type exists.
-- **The 25 aggregates** — covered by `internal/aggregate` and swept separately
+- **The 27 aggregates** — covered by `internal/aggregate` and swept separately
   in §8, not by this harness.
 - **Window functions** — nine of them, verified by `internal/transforms`'
   own tests against declared partition/order clauses rather than differentially,
@@ -243,7 +243,7 @@ deterministic datasets (`scripts/gen_agg_cases.py`), Go evaluation through
 `cmd/aggconform` via `aggregate.Apply`, Spark running equivalent GROUP BY
 queries over identical VALUES views (`scripts/spark_agg_eval.py`).
 
-**4 of 4 cases agree** after one real correction: skewness and kurtosis use
+**5 of 5 cases agree** after one real correction: skewness and kurtosis use
 Spark's BIASED central moments with no sample-size adjustment — the adjusted
 Fisher–Pearson forms this engine originally shipped answer a different number
 for every input. On the classic spread 2,4,4,4,5,5,7,9 Spark's skewness is
@@ -253,3 +253,25 @@ Everything else agreed on the first run: sum/avg/min/max/count, both variance
 forms, both stddev forms, median, mode, first/last, bit_and/or/xor,
 bool_and/bool_or/every/any, and approx_count_distinct (exact here; Spark's is
 an estimate that agrees exactly at these sizes).
+
+### The collectors, 2026-09-01
+
+`collect_list` agrees with Spark exactly on every property that is specified:
+nulls dropped, duplicates kept, input order preserved, and — the edge a row
+count never catches — a group whose every value was null collects `[]` rather
+than NULL, so a downstream `size()` reads 0 instead of propagating a null.
+
+`collect_set` agrees on membership and diverges on order, deliberately. Spark
+collects into an `OpenHashSet` and returns bucket order, which is neither
+sorted nor insertion order and is not stable to reproduce:
+
+| input | Spark returns |
+|---|---|
+| `2,1,2,1` | `[1,2]` |
+| `500,3,71,12` | `[3,500,71,12]` |
+| `pear,apple,fig` | `[pear,apple,fig]` |
+
+Matching that would mean reimplementing Spark's hash-set internals to copy an
+accident that moves with partitioning and version. This engine returns
+first-seen order, which is stable across reruns; the harness compares the
+column as the set both engines actually promise.
