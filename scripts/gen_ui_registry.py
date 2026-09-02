@@ -99,6 +99,13 @@ AGGREGATES = [
     ("bool_and", "True only when every non-null value in the group is true.", "boolean", ["boolean"]),
     ("bool_or", "True when any non-null value in the group is true.", "boolean", ["boolean"]),
     ("collect_list", "Collects the group's non-null values into an array, keeping duplicates and input order.", "array", ["any"]),
+    ("percentile_approx",
+     "Approximate percentile over the group, using the same Greenwald-Khanna sketch as Spark. "
+     "The percentage is in [0,1]; accuracy is the reciprocal of the relative error the sketch holds "
+     "to, defaulting to 10000. Returns the input column's own type.",
+     "any", ["integer", "number"],
+     [{"name": "percentage", "kind": "literal", "types": ["number"], "required": True},
+      {"name": "accuracy", "kind": "literal", "types": ["number"], "required": False}]),
     ("collect_set", "Collects the group's distinct non-null values into an array, in first-seen order.", "array", ["any"]),
     ("count", "Counts the rows in each group where the column is not null.", "integer", ["any"]),
     ("every", "True only when every non-null value in the group is true.", "boolean", ["boolean"]),
@@ -192,9 +199,12 @@ def main() -> None:
         ),
         "functions": kept,
         "aggregates": [
-            {"name": n, "description": d, "returnType": rt,
-             "inputTypes": it, "enabled": True}
-            for n, d, rt, it in AGGREGATES
+            # The fifth element is optional: only percentile_approx takes
+            # arguments, and an entry without them stays the shape it was.
+            {"name": a[0], "description": a[1], "returnType": a[2],
+             "inputTypes": a[3], "enabled": True,
+             **({"arguments": a[4]} if len(a) > 4 else {})}
+            for a in AGGREGATES
         ],
     }
     json.dump(out, open(REGISTRY_OUT, "w"), indent=2)

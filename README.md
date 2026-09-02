@@ -53,10 +53,16 @@ same pipeline documents the PySpark engine runs:
   pushed into the database; partitioned reads split one table across
   connections on Postgres.
 - **Targets**: landed CSV/JSONL files plus a run manifest.
-- **Aggregation**: `groupBy`/`aggregates`/`having` (ADR 0008) with 27
+- **Aggregation**: `groupBy`/`aggregates`/`having` (ADR 0008) with 28
   aggregate functions including median, mode, first/last, bit and boolean
-  families, skewness/kurtosis, approx_count_distinct and the two collectors —
-  swept against Spark 4.2 (`docs/PARITY.md` §8).
+  families, skewness/kurtosis, approx_count_distinct, the two collectors and
+  `percentile_approx` — swept against Spark 4.2 (`docs/PARITY.md` §8).
+  `percentile_approx` is a port of Spark's `QuantileSummaries`, the
+  Greenwald-Khanna sketch, rather than an exact quantile: at the default
+  accuracy of 10000 it answers exactly for ordinary column sizes, and at low
+  accuracies it agrees with Spark value for value where a differently-merging
+  sketch would not. Aggregates may now carry arguments, which is what that
+  percentage and accuracy ride on.
   `collect_list` matches Spark exactly, nulls dropped and duplicates kept in
   input order, and a group whose every value was null collects `[]` rather than
   NULL. **`collect_set` diverges in element order, deliberately.** Spark
@@ -264,7 +270,7 @@ engine reads, so the designer cannot emit a document the engine would reject.
 | `internal/predicate` | the small closed grammar a passthrough filter is written in |
 | `internal/sources` | JDBC reads with the projection pushed down, Iceberg catalogs and their access declaration |
 | `internal/targets` | landed files, and the Iceberg merge: close-and-insert, soft deletes, both encodings |
-| `internal/aggregate` | grouping and the 27 registered aggregates |
+| `internal/aggregate` | grouping and the 28 registered aggregates |
 | `internal/guards` | `when` conditions, and why an unresolvable one errors |
 | `internal/quality` | rules, tolerance, and the dead-letter's evidence columns |
 | `internal/runner` | eager execution, and the capability check that refuses what it cannot honour |

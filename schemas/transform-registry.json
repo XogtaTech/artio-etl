@@ -3426,6 +3426,34 @@
       "enabled": true
     },
     {
+      "name": "percentile_approx",
+      "description": "Approximate percentile over the group, using the same Greenwald-Khanna sketch as Spark. The percentage is in [0,1]; accuracy is the reciprocal of the relative error the sketch holds to, defaulting to 10000. Returns the input column's own type.",
+      "returnType": "any",
+      "inputTypes": [
+        "integer",
+        "number"
+      ],
+      "enabled": true,
+      "arguments": [
+        {
+          "name": "percentage",
+          "kind": "literal",
+          "types": [
+            "number"
+          ],
+          "required": true
+        },
+        {
+          "name": "accuracy",
+          "kind": "literal",
+          "types": [
+            "number"
+          ],
+          "required": false
+        }
+      ]
+    },
+    {
       "name": "collect_set",
       "description": "Collects the group's distinct non-null values into an array, in first-seen order.",
       "returnType": "array",

@@ -20,6 +20,7 @@
 package aggregate
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -33,6 +34,48 @@ type Spec struct {
 	Column string
 	Fn     string
 	Alias  string
+	// Args are the aggregate's declared arguments beyond the column it owns.
+	// percentile_approx needs a percentage and optionally an accuracy; nothing
+	// else reads them yet. Kept as tagged values rather than parsed fields so
+	// the two-column aggregates — the regression and covariance family — can
+	// name a second column here without another change to this shape.
+	Args []Arg
+}
+
+// ArgKind distinguishes a literal argument from one naming a column, exactly
+// as the transform registry's own argument does.
+type ArgKind string
+
+const (
+	ArgLiteral ArgKind = "literal"
+	ArgColumn  ArgKind = "column"
+)
+
+// Arg is one declared argument. This package defines its own rather than
+// taking the contract's, for the reason internal/transforms gives: importing
+// the document schema here would make grouping depend on it, and the
+// dependency runs the other way.
+type Arg struct {
+	Kind  ArgKind
+	Value any
+}
+
+// Float reads a literal argument as a number.
+func (a Arg) Float() (float64, bool) {
+	switch v := a.Value.(type) {
+	case float64:
+		return v, true
+	case float32:
+		return float64(v), true
+	case int:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case json.Number:
+		f, err := v.Float64()
+		return f, err == nil
+	}
+	return 0, false
 }
 
 // OutputName is `alias ?? fn_column`, matching the PySpark engine. Spark's own
@@ -50,20 +93,62 @@ func (s Spec) OutputName() string {
 //
 // The set is the scalar-compatible slice of Spark's aggregate list, plus the
 // two collectors, which return a list of the column they read. The ones still
-// missing — percentile and percentile_approx (they take a fraction argument
-// this Spec cannot carry), the regression and covariance family (they read two
-// columns where a Spec names one), and the histogram family — need arguments
-// plumbed through the contract before they can be declared at all; declaring
-// one is a typed refusal, not an approximation.
+// missing — the regression and covariance family (they read two columns where
+// a Spec names one) and the histogram family — need more plumbed through the
+// contract before they can be declared at all; declaring one is a typed
+// refusal, not an approximation.
 var Supported = map[string]bool{
 	"any": true, "approx_count_distinct": true, "avg": true,
 	"bit_and": true, "bit_or": true, "bit_xor": true,
 	"bool_and": true, "bool_or": true, "collect_list": true,
-	"collect_set": true, "count": true,
+	"collect_set": true, "count": true, "percentile_approx": true,
 	"every": true, "first": true, "kurtosis": true,
 	"last": true, "max": true, "median": true, "min": true, "mode": true,
 	"skewness": true, "stddev": true, "stddev_pop": true, "stddev_samp": true, "sum": true,
 	"variance": true, "var_pop": true, "var_samp": true,
+}
+
+// defaultAccuracy is Spark's, and it is high enough that a moderate column
+// answers exactly: the sketch only starts losing values once the retained set
+// is compressed, which at 1/10000 relative error takes a lot of rows. A lower
+// accuracy is the knob that trades that exactness for space.
+const defaultAccuracy = 10000
+
+// percentileArgs reads the percentage and accuracy off a spec.
+//
+// Spark's signature is percentile_approx(col, percentage [, accuracy]). The
+// percentage is required and must be in [0,1]; accuracy is optional, defaults
+// to 10000, and is the reciprocal of the relative error the sketch holds to.
+func percentileArgs(s Spec) (percentage float64, accuracy float64, err error) {
+	if len(s.Args) == 0 {
+		return 0, 0, fmt.Errorf(
+			"MISSING_ARGUMENT: %s needs a percentage argument in [0,1]", s.Fn)
+	}
+	p, ok := s.Args[0].Float()
+	if !ok || math.IsNaN(p) {
+		return 0, 0, fmt.Errorf(
+			"INVALID_ARGUMENT: %s percentage must be a number, got %v", s.Fn, s.Args[0].Value)
+	}
+	if p < 0 || p > 1 {
+		return 0, 0, fmt.Errorf(
+			"INVALID_ARGUMENT: %s percentage must be in [0,1], got %v", s.Fn, p)
+	}
+	acc := float64(defaultAccuracy)
+	if len(s.Args) > 1 {
+		a, ok := s.Args[1].Float()
+		if !ok || a < 1 {
+			return 0, 0, fmt.Errorf(
+				"INVALID_ARGUMENT: %s accuracy must be a number of at least 1, got %v",
+				s.Fn, s.Args[1].Value)
+		}
+		acc = a
+	}
+	if len(s.Args) > 2 {
+		return 0, 0, fmt.Errorf(
+			"TOO_MANY_ARGUMENTS: %s takes a percentage and an optional accuracy, got %d",
+			s.Fn, len(s.Args))
+	}
+	return p, acc, nil
 }
 
 // resultKind is the type an aggregate produces.
@@ -145,6 +230,16 @@ func resolve(
 			return nil, nil, nil, fmt.Errorf(
 				"COLUMN_NOT_FOUND: aggregate column %q is not on this node", s.Column)
 		}
+		// Arguments are checked here so a percentage of 2 is refused before a
+		// row is read, like every other thing this function settles.
+		if s.Fn == "percentile_approx" {
+			if _, _, err := percentileArgs(s); err != nil {
+				return nil, nil, nil, err
+			}
+		} else if len(s.Args) > 0 {
+			return nil, nil, nil, fmt.Errorf(
+				"UNEXPECTED_ARGUMENTS: %s takes no arguments", s.Fn)
+		}
 		specIdx[i] = j
 	}
 
@@ -211,7 +306,7 @@ func Apply(f *frame.Frame, groupBy []string, specs []Spec) (*frame.Frame, error)
 		if !ok {
 			g = &group{key: key, accum: make([]*accumulator, len(specs)), order: len(ordered)}
 			for i := range specs {
-				g.accum[i] = newAccumulator(specs[i].Fn)
+				g.accum[i] = newAccumulator(specs[i])
 			}
 			groups[gk] = g
 			ordered = append(ordered, g)
@@ -241,7 +336,7 @@ func Apply(f *frame.Frame, groupBy []string, specs []Spec) (*frame.Frame, error)
 				out.Col(c).AppendList(a.collected)
 				continue
 			}
-			out.AppendValueAt(c, g.accum[i].result(s.Fn, fields[c].Kind))
+			out.AppendValueAt(c, g.accum[i].result(s, fields[c].Kind))
 		}
 	}
 	return out, nil
@@ -303,11 +398,23 @@ type accumulator struct {
 	collect     bool
 	collected   []frame.Value
 	collectSeen map[string]struct{}
+
+	// qs is percentile_approx's sketch, allocated only when a spec names it.
+	// Its memory is bounded where median's is not, but not from the first row:
+	// values accumulate raw until the head buffer fills at 50,000, and only
+	// past that does the retained set stay bounded while the group grows. A
+	// group smaller than that holds every value, same as median.
+	qs *quantileSummaries
 }
 
-func newAccumulator(fn string) *accumulator {
+func newAccumulator(s Spec) *accumulator {
+	fn := s.Fn
 	a := &accumulator{fn: fn}
 	switch fn {
+	case "percentile_approx":
+		// resolve has already checked these, so the error cannot fire here.
+		_, accuracy, _ := percentileArgs(s)
+		a.qs = newQuantileSummaries(1 / accuracy)
 	case "median":
 		a.vals = make([]float64, 0, 16)
 	case "collect_list", "collect_set":
@@ -343,6 +450,11 @@ func (a *accumulator) add(v frame.Value) {
 	a.n++
 	if a.collect {
 		a.collectAdd(v)
+	}
+	if a.qs != nil {
+		if f, ok := v.AsFloat(); ok {
+			a.qs.insert(f)
+		}
 	}
 	if f, ok := v.AsFloat(); ok {
 		a.num = true
@@ -460,7 +572,24 @@ func (a *accumulator) collectAdd(v frame.Value) {
 	a.collected = append(a.collected, v)
 }
 
-func (a *accumulator) result(fn string, kind frame.Kind) frame.Value {
+func (a *accumulator) result(s Spec, kind frame.Kind) frame.Value {
+	fn := s.Fn
+	if a.qs != nil {
+		percentage, _, _ := percentileArgs(s)
+		a.qs.compress()
+		q, ok := a.qs.query(percentage)
+		if !ok {
+			// Every value in the group was null. Spark answers NULL here,
+			// where the collectors answer an empty list.
+			return frame.NullOf(kind)
+		}
+		// Spark hands back the input's own type: an integer column answers an
+		// integer, because the value returned is one that was actually seen.
+		if kind == frame.KindInt {
+			return frame.Int(int64(q))
+		}
+		return frame.Float(q)
+	}
 	switch fn {
 	case "count":
 		return frame.Int(a.n)

@@ -165,7 +165,7 @@ The harness compares scalar results for literal inputs. It does not yet cover:
 - **Decimal** — the Go frame holds `numeric` as float64, so anything depending
   on exact decimal arithmetic will diverge and is out of scope until a decimal
   type exists.
-- **The 27 aggregates** — covered by `internal/aggregate` and swept separately
+- **The 28 aggregates** — covered by `internal/aggregate` and swept separately
   in §8, not by this harness.
 - **Window functions** — nine of them, verified by `internal/transforms`'
   own tests against declared partition/order clauses rather than differentially,
@@ -243,7 +243,7 @@ deterministic datasets (`scripts/gen_agg_cases.py`), Go evaluation through
 `cmd/aggconform` via `aggregate.Apply`, Spark running equivalent GROUP BY
 queries over identical VALUES views (`scripts/spark_agg_eval.py`).
 
-**5 of 5 cases agree** after one real correction: skewness and kurtosis use
+**6 of 6 cases agree** after one real correction: skewness and kurtosis use
 Spark's BIASED central moments with no sample-size adjustment — the adjusted
 Fisher–Pearson forms this engine originally shipped answer a different number
 for every input. On the classic spread 2,4,4,4,5,5,7,9 Spark's skewness is
@@ -275,3 +275,28 @@ Matching that would mean reimplementing Spark's hash-set internals to copy an
 accident that moves with partitioning and version. This engine returns
 first-seen order, which is stable across reruns; the harness compares the
 column as the set both engines actually promise.
+
+### percentile_approx, 2026-09-02
+
+A port of Spark's `QuantileSummaries` rather than an exact quantile, because
+Greenwald-Khanna admits several correct realisations that answer *different*
+values for the same input at the same error bound. The bound is on rank, not
+value: with accuracy `a` the answer's true rank is within `count/a` of the
+requested rank, which says nothing about how near the value is.
+
+The conventions, measured rather than assumed:
+
+| | Spark 4.2 |
+|---|---|
+| rank | `ceil(percentage × count)`, counting from one — on 1..10, p=0.25 is 3 and p=0.75 is 8 |
+| return type | the input column's own; an `int` column answers an `int` |
+| nulls | ignored; an all-null group answers NULL, where the collectors answer `[]` |
+| default accuracy | 10000, which is exact for ordinary column sizes |
+
+The default accuracy proves nothing on its own — the sketch only loses values
+once its retained set is compressed, so at 600 rows it answers exactly whatever
+the port does. The conformance case therefore runs accuracies of 100, 10 and 5
+against 600 rows, where compression is aggressive: there Go and Spark agree
+value for value across p=0.25, p=0.5, p=0.9 and both tails. A port that merged
+differently would answer a visibly different value, not a marginally different
+one, so this is evidence of a faithful port and not merely of a valid sketch.

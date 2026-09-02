@@ -94,7 +94,9 @@ for c in cases:
     keys = ", ".join(c["groupBy"])
     exprs = []
     for agg in c["aggs"]:
-        exprs.append(f"{spark_fn(agg['fn'])}({agg['column']})")
+        args = "".join(", " + repr(a) for a in agg.get("args", []))
+        call = f"{spark_fn(agg['fn'])}({agg['column']}{args})"
+        exprs.append(f"{call} AS {agg['alias']}" if agg.get("alias") else call)
     order = ", ".join(c["groupBy"])
     q = (f"SELECT {keys}, {', '.join(exprs)} FROM {view} "
          f"GROUP BY {keys} ORDER BY {order}")

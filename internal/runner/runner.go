@@ -350,7 +350,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		if j.Grouping() {
 			specs := make([]aggregate.Spec, len(j.Aggregates))
 			for i, a := range j.Aggregates {
-				specs[i] = aggregate.Spec{Column: a.Column, Fn: a.Fn, Alias: a.Alias}
+				specs[i] = aggregate.Spec{Column: a.Column, Fn: a.Fn, Alias: a.Alias, Args: aggregateArgs(a.Args)}
 			}
 			result, err = aggregate.Apply(result, j.GroupBy, specs)
 			if err != nil {

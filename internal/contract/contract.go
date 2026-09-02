@@ -51,9 +51,9 @@ type Pipeline struct {
 
 // Block reads one source and projects columns from it.
 type Block struct {
-	Name    string        `json:"name"`
-	Source  Source        `json:"source"`
-	Columns []Column      `json:"columns"`
+	Name    string   `json:"name"`
+	Source  Source   `json:"source"`
+	Columns []Column `json:"columns"`
 	// Filters are predicates pushed to the source: composed into the WHERE
 	// clause of a database read, compiled into an Iceberg scan filter that
 	// prunes manifests, partitions and data files before any byte moves.
@@ -156,6 +156,10 @@ type Aggregate struct {
 	Column string `json:"column"`
 	Fn     string `json:"fn"`
 	Alias  string `json:"alias,omitempty"`
+	// Args are the arguments beyond the owned column, tagged the same way a
+	// transform's are. percentile_approx takes a percentage and optionally an
+	// accuracy; the aggregates that take none refuse any.
+	Args []Arg `json:"args,omitempty"`
 }
 
 // Grouping reports whether this join aggregates. The contract keeps groupBy and
@@ -375,6 +379,15 @@ func (d *Document) Validate() error {
 			if a.Fn == "" {
 				return errAt("MISSING_FUNCTION", aptr+"/fn", "an aggregate needs a function")
 			}
+			// Arguments are validated by the aggregate package, which owns what
+			// each function takes and what each one means.
+			//
+			// Deliberately not version-gated. supportedVersions mirrors the
+			// PySpark engine's range, so minting a version here for a feature
+			// that engine does not have is the fork the comment on that map
+			// warns about. The field is additive and older documents simply do
+			// not carry it; which contract version introduces aggregate
+			// arguments is a decision for both engines together.
 		}
 		names[j.Name] = "join"
 	}

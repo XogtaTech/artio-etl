@@ -5,7 +5,48 @@ and moment family, integers for bitwise, booleans for every/any, duplicates
 for mode and approx_count_distinct."""
 import json
 
+
+def spread(n):
+    """A deterministic spread sample. An LCG rather than random: the rows are
+    embedded in the cases file and both engines must read the identical stream,
+    and the order matters — the sketch's retained set depends on the order
+    values arrive in, not only on the multiset."""
+    out, x = [], 12345
+    for _ in range(n):
+        x = (1103515245 * x + 12345) % (2 ** 31)
+        out.append(round((x / 2 ** 31) * 200 - 100, 6))
+    return out
+
+
 CASES = [
+    {
+        # percentile_approx's sketch only loses anything once the retained set
+        # is compressed, so the default accuracy answers exactly at this size
+        # and proves nothing. The low accuracies are the real test: they force
+        # compression, and a port that merges differently from Spark answers a
+        # visibly different value rather than a slightly different one.
+        "name": "percentile_approx_sketch",
+        "columns": [{"name": "g", "type": "string"},
+                    {"name": "v", "type": "double"}],
+        "rows": [["k", v] for v in spread(600)] + [["k", None]],
+        "groupBy": ["g"],
+        "aggs": [
+            {"column": "v", "fn": "percentile_approx", "args": [0.5],
+             "alias": "p50_default"},
+            {"column": "v", "fn": "percentile_approx", "args": [0.5, 100],
+             "alias": "p50_acc100"},
+            {"column": "v", "fn": "percentile_approx", "args": [0.5, 10],
+             "alias": "p50_acc10"},
+            {"column": "v", "fn": "percentile_approx", "args": [0.25, 10],
+             "alias": "p25_acc10"},
+            {"column": "v", "fn": "percentile_approx", "args": [0.9, 5],
+             "alias": "p90_acc5"},
+            {"column": "v", "fn": "percentile_approx", "args": [0.0],
+             "alias": "p0"},
+            {"column": "v", "fn": "percentile_approx", "args": [1.0],
+             "alias": "p100"},
+        ],
+    },
     {
         # Duplicates, a null, and a group whose every value is null: the three
         # things the collectors have to agree with Spark about.

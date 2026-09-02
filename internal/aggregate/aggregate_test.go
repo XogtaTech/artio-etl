@@ -1,6 +1,7 @@
 package aggregate
 
 import (
+	"strings"
 	"math"
 	"reflect"
 	"testing"
@@ -627,5 +628,117 @@ func TestCollectedFieldIsAListOfTheColumnType(t *testing.T) {
 	}
 	if got.Elem.Kind != frame.KindInt {
 		t.Errorf("element kind = %v, want KindInt", got.Elem.Kind)
+	}
+}
+
+// percentiles groups a deterministic spread by one key.
+func percentileOf(t *testing.T, kind frame.Kind, vals []float64, args ...any) frame.Value {
+	t.Helper()
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "v", Kind: kind},
+	})
+	rows := make([][]frame.Value, 0, len(vals))
+	for _, v := range vals {
+		cell := frame.Float(v)
+		if kind == frame.KindInt {
+			cell = frame.Int(int64(v))
+		}
+		rows = append(rows, []frame.Value{frame.Str("g"), cell})
+	}
+	mustSet(f, rows)
+	spec := Spec{Column: "v", Fn: "percentile_approx", Alias: "p"}
+	for _, a := range args {
+		spec.Args = append(spec.Args, Arg{Kind: ArgLiteral, Value: a})
+	}
+	out, err := Apply(f, []string{"g"}, []Spec{spec})
+	if err != nil {
+		t.Fatalf("aggregate: %v", err)
+	}
+	return out.AllRows()[0][1]
+}
+
+// Spark's rank convention, measured: rank = ceil(p*count), counting from one.
+// On 1..10 that puts p=0.25 at the third value and p=0.75 at the eighth — not
+// an interpolation between neighbours, and not zero-indexed.
+func TestPercentileApproxUsesSparksCeilingRank(t *testing.T) {
+	vals := []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	for _, c := range []struct {
+		p    float64
+		want float64
+	}{{0, 1}, {0.25, 3}, {0.5, 5}, {0.75, 8}, {1, 10}} {
+		if got := percentileOf(t, frame.KindFloat, vals, c.p); got.F != c.want {
+			t.Errorf("p=%v = %v, want %v", c.p, got.F, c.want)
+		}
+	}
+}
+
+// Spark hands back the input's own type, because the value returned is one that
+// was actually seen rather than a computed statistic.
+func TestPercentileApproxKeepsAnIntegerColumnIntegral(t *testing.T) {
+	got := percentileOf(t, frame.KindInt, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, 0.5)
+	if got.Kind != frame.KindInt {
+		t.Fatalf("kind = %v, want KindInt", got.Kind)
+	}
+	if got.I != 5 {
+		t.Errorf("p50 = %d, want 5", got.I)
+	}
+}
+
+// The collectors answer an empty list for an all-null group; this one answers
+// NULL. The difference is Spark's, and worth pinning because the two sit next
+// to each other in the same switch.
+func TestPercentileApproxOfAnAllNullGroupIsNull(t *testing.T) {
+	f := frame.New([]frame.Field{
+		{Name: "g", Kind: frame.KindString},
+		{Name: "v", Kind: frame.KindFloat},
+	})
+	mustSet(f, [][]frame.Value{{frame.Str("z"), frame.NullOf(frame.KindFloat)}})
+	out, err := Apply(f, []string{"g"}, []Spec{{Column: "v", Fn: "percentile_approx",
+		Alias: "p", Args: []Arg{{Kind: ArgLiteral, Value: 0.5}}}})
+	if err != nil {
+		t.Fatalf("aggregate: %v", err)
+	}
+	if got := out.AllRows()[0][1]; !got.Null {
+		t.Errorf("all-null group = %v, want NULL", got)
+	}
+}
+
+// Arguments are settled before a row is read, like every other thing resolve
+// decides, so a percentage of 2 is a plan-time refusal and not a wrong number.
+func TestPercentileApproxRefusesBadArgumentsAtPlanTime(t *testing.T) {
+	in := []frame.Field{{Name: "g", Kind: frame.KindString}, {Name: "v", Kind: frame.KindFloat}}
+	for _, c := range []struct {
+		name string
+		args []Arg
+		want string
+	}{
+		{"no percentage", nil, "MISSING_ARGUMENT"},
+		{"percentage above one", []Arg{{Kind: ArgLiteral, Value: 2.0}}, "INVALID_ARGUMENT"},
+		{"percentage below zero", []Arg{{Kind: ArgLiteral, Value: -0.5}}, "INVALID_ARGUMENT"},
+		{"non-numeric percentage", []Arg{{Kind: ArgLiteral, Value: "half"}}, "INVALID_ARGUMENT"},
+		{"accuracy below one", []Arg{{Kind: ArgLiteral, Value: 0.5}, {Kind: ArgLiteral, Value: 0.0}}, "INVALID_ARGUMENT"},
+		{"too many", []Arg{{Kind: ArgLiteral, Value: 0.5}, {Kind: ArgLiteral, Value: 100.0}, {Kind: ArgLiteral, Value: 1.0}}, "TOO_MANY_ARGUMENTS"},
+	} {
+		_, err := OutputFields(in, []string{"g"},
+			[]Spec{{Column: "v", Fn: "percentile_approx", Alias: "p", Args: c.args}})
+		if err == nil {
+			t.Errorf("%s: accepted, want %s", c.name, c.want)
+			continue
+		}
+		if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %s", c.name, err, c.want)
+		}
+	}
+}
+
+// An aggregate that takes no arguments refuses any, rather than ignoring them
+// and answering a number the document did not ask for.
+func TestArgumentsOnAnArglessAggregateAreRefused(t *testing.T) {
+	in := []frame.Field{{Name: "g", Kind: frame.KindString}, {Name: "v", Kind: frame.KindFloat}}
+	_, err := OutputFields(in, []string{"g"},
+		[]Spec{{Column: "v", Fn: "sum", Args: []Arg{{Kind: ArgLiteral, Value: 0.5}}}})
+	if err == nil || !strings.Contains(err.Error(), "UNEXPECTED_ARGUMENTS") {
+		t.Errorf("sum with an argument: %v, want UNEXPECTED_ARGUMENTS", err)
 	}
 }

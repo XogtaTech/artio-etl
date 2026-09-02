@@ -916,6 +916,13 @@
           "type": "string",
           "minLength": 1,
           "description": "Output name. Defaults to `fn_column`, and must be unique across the group keys and the other aggregates."
+        },
+        "args": {
+          "type": "array",
+          "description": "Arguments beyond the owned column. percentile_approx takes a percentage in [0,1] and optionally an accuracy (default 10000); the aggregates that take none refuse any.",
+          "items": {
+            "$ref": "#/$defs/transformArg"
+          }
         }
       },
       "additionalProperties": false

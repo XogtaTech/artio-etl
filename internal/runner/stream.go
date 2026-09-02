@@ -362,7 +362,7 @@ type plan struct {
 	// that reference only one source block's columns — pushed into that
 	// block's read so unread rows cost nothing. Keyed by block name.
 	pushed map[string][]string
-	schema  map[string][]frame.Field
+	schema map[string][]frame.Field
 	// streaming is how many joins will run as streams. A chain of streaming
 	// joins is already a concurrent pipeline — every stage runs at the same
 	// time on a different batch — so the workers *inside* each join stack on
@@ -504,7 +504,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		if j.Grouping() {
 			specs := make([]aggregate.Spec, len(j.Aggregates))
 			for i, a := range j.Aggregates {
-				specs[i] = aggregate.Spec{Column: a.Column, Fn: a.Fn, Alias: a.Alias}
+				specs[i] = aggregate.Spec{Column: a.Column, Fn: a.Fn, Alias: a.Alias, Args: aggregateArgs(a.Args)}
 			}
 			// The node's filters run between the join and the grouping, and
 			// HAVING runs after it. Neither changes the shape, so neither
@@ -738,6 +738,20 @@ func windowOf(w *contract.Window) transforms.Window {
 
 // literalArgs converts declared transform arguments for the window path,
 // which builds its Call once rather than per row.
+// aggregateArgs carries a declared aggregate argument through to the grouping,
+// mirroring literalArgs below. The two packages keep their own argument types
+// so neither depends on the document schema.
+func aggregateArgs(args []contract.Arg) []aggregate.Arg {
+	if len(args) == 0 {
+		return nil
+	}
+	out := make([]aggregate.Arg, len(args))
+	for i, a := range args {
+		out[i] = aggregate.Arg{Kind: aggregate.ArgKind(a.Kind), Value: a.Value}
+	}
+	return out
+}
+
 func literalArgs(args []contract.Arg) []transforms.Arg {
 	if len(args) == 0 {
 		return nil

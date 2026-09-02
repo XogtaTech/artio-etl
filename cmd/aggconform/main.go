@@ -35,6 +35,8 @@ type column struct {
 type aggSpec struct {
 	Column string `json:"column"`
 	Fn     string `json:"fn"`
+	Args   []any  `json:"args,omitempty"`
+	Alias  string `json:"alias,omitempty"`
 }
 
 type aggCase struct {
@@ -44,6 +46,20 @@ type aggCase struct {
 	GroupBy  []string  `json:"groupBy"`
 	Aggs     []aggSpec `json:"aggs"`
 	OrderAsc []bool    `json:"-"`
+}
+
+// caseArgs turns a case's declared arguments into the aggregate's own, so a
+// percentile's percentage and accuracy reach the spec the same way the runner
+// delivers them from a document.
+func caseArgs(args []any) []aggregate.Arg {
+	if len(args) == 0 {
+		return nil
+	}
+	out := make([]aggregate.Arg, len(args))
+	for i, v := range args {
+		out[i] = aggregate.Arg{Kind: aggregate.ArgLiteral, Value: v}
+	}
+	return out
 }
 
 type outcome struct {
@@ -106,7 +122,7 @@ func runCase(c aggCase) ([][]string, error) {
 
 	specs := make([]aggregate.Spec, len(c.Aggs))
 	for i, a := range c.Aggs {
-		specs[i] = aggregate.Spec{Column: a.Column, Fn: a.Fn}
+		specs[i] = aggregate.Spec{Column: a.Column, Fn: a.Fn, Alias: a.Alias, Args: caseArgs(a.Args)}
 	}
 	out, err := aggregate.Apply(f, c.GroupBy, specs)
 	if err != nil {
