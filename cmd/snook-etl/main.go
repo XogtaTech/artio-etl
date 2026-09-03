@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/XogtaTech/snook-secrets"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -98,6 +99,11 @@ func main() {
 		}
 		conns, err := contract.LoadConnections(*connFile)
 		if err != nil {
+			fatalErr(err)
+		}
+		// urlRef and propertiesRef resolve here, against every backend the
+		// environment configures, so the file itself never holds a password.
+		if err := conns.Resolve(context.Background(), secrets.FromEnv()); err != nil {
 			fatalErr(err)
 		}
 		wh := *warehouse

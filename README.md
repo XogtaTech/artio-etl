@@ -328,3 +328,12 @@ engine reads, so the designer cannot emit a document the engine would reject.
 Decisions with reasoning behind them are in `docs/adr/`: catalog access and
 cloud writes (0001), how a merge is encoded and why history survives compaction
 (0002), and how an `scd2` load declares the way deletions arrive (0003).
+
+## Connection credentials
+
+A committed connections file should hold `urlRef` (and `propertiesRef` for
+individual driver properties) rather than `url`: a credential reference —
+`env:NAME`, `file:/path`, `vault:<mount>/data/<path>#<key>`,
+`awssm:<name>#<key>`, `azkv:<vault>/<secret>` — that the engine resolves at
+run time against the backends the environment configures. See
+`snook/snook-secrets/README.md`.

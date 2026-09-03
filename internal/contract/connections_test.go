@@ -1,0 +1,43 @@
+package contract
+
+import (
+	"context"
+	"testing"
+
+	"github.com/XogtaTech/snook-secrets"
+)
+
+func TestConnectionsResolveReferencesInsteadOfHoldingValues(t *testing.T) {
+	t.Setenv("CLAIMS_URL", "jdbc:postgresql://db/claims?user=app&password=new")
+	t.Setenv("CLAIMS_PW", "new")
+	c := &Connections{Connections: map[string]Connection{
+		"claims": {URLRef: "env:CLAIMS_URL", Driver: "postgresql",
+			Properties: map[string]string{"user": "app"}, PropertiesRef: map[string]string{"password": "env:CLAIMS_PW"}},
+		"files": {BasePath: "/data"},
+	}}
+	if err := c.Resolve(context.Background(), secrets.New(nil)); err != nil {
+		t.Fatal(err)
+	}
+	got := c.Connections["claims"]
+	if got.URL != "jdbc:postgresql://db/claims?user=app&password=new" || got.Properties["password"] != "new" || got.Properties["user"] != "app" {
+		t.Fatalf("%+v", got)
+	}
+	c.Connections["claims"] = Connection{URLRef: "env:MISSING_URL"}
+	err := c.Resolve(context.Background(), secrets.New(nil))
+	if err == nil || !contains(err.Error(), "CONNECTION_SECRET") || !contains(err.Error(), "MISSING_URL") {
+		t.Fatalf("missing reference: %v", err)
+	}
+}
+
+func contains(s, sub string) bool {
+	return len(sub) == 0 || (len(s) >= len(sub) && indexOf(s, sub) >= 0)
+}
+
+func indexOf(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}

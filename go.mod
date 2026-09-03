@@ -3,6 +3,7 @@ module github.com/xogtatech/snook-etl
 go 1.26.5
 
 require (
+	github.com/XogtaTech/snook-secrets v0.0.0
 	github.com/ClickHouse/clickhouse-go/v2 v2.48.0
 	github.com/ajitpratap0/GoSQLX v1.14.0
 	github.com/apache/arrow-go/v18 v18.6.0
@@ -143,3 +144,5 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	gotest.tools/gotestsum v1.8.2 // indirect
 )
+
+replace github.com/XogtaTech/snook-secrets => ../snook/snook-secrets

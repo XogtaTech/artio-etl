@@ -11,8 +11,11 @@
 package contract
 
 import (
+	"context"
+
 	"encoding/json"
 	"fmt"
+	"github.com/XogtaTech/snook-secrets"
 	"os"
 	"strings"
 
@@ -454,11 +457,46 @@ type Connections struct {
 }
 
 // Connection is one entry from that file.
+//
+// A URL usually carries the credential, so a committed connections file
+// should hold urlRef — a reference the engine resolves at run time (env:,
+// file:, vault:, awssm:, azkv:) — rather than url. propertiesRef does the
+// same for individual driver properties such as a password. The literal
+// forms remain for a file that is generated on the machine that runs it.
 type Connection struct {
-	URL        string            `json:"url"`
-	Driver     string            `json:"driver"`
-	Properties map[string]string `json:"properties"`
-	BasePath   string            `json:"basePath"`
+	URL           string            `json:"url"`
+	URLRef        string            `json:"urlRef,omitempty"`
+	Driver        string            `json:"driver"`
+	Properties    map[string]string `json:"properties"`
+	PropertiesRef map[string]string `json:"propertiesRef,omitempty"`
+	BasePath      string            `json:"basePath"`
+}
+
+// Resolve fills every reference in the connections with its value. A
+// connection that has both a literal and a reference keeps the reference's
+// value, because the reference is the one that follows a rotation.
+func (c *Connections) Resolve(ctx context.Context, r *secrets.Resolver) error {
+	for name, conn := range c.Connections {
+		if conn.URLRef != "" {
+			s, err := r.Resolve(ctx, conn.URLRef)
+			if err != nil {
+				return errAt("CONNECTION_SECRET", name, "%v", err)
+			}
+			conn.URL = s.Value
+		}
+		for k, ref := range conn.PropertiesRef {
+			s, err := r.Resolve(ctx, ref)
+			if err != nil {
+				return errAt("CONNECTION_SECRET", name+"."+k, "%v", err)
+			}
+			if conn.Properties == nil {
+				conn.Properties = map[string]string{}
+			}
+			conn.Properties[k] = s.Value
+		}
+		c.Connections[name] = conn
+	}
+	return nil
 }
 
 // LoadConnections reads the connections file.
