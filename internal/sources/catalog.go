@@ -165,3 +165,23 @@ func openCatalog(ctx context.Context, name string, def CatalogDef) (icecatalog.C
 	}
 	return cat, nil
 }
+
+// OpenForWrite opens a named catalog for a target. The entry must exist and
+// must declare access readwrite; a read-only catalog is refused before any
+// table is touched.
+func (c Catalogs) OpenForWrite(ctx context.Context, name string) (icecatalog.Catalog, CatalogDef, error) {
+	def, ok := c[name]
+	if !ok {
+		return nil, CatalogDef{}, fmt.Errorf("UNKNOWN_CATALOG: no catalog named %q in the catalogs file", name)
+	}
+	if err := def.Validate(name); err != nil {
+		return nil, def, err
+	}
+	if !def.CanWrite() {
+		return nil, def, fmt.Errorf(
+			"CATALOG_READ_ONLY: catalog %q does not declare access %q; a target cannot commit to it",
+			name, AccessReadWrite)
+	}
+	cat, err := openCatalog(ctx, name, def)
+	return cat, def, err
+}

@@ -36,17 +36,20 @@ import (
 
 // Result is everything a run produced.
 type Result struct {
-	Pipeline   string              `json:"pipeline"`
-	RunID      string              `json:"runId"`
-	StartedAt  string              `json:"startedAt"`
-	Duration   string              `json:"durationMs"`
-	Status     string              `json:"status"`
-	Nodes      map[string]int      `json:"nodeRowCounts"`
-	Targets    []targets.Written   `json:"targets"`
-	Skipped    []string            `json:"skipped,omitempty"`
-	DeadLetter []targets.Written   `json:"deadLetter,omitempty"`
-	Violations []quality.Violation `json:"qualityViolations,omitempty"`
-	Inputs     []string            `json:"inputs"`
+	Pipeline  string            `json:"pipeline"`
+	RunID     string            `json:"runId"`
+	StartedAt string            `json:"startedAt"`
+	Duration  string            `json:"durationMs"`
+	Status    string            `json:"status"`
+	Nodes     map[string]int    `json:"nodeRowCounts"`
+	Targets   []targets.Written `json:"targets"`
+	// Merges reports each historized merge: rows written, closed, deleted,
+	// unchanged. What an scd2 load did is the number a reviewer asks for.
+	Merges     []targets.MergeResult `json:"merges,omitempty"`
+	Skipped    []string              `json:"skipped,omitempty"`
+	DeadLetter []targets.Written     `json:"deadLetter,omitempty"`
+	Violations []quality.Violation   `json:"qualityViolations,omitempty"`
+	Inputs     []string              `json:"inputs"`
 	// RowsRead counts what each source actually delivered — the number that
 	// proves a pushed-down filter bit only what it needed.
 	RowsRead map[string]int64 `json:"rowsRead,omitempty"`
@@ -422,6 +425,33 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			res.Targets = append(res.Targets, targets.Written{
 				Table: t.Table, Format: "(dry-run)", Mode: t.Load.Mode, RowCount: rowsForDryRun,
 			})
+			continue
+		}
+
+		// A catalog target commits through the catalog rather than landing
+		// files: the whole frame is needed for a merge, so it is collected.
+		if t.Catalog != "" || t.Format == "iceberg" {
+			if t.Catalog == "" {
+				return fail(res, started, "INVALID_TARGET", "", fmt.Errorf("target %q: an iceberg target names its catalog", t.Table))
+			}
+			cat, _, err := opts.Catalogs.OpenForWrite(opts.Ctx, t.Catalog)
+			if err != nil {
+				return fail(res, started, "CONNECTION_UNAVAILABLE", "", err)
+			}
+			f := gated
+			if f == nil {
+				if f, err = n.collect(); err != nil {
+					return fail(res, started, "READ_FAILED", "", err)
+				}
+			}
+			w, err := targets.WriteIceberg(opts.Ctx, cat, t, f, map[string]string(opts.Params))
+			if err != nil {
+				return fail(res, started, "WRITE_FAILED", "", err)
+			}
+			res.Targets = append(res.Targets, w.Written)
+			if w.Merge != nil {
+				res.Merges = append(res.Merges, *w.Merge)
+			}
 			continue
 		}
 

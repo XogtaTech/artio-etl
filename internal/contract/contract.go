@@ -204,9 +204,37 @@ type Target struct {
 }
 
 // Load is the write mode.
+//
+// overwrite and append land files or replace a table. scd2 is a historized
+// merge into an Iceberg table: each key's open row is closed when a tracked
+// column changes and a new version opened; a deletion closes the row and
+// marks it rather than removing it. Its fields are the shared schema's
+// loadScd2, and the merge refuses to run without the ones it needs.
 type Load struct {
 	Mode     string `json:"mode"`
 	Strategy string `json:"strategy,omitempty"`
+
+	// scd2 (and upsert-style merges): the key columns.
+	Keys []string `json:"keys,omitempty"`
+	// TrackedColumns are the columns whose change opens a new version.
+	TrackedColumns []string `json:"trackedColumns,omitempty"`
+	// EffectiveFrom is the input column carrying when a version starts.
+	EffectiveFrom string `json:"effectiveFrom,omitempty"`
+	// EffectiveTo, CurrentFlag and DeletedFlag are the target's metadata
+	// columns. They default to effective_to, is_current and is_deleted.
+	EffectiveTo string `json:"effectiveTo,omitempty"`
+	CurrentFlag string `json:"currentFlag,omitempty"`
+	DeletedFlag string `json:"deletedFlag,omitempty"`
+	// Deletes says how a deletion reaches this load.
+	Deletes *Deletes `json:"deletes,omitempty"`
+}
+
+// Deletes mirrors loadScd2.deletes: operation, absence or none.
+type Deletes struct {
+	DetectedBy          string   `json:"detectedBy"`
+	OperationColumn     string   `json:"operationColumn,omitempty"`
+	Codes               []string `json:"codes,omitempty"`
+	SnapshotAtParameter string   `json:"snapshotAtParameter,omitempty"`
 }
 
 // LoadDocument reads and validates a pipeline document from disk.

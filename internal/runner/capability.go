@@ -23,8 +23,14 @@ import (
 	"github.com/xogtatech/snook-etl/internal/transforms"
 )
 
-// supportedLoadModes are the write modes this engine honours end to end.
+// supportedLoadModes are the write modes this engine honours end to end on
+// a file target. A catalog (iceberg) target also honours scd2: the
+// historized merge, whose contract block loadScd2 now names the deleted
+// flag it needs.
 var supportedLoadModes = map[string]bool{"overwrite": true, "append": true}
+
+// supportedCatalogLoadModes are the modes an iceberg target honours.
+var supportedCatalogLoadModes = map[string]bool{"overwrite": true, "append": true, "scd2": true}
 
 // supportedSourceKinds are the sources it can read.
 var supportedSourceKinds = map[string]bool{"jdbc": true, "odbc": true, "iceberg": true}
@@ -95,6 +101,12 @@ func Check(doc *contract.Document) error {
 
 	for i, t := range doc.Pipeline.Targets {
 		where := fmt.Sprintf("/pipeline/targets/%d", i)
+		if t.Catalog != "" || t.Format == "iceberg" {
+			if !supportedCatalogLoadModes[t.Load.Mode] {
+				bad = append(bad, fmt.Sprintf("load mode %q on an iceberg target at %s", t.Load.Mode, where))
+			}
+			continue
+		}
 		if !supportedLoadModes[t.Load.Mode] {
 			// The important one: writing the frame plainly would look like
 			// success.
