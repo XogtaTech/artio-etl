@@ -22,6 +22,7 @@ import (
 	"github.com/xogtatech/snook-etl/internal/contract"
 	"github.com/xogtatech/snook-etl/internal/guards"
 	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/snook-etl/internal/observe"
 	"github.com/xogtatech/snook-etl/internal/runner"
 	"github.com/xogtatech/snook-etl/internal/sources"
 )
@@ -39,6 +40,9 @@ func main() {
 	warehouse := fs.String("warehouse", "", "output root for landed files")
 	format := fs.String("format", "csv", "default landed file format: csv, jsonl or parquet; a target may declare its own")
 	manifestDir := fs.String("manifest-dir", "", "where to write the run manifest")
+	metricsPush := fs.String("metrics-push", os.Getenv("SNOOK_PUSHGATEWAY"),
+		"Prometheus Pushgateway base URL to push the run's last-run gauges to (default $SNOOK_PUSHGATEWAY); empty means no push")
+	manifestIn := fs.String("manifest", "", "metrics: a run manifest to push the gauges of")
 	dryRun := fs.Bool("dry-run", false, "resolve and compute but write nothing")
 	memSize := fs.String("memory", "",
 		"memory this run may use, e.g. 4GiB; joins spill to disk rather than exceed it. "+
@@ -60,6 +64,27 @@ func main() {
 	fs.Var(&params, "param", "run parameter as name=value; repeat for more")
 	_ = fs.Parse(os.Args[2:])
 
+	if cmd == "metrics" {
+		// Push the gauges of an earlier run from its manifest: for a gateway
+		// that was down when the run ended, or a dashboard stood up after it.
+		// No document, no connections: the manifest is the whole input.
+		if *manifestIn == "" || *metricsPush == "" {
+			fatal("USAGE", "snook-etl metrics --manifest <run manifest> --metrics-push <pushgateway url>")
+		}
+		raw, err := os.ReadFile(*manifestIn)
+		if err != nil {
+			fatalErr(err)
+		}
+		var res runner.Result
+		if err := json.Unmarshal(raw, &res); err != nil {
+			fatal("MALFORMED_MANIFEST", err.Error())
+		}
+		if err := observe.Push(context.Background(), *metricsPush, &res); err != nil {
+			fatalErr(err)
+		}
+		fmt.Printf("pushed %s (%s) to %s\n", res.Pipeline, res.Status, *metricsPush)
+		return
+	}
 	if *file == "" {
 		fatal("MISSING_ARGUMENT", "--file is required")
 	}
@@ -161,6 +186,14 @@ func main() {
 		if *manifestDir != "" {
 			if err := writeManifest(*manifestDir, res); err != nil {
 				fmt.Fprintf(os.Stderr, "warning: could not write manifest: %v\n", err)
+			}
+		}
+		// A failed push is reported and does not change the run's outcome:
+		// the data landed, the manifest is written, and a gateway that was
+		// away for a minute is not a reason to report the load as failed.
+		if *metricsPush != "" {
+			if err := observe.Push(ctx, *metricsPush, res); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: metrics not pushed: %v\n", err)
 			}
 		}
 		out, _ := json.MarshalIndent(res, "", "  ")
@@ -296,5 +329,6 @@ func usage() {
   snook-etl lineage  --file p.json
   snook-etl run      --file p.json --connections-file connections.json \
                      --warehouse ./warehouse [--catalogs-file catalogs.json]
-                     [--format csv|jsonl|parquet] [--manifest-dir m] [--dry-run]`)
+                     [--format csv|jsonl|parquet] [--manifest-dir m] [--dry-run] [--metrics-push url]
+  snook-etl metrics --manifest <run manifest> --metrics-push <pushgateway url>`)
 }

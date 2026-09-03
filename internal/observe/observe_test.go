@@ -1,0 +1,44 @@
+package observe
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/xogtatech/snook-etl/internal/runner"
+	"github.com/xogtatech/snook-etl/internal/targets"
+)
+
+func TestExpositionIsAllGaugesWithOneTypeLineEach(t *testing.T) {
+	res := &runner.Result{
+		Pipeline: "customer_dim_scd2", RunID: "go-1", StartedAt: "2026-09-03T19:00:43Z", Duration: "121000", Status: "succeeded",
+		Nodes: map[string]int{"df_profile": 10}, RowsRead: map[string]int64{"df_profile": 10},
+		Targets: []targets.Written{{Table: "gold.customer_dim", Mode: "scd2", RowCount: 10}},
+		Merges:  []targets.MergeResult{{Table: "customer_dim", RowsWritten: 10, RowsClosed: 4, RowsUnchanged: 1}},
+	}
+	text := Exposition(Gauges(res))
+	for _, want := range []string{
+		"# TYPE snook_etl_last_succeeded gauge\n",
+		`snook_etl_last_succeeded{pipeline="customer_dim_scd2"} 1`,
+		`snook_etl_last_duration_seconds{pipeline="customer_dim_scd2"} 121`,
+		`snook_etl_last_rows_written{mode="scd2",pipeline="customer_dim_scd2",table="gold.customer_dim"} 10`,
+		`snook_etl_last_merge_rows{outcome="closed",pipeline="customer_dim_scd2",table="customer_dim"} 4`,
+		`snook_etl_info{pipeline="customer_dim_scd2",run_id="go-1",status="succeeded"} 1`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in\n%s", want, text)
+		}
+	}
+	if strings.Count(text, "# TYPE snook_etl_last_merge_rows gauge") != 1 {
+		t.Fatalf("one TYPE line per name, got\n%s", text)
+	}
+	if strings.Contains(text, "counter") || strings.Contains(text, "histogram") {
+		t.Fatal("everything pushed is a gauge")
+	}
+}
+
+func TestFailedRunReportsZero(t *testing.T) {
+	text := Exposition(Gauges(&runner.Result{Pipeline: "p", Status: "failed", Duration: "47000"}))
+	if !strings.Contains(text, `snook_etl_last_succeeded{pipeline="p"} 0`) {
+		t.Fatalf("got\n%s", text)
+	}
+}
