@@ -477,10 +477,14 @@ func equalityFieldIDs(tbl *icetable.Table, keys []string) ([]int, error) {
 
 // keyFilter builds the predicate matching every key the batch carries.
 //
-// A single key becomes one IN, which Iceberg prunes manifests and files with. A
-// composite key becomes an OR of ANDs — one term per row — because there is no
-// row-constructor IN in the expression grammar, and an IN per column would
-// match the cross product rather than the rows.
+// A single-column key becomes one IN over the batch's distinct values: one
+// predicate however many rows there are, which Iceberg prunes manifests and
+// files with. A composite key becomes an OR of ANDs — one term per row —
+// because there is no row-constructor IN in the expression grammar, and an IN
+// per column would match the cross product rather than the rows. That OR is
+// built as a balanced tree, not a chain: iceberg-go visits an expression
+// recursively, and a chain of ten million terms is ten million frames deep.
+// A day-one snapshot of ten million profiles overflowed the stack that way.
 func keyFilter(f *frame.Frame, spec MergeSpec) (iceberg.BooleanExpression, error) {
 	keys := spec.Keys
 	if f.NumRows() == 0 {
@@ -495,39 +499,45 @@ func keyFilter(f *frame.Frame, spec MergeSpec) (iceberg.BooleanExpression, error
 	}
 
 	var out iceberg.BooleanExpression
-	seen := make(map[string]bool, f.NumRows())
-	for r := 0; r < f.NumRows(); r++ {
-		var row iceberg.BooleanExpression
-		sig := ""
-		for i, ci := range idx {
-			v := f.Col(ci).At(r)
-			if v.Null {
-				// A null key matches nothing under SQL semantics, so a row
-				// carrying one supersedes nothing and must not widen the
-				// filter. Skipping it here keeps that rule in one place.
-				row = nil
-				break
-			}
-			term, s, err := keyEqual(keys[i], v)
-			if err != nil {
-				return nil, err
-			}
-			sig += s + "|"
-			if row == nil {
-				row = term
-			} else {
-				row = iceberg.NewAnd(row, term)
-			}
+	if len(keys) == 1 {
+		set, err := keySet(keys[0], f.Col(idx[0]))
+		if err != nil {
+			return nil, err
 		}
-		if row == nil || seen[sig] {
-			continue
+		out = set
+	} else {
+		var terms []iceberg.BooleanExpression
+		seen := make(map[string]bool, f.NumRows())
+		for r := 0; r < f.NumRows(); r++ {
+			var row iceberg.BooleanExpression
+			sig := ""
+			for i, ci := range idx {
+				v := f.Col(ci).At(r)
+				if v.Null {
+					// A null key matches nothing under SQL semantics, so a row
+					// carrying one supersedes nothing and must not widen the
+					// filter. Skipping it here keeps that rule in one place.
+					row = nil
+					break
+				}
+				term, s, err := keyEqual(keys[i], v)
+				if err != nil {
+					return nil, err
+				}
+				sig += s + "|"
+				if row == nil {
+					row = term
+				} else {
+					row = iceberg.NewAnd(row, term)
+				}
+			}
+			if row == nil || seen[sig] {
+				continue
+			}
+			seen[sig] = true
+			terms = append(terms, row)
 		}
-		seen[sig] = true
-		if out == nil {
-			out = row
-		} else {
-			out = iceberg.NewOr(out, row)
-		}
+		out = orTree(terms)
 	}
 	if out == nil {
 		return iceberg.AlwaysFalse{}, nil
@@ -540,6 +550,86 @@ func keyFilter(f *frame.Frame, spec MergeSpec) (iceberg.BooleanExpression, error
 		out = iceberg.NewAnd(out, open)
 	}
 	return out, nil
+}
+
+// orTree joins terms with OR as a balanced tree, so its depth is logarithmic
+// in the number of terms. nil for no terms.
+func orTree(terms []iceberg.BooleanExpression) iceberg.BooleanExpression {
+	switch len(terms) {
+	case 0:
+		return nil
+	case 1:
+		return terms[0]
+	}
+	mid := len(terms) / 2
+	return iceberg.NewOr(orTree(terms[:mid]), orTree(terms[mid:]))
+}
+
+// keySet is the IN predicate over a single key column's distinct non-null
+// values. Iceberg's IsIn is generic over its literal type, so the set is
+// collected inside a type switch on the column's kind, exactly as keyEqual is.
+func keySet(name string, col *frame.Column) (iceberg.BooleanExpression, error) {
+	ref := iceberg.Reference(name)
+	n := col.Len()
+	first := -1
+	for r := 0; r < n; r++ {
+		if !col.At(r).Null {
+			first = r
+			break
+		}
+	}
+	if first < 0 {
+		return nil, nil
+	}
+	switch col.At(first).Kind {
+	case frame.KindInt:
+		seen := make(map[int64]struct{}, n)
+		vals := make([]int64, 0, n)
+		for r := 0; r < n; r++ {
+			if v := col.At(r); !v.Null {
+				if _, dup := seen[v.I]; !dup {
+					seen[v.I] = struct{}{}
+					vals = append(vals, v.I)
+				}
+			}
+		}
+		return iceberg.IsIn(ref, vals...), nil
+	case frame.KindString:
+		seen := make(map[string]struct{}, n)
+		vals := make([]string, 0, n)
+		for r := 0; r < n; r++ {
+			if v := col.At(r); !v.Null {
+				if _, dup := seen[v.S]; !dup {
+					seen[v.S] = struct{}{}
+					vals = append(vals, v.S)
+				}
+			}
+		}
+		return iceberg.IsIn(ref, vals...), nil
+	case frame.KindBool:
+		var t, fls bool
+		for r := 0; r < n; r++ {
+			if v := col.At(r); !v.Null {
+				if v.B {
+					t = true
+				} else {
+					fls = true
+				}
+			}
+		}
+		switch {
+		case t && fls:
+			return iceberg.IsIn(ref, true, false), nil
+		case t:
+			return iceberg.EqualTo(ref, true), nil
+		default:
+			return iceberg.EqualTo(ref, false), nil
+		}
+	default:
+		return nil, fmt.Errorf(
+			"UNSUPPORTED_MERGE_KEY: column %q is %s; a merge key is int, string or bool",
+			name, col.At(first).Kind)
+	}
 }
 
 // keyEqual builds the equality term for one key column of one row, and a
@@ -688,10 +778,19 @@ func closeAndInsert(ctx context.Context, tbl *icetable.Table, incoming *frame.Fr
 		filter iceberg.BooleanExpression
 		err    error
 	)
-	if spec.Completeness == Snapshot {
+	switch {
+	case tbl.CurrentSnapshot() == nil:
+		// A table with no snapshot holds no open row to close. Nothing to
+		// read, so no predicate to build — which on the first load of a large
+		// dimension is the difference between a merge and a ten-million-term
+		// expression.
+		filter = iceberg.AlwaysFalse{}
+	case spec.Completeness == Snapshot:
 		filter = spec.openRow()
-	} else if filter, err = keyFilter(incoming, spec); err != nil {
-		return nil, nil, historyCounts{}, err
+	default:
+		if filter, err = keyFilter(incoming, spec); err != nil {
+			return nil, nil, historyCounts{}, err
+		}
 	}
 
 	open, err := sources.ScanTable(ctx, tbl, filter)
