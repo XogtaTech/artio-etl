@@ -127,6 +127,17 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		return fail(res, started, "UNSUPPORTED_FEATURE", "", err)
 	}
 
+	// Placeholders are resolved before the plan, so the planner compiles the
+	// filter the run will use — `IN (${ids})` is not a filter until ids is —
+	// and a missing parameter fails the run before it reads. The document is
+	// copied where it is changed; the caller's is left as loaded.
+	params := withDefaults(doc.Pipeline.Parameters, opts.Params)
+	expanded, err := expandDocument(doc, params)
+	if err != nil {
+		return fail(res, started, "MISSING_PARAMETER", "", err)
+	}
+	doc = expanded
+
 	// The plan is made before anything is opened: which nodes have to be whole,
 	// and what shape every node will be. A schema error is then a refusal
 	// rather than a failure part-way through reading a database.
@@ -167,30 +178,12 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	}()
 
 	// --- blocks -----------------------------------------------------------
-	params := withDefaults(doc.Pipeline.Parameters, opts.Params)
 	for _, b := range doc.Pipeline.Blocks {
 		if on, err := guards.Evaluate(b.When, params, res.Nodes); err != nil {
 			return fail(res, started, "GUARD_FAILED", "", err)
 		} else if !on {
 			res.Skipped = append(res.Skipped, b.Name)
 			continue
-		}
-		// Placeholders are resolved here, at the edge, so a source sees only
-		// literal text and a missing parameter fails the run before it reads.
-		filters := make([]string, 0, len(b.Filters))
-		for _, f := range b.Filters {
-			x, err := guards.Expand(f, params)
-			if err != nil {
-				return fail(res, started, "MISSING_PARAMETER", "", fmt.Errorf("block %s: %w", b.Name, err))
-			}
-			filters = append(filters, x)
-		}
-		if b.Source.SnapshotID != "" {
-			x, err := guards.Expand(b.Source.SnapshotID, params)
-			if err != nil {
-				return fail(res, started, "MISSING_PARAMETER", "", fmt.Errorf("block %s: %w", b.Name, err))
-			}
-			b.Source.SnapshotID = x
 		}
 		// A source's batches are bounded in bytes only when the run declared a
 		// budget; otherwise a row count is left to give the throughput.
@@ -199,7 +192,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				Bounded: opts.Budget.Allocated > 0,
 				Readers: opts.SourceReaders,
 				Ctx:     opts.Ctx,
-				Filters: append(filters, pl.pushed[b.Name]...),
+				Filters: append(b.Filters, pl.pushed[b.Name]...),
 				Limit:   rowLimit(b.Limit),
 			})
 		if err != nil {
@@ -685,4 +678,36 @@ func withDefaults(declared []contract.Parameter, supplied guards.Params) guards.
 		out[k] = v
 	}
 	return out
+}
+
+// expandDocument resolves every ${name} in block filters and source snapshot
+// ids from params. Blocks that change are copied, so the document the caller
+// holds still reads as it was written.
+func expandDocument(doc *contract.Document, params guards.Params) (*contract.Document, error) {
+	out := *doc
+	blocks := make([]contract.Block, len(doc.Pipeline.Blocks))
+	copy(blocks, doc.Pipeline.Blocks)
+	for i := range blocks {
+		b := &blocks[i]
+		if len(b.Filters) > 0 {
+			filters := make([]string, len(b.Filters))
+			for j, f := range b.Filters {
+				x, err := guards.Expand(f, params)
+				if err != nil {
+					return nil, fmt.Errorf("block %s: %w", b.Name, err)
+				}
+				filters[j] = x
+			}
+			b.Filters = filters
+		}
+		if b.Source.SnapshotID != "" {
+			x, err := guards.Expand(b.Source.SnapshotID, params)
+			if err != nil {
+				return nil, fmt.Errorf("block %s: %w", b.Name, err)
+			}
+			b.Source.SnapshotID = x
+		}
+	}
+	out.Pipeline.Blocks = blocks
+	return &out, nil
 }
