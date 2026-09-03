@@ -470,6 +470,35 @@ type Connection struct {
 	Properties    map[string]string `json:"properties"`
 	PropertiesRef map[string]string `json:"propertiesRef,omitempty"`
 	BasePath      string            `json:"basePath"`
+
+	// URLPrevious and PropertiesPrevious hold the version before the last
+	// rotation of each resolved reference, when the backend still has one.
+	// A source that is refused with the current credential retries with
+	// these. Never read from a file and never written to one.
+	URLPrevious        string            `json:"-"`
+	PropertiesPrevious map[string]string `json:"-"`
+}
+
+// Previous returns the connection as it was before the last rotation of
+// its references, and whether there is one.
+func (c Connection) Previous() (Connection, bool) {
+	if c.URLPrevious == "" && len(c.PropertiesPrevious) == 0 {
+		return c, false
+	}
+	p := c
+	if c.URLPrevious != "" {
+		p.URL = c.URLPrevious
+	}
+	if len(c.PropertiesPrevious) > 0 {
+		p.Properties = make(map[string]string, len(c.Properties))
+		for k, v := range c.Properties {
+			p.Properties[k] = v
+		}
+		for k, v := range c.PropertiesPrevious {
+			p.Properties[k] = v
+		}
+	}
+	return p, true
 }
 
 // Resolve fills every reference in the connections with its value. A
@@ -483,6 +512,7 @@ func (c *Connections) Resolve(ctx context.Context, r *secrets.Resolver) error {
 				return errAt("CONNECTION_SECRET", name, "%v", err)
 			}
 			conn.URL = s.Value
+			conn.URLPrevious = s.Previous
 		}
 		for k, ref := range conn.PropertiesRef {
 			s, err := r.Resolve(ctx, ref)
@@ -493,6 +523,12 @@ func (c *Connections) Resolve(ctx context.Context, r *secrets.Resolver) error {
 				conn.Properties = map[string]string{}
 			}
 			conn.Properties[k] = s.Value
+			if s.Previous != "" {
+				if conn.PropertiesPrevious == nil {
+					conn.PropertiesPrevious = map[string]string{}
+				}
+				conn.PropertiesPrevious[k] = s.Previous
+			}
 		}
 		c.Connections[name] = conn
 	}

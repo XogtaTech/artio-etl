@@ -15,6 +15,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -389,7 +390,7 @@ func openJDBC(
 		return nil, err
 	}
 
-	db, err := sql.Open(driver, target)
+	db, err := openWithGrace(opt.Ctx, driver, target, conn)
 	if err != nil {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: %v", err)
 	}
@@ -790,4 +791,62 @@ func parseInto(s string, k frame.Kind) frame.Value {
 		}
 	}
 	return frame.NullOf(k)
+}
+
+// openWithGrace opens and pings, retrying with the connection's previous
+// credential when the current one is refused.
+//
+// A connections file that resolves its URL from a secrets backend gets the
+// version before the last rotation too. A password rotated in the backend
+// before the database learned it, or a value cached from before the
+// rotation, is the one case; only an authentication failure triggers the
+// retry, because a refused connection or a bad host is not a rotation.
+func openWithGrace(ctx context.Context, driver, target string, conn contract.Connection) (*sql.DB, error) {
+	db, err := sql.Open(driver, target)
+	if err != nil {
+		return nil, err
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	perr := db.PingContext(pingCtx)
+	if perr == nil {
+		return db, nil
+	}
+	prev, ok := conn.Previous()
+	if !ok || !isAuthError(perr) {
+		db.Close()
+		return nil, perr
+	}
+	db.Close()
+	_, prevTarget, err := dsn(prev)
+	if err != nil || prevTarget == target {
+		return nil, perr
+	}
+	fmt.Fprintf(os.Stderr, "snook-etl: %s refused the current credential; retrying with the previous version\n", driver)
+	db, err = sql.Open(driver, prevTarget)
+	if err != nil {
+		return nil, err
+	}
+	if err := db.PingContext(pingCtx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("both the current and the previous credential were refused: %w", err)
+	}
+	return db, nil
+}
+
+// isAuthError recognises the drivers' ways of saying the credential was
+// refused.
+func isAuthError(err error) bool {
+	msg := strings.ToLower(err.Error())
+	for _, m := range []string{
+		"password authentication failed", "28p01", "sqlstate 28", "28000",
+		"access denied for user", "login failed for user", "ora-01017",
+		"invalid authorization specification", "authentication failed",
+		"invalid username", "invalid password",
+	} {
+		if strings.Contains(msg, m) {
+			return true
+		}
+	}
+	return false
 }

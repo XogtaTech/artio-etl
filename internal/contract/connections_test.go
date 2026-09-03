@@ -29,6 +29,27 @@ func TestConnectionsResolveReferencesInsteadOfHoldingValues(t *testing.T) {
 	}
 }
 
+func TestResolveKeepsThePreviousVersionForARetry(t *testing.T) {
+	t.Setenv("CLAIMS_URL", "postgres://app:new@db/claims")
+	t.Setenv("CLAIMS_URL_PREVIOUS", "postgres://app:old@db/claims")
+	t.Setenv("CLAIMS_PW", "new")
+	t.Setenv("CLAIMS_PW_PREVIOUS", "old")
+	c := &Connections{Connections: map[string]Connection{
+		"claims": {URLRef: "env:CLAIMS_URL", PropertiesRef: map[string]string{"password": "env:CLAIMS_PW"}},
+	}}
+	if err := c.Resolve(context.Background(), secrets.New(nil)); err != nil {
+		t.Fatal(err)
+	}
+	conn := c.Connections["claims"]
+	prev, ok := conn.Previous()
+	if !ok || prev.URL != "postgres://app:old@db/claims" || prev.Properties["password"] != "old" || conn.Properties["password"] != "new" {
+		t.Fatalf("previous=%+v ok=%v", prev, ok)
+	}
+	if _, ok := (Connection{URL: "x"}).Previous(); ok {
+		t.Fatal("a connection with no rotation history claims a previous version")
+	}
+}
+
 func contains(s, sub string) bool {
 	return len(sub) == 0 || (len(s) >= len(sub) && indexOf(s, sub) >= 0)
 }
