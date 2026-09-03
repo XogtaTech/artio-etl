@@ -167,12 +167,30 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	}()
 
 	// --- blocks -----------------------------------------------------------
+	params := withDefaults(doc.Pipeline.Parameters, opts.Params)
 	for _, b := range doc.Pipeline.Blocks {
-		if on, err := guards.Evaluate(b.When, opts.Params, res.Nodes); err != nil {
+		if on, err := guards.Evaluate(b.When, params, res.Nodes); err != nil {
 			return fail(res, started, "GUARD_FAILED", "", err)
 		} else if !on {
 			res.Skipped = append(res.Skipped, b.Name)
 			continue
+		}
+		// Placeholders are resolved here, at the edge, so a source sees only
+		// literal text and a missing parameter fails the run before it reads.
+		filters := make([]string, 0, len(b.Filters))
+		for _, f := range b.Filters {
+			x, err := guards.Expand(f, params)
+			if err != nil {
+				return fail(res, started, "MISSING_PARAMETER", "", fmt.Errorf("block %s: %w", b.Name, err))
+			}
+			filters = append(filters, x)
+		}
+		if b.Source.SnapshotID != "" {
+			x, err := guards.Expand(b.Source.SnapshotID, params)
+			if err != nil {
+				return fail(res, started, "MISSING_PARAMETER", "", fmt.Errorf("block %s: %w", b.Name, err))
+			}
+			b.Source.SnapshotID = x
 		}
 		// A source's batches are bounded in bytes only when the run declared a
 		// budget; otherwise a row count is left to give the throughput.
@@ -181,7 +199,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				Bounded: opts.Budget.Allocated > 0,
 				Readers: opts.SourceReaders,
 				Ctx:     opts.Ctx,
-				Filters: append(b.Filters, pl.pushed[b.Name]...),
+				Filters: append(filters, pl.pushed[b.Name]...),
 				Limit:   rowLimit(b.Limit),
 			})
 		if err != nil {
@@ -252,7 +270,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 
 	// --- joins ------------------------------------------------------------
 	for _, j := range doc.Pipeline.Joins {
-		if on, err := guards.Evaluate(j.When, opts.Params, res.Nodes); err != nil {
+		if on, err := guards.Evaluate(j.When, params, res.Nodes); err != nil {
 			return fail(res, started, "GUARD_FAILED", "", err)
 		} else if !on {
 			res.Skipped = append(res.Skipped, j.Name)
@@ -381,7 +399,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	for _, t := range doc.Pipeline.Targets {
 		// A skipped target is absent from the output and from lineage. An edge
 		// into a table nothing was written to would be worse than no edge.
-		if on, err := guards.Evaluate(t.When, opts.Params, res.Nodes); err != nil {
+		if on, err := guards.Evaluate(t.When, params, res.Nodes); err != nil {
 			return fail(res, started, "GUARD_FAILED", "", err)
 		} else if !on {
 			res.Skipped = append(res.Skipped, t.Table)
@@ -444,7 +462,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 					return fail(res, started, "READ_FAILED", "", err)
 				}
 			}
-			w, err := targets.WriteIceberg(opts.Ctx, cat, t, f, map[string]string(opts.Params))
+			w, err := targets.WriteIceberg(opts.Ctx, cat, t, f, map[string]string(params))
 			if err != nil {
 				return fail(res, started, "WRITE_FAILED", "", err)
 			}
@@ -651,4 +669,20 @@ func rowLimit(n *int) int {
 		return 0
 	}
 	return *n
+}
+
+// withDefaults is the launch's parameters over the document's declared
+// defaults. A supplied value always wins; a declared parameter with neither is
+// simply absent, and a placeholder naming it fails with MISSING_PARAMETER.
+func withDefaults(declared []contract.Parameter, supplied guards.Params) guards.Params {
+	out := guards.Params{}
+	for _, p := range declared {
+		if p.Default != nil {
+			out[p.Name] = *p.Default
+		}
+	}
+	for k, v := range supplied {
+		out[k] = v
+	}
+	return out
 }

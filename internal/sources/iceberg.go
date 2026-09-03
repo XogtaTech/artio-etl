@@ -16,6 +16,7 @@ package sources
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -83,6 +84,17 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt
 			return nil, err
 		}
 		options = append(options, icetable.WithRowFilter(filterExpr))
+	}
+	if src.SnapshotID != "" {
+		// A pinned read: the table as it stood at that snapshot, not now.
+		id, err := strconv.ParseInt(strings.TrimSpace(src.SnapshotID), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("INVALID_SNAPSHOT: snapshotId %q is not a snapshot id", src.SnapshotID)
+		}
+		if tbl.SnapshotByID(id) == nil {
+			return nil, fmt.Errorf("UNKNOWN_SNAPSHOT: %s has no snapshot %d; it may have expired", src.Table, id)
+		}
+		options = append(options, icetable.WithSnapshotID(id))
 	}
 	scan := tbl.Scan(options...)
 	schema, records, err := scan.ToArrowRecords(ctx)

@@ -46,10 +46,24 @@ type Document struct {
 
 // Pipeline is the body: what to read, how to combine it, where to write it.
 type Pipeline struct {
-	Name    string   `json:"name"`
-	Blocks  []Block  `json:"blocks"`
-	Joins   []Join   `json:"joins"`
-	Targets []Target `json:"targets"`
+	Name string `json:"name"`
+	// Parameters are the run parameters the document expects. A `${name}`
+	// in a block filter or a source's snapshotId is expanded from the value
+	// supplied at launch, or from the declared default when none is.
+	Parameters []Parameter `json:"parameters,omitempty"`
+	Blocks     []Block     `json:"blocks"`
+	Joins      []Join      `json:"joins"`
+	Targets    []Target    `json:"targets"`
+}
+
+// Parameter declares one run parameter.
+type Parameter struct {
+	Name        string `json:"name"`
+	Type        string `json:"type,omitempty"`
+	Description string `json:"description,omitempty"`
+	// Default applies when the launch supplies no value. A parameter with no
+	// default is required by every placeholder that names it.
+	Default *string `json:"default,omitempty"`
 }
 
 // Block reads one source and projects columns from it.
@@ -84,6 +98,11 @@ type Source struct {
 	Format  string `json:"format"`
 	Path    string `json:"path"`
 	Catalog string `json:"catalog"`
+	// SnapshotID pins an Iceberg read to one snapshot rather than the
+	// current one, so a run can be repeated against exactly the rows an
+	// earlier run saw, or a history build can read the table as it stood
+	// before a later merge. Written as a string so it can be a `${param}`.
+	SnapshotID string `json:"snapshotId,omitempty"`
 }
 
 // Column is a projected column, optionally transformed and renamed.
@@ -351,6 +370,10 @@ func (d *Document) Validate() error {
 		default:
 			return errAt("UNSUPPORTED_SOURCE", ptr+"/source/kind",
 				"%q is not a source kind", b.Source.Kind)
+		}
+		if b.Source.SnapshotID != "" && b.Source.Kind != "iceberg" {
+			return errAt("UNSUPPORTED_SNAPSHOT", ptr+"/source/snapshotId",
+				"snapshotId pins an Iceberg read; a %s source has no snapshot", b.Source.Kind)
 		}
 
 		if len(b.Columns) == 0 {
