@@ -255,14 +255,28 @@ const PipelineSection = ({
           onChange={(event) => dispatch({ type: 'setDescription', description: event.target.value })}
         />
       </div>
-      {(body.parameters ?? []).length > 0 && (
-        <div className="field-row">
-          <label>Parameters</label>
-          <span className="field-value">
-            {(body.parameters ?? []).map((parameter) => `${parameter.name}: ${parameter.type}`).join(', ')}
-          </span>
-        </div>
-      )}
+      <div className="field-row tall">
+        <label>Parameters</label>
+        <textarea
+          rows={2}
+          className="mono"
+          placeholder="business_date: date"
+          value={(body.parameters ?? []).map((parameter) => `${parameter.name}: ${parameter.type}`).join('\n')}
+          onChange={(event) =>
+            dispatch({
+              type: 'setParameters',
+              parameters: event.target.value
+                .split('\n')
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .map((line) => {
+                  const [name, type] = line.split(':').map((part) => part.trim())
+                  return { name, type: type || 'string' }
+                }),
+            })
+          }
+        />
+      </div>
       <p className="hint">
         Run parameters are supplied at launch and referenced as{' '}
         <code className="mono">${'{name}'}</code> in source SQL, paths and join filters — never
@@ -467,6 +481,23 @@ const SourceSection = ({ block, dispatch }: SourceSectionProps) => {
         </>
       )}
 
+      <div className="field-row tall">
+        <label>Filters</label>
+        <textarea
+          rows={2}
+          className="mono"
+          placeholder="business_date = '${business_date}'"
+          value={(block.filters ?? []).join('\n')}
+          onChange={(event) =>
+            dispatch({
+              type: 'setBlockFilters',
+              block: block.name,
+              filters: event.target.value.split('\n').map((line) => line.trim()).filter(Boolean),
+            })
+          }
+        />
+      </div>
+      <p className="hint">Pushed into the read: a snapshot table's day, a status the source can prune by.</p>
       <div className="field-row">
         <label>Cache</label>
         <label className="inline-check">

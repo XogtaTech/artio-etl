@@ -33,6 +33,7 @@ import {
   type Source,
   type SourceKind,
   type Target,
+  type Parameter,
 } from './pipeline'
 import { validateDocument, type Problem } from './validate'
 
@@ -66,6 +67,8 @@ export type EditorAction =
   | { type: 'setGuard'; owner: GuardOwner; guard: Guard | undefined }
   | { type: 'setName'; name: string }
   | { type: 'setDescription'; description: string }
+  | { type: 'setBlockFilters'; block: string; filters: string[] }
+  | { type: 'setParameters'; parameters: Parameter[] }
 
 const withPipeline = (
   state: EditorState,
@@ -461,6 +464,23 @@ export const editorReducer = (state: EditorState, action: EditorAction): EditorS
     case 'setDescription':
       return withPipeline(state, {
         description: action.description || undefined,
+      })
+
+    case 'setBlockFilters':
+      // A block's filters are pushed into the read — the partition of the day
+      // a snapshot table holds, a status the source can prune by — which is
+      // what makes them different from a join's.
+      return withPipeline(state, {
+        blocks: pipeline.blocks.map((block) =>
+          block.name === action.block
+            ? { ...block, filters: action.filters.length > 0 ? action.filters : undefined }
+            : block,
+        ),
+      })
+
+    case 'setParameters':
+      return withPipeline(state, {
+        parameters: action.parameters.length > 0 ? action.parameters : undefined,
       })
 
     default:

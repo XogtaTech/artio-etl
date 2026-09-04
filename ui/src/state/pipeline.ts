@@ -120,6 +120,8 @@ export interface Block {
   cache?: boolean
   quality?: Quality
   when?: Guard
+  /** Pushed into the read: a snapshot table's day, a status the source can prune by. */
+  filters?: string[]
 }
 
 export interface Aggregate {
