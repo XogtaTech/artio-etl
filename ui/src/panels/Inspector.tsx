@@ -1054,6 +1054,19 @@ const TargetEditor = ({
         />
       </div>
 
+      {load.mode === 'overwrite' && (
+        <div className="field-row">
+          <label>Overwrite filter</label>
+          <input
+            type="text"
+            className="mono"
+            placeholder="business_date = '${business_date}'"
+            value={load.overwriteFilter ?? ''}
+            onChange={(event) => setLoad({ overwriteFilter: event.target.value || undefined })}
+          />
+        </div>
+      )}
+
       {load.mode === 'scd2' && (
         <>
           <div className="field-row">

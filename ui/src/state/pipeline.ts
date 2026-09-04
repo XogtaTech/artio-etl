@@ -189,6 +189,8 @@ export interface DeleteSource {
 export interface Load {
   mode: LoadMode
   strategy?: string
+  /** overwrite: only the rows this filter names are replaced — the day's rows, not the table. */
+  overwriteFilter?: string
   keys?: string[]
   trackedColumns?: string[]
   effectiveFrom?: string
