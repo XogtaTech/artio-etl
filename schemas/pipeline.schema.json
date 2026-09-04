@@ -1252,6 +1252,10 @@
         "strategy": {
           "const": "table",
           "description": "Only whole-table overwrite in v1; dynamic partition overwrite is a future addition."
+        },
+        "overwriteFilter": {
+          "type": "string",
+          "description": "overwrite: only the rows this predicate names are replaced \u2014 the day's rows, not the table. ${name} is expanded from the run's parameters."
         }
       },
       "additionalProperties": false
