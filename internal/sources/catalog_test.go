@@ -1,6 +1,8 @@
 package sources
 
 import (
+	"context"
+	"github.com/XogtaTech/snook-secrets"
 	"strings"
 	"testing"
 )
@@ -120,5 +122,22 @@ func TestFileIOConfigurationSurvivesIntoTheProperties(t *testing.T) {
 		if props[k] != want {
 			t.Fatalf("property %q = %q, want %q", k, props[k], want)
 		}
+	}
+}
+
+func TestCatalogPropertiesResolveFromReferences(t *testing.T) {
+	t.Setenv("LAKE_KEY", "minioadmin")
+	cats := Catalogs{"lake": {Kind: "rest", Warehouse: "s3://warehouse/",
+		Properties:    map[string]string{"uri": "http://localhost:8182"},
+		PropertiesRef: map[string]string{"s3.secret-access-key": "env:LAKE_KEY"}}}
+	if err := cats.Resolve(context.Background(), secrets.FromEnv()); err != nil {
+		t.Fatal(err)
+	}
+	if cats["lake"].Properties["s3.secret-access-key"] != "minioadmin" || cats["lake"].Properties["uri"] != "http://localhost:8182" {
+		t.Fatalf("resolved: %+v", cats["lake"].Properties)
+	}
+	bad := Catalogs{"lake": {Kind: "rest", PropertiesRef: map[string]string{"token": "env:NO_SUCH_VARIABLE_HERE"}}}
+	if err := bad.Resolve(context.Background(), secrets.FromEnv()); err == nil || !strings.Contains(err.Error(), "CATALOG_SECRET") {
+		t.Fatalf("unresolved reference accepted: %v", err)
 	}
 }

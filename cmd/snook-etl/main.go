@@ -144,6 +144,11 @@ func main() {
 			if err := json.Unmarshal(raw, &cats); err != nil {
 				fatal("MALFORMED_CATALOGS", err.Error())
 			}
+			// propertiesRef resolves here as a connection's does: the
+			// catalogs file holds references, the process holds the values.
+			if err := cats.Resolve(context.Background(), secrets.FromEnv()); err != nil {
+				fatalErr(err)
+			}
 		}
 		var shardBytes int64
 		if *shardSize != "" {

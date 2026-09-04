@@ -32,6 +32,7 @@ import (
 
 	// Registered for their init side effects: each catalog kind adds itself to
 	// the registry that catalog.Load dispatches through.
+	"github.com/XogtaTech/snook-secrets"
 	_ "github.com/apache/iceberg-go/catalog/glue"
 	_ "github.com/apache/iceberg-go/catalog/hadoop"
 	_ "github.com/apache/iceberg-go/catalog/rest"
@@ -76,10 +77,36 @@ type CatalogDef struct {
 	// configuration (s3.*, gcs.*, adls.*), because iceberg-go reads both from
 	// one map. Same shape as contract.Connection.Properties.
 	Properties map[string]string `json:"properties,omitempty"`
+
+	// PropertiesRef names properties by reference — vault:, env:, file:,
+	// awssm:, azkv: — resolved before the catalog is opened, so a catalogs
+	// file carries the shape of its credentials and never a value. The same
+	// contract a connection's propertiesRef keeps.
+	PropertiesRef map[string]string `json:"propertiesRef,omitempty"`
 }
 
 // CanWrite reports whether the entry declares itself writable.
 func (d CatalogDef) CanWrite() bool { return d.Access == AccessReadWrite }
+
+// Resolve turns every propertiesRef into a property, against the resolver's
+// backends. A reference that cannot be resolved names the catalog and the
+// property and stops the run before anything is opened with a hole in it.
+func (c Catalogs) Resolve(ctx context.Context, r *secrets.Resolver) error {
+	for name, def := range c {
+		for k, ref := range def.PropertiesRef {
+			s, err := r.Resolve(ctx, ref)
+			if err != nil {
+				return fmt.Errorf("CATALOG_SECRET: catalog %q property %q: %w", name, k, err)
+			}
+			if def.Properties == nil {
+				def.Properties = map[string]string{}
+			}
+			def.Properties[k] = s.Value
+		}
+		c[name] = def
+	}
+	return nil
+}
 
 // Validate reports whether the entry is one this engine can act on at all.
 func (d CatalogDef) Validate(name string) error {
