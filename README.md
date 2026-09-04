@@ -271,6 +271,10 @@ W=~/Desktop/xogtatech-e2e/live/work
 
 # An Iceberg source needs its catalogs file; a `parameter` guard needs its
 # parameters, which are supplied per run rather than written into the document.
+# One parameter every run has without asking: ${effective_date}, the day the
+# run is for (--effective-date, else $RAAGA_PARAM_EFFECTIVE_DATE or
+# $RAAGA_PARAM_BUSINESS_DATE, else today UTC), usable in any filter, having
+# or snapshot id and recorded on the manifest whether the pipeline uses it or not.
 ./snook-etl run      --file $W/guarded_load.pipeline.json \
                      --connections-file $W/connections.json \
                      --catalogs-file $W/catalogs.json \
