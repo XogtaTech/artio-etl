@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/iceberg-go"
@@ -662,5 +663,30 @@ func TestASnapshotMustSayWhenItWasTaken(t *testing.T) {
 		historyFrame(t, []histRow{{1, "London", true, 400, 0, "u"}}), spec)
 	if err == nil || !strings.Contains(err.Error(), "MISSING_SNAPSHOT_AT") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestAbsenceDeleteInstantTakesTheColumnsKind(t *testing.T) {
+	// The snapshot instant is the text of a run parameter; the column that
+	// ends a version is a date or a timestamp. Written as text it became the
+	// zero date.
+	d, err := asInstant(frame.Str("2026-09-04"), frame.KindDate)
+	if err != nil || d.Kind != frame.KindDate || d.T.Format("2006-01-02") != "2026-09-04" {
+		t.Fatalf("date: %+v %v", d, err)
+	}
+	ts, err := asInstant(frame.Str("2026-09-04T13:57:39Z"), frame.KindTimestamp)
+	if err != nil || ts.Kind != frame.KindTimestamp || ts.T.Format(time.RFC3339) != "2026-09-04T13:57:39Z" {
+		t.Fatalf("timestamp: %+v %v", ts, err)
+	}
+	// A value already of the column's kind, or a column of another kind, is left alone.
+	same := frame.Date(ts.T)
+	if got, _ := asInstant(same, frame.KindDate); got != same {
+		t.Fatalf("date passthrough: %+v", got)
+	}
+	if got, _ := asInstant(frame.Str("2026-09-04"), frame.KindString); got.S != "2026-09-04" {
+		t.Fatalf("string passthrough: %+v", got)
+	}
+	if _, err := asInstant(frame.Str("day four"), frame.KindDate); err == nil {
+		t.Fatal("nonsense accepted")
 	}
 }

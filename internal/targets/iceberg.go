@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"iter"
 	"strconv"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -1048,7 +1049,11 @@ func closedRow(open *frame.Frame, fields []frame.Field, spec MergeSpec, r int, e
 		case spec.History.CurrentFlag:
 			row[i] = frame.Bool(false)
 		case spec.History.EffectiveTo:
-			row[i] = end
+			v, err := asInstant(end, f.Kind)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", f.Name, err)
+			}
+			row[i] = v
 		case spec.History.DeletedFlag:
 			// The flag distinguishes a version ended by a deletion from one
 			// ended by being superseded, which is the only difference between
@@ -1065,6 +1070,29 @@ func closedRow(open *frame.Frame, fields []frame.Field, spec MergeSpec, r int, e
 		}
 	}
 	return row, nil
+}
+
+// asInstant renders the instant that ends a version in the column's own
+// kind. A version superseded by an incoming row ends at that row's
+// effectiveFrom, already a value of the column's kind; a version deleted by
+// absence ends at the snapshot instant, which arrives as the text of a run
+// parameter and, written as it came into a date column, became the zero
+// date — the erased customer's last version read as closed on 0001-01-01.
+func asInstant(v frame.Value, kind frame.Kind) (frame.Value, error) {
+	if v.Null || v.Kind != frame.KindString || (kind != frame.KindDate && kind != frame.KindTimestamp) {
+		return v, nil
+	}
+	for _, layout := range []string{"2006-01-02", time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05", "2006-01-02 15:04:05"} {
+		t, err := time.Parse(layout, v.S)
+		if err != nil {
+			continue
+		}
+		if kind == frame.KindDate {
+			return frame.Date(t.UTC().Truncate(24 * time.Hour)), nil
+		}
+		return frame.Value{Kind: frame.KindTimestamp, T: t.UTC()}, nil
+	}
+	return frame.Value{}, fmt.Errorf("INVALID_INSTANT: %q is not a date or timestamp", v.S)
 }
 
 // rowKey renders a row's key columns as a signature. A null in any key column
