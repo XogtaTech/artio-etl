@@ -22,14 +22,14 @@ func TestNativeURLsMapToDriverDSNs(t *testing.T) {
 		want   string // exact, or prefix when drivers append volatile defaults
 	}{
 		{
-			name: "postgres keeps its native scheme",
-			conn: contract.Connection{URL: "postgres://u:p@db.internal:5432/finance"},
+			name:   "postgres keeps its native scheme",
+			conn:   contract.Connection{URL: "postgres://u:p@db.internal:5432/finance"},
 			driver: "pgx",
 			want:   "postgres://u:p@db.internal:5432/finance?sslmode=disable",
 		},
 		{
-			name: "mysql",
-			conn: contract.Connection{URL: "mysql://db.internal:3306/finance"},
+			name:   "mysql",
+			conn:   contract.Connection{URL: "mysql://db.internal:3306/finance"},
 			driver: "mysql",
 			want:   ":@tcp(db.internal:3306)/finance",
 		},
@@ -43,14 +43,14 @@ func TestNativeURLsMapToDriverDSNs(t *testing.T) {
 			want:   "clickhouse://ch.internal:9000/analytics?password=pw&username=etl",
 		},
 		{
-			name: "trino carries catalog and schema",
-			conn: contract.Connection{URL: "trino://q.internal:8080/iceberg/analytics"},
+			name:   "trino carries catalog and schema",
+			conn:   contract.Connection{URL: "trino://q.internal:8080/iceberg/analytics"},
 			driver: "trino",
 			want:   "http://q.internal:8080?catalog=iceberg&schema=analytics",
 		},
 		{
-			name: "trino over 443 speaks https",
-			conn: contract.Connection{URL: "trino://q.internal:443/iceberg/analytics"},
+			name:   "trino over 443 speaks https",
+			conn:   contract.Connection{URL: "trino://q.internal:443/iceberg/analytics"},
 			driver: "trino",
 			want:   "https://q.internal:443?catalog=iceberg&schema=analytics",
 		},

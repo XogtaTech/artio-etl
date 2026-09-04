@@ -175,9 +175,25 @@ func compileFilters(filters []string, cols []contract.Column) (iceberg.BooleanEx
 	// Filter literals type by the DECLARED column kinds — the contract is the
 	// vocabulary both the document and the table are read against.
 	kindByName := map[string]frame.Kind{}
+	// A filter may name a column by its alias — a clause the planner pushed
+	// down from a join is written in the names the block EXPOSES — while the
+	// table knows the source name only, case and all. Both spellings resolve
+	// to the source column here, so the scan binds what the table has.
+	sourceName := map[string]string{}
 	for _, c := range cols {
 		fld := frame.FieldFromContract(c.Name, c.Type)
 		walkDeclared(fld, func(fd frame.Field) { kindByName[strings.ToLower(fd.Name)] = fd.Kind })
+		sourceName[strings.ToLower(c.Name)] = c.Name
+		if c.Alias != "" {
+			sourceName[strings.ToLower(c.Alias)] = c.Name
+			kindByName[strings.ToLower(c.Alias)] = kindByName[strings.ToLower(c.Name)]
+		}
+	}
+	resolve := func(column string) string {
+		if src, ok := sourceName[strings.ToLower(column)]; ok {
+			return src
+		}
+		return column
 	}
 
 	var combined iceberg.BooleanExpression
@@ -190,7 +206,7 @@ func compileFilters(filters []string, cols []contract.Column) (iceberg.BooleanEx
 		if err != nil {
 			return nil, fmt.Errorf("READ_FAILED: %v", err)
 		}
-		expr, err := toIcebergExpr(root, kindByName)
+		expr, err := toIcebergExpr(root, kindByName, resolve)
 		if err != nil {
 			return nil, fmt.Errorf("READ_FAILED: filter %d (%q): %v", i+1, text, err)
 		}
@@ -219,36 +235,36 @@ func walkDeclared(f frame.Field, fn func(frame.Field)) {
 // toIcebergExpr compiles one filter tree onto iceberg-go's expression
 // builders. Literals are typed by the declared column's kind — an untyped
 // string literal against a long column would prune nothing.
-func toIcebergExpr(n predicate.FilterNode, kinds map[string]frame.Kind) (iceberg.BooleanExpression, error) {
+func toIcebergExpr(n predicate.FilterNode, kinds map[string]frame.Kind, resolve func(string) string) (iceberg.BooleanExpression, error) {
 	switch t := n.(type) {
 	case *predicate.AndNode:
-		l, err := toIcebergExpr(t.Left, kinds)
+		l, err := toIcebergExpr(t.Left, kinds, resolve)
 		if err != nil {
 			return nil, err
 		}
-		r, err := toIcebergExpr(t.Right, kinds)
+		r, err := toIcebergExpr(t.Right, kinds, resolve)
 		if err != nil {
 			return nil, err
 		}
 		return iceberg.NewAnd(l, r), nil
 	case *predicate.OrNode:
-		l, err := toIcebergExpr(t.Left, kinds)
+		l, err := toIcebergExpr(t.Left, kinds, resolve)
 		if err != nil {
 			return nil, err
 		}
-		r, err := toIcebergExpr(t.Right, kinds)
+		r, err := toIcebergExpr(t.Right, kinds, resolve)
 		if err != nil {
 			return nil, err
 		}
 		return iceberg.NewOr(l, r), nil
 	case *predicate.NotNode:
-		child, err := toIcebergExpr(t.Child, kinds)
+		child, err := toIcebergExpr(t.Child, kinds, resolve)
 		if err != nil {
 			return nil, err
 		}
 		return iceberg.NewNot(child), nil
 	case *predicate.CompareNode:
-		term := iceberg.Reference(t.Column)
+		term := iceberg.Reference(resolve(t.Column))
 		k := kinds[strings.ToLower(t.Column)]
 		op := t.Op
 		text := t.Lit
@@ -278,7 +294,7 @@ func toIcebergExpr(n predicate.FilterNode, kinds map[string]frame.Kind) (iceberg
 			return comparePredicates(op, term, text)
 		}
 	case *predicate.NullNode:
-		ref := iceberg.Reference(t.Column)
+		ref := iceberg.Reference(resolve(t.Column))
 		if t.Negated {
 			return iceberg.NotNull(ref), nil
 		}
@@ -296,9 +312,9 @@ func toIcebergExpr(n predicate.FilterNode, kinds map[string]frame.Kind) (iceberg
 				ints = append(ints, n)
 			}
 			if t.Negated {
-				return iceberg.NotIn(iceberg.Reference(t.Column), ints...), nil
+				return iceberg.NotIn(iceberg.Reference(resolve(t.Column)), ints...), nil
 			}
-			return iceberg.IsIn(iceberg.Reference(t.Column), ints...), nil
+			return iceberg.IsIn(iceberg.Reference(resolve(t.Column)), ints...), nil
 		case frame.KindFloat:
 			fs := make([]float64, 0, len(t.Values))
 			for _, v := range t.Values {
@@ -309,19 +325,19 @@ func toIcebergExpr(n predicate.FilterNode, kinds map[string]frame.Kind) (iceberg
 				fs = append(fs, fl)
 			}
 			if t.Negated {
-				return iceberg.NotIn(iceberg.Reference(t.Column), fs...), nil
+				return iceberg.NotIn(iceberg.Reference(resolve(t.Column)), fs...), nil
 			}
-			return iceberg.IsIn(iceberg.Reference(t.Column), fs...), nil
+			return iceberg.IsIn(iceberg.Reference(resolve(t.Column)), fs...), nil
 		default:
 			if t.Negated {
-				return iceberg.NotIn(iceberg.Reference(t.Column), t.Values...), nil
+				return iceberg.NotIn(iceberg.Reference(resolve(t.Column)), t.Values...), nil
 			}
-			return iceberg.IsIn(iceberg.Reference(t.Column), t.Values...), nil
+			return iceberg.IsIn(iceberg.Reference(resolve(t.Column)), t.Values...), nil
 		}
 	case *predicate.BetweenNode:
 		// BETWEEN composes from the two comparison forms, typed by the
 		// declared column kind.
-		term := iceberg.Reference(t.Column)
+		term := iceberg.Reference(resolve(t.Column))
 		k := kinds[strings.ToLower(t.Column)]
 		opLo := ">="
 		opHi := "<="
@@ -365,7 +381,7 @@ func toIcebergExpr(n predicate.FilterNode, kinds map[string]frame.Kind) (iceberg
 		// Only prefix patterns translate: 'abc%' prunes; '%abc' cannot.
 		if strings.HasSuffix(t.Pattern, "%") && !strings.Contains(strings.TrimSuffix(t.Pattern, "%"), "%") &&
 			!strings.Contains(t.Pattern, "_") {
-			return iceberg.StartsWith(iceberg.Reference(t.Column),
+			return iceberg.StartsWith(iceberg.Reference(resolve(t.Column)),
 				strings.TrimSuffix(t.Pattern, "%")), nil
 		}
 		return nil, fmt.Errorf(
@@ -417,5 +433,5 @@ func IcebergFilter(text string, kinds map[string]frame.Kind) (iceberg.BooleanExp
 	if err != nil {
 		return nil, err
 	}
-	return toIcebergExpr(root, kinds)
+	return toIcebergExpr(root, kinds, func(c string) string { return c })
 }
