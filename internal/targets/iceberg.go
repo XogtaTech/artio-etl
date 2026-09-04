@@ -27,6 +27,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"strconv"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -820,6 +821,10 @@ func closeAndInsert(ctx context.Context, tbl *icetable.Table, incoming *frame.Fr
 	out := frame.New(incoming.Fields)
 	supersede := frame.New(open.Fields)
 	settled := map[string]bool{}
+	// The keys whose open row is being replaced, as a set: the incoming
+	// pass below asks this once per row, and a scan of the supersede frame
+	// there was ten million rows times a hundred thousand.
+	superseded := map[string]bool{}
 	var counts historyCounts
 
 	for r := 0; r < open.NumRows(); r++ {
@@ -870,6 +875,7 @@ func closeAndInsert(ctx context.Context, tbl *icetable.Table, incoming *frame.Fr
 		if err := supersede.Append(append([]frame.Value{}, keep...)); err != nil {
 			return nil, nil, historyCounts{}, err
 		}
+		superseded[sig] = true
 		counts.Closed++
 		if wasDeleted {
 			counts.Deleted++
@@ -895,7 +901,7 @@ func closeAndInsert(ctx context.Context, tbl *icetable.Table, incoming *frame.Fr
 			}
 			continue
 		}
-		if counts.Unchanged > 0 && settled[sig] && !rowWasSuperseded(supersede, spec.Keys, sig) {
+		if counts.Unchanged > 0 && settled[sig] && !superseded[sig] {
 			continue // unchanged: its open row stands
 		}
 		row := make([]frame.Value, len(incoming.Fields))
@@ -907,14 +913,19 @@ func closeAndInsert(ctx context.Context, tbl *icetable.Table, incoming *frame.Fr
 	return out, supersede, counts, nil
 }
 
-// rowWasSuperseded reports whether a key is among the open rows being replaced.
-func rowWasSuperseded(supersede *frame.Frame, keys []string, sig string) bool {
-	for r := 0; r < supersede.NumRows(); r++ {
-		if s, ok := rowKey(supersede, keys, r); ok && s == sig {
-			return true
-		}
+// keySignature is the text a key value contributes to a row's signature:
+// the same text keyEqual reports, without building the expression, which is
+// what a row-by-row signature over ten million rows can afford.
+func keySignature(v frame.Value) (string, bool) {
+	switch v.Kind {
+	case frame.KindInt:
+		return "i:" + strconv.FormatInt(v.I, 10), true
+	case frame.KindString:
+		return "s:" + v.S, true
+	case frame.KindBool:
+		return "b:" + strconv.FormatBool(v.B), true
 	}
-	return false
+	return "", false
 }
 
 // unchangedFrom reports whether every tracked column agrees between the open
@@ -1069,8 +1080,8 @@ func rowKey(f *frame.Frame, keys []string, r int) (string, bool) {
 		if v.Null {
 			return "", false
 		}
-		_, s, err := keyEqual(k, v)
-		if err != nil {
+		s, ok := keySignature(v)
+		if !ok {
 			return "", false
 		}
 		sig += s + "|"
