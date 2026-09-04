@@ -67,31 +67,6 @@ type Result struct {
 	// that is a setting which appears to have been accepted.
 	OverBudget []string `json:"overBudget,omitempty"`
 	Failure    *Failure `json:"error,omitempty"`
-	// Parameters are the run parameters as resolved for this run: declared
-	// defaults, the built-ins, and what the launch supplied, in that order
-	// of precedence. EffectiveDate is ${effective_date} and where it came
-	// from: "parameter" when supplied, "option" when the launch set it,
-	// "today" otherwise.
-	Parameters          map[string]string `json:"parameters,omitempty"`
-	EffectiveDate       string            `json:"effectiveDate,omitempty"`
-	EffectiveDateSource string            `json:"effectiveDateSource,omitempty"`
-}
-
-// BuiltinEffectiveDate is the parameter every run has.
-const BuiltinEffectiveDate = "effective_date"
-
-// NormalizeDate accepts YYYY-MM-DD or YYYYMMDD and returns YYYY-MM-DD.
-func NormalizeDate(value string) (string, error) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "", nil
-	}
-	for _, layout := range []string{"2006-01-02", "20060102"} {
-		if t, err := time.Parse(layout, value); err == nil {
-			return t.Format("2006-01-02"), nil
-		}
-	}
-	return "", fmt.Errorf("effective date %q is not YYYY-MM-DD", value)
 }
 
 // Failure carries the typed error a run ended with.
@@ -107,13 +82,8 @@ type Options struct {
 	Connections *contract.Connections
 	Catalogs    sources.Catalogs
 	Params      guards.Params
-	// EffectiveDate is the day the run is for, YYYY-MM-DD: the built-in
-	// parameter ${effective_date}, available to every pipeline whether it
-	// uses it or not. Empty means today, UTC. A supplied --param of the same
-	// name wins over it.
-	EffectiveDate string
-	Warehouse     string
-	Format        string
+	Warehouse   string
+	Format      string
 	// DryRun resolves and computes everything but writes nothing.
 	DryRun bool
 	// Budget is the memory ceiling for the run. The zero value is unbounded.
@@ -161,25 +131,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	// filter the run will use — `IN (${ids})` is not a filter until ids is —
 	// and a missing parameter fails the run before it reads. The document is
 	// copied where it is changed; the caller's is left as loaded.
-	effective, err := NormalizeDate(opts.EffectiveDate)
-	if err != nil {
-		return fail(res, started, "INVALID_PARAMETER", "", err)
-	}
-	res.EffectiveDateSource = "option"
-	if effective == "" {
-		effective = started.Format("2006-01-02")
-		res.EffectiveDateSource = "today"
-	}
-	params := withDefaults(doc.Pipeline.Parameters, guards.Params{BuiltinEffectiveDate: effective}, opts.Params)
-	if supplied, ok := opts.Params[BuiltinEffectiveDate]; ok {
-		if effective, err = NormalizeDate(supplied); err != nil {
-			return fail(res, started, "INVALID_PARAMETER", "", err)
-		}
-		params[BuiltinEffectiveDate] = effective
-		res.EffectiveDateSource = "parameter"
-	}
-	res.EffectiveDate = effective
-	res.Parameters = map[string]string(params)
+	params := withDefaults(doc.Pipeline.Parameters, opts.Params)
 	expanded, err := expandDocument(doc, params)
 	if err != nil {
 		return fail(res, started, "MISSING_PARAMETER", "", err)
@@ -715,17 +667,12 @@ func rowLimit(n *int) int {
 // withDefaults is the launch's parameters over the document's declared
 // defaults. A supplied value always wins; a declared parameter with neither is
 // simply absent, and a placeholder naming it fails with MISSING_PARAMETER.
-func withDefaults(declared []contract.Parameter, builtins guards.Params, supplied guards.Params) guards.Params {
+func withDefaults(declared []contract.Parameter, supplied guards.Params) guards.Params {
 	out := guards.Params{}
 	for _, p := range declared {
 		if p.Default != nil {
 			out[p.Name] = *p.Default
 		}
-	}
-	// The built-ins are facts about the run, so they outrank a default
-	// written into the document; a value supplied at launch outranks both.
-	for k, v := range builtins {
-		out[k] = v
 	}
 	for k, v := range supplied {
 		out[k] = v
@@ -733,8 +680,8 @@ func withDefaults(declared []contract.Parameter, builtins guards.Params, supplie
 	return out
 }
 
-// expandDocument resolves every ${name} in block filters, source snapshot
-// ids, and join filters and having clauses from params. Blocks that change are copied, so the document the caller
+// expandDocument resolves every ${name} in block filters and source snapshot
+// ids from params. Blocks that change are copied, so the document the caller
 // holds still reads as it was written.
 func expandDocument(doc *contract.Document, params guards.Params) (*contract.Document, error) {
 	out := *doc
@@ -762,25 +709,5 @@ func expandDocument(doc *contract.Document, params guards.Params) (*contract.Doc
 		}
 	}
 	out.Pipeline.Blocks = blocks
-	joins := make([]contract.Join, len(doc.Pipeline.Joins))
-	copy(joins, doc.Pipeline.Joins)
-	for i := range joins {
-		j := &joins[i]
-		for _, list := range []*[]string{&j.Filters, &j.Having} {
-			if len(*list) == 0 {
-				continue
-			}
-			expandedList := make([]string, len(*list))
-			for k, f := range *list {
-				x, err := guards.Expand(f, params)
-				if err != nil {
-					return nil, fmt.Errorf("join %s: %w", j.Name, err)
-				}
-				expandedList[k] = x
-			}
-			*list = expandedList
-		}
-	}
-	out.Pipeline.Joins = joins
 	return &out, nil
 }

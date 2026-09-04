@@ -62,8 +62,6 @@ func main() {
 			"that run at once")
 	var params paramFlag
 	fs.Var(&params, "param", "run parameter as name=value; repeat for more")
-	effectiveDate := fs.String("effective-date", firstEnv("SNOOK_ETL_EFFECTIVE_DATE", "RAAGA_PARAM_EFFECTIVE_DATE", "RAAGA_PARAM_BUSINESS_DATE"),
-		"the day the run is for, YYYY-MM-DD, available to the pipeline as ${effective_date} whether it uses it or not (default $SNOOK_ETL_EFFECTIVE_DATE, $RAAGA_PARAM_EFFECTIVE_DATE, $RAAGA_PARAM_BUSINESS_DATE, else today UTC)")
 	_ = fs.Parse(os.Args[2:])
 
 	if cmd == "metrics" {
@@ -175,7 +173,6 @@ func main() {
 			Connections:   conns,
 			Catalogs:      cats,
 			Params:        guards.Params(params),
-			EffectiveDate: *effectiveDate,
 			Warehouse:     wh,
 			Format:        *format,
 			DryRun:        *dryRun,
@@ -334,14 +331,4 @@ func usage() {
                      --warehouse ./warehouse [--catalogs-file catalogs.json]
                      [--format csv|jsonl|parquet] [--manifest-dir m] [--dry-run] [--metrics-push url]
   snook-etl metrics --manifest <run manifest> --metrics-push <pushgateway url>`)
-}
-
-// firstEnv is the first of the named variables that is set.
-func firstEnv(names ...string) string {
-	for _, n := range names {
-		if v := os.Getenv(n); v != "" {
-			return v
-		}
-	}
-	return ""
 }
