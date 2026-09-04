@@ -232,6 +232,11 @@ type Target struct {
 type Load struct {
 	Mode     string `json:"mode"`
 	Strategy string `json:"strategy,omitempty"`
+	// OverwriteFilter narrows an overwrite to the rows it names, in the same
+	// predicate language as a block filter, with ${name} expanded from the
+	// run's parameters: "business_date = '${business_date}'" makes a gold
+	// table own one day's rows per run and keep every other day's.
+	OverwriteFilter string `json:"overwriteFilter,omitempty"`
 
 	// scd2 (and upsert-style merges): the key columns.
 	Keys []string `json:"keys,omitempty"`

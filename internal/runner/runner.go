@@ -680,8 +680,8 @@ func withDefaults(declared []contract.Parameter, supplied guards.Params) guards.
 	return out
 }
 
-// expandDocument resolves every ${name} in block filters and source snapshot
-// ids from params. Blocks that change are copied, so the document the caller
+// expandDocument resolves every ${name} in block filters, source snapshot
+// ids and targets' overwrite filters from params. Blocks that change are copied, so the document the caller
 // holds still reads as it was written.
 func expandDocument(doc *contract.Document, params guards.Params) (*contract.Document, error) {
 	out := *doc
@@ -709,5 +709,18 @@ func expandDocument(doc *contract.Document, params guards.Params) (*contract.Doc
 		}
 	}
 	out.Pipeline.Blocks = blocks
+	targetsOut := make([]contract.Target, len(doc.Pipeline.Targets))
+	copy(targetsOut, doc.Pipeline.Targets)
+	for i := range targetsOut {
+		t := &targetsOut[i]
+		if t.Load.OverwriteFilter != "" {
+			x, err := guards.Expand(t.Load.OverwriteFilter, params)
+			if err != nil {
+				return nil, fmt.Errorf("target %s: overwriteFilter: %w", t.Block, err)
+			}
+			t.Load.OverwriteFilter = x
+		}
+	}
+	out.Pipeline.Targets = targetsOut
 	return &out, nil
 }

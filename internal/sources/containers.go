@@ -405,3 +405,17 @@ func int64Text(s string) (int64, bool) {
 	return n, err == nil
 }
 
+// IcebergFilter compiles one filter, as a block writes it, into an Iceberg
+// expression over columns of the given kinds. A target's overwrite filter
+// is translated the same way a source's pushdown is.
+func IcebergFilter(text string, kinds map[string]frame.Kind) (iceberg.BooleanExpression, error) {
+	e, err := predicate.Compile(text)
+	if err != nil {
+		return nil, err
+	}
+	root, err := e.Root()
+	if err != nil {
+		return nil, err
+	}
+	return toIcebergExpr(root, kinds)
+}

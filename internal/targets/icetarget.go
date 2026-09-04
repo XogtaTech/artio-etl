@@ -13,6 +13,7 @@ import (
 
 	"github.com/xogtatech/snook-etl/internal/contract"
 	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/sources"
 )
 
 // The Iceberg target: a frame committed to a table through a catalog.
@@ -84,12 +85,27 @@ func WriteIceberg(ctx context.Context, cat icecatalog.Catalog, t contract.Target
 
 	switch load.Mode {
 	case "overwrite", "append":
+		// An overwrite owns the whole table, or only the rows its filter
+		// names: "business_date = '2026-09-02'" replaces one day and keeps
+		// the rest.
+		var scope iceberg.BooleanExpression = iceberg.AlwaysTrue{}
+		if load.Mode == "overwrite" && strings.TrimSpace(load.OverwriteFilter) != "" {
+			kinds := map[string]frame.Kind{}
+			for i, name := range f.Names() {
+				kinds[strings.ToLower(name)] = f.Col(i).Kind()
+			}
+			expr, err := sources.IcebergFilter(load.OverwriteFilter, kinds)
+			if err != nil {
+				return nil, fmt.Errorf("UNSUPPORTED_FILTER: overwriteFilter %q: %v", load.OverwriteFilter, err)
+			}
+			scope = expr
+		}
 		if f.NumRows() == 0 {
 			if load.Mode == "overwrite" {
-				// An overwrite with nothing to write still means "the table
-				// is now empty"; a delete of everything is that commit.
+				// An overwrite with nothing to write still means "the rows in
+				// scope are gone"; a delete of them is that commit.
 				txn := tbl.NewTransaction()
-				if err := txn.Delete(ctx, iceberg.AlwaysTrue{}, nil); err != nil {
+				if err := txn.Delete(ctx, scope, nil); err != nil {
 					return nil, fmt.Errorf("WRITE_FAILED: %v", err)
 				}
 				if _, err := txn.Commit(ctx); err != nil {
@@ -110,7 +126,7 @@ func WriteIceberg(ctx context.Context, cat icecatalog.Catalog, t contract.Target
 		defer rdr.Release()
 		txn := tbl.NewTransaction()
 		if load.Mode == "overwrite" {
-			err = txn.Overwrite(ctx, rdr, nil)
+			err = txn.Overwrite(ctx, rdr, nil, icetable.WithOverwriteFilter(scope))
 		} else {
 			err = txn.Append(ctx, rdr, nil)
 		}
