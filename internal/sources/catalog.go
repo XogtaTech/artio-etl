@@ -58,6 +58,7 @@ var supportedCatalogKinds = map[string]string{
 	"iceberg-hadoop": "hadoop",
 	"rest":           "rest",
 	"glue":           "glue",
+	"biglake":        "biglake", // Google's Iceberg REST catalog; opened as rest with its credentials (gcp.go)
 }
 
 // Catalogs is the catalogs file: a catalog name to its definition.
@@ -189,6 +190,9 @@ func openCatalog(ctx context.Context, name string, def CatalogDef) (icecatalog.C
 
 	props := catalogProps(kind, def)
 	awsEnvFrom(props)
+	if err := gcpFrom(ctx, props); err != nil {
+		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: catalog %q: %v", name, err)
+	}
 	cat, err := icecatalog.Load(ctx, name, props)
 	if err != nil {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: catalog %q: %v", name, err)
