@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/apache/arrow-go/v18/arrow"
-	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/iceberg-go"
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
@@ -114,21 +112,16 @@ func WriteIceberg(ctx context.Context, cat icecatalog.Catalog, t contract.Target
 			}
 			return out, nil
 		}
-		rec, err := frameRecord(f)
-		if err != nil {
-			return nil, err
-		}
-		defer rec.Release()
-		rdr, err := array.NewRecordReader(rec.Schema(), []arrow.Record{rec})
-		if err != nil {
-			return nil, fmt.Errorf("WRITE_FAILED: %v", err)
-		}
+		rdr := newFrameBatches(f, writeBatchRows)
 		defer rdr.Release()
 		txn := tbl.NewTransaction()
 		if load.Mode == "overwrite" {
 			err = txn.Overwrite(ctx, rdr, nil, icetable.WithOverwriteFilter(scope))
 		} else {
 			err = txn.Append(ctx, rdr, nil)
+		}
+		if err == nil {
+			err = rdr.Err()
 		}
 		if err != nil {
 			return nil, fmt.Errorf("WRITE_FAILED: %s: %v", load.Mode, err)
@@ -208,12 +201,8 @@ func ensureTable(ctx context.Context, cat icecatalog.Catalog, ident icetable.Ide
 	if !isNotFound(err) {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: loading %s: %v", strings.Join(ident, "."), err)
 	}
-	rec, err := frameRecord(f)
-	if err != nil {
-		return nil, err
-	}
-	defer rec.Release()
-	arrowSchema := rec.Schema()
+	// Only the schema is needed to create the table; no record is built.
+	arrowSchema := arrowSchemaOf(f.Fields)
 	schema, err := icetable.ArrowSchemaToIcebergWithFreshIDs(arrowSchema, true)
 	if err != nil {
 		return nil, fmt.Errorf("WRITE_FAILED: schema for %s: %v", strings.Join(ident, "."), err)

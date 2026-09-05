@@ -127,8 +127,14 @@ func appendValue(bld array.Builder, v frame.Value, k frame.Kind) {
 // column's kind, so there is no single array to hand over and it takes the
 // per-cell path, which is what it is for.
 func appendColumn(bld array.Builder, c *frame.Column, k frame.Kind) {
-	n := c.Len()
-	if n == 0 {
+	appendColumnRange(bld, c, k, 0, c.Len())
+}
+
+// appendColumnRange appends the column's rows [from, to) to the builder: what
+// a write in batches asks for, one batch at a time.
+func appendColumnRange(bld array.Builder, c *frame.Column, k frame.Kind, from, to int) {
+	n := to - from
+	if n <= 0 {
 		return
 	}
 	switch k {
@@ -136,7 +142,7 @@ func appendColumn(bld array.Builder, c *frame.Column, k frame.Kind) {
 		lb := bld.(*array.ListBuilder)
 		vb := lb.ValueBuilder()
 		elemK := c.ElemField().Kind
-		for i := 0; i < n; i++ {
+		for i := from; i < to; i++ {
 			if c.IsNull(i) {
 				lb.AppendNull()
 				continue
@@ -151,7 +157,7 @@ func appendColumn(bld array.Builder, c *frame.Column, k frame.Kind) {
 	case frame.KindStruct:
 		sb := bld.(*array.StructBuilder)
 		childFields := c.ChildFields()
-		for i := 0; i < n; i++ {
+		for i := from; i < to; i++ {
 			if c.IsNull(i) {
 				sb.AppendNull()
 				continue
@@ -170,7 +176,7 @@ func appendColumn(bld array.Builder, c *frame.Column, k frame.Kind) {
 		childFields := c.ChildFields()
 		keyK := childFields[0].Kind
 		valK := childFields[1].Kind
-		for i := 0; i < n; i++ {
+		for i := from; i < to; i++ {
 			if c.IsNull(i) {
 				mb.AppendNull()
 				continue
@@ -185,7 +191,7 @@ func appendColumn(bld array.Builder, c *frame.Column, k frame.Kind) {
 		return
 	}
 	if !c.Uniform() {
-		for i := 0; i < n; i++ {
+		for i := from; i < to; i++ {
 			appendValue(bld, c.At(i), k)
 		}
 		return
@@ -193,9 +199,9 @@ func appendColumn(bld array.Builder, c *frame.Column, k frame.Kind) {
 
 	valid := make([]bool, n)
 	anyNull := false
-	for i := 0; i < n; i++ {
-		valid[i] = !c.IsNull(i)
-		anyNull = anyNull || !valid[i]
+	for i := from; i < to; i++ {
+		valid[i-from] = !c.IsNull(i)
+		anyNull = anyNull || !valid[i-from]
 	}
 	if !anyNull {
 		// A nil validity slice means "all present", which saves Arrow a pass.
@@ -205,30 +211,30 @@ func appendColumn(bld array.Builder, c *frame.Column, k frame.Kind) {
 	d := c.Data()
 	switch k {
 	case frame.KindInt:
-		bld.(*array.Int64Builder).AppendValues(d.Fixed[:n], valid)
+		bld.(*array.Int64Builder).AppendValues(d.Fixed[from:to], valid)
 	case frame.KindString:
-		bld.(*array.StringBuilder).AppendValues(d.Text[:n], valid)
+		bld.(*array.StringBuilder).AppendValues(d.Text[from:to], valid)
 	case frame.KindTimestamp:
 		// Stored as microseconds, which is the unit the Arrow field declares.
 		ts := make([]arrow.Timestamp, n)
 		for i := range ts {
-			ts[i] = arrow.Timestamp(d.Fixed[i])
+			ts[i] = arrow.Timestamp(d.Fixed[from+i])
 		}
 		bld.(*array.TimestampBuilder).AppendValues(ts, valid)
 	case frame.KindFloat:
 		vs := make([]float64, n)
 		for i := range vs {
-			vs[i] = math.Float64frombits(uint64(d.Fixed[i]))
+			vs[i] = math.Float64frombits(uint64(d.Fixed[from+i]))
 		}
 		bld.(*array.Float64Builder).AppendValues(vs, valid)
 	case frame.KindBool:
 		vs := make([]bool, n)
 		for i := range vs {
-			vs[i] = d.Fixed[i] != 0
+			vs[i] = d.Fixed[from+i] != 0
 		}
 		bld.(*array.BooleanBuilder).AppendValues(vs, valid)
 	default: // date: stored as microseconds, written as days since the epoch
-		for i := 0; i < n; i++ {
+		for i := from; i < to; i++ {
 			appendValue(bld, c.At(i), k)
 		}
 	}

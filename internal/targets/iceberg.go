@@ -340,21 +340,15 @@ func copyOnWrite(ctx context.Context, tbl *icetable.Table, incoming, toWrite *fr
 	if err != nil {
 		return err
 	}
-	rec, err := frameRecord(toWrite)
-	if err != nil {
-		return err
-	}
-	defer rec.Release()
-
-	rdr, err := array.NewRecordReader(rec.Schema(), []arrow.Record{rec})
-	if err != nil {
-		return fmt.Errorf("WRITE_FAILED: %v", err)
-	}
+	rdr := newFrameBatches(toWrite, writeBatchRows)
 	defer rdr.Release()
 
 	txn := tbl.NewTransaction()
 	if err := txn.Overwrite(ctx, rdr, nil, icetable.WithOverwriteFilter(filter)); err != nil {
 		return fmt.Errorf("WRITE_FAILED: copy-on-write overwrite: %v", err)
+	}
+	if err := rdr.Err(); err != nil {
+		return err
 	}
 	if _, err := txn.Commit(ctx); err != nil {
 		return fmt.Errorf("WRITE_FAILED: %v", err)
@@ -419,19 +413,13 @@ func mergeOnRead(ctx context.Context, tbl *icetable.Table, incoming, toWrite *fr
 		}
 	}
 
-	rec, err := frameRecord(toWrite)
-	if err != nil {
-		return err
-	}
-	defer rec.Release()
-
-	rdr, err := array.NewRecordReader(rec.Schema(), []arrow.Record{rec})
-	if err != nil {
-		return fmt.Errorf("WRITE_FAILED: %v", err)
-	}
+	rdr := newFrameBatches(toWrite, writeBatchRows)
 	defer rdr.Release()
 
 	if err := txn.Append(ctx, rdr, nil); err != nil {
+		return fmt.Errorf("WRITE_FAILED: %v", err)
+	}
+	if err := rdr.Err(); err != nil {
 		return fmt.Errorf("WRITE_FAILED: %v", err)
 	}
 	if _, err := txn.Commit(ctx); err != nil {
@@ -724,6 +712,10 @@ func recordOf(fields []frame.Field, f *frame.Frame) (arrow.Record, error) {
 		cols[i] = f.Col(i)
 	}
 	return recordOfColumns(fields, cols, f.NumRows())
+}
+
+func errBuiltRows(built, want int) error {
+	return fmt.Errorf("WRITE_FAILED: built %d rows from a frame of %d", built, want)
 }
 
 func recordOfColumns(fields []frame.Field, cols []*frame.Column, rows int) (arrow.Record, error) {
