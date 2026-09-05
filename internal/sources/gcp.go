@@ -59,31 +59,44 @@ func openBigLake(ctx context.Context, name string, p iceberg.Properties) (catalo
 	if uri == "" {
 		uri = biglakeRestURI
 	}
+	// The identity: a service account's key when one is named or in the
+	// environment; otherwise Application Default Credentials — a pod under
+	// Workload Identity, a machine with gcloud's login — with no file at all.
 	keyPath := p["gcp.credentials-file"]
 	if keyPath == "" {
 		keyPath = os.Getenv("GOOGLE_APPLICATION_CREDENTIALS")
 	}
-	if keyPath == "" {
-		return nil, true, fmt.Errorf("biglake catalog: no service account key — set gcp.credentials-file in the catalog's properties or GOOGLE_APPLICATION_CREDENTIALS")
-	}
-	key, err := os.ReadFile(keyPath)
-	if err != nil {
-		return nil, true, fmt.Errorf("biglake catalog: %w", err)
-	}
-	var meta struct {
-		ProjectID string `json:"project_id"`
-	}
-	_ = json.Unmarshal(key, &meta)
+	var ts oauth2.TokenSource
 	project := p["gcp.project"]
-	if project == "" {
-		project = meta.ProjectID
+	if keyPath != "" {
+		key, err := os.ReadFile(keyPath)
+		if err != nil {
+			return nil, true, fmt.Errorf("biglake catalog: %w", err)
+		}
+		var meta struct {
+			ProjectID string `json:"project_id"`
+		}
+		_ = json.Unmarshal(key, &meta)
+		if project == "" {
+			project = meta.ProjectID
+		}
+		conf, err := google.JWTConfigFromJSON(key, cloudScope)
+		if err != nil {
+			return nil, true, fmt.Errorf("biglake catalog: reading the key: %w", err)
+		}
+		ts = conf.TokenSource(ctx)
+	} else {
+		creds, err := google.FindDefaultCredentials(ctx, cloudScope)
+		if err != nil {
+			return nil, true, fmt.Errorf("biglake catalog: no service account key and no default credentials — set gcp.credentials-file, GOOGLE_APPLICATION_CREDENTIALS, or run where an identity is attached: %w", err)
+		}
+		if project == "" {
+			project = creds.ProjectID
+		}
+		ts = creds.TokenSource
 	}
 	if project == "" {
-		return nil, true, fmt.Errorf("biglake catalog: no project — set gcp.project, or use a key that names one")
-	}
-	conf, err := google.JWTConfigFromJSON(key, cloudScope)
-	if err != nil {
-		return nil, true, fmt.Errorf("biglake catalog: reading the key: %w", err)
+		return nil, true, fmt.Errorf("biglake catalog: no project — set gcp.project, or use credentials that name one")
 	}
 	warehouse := p["warehouse"]
 	if warehouse == "" && p["gcp.catalog"] != "" {
@@ -98,14 +111,16 @@ func openBigLake(ctx context.Context, name string, p iceberg.Properties) (catalo
 		extra[k] = v
 	}
 	extra["header.x-goog-user-project"] = project
-	if extra["gcs.keypath"] == "" && extra["gcs.jsonkey"] == "" {
-		extra["gcs.keypath"] = keyPath
-	}
-	if os.Getenv("GOOGLE_APPLICATION_CREDENTIALS") == "" {
-		os.Setenv("GOOGLE_APPLICATION_CREDENTIALS", keyPath)
+	if keyPath != "" {
+		if extra["gcs.keypath"] == "" && extra["gcs.jsonkey"] == "" {
+			extra["gcs.keypath"] = keyPath
+		}
+		if os.Getenv("GOOGLE_APPLICATION_CREDENTIALS") == "" {
+			os.Setenv("GOOGLE_APPLICATION_CREDENTIALS", keyPath)
+		}
 	}
 	opts := []rest.Option{
-		rest.WithAuthManager(googleAuth{conf.TokenSource(ctx)}),
+		rest.WithAuthManager(googleAuth{ts}),
 		rest.WithAdditionalProps(extra),
 	}
 	if warehouse != "" {
