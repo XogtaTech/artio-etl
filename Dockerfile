@@ -11,14 +11,15 @@
 #   cd .. && docker build -f snooketl/Dockerfile -t snook-etl:local .
 #   docker run --rm snook-etl:local validate --file /pipelines/x.pipeline.json
 
-FROM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+ARG TARGETARCH
 WORKDIR /src
 RUN apk add --no-cache ca-certificates git
 COPY snook/snook-secrets /src/snook/snook-secrets
 COPY snooketl /src/snooketl
 WORKDIR /src/snooketl
 RUN go mod download
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/snook-etl ./cmd/snook-etl
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH:-amd64} go build -trimpath -ldflags="-s -w" -o /out/snook-etl ./cmd/snook-etl
 
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
