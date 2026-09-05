@@ -18,6 +18,7 @@ package memory
 import (
 	"fmt"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -132,6 +133,14 @@ func FormatSize(n int64) string {
 // An unknown total is not evidence that the request is too large, and refusing
 // on it would make the flag unusable on any platform this does not implement.
 func Resolve(size, dir string) (Budget, error) {
+	// A named spill directory is made if it is not there: a pod's scratch
+	// space starts empty, and a run that spills must not fail on the first
+	// spill because nobody made the directory first.
+	if dir = strings.TrimSpace(dir); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return Budget{}, fmt.Errorf("SPILL_DIR_UNAVAILABLE: %s: %v", dir, err)
+		}
+	}
 	if strings.TrimSpace(size) == "" {
 		return Budget{Dir: dir}, nil
 	}
