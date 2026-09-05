@@ -787,11 +787,6 @@ func closeAndInsert(ctx context.Context, tbl *icetable.Table, incoming *frame.Fr
 		}
 	}
 
-	open, err := sources.ScanTable(ctx, tbl, filter)
-	if err != nil {
-		return nil, nil, historyCounts{}, err
-	}
-
 	starts, err := startsByKey(incoming, spec)
 	if err != nil {
 		return nil, nil, historyCounts{}, err
@@ -812,7 +807,7 @@ func closeAndInsert(ctx context.Context, tbl *icetable.Table, incoming *frame.Fr
 	}
 
 	out := frame.New(incoming.Fields)
-	supersede := frame.New(open.Fields)
+	var supersede *frame.Frame
 	settled := map[string]bool{}
 	// The keys whose open row is being replaced, as a set: the incoming
 	// pass below asks this once per row, and a scan of the supersede frame
@@ -820,60 +815,78 @@ func closeAndInsert(ctx context.Context, tbl *icetable.Table, incoming *frame.Fr
 	superseded := map[string]bool{}
 	var counts historyCounts
 
-	for r := 0; r < open.NumRows(); r++ {
-		sig, ok := rowKey(open, spec.Keys, r)
-		if !ok {
-			continue
+	// The open rows are walked a batch at a time and dropped behind: what a
+	// merge keeps of them is the rows it closes, not the table. Held whole, ten
+	// million open rows beside the ten million incoming ones was what a pod
+	// could not hold and a laptop did not notice.
+	err = sources.ScanTableBatches(ctx, tbl, filter, func(open *frame.Frame) error {
+		if supersede == nil {
+			supersede = frame.New(open.Fields)
 		}
-		ir, present := at[sig]
+		for r := 0; r < open.NumRows(); r++ {
+			sig, ok := rowKey(open, spec.Keys, r)
+			if !ok {
+				continue
+			}
+			ir, present := at[sig]
 
-		end := frame.Value{}
-		wasDeleted := false
-		switch {
-		case !present && spec.Completeness == Snapshot:
-			// Deleted by absence. The commonest delete there is, and the only
-			// one with no incoming row to be dated from.
-			end, wasDeleted = *spec.SnapshotAt, true
-			counts.AbsentDeletes++
+			end := frame.Value{}
+			wasDeleted := false
+			switch {
+			case !present && spec.Completeness == Snapshot:
+				// Deleted by absence. The commonest delete there is, and the only
+				// one with no incoming row to be dated from.
+				end, wasDeleted = *spec.SnapshotAt, true
+				counts.AbsentDeletes++
 
-		case !present:
-			// A delta said nothing about this key, so neither does the merge.
-			continue
+			case !present:
+				// A delta said nothing about this key, so neither does the merge.
+				continue
 
-		case deleted[sig]:
-			end, wasDeleted = starts[sig], true
+			case deleted[sig]:
+				end, wasDeleted = starts[sig], true
 
-		case unchangedFrom(open, r, incoming, ir, spec):
-			// Nothing tracked changed, so there is no new version to open and
-			// the row already there is still correct. Left alone — not
-			// superseded, so it must not reach the filter either, or a
-			// copy-on-write overwrite would remove a row nothing replaces.
+			case unchangedFrom(open, r, incoming, ir, spec):
+				// Nothing tracked changed, so there is no new version to open and
+				// the row already there is still correct. Left alone — not
+				// superseded, so it must not reach the filter either, or a
+				// copy-on-write overwrite would remove a row nothing replaces.
+				settled[sig] = true
+				counts.Unchanged++
+				continue
+
+			default:
+				end = starts[sig]
+			}
+
+			row, err := closedRow(open, incoming.Fields, spec, r, end, wasDeleted)
+			if err != nil {
+				return err
+			}
+			if err := out.Append(row); err != nil {
+				return err
+			}
+			keep := make([]frame.Value, len(open.Fields))
+			open.RowInto(r, keep)
+			if err := supersede.Append(keep); err != nil {
+				return err
+			}
+			superseded[sig] = true
+			counts.Closed++
+			if wasDeleted {
+				counts.Deleted++
+			}
 			settled[sig] = true
-			counts.Unchanged++
-			continue
-
-		default:
-			end = starts[sig]
 		}
-
-		row, err := closedRow(open, incoming.Fields, spec, r, end, wasDeleted)
-		if err != nil {
-			return nil, nil, historyCounts{}, err
-		}
-		if err := out.Append(row); err != nil {
-			return nil, nil, historyCounts{}, err
-		}
-		keep := make([]frame.Value, len(open.Fields))
-		open.RowInto(r, keep)
-		if err := supersede.Append(append([]frame.Value{}, keep...)); err != nil {
-			return nil, nil, historyCounts{}, err
-		}
-		superseded[sig] = true
-		counts.Closed++
-		if wasDeleted {
-			counts.Deleted++
-		}
-		settled[sig] = true
+		return nil
+	})
+	if err != nil {
+		return nil, nil, historyCounts{}, err
+	}
+	if supersede == nil {
+		// No open row at all: nothing to supersede, and the filter built from
+		// this frame needs the key columns to exist.
+		supersede = frame.New(incoming.Fields)
 	}
 
 	// A deletion contributes no open version: the key's history ends with the

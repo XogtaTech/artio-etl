@@ -276,15 +276,79 @@ func selectedFields(schema *iceberg.Schema, cols []contract.Column) ([]string, e
 // The filter is pushed into the scan, so a merge reads the open rows for the
 // keys it carries rather than the table.
 func ScanTable(ctx context.Context, tbl *icetable.Table, filter iceberg.BooleanExpression) (*frame.Frame, error) {
+	var out *frame.Frame
+	err := ScanTableBatches(ctx, tbl, filter, func(batch *frame.Frame) error {
+		if out == nil {
+			out = frame.New(batch.Fields)
+		}
+		for r := 0; r < batch.NumRows(); r++ {
+			row := make([]frame.Value, len(batch.Fields))
+			batch.RowInto(r, row)
+			if err := out.Append(row); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		fields, err := scanFields(ctx, tbl, filter)
+		if err != nil {
+			return nil, err
+		}
+		out = frame.New(fields)
+	}
+	return out, nil
+}
+
+// ScanTableBatches reads the table one Arrow batch at a time and hands each
+// to `each` as a frame that is dropped when `each` returns. A merge over ten
+// million open rows walks them this way, keeping only the rows it closes,
+// instead of holding the whole table beside the batch it is merging.
+func ScanTableBatches(ctx context.Context, tbl *icetable.Table, filter iceberg.BooleanExpression, each func(*frame.Frame) error) error {
 	options := []icetable.ScanOption{}
 	if filter != nil {
 		options = append(options, icetable.WithRowFilter(filter))
 	}
 	schema, records, err := tbl.Scan(options...).ToArrowRecords(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("READ_FAILED: %v", err)
+		return fmt.Errorf("READ_FAILED: %v", err)
 	}
+	fields := fieldsFromArrowSchema(schema)
 
+	var scanErr error
+	records(func(rec arrow.RecordBatch, err error) bool {
+		if err != nil {
+			scanErr = fmt.Errorf("READ_FAILED: %v", err)
+			return false
+		}
+		n := int(rec.NumRows())
+		batch := frame.NewSized(fields, n)
+		for c := range fields {
+			col := rec.Column(c)
+			if isContainerArrow(col.DataType()) {
+				if err := fillColumn(batch.Col(c), col, fields[c]); err != nil {
+					scanErr = err
+					return false
+				}
+				continue
+			}
+			for r := 0; r < n; r++ {
+				batch.Col(c).Append(valueFromArrow(col, r, fields[c].Kind))
+			}
+		}
+		if err := each(batch); err != nil {
+			scanErr = err
+			return false
+		}
+		return true
+	})
+	return scanErr
+}
+
+func fieldsFromArrowSchema(schema *arrow.Schema) []frame.Field {
 	fields := make([]frame.Field, len(schema.Fields()))
 	for i, f := range schema.Fields() {
 		if isContainerArrow(f.Type) {
@@ -293,32 +357,19 @@ func ScanTable(ctx context.Context, tbl *icetable.Table, filter iceberg.BooleanE
 		}
 		fields[i] = frame.Field{Name: f.Name, Kind: kindFromArrow(f.Type)}
 	}
+	return fields
+}
 
-	out := frame.New(fields)
-	var scanErr error
-	records(func(rec arrow.RecordBatch, err error) bool {
-		if err != nil {
-			scanErr = fmt.Errorf("READ_FAILED: %v", err)
-			return false
-		}
-		n := int(rec.NumRows())
-		for c := range fields {
-			col := rec.Column(c)
-			if isContainerArrow(col.DataType()) {
-				if err := fillColumn(out.Col(c), col, fields[c]); err != nil {
-					scanErr = err
-					return false
-				}
-				continue
-			}
-			for r := 0; r < n; r++ {
-				out.Col(c).Append(valueFromArrow(col, r, fields[c].Kind))
-			}
-		}
-		return true
-	})
-	if scanErr != nil {
-		return nil, scanErr
+// scanFields is the frame shape a scan would produce, for a scan that
+// produced no batch at all.
+func scanFields(ctx context.Context, tbl *icetable.Table, filter iceberg.BooleanExpression) ([]frame.Field, error) {
+	options := []icetable.ScanOption{}
+	if filter != nil {
+		options = append(options, icetable.WithRowFilter(filter))
 	}
-	return out, nil
+	schema, _, err := tbl.Scan(options...).ToArrowRecords(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("READ_FAILED: %v", err)
+	}
+	return fieldsFromArrowSchema(schema), nil
 }
