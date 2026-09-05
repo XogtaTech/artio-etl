@@ -219,8 +219,18 @@ func ensureTable(ctx context.Context, cat icecatalog.Catalog, ident icetable.Ide
 		return nil, fmt.Errorf("WRITE_FAILED: schema for %s: %v", strings.Join(ident, "."), err)
 	}
 	ns := ident[:len(ident)-1]
-	if err := cat.CreateNamespace(ctx, ns, nil); err != nil && !isAlreadyExists(err) {
+	// Asked before created: a principal allowed to use a database and not
+	// to make one — the least privilege a governed catalog hands out — was
+	// refused here on a database that already existed, because the create
+	// came first and its refusal was not "exists".
+	present, err := cat.CheckNamespaceExists(ctx, ns)
+	if err != nil {
 		return nil, fmt.Errorf("WRITE_FAILED: namespace %s: %v", strings.Join(ns, "."), err)
+	}
+	if !present {
+		if err := cat.CreateNamespace(ctx, ns, nil); err != nil && !isAlreadyExists(err) {
+			return nil, fmt.Errorf("WRITE_FAILED: namespace %s: %v", strings.Join(ns, "."), err)
+		}
 	}
 	tbl, err = cat.CreateTable(ctx, ident, schema, icecatalog.WithProperties(iceberg.Properties{"format-version": "2"}))
 	if err != nil {
