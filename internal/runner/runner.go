@@ -449,15 +449,30 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			if err != nil {
 				return fail(res, started, "CONNECTION_UNAVAILABLE", "", err)
 			}
-			f := gated
-			if f == nil {
-				if f, err = n.collect(); err != nil {
+			var w *targets.IcebergWrite
+			if gated == nil && n.streams() {
+				// Ungated rows reach the table a batch at a time; a history
+				// merge partitions them by key onto disk and merges one
+				// partition at a time, so no day is ever whole in memory.
+				batches, err := n.take()
+				if err != nil {
 					return fail(res, started, "READ_FAILED", "", err)
 				}
-			}
-			w, err := targets.WriteIceberg(opts.Ctx, cat, t, f, map[string]string(params))
-			if err != nil {
-				return fail(res, started, "WRITE_FAILED", "", err)
+				w, err = targets.WriteIcebergStream(opts.Ctx, cat, t, batches, n.fields, map[string]string(params), opts.Budget)
+				if err != nil {
+					return fail(res, started, "WRITE_FAILED", "", err)
+				}
+			} else {
+				f := gated
+				if f == nil {
+					if f, err = n.collect(); err != nil {
+						return fail(res, started, "READ_FAILED", "", err)
+					}
+				}
+				w, err = targets.WriteIceberg(opts.Ctx, cat, t, f, map[string]string(params))
+				if err != nil {
+					return fail(res, started, "WRITE_FAILED", "", err)
+				}
 			}
 			res.Targets = append(res.Targets, w.Written)
 			if w.Merge != nil {

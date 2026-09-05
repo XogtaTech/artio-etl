@@ -320,11 +320,13 @@ func MergeIceberg(ctx context.Context, tbl *icetable.Table, f *frame.Frame, spec
 		return res, nil
 	}
 
+	rdr := newFrameBatches(toWrite, writeBatchRows)
+	defer rdr.Release()
 	switch encoding {
 	case MergeOnRead:
-		return res, mergeOnRead(ctx, tbl, supersede, toWrite, spec, res)
+		return res, mergeOnRead(ctx, tbl, supersede, rdr, spec, res)
 	default:
-		return res, copyOnWrite(ctx, tbl, supersede, toWrite, spec)
+		return res, copyOnWrite(ctx, tbl, supersede, rdr, spec)
 	}
 }
 
@@ -335,14 +337,11 @@ func MergeIceberg(ctx context.Context, tbl *icetable.Table, f *frame.Frame, spec
 // from AlwaysTrue: an unfiltered overwrite would replace the whole table, which
 // is a different operation that happens to succeed on a batch covering every
 // key.
-func copyOnWrite(ctx context.Context, tbl *icetable.Table, incoming, toWrite *frame.Frame, spec MergeSpec) error {
+func copyOnWrite(ctx context.Context, tbl *icetable.Table, incoming *frame.Frame, rdr array.RecordReader, spec MergeSpec) error {
 	filter, err := keyFilter(incoming, spec)
 	if err != nil {
 		return err
 	}
-	rdr := newFrameBatches(toWrite, writeBatchRows)
-	defer rdr.Release()
-
 	txn := tbl.NewTransaction()
 	if err := txn.Overwrite(ctx, rdr, nil, icetable.WithOverwriteFilter(filter)); err != nil {
 		return fmt.Errorf("WRITE_FAILED: copy-on-write overwrite: %v", err)
@@ -358,7 +357,7 @@ func copyOnWrite(ctx context.Context, tbl *icetable.Table, incoming, toWrite *fr
 
 // mergeOnRead writes the batch plus an equality delete on its keys, committed
 // together.
-func mergeOnRead(ctx context.Context, tbl *icetable.Table, incoming, toWrite *frame.Frame, spec MergeSpec, res *MergeResult) error {
+func mergeOnRead(ctx context.Context, tbl *icetable.Table, incoming *frame.Frame, rdr array.RecordReader, spec MergeSpec, res *MergeResult) error {
 	// The delete is keyed on the merge keys *plus* the current flag when the
 	// table is historized, so it supersedes only the open version. Keyed on the
 	// merge keys alone it would match every version of the key, and the next
@@ -412,9 +411,6 @@ func mergeOnRead(ctx context.Context, tbl *icetable.Table, incoming, toWrite *fr
 			return fmt.Errorf("WRITE_FAILED: row delta: %v", err)
 		}
 	}
-
-	rdr := newFrameBatches(toWrite, writeBatchRows)
-	defer rdr.Release()
 
 	if err := txn.Append(ctx, rdr, nil); err != nil {
 		return fmt.Errorf("WRITE_FAILED: %v", err)
