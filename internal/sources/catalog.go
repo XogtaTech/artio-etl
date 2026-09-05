@@ -190,10 +190,14 @@ func openCatalog(ctx context.Context, name string, def CatalogDef) (icecatalog.C
 
 	props := catalogProps(kind, def)
 	awsEnvFrom(props)
-	if err := gcpFrom(ctx, props); err != nil {
-		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: catalog %q: %v", name, err)
+	cat, isBigLake, err := openBigLake(ctx, name, props)
+	if isBigLake {
+		if err != nil {
+			return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: catalog %q: %v", name, err)
+		}
+		return cat, nil
 	}
-	cat, err := icecatalog.Load(ctx, name, props)
+	cat, err = icecatalog.Load(ctx, name, props)
 	if err != nil {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: catalog %q: %v", name, err)
 	}

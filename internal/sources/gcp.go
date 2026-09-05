@@ -8,45 +8,67 @@ import (
 	"strings"
 
 	"github.com/apache/iceberg-go"
+	"github.com/apache/iceberg-go/catalog"
+	"github.com/apache/iceberg-go/catalog/rest"
+	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 )
 
 // BigLake is Google's Iceberg REST catalog: the REST protocol with a Google
 // OAuth2 bearer token, a billing-project header and, for the data files,
-// GCS. A catalog declared as provider "biglake" is opened as "rest" once the
-// token is minted from the service account's key — the key from the
-// catalog's properties (gcp.credentials-file) or the environment
-// (GOOGLE_APPLICATION_CREDENTIALS) — and the warehouse named from the
-// project and the catalog (gcp.project, gcp.catalog) when it is not given.
+// GCS. A catalog declared as provider "biglake" is opened over the REST
+// implementation with a token source built from the service account's key
+// — the key from the catalog's properties (gcp.credentials-file) or the
+// environment (GOOGLE_APPLICATION_CREDENTIALS) — the warehouse named from
+// the project and the catalog (gcp.project, gcp.catalog) when it is not
+// given, and the same key handed to the GCS file IO.
 //
-// The token is short-lived and minted at open; a load runs well inside its
-// hour, and a longer process opens again.
+// The token source refreshes itself, so a long process keeps working past
+// the hour a token lives. The REST implementation ignores a token handed
+// to it as a property, which is why the catalog is built here through its
+// own options rather than loaded by name.
 
 const (
 	biglakeRestURI = "https://biglake.googleapis.com/iceberg/v1/restcatalog"
 	cloudScope     = "https://www.googleapis.com/auth/cloud-platform"
 )
 
-// gcpFrom turns a biglake declaration into a rest one with Google's
-// credentials in place, and leaves every other catalog alone.
-func gcpFrom(ctx context.Context, p iceberg.Properties) error {
-	if p["type"] != "biglake" && !strings.Contains(p["uri"], "biglake.googleapis.com") {
-		return nil
+// googleAuth answers the REST catalog's authorization header from a
+// refreshing Google token source.
+type googleAuth struct{ ts oauth2.TokenSource }
+
+func (g googleAuth) AuthHeader() (string, string, error) {
+	tok, err := g.ts.Token()
+	if err != nil {
+		return "", "", fmt.Errorf("biglake catalog: minting a token: %w", err)
 	}
-	p["type"] = "rest"
-	if p["uri"] == "" {
-		p["uri"] = biglakeRestURI
+	return "Authorization", "Bearer " + tok.AccessToken, nil
+}
+
+func isBigLake(p iceberg.Properties) bool {
+	return p["type"] == "biglake" || strings.Contains(p["uri"], "biglake.googleapis.com")
+}
+
+// openBigLake builds the catalog for a biglake declaration. ok is false for
+// any other catalog, which the caller then loads the ordinary way.
+func openBigLake(ctx context.Context, name string, p iceberg.Properties) (catalog.Catalog, bool, error) {
+	if !isBigLake(p) {
+		return nil, false, nil
+	}
+	uri := p["uri"]
+	if uri == "" {
+		uri = biglakeRestURI
 	}
 	keyPath := p["gcp.credentials-file"]
 	if keyPath == "" {
 		keyPath = os.Getenv("GOOGLE_APPLICATION_CREDENTIALS")
 	}
 	if keyPath == "" {
-		return fmt.Errorf("biglake catalog: no service account key — set gcp.credentials-file in the catalog's properties or GOOGLE_APPLICATION_CREDENTIALS")
+		return nil, true, fmt.Errorf("biglake catalog: no service account key — set gcp.credentials-file in the catalog's properties or GOOGLE_APPLICATION_CREDENTIALS")
 	}
 	key, err := os.ReadFile(keyPath)
 	if err != nil {
-		return fmt.Errorf("biglake catalog: %w", err)
+		return nil, true, fmt.Errorf("biglake catalog: %w", err)
 	}
 	var meta struct {
 		ProjectID string `json:"project_id"`
@@ -57,30 +79,41 @@ func gcpFrom(ctx context.Context, p iceberg.Properties) error {
 		project = meta.ProjectID
 	}
 	if project == "" {
-		return fmt.Errorf("biglake catalog: no project — set gcp.project, or use a key that names one")
+		return nil, true, fmt.Errorf("biglake catalog: no project — set gcp.project, or use a key that names one")
 	}
-	if p["token"] == "" {
-		conf, err := google.JWTConfigFromJSON(key, cloudScope)
-		if err != nil {
-			return fmt.Errorf("biglake catalog: reading the key: %w", err)
+	conf, err := google.JWTConfigFromJSON(key, cloudScope)
+	if err != nil {
+		return nil, true, fmt.Errorf("biglake catalog: reading the key: %w", err)
+	}
+	warehouse := p["warehouse"]
+	if warehouse == "" && p["gcp.catalog"] != "" {
+		warehouse = "bl://projects/" + project + "/catalogs/" + p["gcp.catalog"]
+	}
+	extra := iceberg.Properties{}
+	for k, v := range p {
+		switch k {
+		case "type", "uri", "warehouse", "token":
+			continue
 		}
-		tok, err := conf.TokenSource(ctx).Token()
-		if err != nil {
-			return fmt.Errorf("biglake catalog: minting a token: %w", err)
-		}
-		p["token"] = tok.AccessToken
+		extra[k] = v
 	}
-	if p["header.x-goog-user-project"] == "" {
-		p["header.x-goog-user-project"] = project
-	}
-	if p["warehouse"] == "" && p["gcp.catalog"] != "" {
-		p["warehouse"] = "bl://projects/" + project + "/catalogs/" + p["gcp.catalog"]
-	}
-	if p["gcs.keypath"] == "" && p["gcs.jsonkey"] == "" {
-		p["gcs.keypath"] = keyPath
+	extra["header.x-goog-user-project"] = project
+	if extra["gcs.keypath"] == "" && extra["gcs.jsonkey"] == "" {
+		extra["gcs.keypath"] = keyPath
 	}
 	if os.Getenv("GOOGLE_APPLICATION_CREDENTIALS") == "" {
 		os.Setenv("GOOGLE_APPLICATION_CREDENTIALS", keyPath)
 	}
-	return nil
+	opts := []rest.Option{
+		rest.WithAuthManager(googleAuth{conf.TokenSource(ctx)}),
+		rest.WithAdditionalProps(extra),
+	}
+	if warehouse != "" {
+		opts = append(opts, rest.WithWarehouseLocation(warehouse))
+	}
+	cat, err := rest.NewCatalog(ctx, name, uri, opts...)
+	if err != nil {
+		return nil, true, fmt.Errorf("biglake catalog: %w", err)
+	}
+	return cat, true, nil
 }
