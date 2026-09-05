@@ -25,6 +25,7 @@ package sources
 import (
 	"context"
 	"fmt"
+	"os"
 	"sort"
 
 	"github.com/apache/iceberg-go"
@@ -186,11 +187,40 @@ func openCatalog(ctx context.Context, name string, def CatalogDef) (icecatalog.C
 		return nil, def.Validate(name)
 	}
 
-	cat, err := icecatalog.Load(ctx, name, catalogProps(kind, def))
+	props := catalogProps(kind, def)
+	awsEnvFrom(props)
+	cat, err := icecatalog.Load(ctx, name, props)
 	if err != nil {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: catalog %q: %v", name, err)
 	}
 	return cat, nil
+}
+
+// awsEnvFrom puts a catalog's region and credentials where the AWS SDK's
+// default chain looks for them, when nothing is there already.
+//
+// A Glue catalog resolves its tables' files through the SDK's own
+// configuration rather than the catalog properties, so a catalogs file
+// that named s3.region and the keys — by reference, from Vault — still read
+// "region was not a valid DNS name" the moment it opened a manifest. The
+// properties are the declaration; this is what makes the SDK see it. A
+// process that already has the environment (a pod with a role) keeps it.
+func awsEnvFrom(props iceberg.Properties) {
+	set := func(env string, keys ...string) {
+		if os.Getenv(env) != "" {
+			return
+		}
+		for _, k := range keys {
+			if v := props[k]; v != "" {
+				os.Setenv(env, v)
+				return
+			}
+		}
+	}
+	set("AWS_REGION", "glue.region", "s3.region", "client.region")
+	set("AWS_ACCESS_KEY_ID", "glue.access-key-id", "s3.access-key-id")
+	set("AWS_SECRET_ACCESS_KEY", "glue.secret-access-key", "s3.secret-access-key")
+	set("AWS_SESSION_TOKEN", "glue.session-token", "s3.session-token")
 }
 
 // OpenForWrite opens a named catalog for a target. The entry must exist and
