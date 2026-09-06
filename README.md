@@ -119,24 +119,32 @@ same pipeline documents the PySpark engine runs:
   lineage edge.
 - **Quality gates**: six column rule kinds, row predicates, tolerance, and a
   dead-letter that appends.
-- **Iceberg catalogs**: `hadoop`, `rest` and `glue`, each carrying its own
+- **Iceberg catalogs**: `hadoop`, `rest`, `glue` and `biglake`, each carrying its own
   properties, so a warehouse on `s3://`, `gs://` or `abfss://` is reachable —
   a hadoop catalog is local-filesystem only by construction. REST covers
-  Polaris, BigLake, Unity Catalog reads, Nessie and Gravitino. Sources are read
-  through the catalog rather than by path, so an overwritten table returns the
-  current snapshot instead of every generation at once.
+  Polaris, BigLake, Unity Catalog reads, Nessie and Gravitino; `biglake` is
+  Google's Iceberg REST endpoint, opened with a refreshing Google token (a
+  service-account key, or Application Default Credentials where an identity is
+  attached — a pod under Workload Identity), the billing project and the GCS
+  key. A Glue catalog's properties seed the AWS SDK's environment, so a
+  catalog file that names region and keys by reference works without the
+  environment carrying them.
+  Sources are read through the catalog rather than by path, so an overwritten
+  table returns the current snapshot instead of every generation at once; the
+  namespace is asked before it is created, so a principal allowed to use a
+  database but not to make one works.
   A catalog **declares** whether this engine may write through it, defaulting
   to read-only: a Databricks UniForm or Snowflake-managed table accepts data
   files while the metadata that decides the table's contents ignores them, and
   there is no reliable signal to detect that (ADR 0001).
-- **Single-table SCD2 over Iceberg** — built and tested, *not yet reachable
-  from a document* (see below). Close-and-insert, so a superseded version is
-  re-emitted carrying its end date rather than discarded; soft deletes, where a
-  deletion marks the closed row instead of removing it; deletion by absence for
-  snapshot sources; change detection over tracked columns, so a daily snapshot
-  does not reopen every key; and both merge encodings, chosen by the target's
-  format version and reported in the result (ADR 0002). Verified against real
-  v1 and v2 tables, not mocks.
+- **Iceberg writes from a document** — `load` with `mode: append`,
+  `overwrite` (optionally scoped by `overwriteFilter`, so an overwrite owns
+  only the rows its filter names), and `scd2`. Writes stream the frame in
+  batches of a million rows, so memory follows `--memory` rather than the
+  size of the day; the namespace is checked before it is created; and a
+  version deleted by absence ends at the snapshot instant in the column's own
+  kind. A container image (`Dockerfile`, amd64 by default) runs the engine as
+  a job pod.
 - **Parquet output**, verified readable by Spark with nulls intact.
 - **Nested types end to end**: lists, structs and maps stored child-column
   style, read from Iceberg/Parquet container columns, navigated by ~20
@@ -148,30 +156,30 @@ same pipeline documents the PySpark engine runs:
 - **UI**: a block-canvas pipeline designer (`ui/`) whose function catalog is
   generated from this engine's own registry. It validates against
   `schemas/pipeline.schema.json` — the same file the engine reads, not a copy —
-  so it cannot author a document the engine would reject. An `scd2` load is
-  asked how deletions arrive, because that is the one thing a batch cannot
-  reveal (contract 1.6, ADR 0003).
-- **CLI**: `validate`, `plan`, `lineage`, `run` — the same verbs as the PySpark
-  engine.
+  so it cannot author a document the engine would reject. Block filters, run
+  parameters and an overwrite's filter are editable in the inspector, and a
+  directory-backed control plane (judged by this engine at every save) holds
+  what the editor authors outside production.
+- **Metrics**: each run pushes last-run gauges (outcome, duration, rows read
+  and written, what a merge did) to a Prometheus Pushgateway
+  (`--metrics-push`, default `$SNOOK_PUSHGATEWAY`), the same shape snook-run
+  uses, so ingestion and aggregation share one dashboard folder;
+  `snook-etl metrics --manifest <file>` replays a manifest for a gateway that
+  was away.
+- **CLI**: `validate`, `plan`, `lineage`, `run`, `metrics` — the same verbs as
+  the PySpark engine, plus the metrics replay.
 
 Against the 25 real pipeline documents in the e2e suite: **25 validate, 23 run**.
 The two that do not are `customer_scd2` and `orders_cdc`.
 
 ## What is deliberately not here
 
-- **Governed-table commits from a document.** `pushparq` commits landed
+- **Governed-table commits from landed files.** `pushparq` commits landed
   Parquet into Iceberg and Delta without a JVM, and for plain output that
-  remains its job: this engine lands files and a manifest.
-  The exception is a historized merge, which cannot be done from landed files
-  alone — closing a row needs the row's current values, and pruning that read
-  by the incoming keys needs the catalog. That path lives here.
-- **SCD2 and CDC from a document.** The reason is no longer MERGE semantics;
-  that claim was stale. `iceberg-go` is already a direct dependency and ships
-  row deltas, equality deletes, data-file replacement and `SnapshotAsOf`, and
-  the merge itself is built and tested. What is missing is the wiring between
-  the load spec and the writer. The contract now carries what it needs
-  (version 1.6: `deletedFlag`, and a `deletes` object saying how a deletion
-  arrives), and the UI asks for both. See `docs/adr/`.
+  remains its job. This engine commits through the catalog itself — the
+  historized merge cannot be done from landed files alone, and the append and
+  overwrite paths share its writer — but a load that wants pushparq's
+  batch/compaction behaviour keeps using it.
 - **Lambda syntax.** Still absent, and still deliberately: a lambda this
   engine invented would fork the document contract from the PySpark engine,
   which cannot honour it, and cross-engine portability is the promise. What
@@ -187,10 +195,10 @@ The two that do not are `customer_scd2` and `orders_cdc`.
   UDFs) and phase C (external code) are still ahead; a Spark-routed document
   carrying a real lambda remains a typed refusal naming the feature.
   See `docs/ROADMAP.md` and `docs/PARITY.md` §12.
-- **Direct MPP writes.** Reads go over native connections; writes land
-  columnar files plus a manifest, and `pushparq` commits them into Iceberg,
-  Delta and the warehouses that read from those. Writing *into* a warehouse
-  would duplicate a connector that already exists.
+- **Direct MPP writes.** Reads go over native connections; writes land in
+  Iceberg through the catalog, or columnar files plus a manifest for
+  `pushparq` to commit. Writing *into* a warehouse's own engine (INSERT into
+  Snowflake, Databricks SQL) would duplicate a connector that already exists.
 
 ## Connections
 
@@ -282,6 +290,14 @@ W=~/Desktop/xogtatech-e2e/live/work
 ./snook-etl run --memory 4GiB --spill-dir /var/tmp/snook-etl \
                 --file $W/join_inner.pipeline.json \
                 --connections-file $W/connections.json --warehouse ./warehouse
+
+# Iceberg writes (append, overwrite with a filter, scd2) go through the
+# catalog; a spilled history merge streams both sides partitioned by key.
+./snook-etl run --memory 4GiB --file scd2.pipeline.json \
+                --catalogs-file catalogs.json --warehouse ./warehouse
+
+# Replay a finished run's gauges to a Pushgateway that was away.
+./snook-etl metrics --manifest runs/last.json --metrics-push http://pushgateway:9091
 ```
 
 `run` prints a JSON result carrying per-node row counts, what was written, and a
@@ -318,12 +334,14 @@ engine reads, so the designer cannot emit a document the engine would reject.
 | `internal/joins` | the eight join types as hash joins |
 | `internal/transforms` | the curated function registry |
 | `internal/predicate` | the small closed grammar a passthrough filter is written in |
-| `internal/sources` | JDBC reads with the projection pushed down, Iceberg catalogs and their access declaration |
-| `internal/targets` | landed files, and the Iceberg merge: close-and-insert, soft deletes, both encodings |
+| `internal/sources` | JDBC reads with the projection pushed down, Iceberg catalogs (hadoop, rest, glue, biglake) and their access declaration |
+| `internal/targets` | landed files, and the Iceberg writer: append, overwrite (optionally filtered), and the scd2 history merge — close-and-insert, soft deletes, both encodings, streaming |
 | `internal/aggregate` | grouping and the 28 registered aggregates |
 | `internal/guards` | `when` conditions, and why an unresolvable one errors |
 | `internal/quality` | rules, tolerance, and the dead-letter's evidence columns |
 | `internal/runner` | eager execution, and the capability check that refuses what it cannot honour |
+| `internal/memory` | the `--memory` ceiling, and the spill directory joins and merges write through |
+| `internal/observe` | the run's last-run gauges, and the Pushgateway push |
 
 Decisions with reasoning behind them are in `docs/adr/`: catalog access and
 cloud writes (0001), how a merge is encoded and why history survives compaction
