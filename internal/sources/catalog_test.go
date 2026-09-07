@@ -23,9 +23,25 @@ func TestACatalogIsReadOnlyUnlessItSaysOtherwise(t *testing.T) {
 }
 
 func TestEverySupportedKindValidates(t *testing.T) {
-	for _, kind := range []string{"hadoop", "iceberg-hadoop", "rest", "glue"} {
+	for _, kind := range []string{"hadoop", "iceberg-hadoop", "rest", "glue", "biglake", "polaris", "unity"} {
 		if err := (CatalogDef{Kind: kind}).Validate("lake"); err != nil {
 			t.Fatalf("kind %q: %v", kind, err)
+		}
+	}
+}
+
+// polaris and unity are the names the loader's catalog profiles use for two
+// servers of the Iceberg REST protocol. They are rest by another name: same
+// constructor, same properties, only the declared kind differs.
+func TestPolarisAndUnityAreRESTByAnotherName(t *testing.T) {
+	for _, alias := range []string{"polaris", "unity"} {
+		def := CatalogDef{Kind: alias, Properties: map[string]string{"uri": "https://catalog.example/api/catalog"}}
+		kind, ok := supportedCatalogKinds[def.Kind]
+		if !ok || kind != supportedCatalogKinds["rest"] {
+			t.Fatalf("%s resolves to %q, want %q", alias, kind, supportedCatalogKinds["rest"])
+		}
+		if got := catalogProps(kind, def)["type"]; got != "rest" {
+			t.Fatalf("%s: type = %q, want rest", alias, got)
 		}
 	}
 }

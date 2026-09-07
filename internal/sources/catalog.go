@@ -49,7 +49,10 @@ const (
 
 // supportedCatalogKinds maps what a catalogs file may say to the type
 // iceberg-go dispatches on. "iceberg-hadoop" is accepted because documents
-// written against the other engine spell it that way.
+// written against the other engine spell it that way, and "polaris" and
+// "unity" because the loader's catalog profiles spell them that way: both
+// serve the Iceberg REST protocol and open exactly as rest, the kind only
+// keeps the operator's naming.
 //
 // hive and sql exist in the dependency and are deliberately absent: surface
 // with no deployment behind it is surface that cannot be tested.
@@ -57,6 +60,8 @@ var supportedCatalogKinds = map[string]string{
 	"hadoop":         "hadoop",
 	"iceberg-hadoop": "hadoop",
 	"rest":           "rest",
+	"polaris":        "rest", // Apache Polaris: an Iceberg REST catalog
+	"unity":          "rest", // Databricks Unity Catalog's Iceberg REST endpoint
 	"glue":           "glue",
 	"biglake":        "biglake", // Google's Iceberg REST catalog; opened as rest with its credentials (gcp.go)
 }

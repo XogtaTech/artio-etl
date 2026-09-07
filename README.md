@@ -122,7 +122,9 @@ same pipeline documents the PySpark engine runs:
 - **Iceberg catalogs**: `hadoop`, `rest`, `glue` and `biglake`, each carrying its own
   properties, so a warehouse on `s3://`, `gs://` or `abfss://` is reachable —
   a hadoop catalog is local-filesystem only by construction. REST covers
-  Polaris, BigLake, Unity Catalog reads, Nessie and Gravitino; `biglake` is
+  Polaris, BigLake, Unity Catalog reads, Nessie and Gravitino, and `polaris`
+  and `unity` are accepted as aliases of `rest` (the names snook-load's
+  catalog profiles use; they open exactly as `rest`); `biglake` is
   Google's Iceberg REST endpoint, opened with a refreshing Google token (a
   service-account key, or Application Default Credentials where an identity is
   attached — a pod under Workload Identity), the billing project and the GCS
@@ -334,7 +336,7 @@ engine reads, so the designer cannot emit a document the engine would reject.
 | `internal/joins` | the eight join types as hash joins |
 | `internal/transforms` | the curated function registry |
 | `internal/predicate` | the small closed grammar a passthrough filter is written in |
-| `internal/sources` | JDBC reads with the projection pushed down, Iceberg catalogs (hadoop, rest, glue, biglake) and their access declaration |
+| `internal/sources` | JDBC reads with the projection pushed down, Iceberg catalogs (hadoop, rest — also as polaris and unity — glue, biglake) and their access declaration |
 | `internal/targets` | landed files, and the Iceberg writer: append, overwrite (optionally filtered), and the scd2 history merge — close-and-insert, soft deletes, both encodings, streaming |
 | `internal/aggregate` | grouping and the 28 registered aggregates |
 | `internal/guards` | `when` conditions, and why an unresolvable one errors |
