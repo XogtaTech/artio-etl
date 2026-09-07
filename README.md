@@ -122,9 +122,17 @@ same pipeline documents the PySpark engine runs:
 - **Iceberg catalogs**: `hadoop`, `rest`, `glue` and `biglake`, each carrying its own
   properties, so a warehouse on `s3://`, `gs://` or `abfss://` is reachable —
   a hadoop catalog is local-filesystem only by construction. REST covers
-  Polaris, BigLake, Unity Catalog reads, Nessie and Gravitino, and `polaris`
+  Polaris, BigLake, Unity Catalog, Nessie and Gravitino, and `polaris`
   and `unity` are accepted as aliases of `rest` (the names snook-load's
-  catalog profiles use; they open exactly as `rest`); `biglake` is
+  catalog profiles use; they open exactly as `rest`). A Databricks Unity
+  Catalog managed table is written as well as read: `unity` opens with the
+  client's `schema.name-mapping.default` write turned off, because Unity
+  refuses any request carrying that property — on table creation and on
+  commit alike — and the files the client writes carry the table's Iceberg
+  field ids anyway, which is what names their columns instead. The data files
+  follow the table's `write.data.path` where it declares one, which for a
+  managed table is not the directory its location names.
+  `biglake` is
   Google's Iceberg REST endpoint, opened with a refreshing Google token (a
   service-account key, or Application Default Credentials where an identity is
   attached — a pod under Workload Identity), the billing project and the GCS

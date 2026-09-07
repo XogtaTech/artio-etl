@@ -5,6 +5,8 @@ import (
 	"github.com/XogtaTech/snook-secrets"
 	"strings"
 	"testing"
+
+	icetable "github.com/apache/iceberg-go/table"
 )
 
 // A catalogs file written before `access` existed must keep reading and must
@@ -43,6 +45,27 @@ func TestPolarisAndUnityAreRESTByAnotherName(t *testing.T) {
 		if got := catalogProps(kind, def)["type"]; got != "rest" {
 			t.Fatalf("%s: type = %q, want rest", alias, got)
 		}
+	}
+}
+
+// Unity Catalog refuses a request carrying schema.name-mapping.default, so
+// opening one has to turn the client's write of that property off — and
+// opening anything else has to turn it back on, because it is a package
+// variable and a run may open several catalogs in either order.
+func TestOnlyUnitySuppressesTheDefaultNameMapping(t *testing.T) {
+	was := icetable.SuppressDefaultNameMapping
+	t.Cleanup(func() { icetable.SuppressDefaultNameMapping = was })
+	for _, kind := range []string{"unity", "rest", "polaris", "glue", "hadoop", "iceberg-hadoop", "biglake"} {
+		suppressNameMapping(kind)
+		if want := kind == "unity"; icetable.SuppressDefaultNameMapping != want {
+			t.Fatalf("kind %q: suppression is %v, want %v", kind, icetable.SuppressDefaultNameMapping, want)
+		}
+	}
+	// A Unity open followed by any other must leave the mapping written.
+	suppressNameMapping("unity")
+	suppressNameMapping("glue")
+	if icetable.SuppressDefaultNameMapping {
+		t.Fatal("a catalog opened after Unity is still suppressing the name mapping")
 	}
 }
 

@@ -186,3 +186,9 @@ require (
 )
 
 replace github.com/XogtaTech/snook-secrets => ../snook/snook-secrets
+
+// The Iceberg client, patched for Databricks Unity Catalog: bounds truncated
+// by rune rather than by byte, and schema.name-mapping.default suppressible
+// (see ../snook/third_party/iceberg-go/SNOOK-PATCHES.md). Unity refuses both,
+// so a managed Iceberg table there cannot be written without them.
+replace github.com/apache/iceberg-go => ../snook/third_party/iceberg-go

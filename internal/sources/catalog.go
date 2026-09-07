@@ -27,9 +27,11 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/apache/iceberg-go"
 	icecatalog "github.com/apache/iceberg-go/catalog"
+	icetable "github.com/apache/iceberg-go/table"
 
 	// Registered for their init side effects: each catalog kind adds itself to
 	// the registry that catalog.Load dispatches through.
@@ -195,6 +197,7 @@ func openCatalog(ctx context.Context, name string, def CatalogDef) (icecatalog.C
 
 	props := catalogProps(kind, def)
 	awsEnvFrom(props)
+	suppressNameMapping(def.Kind)
 	cat, isBigLake, err := openBigLake(ctx, name, props)
 	if isBigLake {
 		if err != nil {
@@ -207,6 +210,27 @@ func openCatalog(ctx context.Context, name string, def CatalogDef) (icecatalog.C
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: catalog %q: %v", name, err)
 	}
 	return cat, nil
+}
+
+// suppressNameMapping decides whether a transaction on this catalog's tables
+// may write schema.name-mapping.default.
+//
+// A transaction writes that property whenever the table has none, and Unity
+// Catalog refuses any request carrying the key — on table creation and on
+// commit alike — so a write to a managed table there is impossible while the
+// write is unconditional. The mapping exists to name the columns of files
+// that carry no Iceberg field ids; every file this engine commits is written
+// by the Iceberg client from the table's own schema, with the field ids on
+// it, so nothing on Unity is left unnamed by leaving the mapping out.
+//
+// Set both ways rather than only on: it is a package variable of the client,
+// and one process may open several catalogs. A run that opened Unity and then
+// opened Glue would otherwise go on suppressing the mapping for a catalog
+// that wants one. Every open passes through here, and a target's catalog is
+// opened at the point the target is written, so the value in force at a
+// commit is the one that commit's catalog asked for.
+func suppressNameMapping(kind string) {
+	icetable.SuppressDefaultNameMapping = strings.EqualFold(kind, "unity")
 }
 
 // awsEnvFrom puts a catalog's region and credentials where the AWS SDK's

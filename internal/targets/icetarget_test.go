@@ -2,7 +2,10 @@ package targets
 
 import (
 	"context"
+	"strings"
 	"testing"
+
+	"github.com/apache/arrow-go/v18/parquet/file"
 
 	"github.com/apache/iceberg-go"
 	icecatalog "github.com/apache/iceberg-go/catalog"
@@ -161,5 +164,86 @@ func TestSCD2LoadNeedsKeysAndEffectiveFrom(t *testing.T) {
 		Deletes: &contract.Deletes{DetectedBy: "absence", SnapshotAtParameter: "snapshot_at"}}, map[string]string{"snapshot_at": "2026-09-02"})
 	if err != nil || spec.Completeness != Snapshot || spec.SnapshotAt == nil || spec.Retention != RetainHistory {
 		t.Fatalf("%+v %v", spec, err)
+	}
+}
+
+// A managed table's data files go where the table says, carrying the ids that
+// name their columns.
+//
+// Both halves of this are the Iceberg client's own doing rather than this
+// engine's — every file committed here is written by the client from the
+// table's current schema — and both are load-bearing on a governed catalog,
+// so they are asserted rather than assumed. Databricks Unity Catalog reports
+// a managed table's location as the metadata subtree and its write.data.path
+// as the directory data may actually live in, and refuses a commit naming
+// files outside it; and having forbidden schema.name-mapping.default (see
+// suppressNameMapping in internal/sources), it has nothing but the ids in the
+// file with which to name a column. A change of client that dropped either
+// would land files a Databricks reader cannot see, and this is what fails
+// first if that happens.
+func TestDataFilesFollowWriteDataPathAndCarryFieldIDs(t *testing.T) {
+	ctx := context.Background()
+	dataPath := t.TempDir()
+	cat, err := icecatalog.Load(ctx, "lake", iceberg.Properties{"type": "hadoop", "warehouse": t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := profileFrame(t, [][3]any{{int64(1), "Toronto", "d1"}, {int64(2), "Ottawa", "d1"}})
+	schema, err := icetable.ArrowSchemaToIcebergWithFreshIDs(arrowSchemaOf(f.Fields), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.CreateNamespace(ctx, icetable.Identifier{"gold"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// The table declares where its data goes, the way a managed table does.
+	if _, err := cat.CreateTable(ctx, icetable.Identifier{"gold", "managed"}, schema,
+		icecatalog.WithProperties(iceberg.Properties{
+			"format-version":  "2",
+			"write.data.path": dataPath,
+		})); err != nil {
+		t.Fatal(err)
+	}
+	target := contract.Target{Block: "b", Format: "iceberg", Catalog: "lake", Table: "gold.managed", Load: contract.Load{Mode: "append"}}
+	if _, err := WriteIceberg(ctx, cat, target, f, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	tbl, err := cat.LoadTable(ctx, icetable.Identifier{"gold", "managed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := tbl.Scan().PlanFiles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) == 0 {
+		t.Fatal("the append committed no data files")
+	}
+	ids := map[string]int{}
+	for _, fld := range tbl.Schema().Fields() {
+		ids[fld.Name] = fld.ID
+	}
+	for _, task := range tasks {
+		path := strings.TrimPrefix(task.File.FilePath(), "file://")
+		if !strings.HasPrefix(path, dataPath+"/") {
+			t.Fatalf("data file %s is not under the table's write.data.path %s", path, dataPath)
+		}
+		pf, err := file.OpenParquetFile(path, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := pf.MetaData().Schema.Root()
+		for i := 0; i < root.NumFields(); i++ {
+			col := root.Field(i)
+			want, known := ids[col.Name()]
+			if !known {
+				t.Fatalf("file column %q is not a column of the table", col.Name())
+			}
+			if col.FieldID() != int32(want) {
+				t.Fatalf("file column %q carries field id %d, table says %d", col.Name(), col.FieldID(), want)
+			}
+		}
+		pf.Close()
 	}
 }
