@@ -528,6 +528,15 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			res.Targets = append(res.Targets, w.Written)
 			if w.Merge != nil {
 				res.Merges = append(res.Merges, *w.Merge)
+				// A merge that could not keep the budget belongs beside the
+				// joins that could not, not only in the merge record: the
+				// operator reading a run asks one question about memory, and
+				// it should have one answer.
+				if w.Merge.OverBudget {
+					res.OverBudget = append(res.OverBudget,
+						fmt.Sprintf("merge into %s (held %s)", w.Merge.Table,
+							memory.FormatSize(w.Merge.Held)))
+				}
 			}
 			continue
 		}

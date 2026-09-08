@@ -326,8 +326,11 @@ process on ordinary work, and the honest advice is to leave it off unless the
 build side's cardinality is the thing you are afraid of.
 
 Where it cannot deliver, it now says so rather than reporting success — a join
-whose result alone exceeds the budget comes back with `overBudget` and the
-figure it actually held (§5).
+that exceeds the budget comes back with `overBudget` and the figure it actually
+held (§5). "Held" is the peak: the largest build-side partition and the table
+over it, or the result, whichever is bigger. It used to be the result alone,
+which meant a spilled join holding a whole partition resident reported the size
+of whatever it happened to return.
 
 **The probe side and the output no longer have to be held.** This was the whole
 problem, and §3a is the answer to it: `frame.Stream` is a sequence of batches,
@@ -360,7 +363,21 @@ Sizing it from a sampled cardinality estimate is the obvious next move.
 
 **Recursive re-partitioning is not implemented.** When the build side is so
 large that even 128 partitions do not bring a slice under the budget, the slice
-is joined anyway and the budget is exceeded for that partition.
+is joined anyway and the budget is exceeded for that partition. That case is
+now reported: the peak is what `held` carries, so a run that could not be
+divided far enough says so.
+
+**Skew is not handled, only reported.** When one key carries most of the build
+side, every row hashes to one partition and re-partitioning cannot separate
+rows that are genuinely equal. A block-nested-loop pass over an oversized
+partition would keep the budget here and is not implemented; the run reports
+`overBudget` with what the partition cost.
+
+**The superseded rows of a history merge are not spilled.** The streamed merge
+bounds both its inputs and its output; the rows it supersedes accumulate across
+every partition and stay resident until the commit. For a delta that is the
+day's changes. For a snapshot that changes a tracked column on every key it is
+the table. `MergeResult.held` and `overBudget` carry it.
 
 ---
 
@@ -468,7 +485,7 @@ fix: when the *output* is what does not fit, partitioning the build side cannot
 help. So a join now reports it:
 
 ```json
-{ "overBudget": ["orders_to_customers (result holds 2.97GiB)"] }
+{ "overBudget": ["orders_to_customers (held 2.97GiB)"] }
 ```
 
 That is the difference between a budget that is a guarantee and a budget that is

@@ -249,6 +249,20 @@ type MergeResult struct {
 	// was opened and the row already there still stands.
 	RowsUnchanged int `json:"rowsUnchanged,omitempty"`
 	DeleteFiles   int `json:"deleteFiles,omitempty"`
+
+	// Held is the most the streamed merge held at one time: the two halves of
+	// the partition being merged, and the superseded rows, which accumulate
+	// across every partition. Zero from the resident merge, which holds both
+	// sides and the whole result by construction and does not claim otherwise.
+	Held int64 `json:"held,omitempty"`
+	// OverBudget records that Held exceeded the declared budget.
+	//
+	// The partition count is fixed — eight or thirty-two — because neither
+	// side's size is known before the streams have been consumed, so it cannot
+	// be derived from the data the way a join's is. That makes measuring it
+	// the only honest option: a merge that did not fit says so, rather than
+	// the count being assumed adequate because it usually is.
+	OverBudget bool `json:"overBudget,omitempty"`
 }
 
 // MergeIceberg merges a frame into an Iceberg table by its declared keys.

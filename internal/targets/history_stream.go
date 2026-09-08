@@ -28,8 +28,17 @@ import (
 // partitioned by key onto disk as they stream past, and each partition is
 // then merged on its own with only its two halves resident. The output goes
 // to disk the same way and is read back into the table a batch at a time.
-// What stays in memory is one partition of each side, the rows the merge
-// supersedes (its changes, not the table) and the key maps of one partition.
+// What stays in memory is one partition of each side, the key maps of that
+// partition, and the rows the merge supersedes.
+//
+// That last one is the exception, and it is worth naming rather than passing
+// over: superseded rows accumulate across every partition and are not spilled.
+// For a delta merge they are the day's changes and the assumption holds. For a
+// snapshot that changes a tracked column on every key — a full reload, a source
+// that rewrote a field — they are the table, and the one thing this design does
+// not bound is the thing that grew. Spilling them is the fix and is not done
+// here; until it is, MergeResult.Held carries the peak and OverBudget says when
+// it was not kept, so the case is reported rather than assumed away.
 //
 // This is the same shape as the engine's grace join, applied to the one
 // operation that used to hold everything: ten million incoming rows, ten
@@ -285,6 +294,13 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 	var supersede *frame.Frame
 	var counts historyCounts
 	var written int64
+	// The peak this merge holds: the two halves of the partition being merged,
+	// plus the superseded rows, which accumulate across every partition and are
+	// not spilled. The package comment calls those "its changes, not the
+	// table", and for a delta merge they are. For a snapshot that closes most
+	// of what was open — a full reload, a source that changed a tracked column
+	// everywhere — they are the table, and nothing was measuring them.
+	var peak int64
 	for p := 0; p < parts; p++ {
 		inPart, _, err := inRun.Load(p)
 		if err != nil {
@@ -303,6 +319,9 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 			return nil, err
 		}
 		counts.add(c)
+		if held := inPart.Bytes() + openPart.Bytes() + supersedeBytes(supersede); held > peak {
+			peak = held
+		}
 		for r := 0; r < out.NumRows(); r++ {
 			if err := outRun.Append(p, out, r, written); err != nil {
 				return nil, err
@@ -322,6 +341,13 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 	if supersede == nil {
 		supersede = frame.New(fields)
 	}
+	// The superseded rows are still held at the commit, after the last
+	// partition has been merged and released.
+	if held := supersedeBytes(supersede); held > peak {
+		peak = held
+	}
+	res.Held = peak
+	res.OverBudget = budget.Exceeds(peak)
 	res.RowsWritten = int(written)
 	res.RowsClosed = counts.Closed
 	res.RowsDeleted = counts.Deleted
@@ -600,4 +626,12 @@ func (r *arrowReader) Next() bool {
 	}
 	r.cur = rec
 	return true
+}
+
+func supersedeBytes(f *frame.Frame) int64 {
+	if f == nil {
+		return 0
+	}
+
+	return f.Bytes()
 }
