@@ -27,6 +27,13 @@ psql() { docker exec "$PG" psql -U hive "$@"; }
 mkdir -p "$WAREHOUSE"
 chmod 777 "$WAREHOUSE"
 
+echo "==> waiting for Postgres"
+for _ in $(seq 1 60); do
+  docker exec "$PG" pg_isready -U hive >/dev/null 2>&1 && break
+  sleep 1
+done
+docker exec "$PG" pg_isready -U hive >/dev/null || { echo "    Postgres never came up"; exit 1; }
+
 echo "==> Postgres auth: SCRAM -> md5 for the Hive JDBC driver"
 docker exec "$PG" bash -c "sed -i 's/scram-sha-256/md5/g' /var/lib/postgresql/data/pg_hba.conf"
 psql -d postgres -qc "SET password_encryption='md5'; ALTER USER hive WITH PASSWORD 'hive123';"
