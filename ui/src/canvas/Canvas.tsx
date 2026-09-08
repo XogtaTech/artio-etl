@@ -8,7 +8,8 @@
  *
  * Missing positions are laid out deterministically by dependency depth, so a
  * hand-edited JSON committed straight to Bitbucket opens as a readable graph
- * instead of a pile of nodes at the origin.
+ * instead of a pile of nodes at the origin. A layer wider than a screenful
+ * wraps into sub-columns rather than running off the bottom.
  */
 
 import { useCallback, useMemo } from 'react'
@@ -16,7 +17,6 @@ import {
   Background,
   BackgroundVariant,
   Controls,
-  MiniMap,
   ReactFlow,
   type Edge,
   type Node,
@@ -29,9 +29,14 @@ import { joinInputs, type PipelineDocument, targetsOf } from '../state/pipeline'
 
 const COLUMN_WIDTH = 300
 const ROW_HEIGHT = 150
+// How tall a dependency layer is allowed to get before it wraps. A pipeline
+// reading forty tables has forty blocks at depth zero: in one column that is a
+// six-thousand-pixel strip, and fitView answers by zooming out until no node
+// can be read. Wrapping keeps a layer roughly as wide as it is tall, so the
+// graph stays square enough to frame.
+const MAX_ROWS_PER_LAYER = 8
 
 /** Below this many nodes the whole graph fits on screen, so a minimap is noise. */
-const MINIMAP_THRESHOLD = 6
 
 /** Depth = longest path from a source, so joins sit right of their inputs. */
 const layout = (document: PipelineDocument): Record<string, { x: number; y: number }> => {
@@ -48,20 +53,34 @@ const layout = (document: PipelineDocument): Record<string, { x: number; y: numb
     })
   }
 
-  const perColumn = new Map<number, number>()
   const positions: Record<string, { x: number; y: number }> = {}
   const order = [
     ...document.pipeline.blocks.map((block) => block.name),
     ...joins.map((join) => join.name),
   ]
-  order
-    .slice()
-    .sort((a, b) => (depth.get(a) ?? 0) - (depth.get(b) ?? 0))
-    .forEach((name) => {
-      const column = depth.get(name) ?? 0
-      const row = perColumn.get(column) ?? 0
-      perColumn.set(column, row + 1)
-      positions[name] = { x: 40 + column * COLUMN_WIDTH, y: 40 + row * ROW_HEIGHT }
+
+  // Group by dependency depth, keeping each layer in document order so a
+  // hand-edited file opens the way it reads.
+  const layers = new Map<number, string[]>()
+  order.forEach((name) => {
+    const d = depth.get(name) ?? 0
+    layers.set(d, [...(layers.get(d) ?? []), name])
+  })
+
+  // Layers left to right; a layer wider than MAX_ROWS_PER_LAYER wraps into
+  // however many sub-columns it needs, and the next layer starts clear of it.
+  let x = 40
+  ;[...layers.keys()]
+    .sort((a, b) => a - b)
+    .forEach((d) => {
+      const names = layers.get(d) ?? []
+      const subColumns = Math.max(1, Math.ceil(names.length / MAX_ROWS_PER_LAYER))
+      names.forEach((name, i) => {
+        const sub = Math.floor(i / MAX_ROWS_PER_LAYER)
+        const row = i % MAX_ROWS_PER_LAYER
+        positions[name] = { x: x + sub * COLUMN_WIDTH, y: 40 + row * ROW_HEIGHT }
+      })
+      x += subColumns * COLUMN_WIDTH
     })
   return positions
 }
@@ -141,20 +160,6 @@ export const Canvas = ({ document, selected, onSelect, onMove }: CanvasProps) =>
       >
         <Background variant={BackgroundVariant.Dots} gap={18} size={1.4} color="var(--canvas-dot)" />
         <Controls showInteractive={false} position="bottom-right" />
-        {/* A minimap of four nodes is furniture: it only earns its place once
-            the graph outgrows the viewport. Nodes are coloured by kind, and the
-            mask is visible — without both it renders as an empty white box. */}
-        {nodes.length > MINIMAP_THRESHOLD && (
-          <MiniMap
-            pannable
-            zoomable
-            position="top-right"
-            nodeStrokeWidth={2}
-            nodeColor={(node) => (node.type === 'join' ? 'var(--violet-600)' : 'var(--blue-600)')}
-            nodeStrokeColor="var(--border-strong)"
-            maskColor="rgba(102, 112, 133, 0.12)"
-          />
-        )}
       </ReactFlow>
       <div className="canvas-legend">
         <span>

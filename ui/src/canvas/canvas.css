@@ -198,9 +198,6 @@
   color: var(--text);
 }
 
-.react-flow__minimap {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
+/* The minimap was removed: it rendered its mask and never a single node,
+   so it was a white box pretending to be a map. */
+
