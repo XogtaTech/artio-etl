@@ -203,6 +203,13 @@ same pipeline documents the PySpark engine runs:
   uses, so ingestion and aggregation share one dashboard folder;
   `snook-etl metrics --manifest <file>` replays a manifest for a gateway that
   was away.
+- **Run manifests**: `--manifest-dir` writes two files per run. `<runId>.json`
+  is the manifest `schemas/run-manifest.schema.json` defines — the same shape
+  the PySpark engine emits, so one control-plane API serves both. Beside it,
+  `<runId>.detail.json` carries what that schema has no room for and this
+  engine reports anyway: quality violations, SCD2 merge accounting, rows read
+  per source, and the joins that spilled. Run ids are UUIDv7, so a directory
+  of them lists in the order the runs happened.
 - **CLI**: `validate`, `plan`, `lineage` (one document, or `--dir` for the
   whole estate as one graph), `run`, `metrics` — the same verbs as
   the PySpark engine, plus the metrics replay.

@@ -17,11 +17,11 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/xogtatech/snook-etl/internal/contract"
 	"github.com/xogtatech/snook-etl/internal/guards"
 	"github.com/xogtatech/snook-etl/internal/lineage"
+	"github.com/xogtatech/snook-etl/internal/manifest"
 	"github.com/xogtatech/snook-etl/internal/memory"
 	"github.com/xogtatech/snook-etl/internal/observe"
 	"github.com/xogtatech/snook-etl/internal/runner"
@@ -45,6 +45,9 @@ func main() {
 		"Prometheus Pushgateway base URL to push the run's last-run gauges to (default $SNOOK_PUSHGATEWAY); empty means no push")
 	manifestIn := fs.String("manifest", "", "metrics: a run manifest to push the gauges of")
 	dryRun := fs.Bool("dry-run", false, "resolve and compute but write nothing")
+	commitSha := fs.String("commit-sha", "",
+		"the commit the document was read at; recorded in the manifest. "+
+			"Empty is written as \"local\", which marks a run against a working copy")
 	lineageDir := fs.String("dir", "",
 		"lineage: a directory of pipeline documents to emit the whole graph of, instead of --file")
 	memSize := fs.String("memory", "",
@@ -199,7 +202,9 @@ func main() {
 			Ctx:           ctx,
 		})
 		if *manifestDir != "" {
-			if err := writeManifest(*manifestDir, res); err != nil {
+			if err := writeManifest(*manifestDir, doc, res, manifest.Options{
+				CommitSha: *commitSha, DryRun: *dryRun,
+			}); err != nil {
 				fmt.Fprintf(os.Stderr, "warning: could not write manifest: %v\n", err)
 			}
 		}
@@ -336,17 +341,34 @@ func printLineageAcross(dir string) {
 	fmt.Println(string(out))
 }
 
-func writeManifest(dir string, res *runner.Result) error {
+// writeManifest writes the run as two files.
+//
+// `<runId>.json` is the manifest the control-plane API serves and the UI
+// reads, in the shape schemas/run-manifest.schema.json defines — the same
+// name and shape the archived engine writes, so one API can serve both.
+//
+// `<runId>.detail.json` is the engine's own Result: quality violations, merge
+// accounting, rows read, joins that spilled. The schema sets
+// additionalProperties false, so none of it can travel inside the manifest,
+// and it is far too useful to drop on the floor for that.
+func writeManifest(dir string, doc *contract.Document, res *runner.Result, opts manifest.Options) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	name := fmt.Sprintf("%s-%s.json", res.RunID, time.Now().UTC().Format("20060102T150405Z"))
-	raw, err := json.MarshalIndent(res, "", "  ")
+	raw, err := json.MarshalIndent(manifest.Build(doc, res, opts), "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, res.RunID+".json"), raw, 0o644); err != nil {
+		return err
+	}
+
+	detail, err := json.MarshalIndent(res, "", "  ")
 	if err != nil {
 		return err
 	}
 
-	return os.WriteFile(filepath.Join(dir, name), raw, 0o644)
+	return os.WriteFile(filepath.Join(dir, res.RunID+".detail.json"), detail, 0o644)
 }
 
 func fatal(code, msg string) {

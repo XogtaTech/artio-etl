@@ -113,10 +113,14 @@ type Options struct {
 func Run(doc *contract.Document, opts Options) (*Result, error) {
 	started := time.Now().UTC()
 	res := &Result{
-		Pipeline:  doc.Pipeline.Name,
-		RowsRead:  map[string]int64{},
-		RunID:     fmt.Sprintf("go-%d", started.UnixNano()),
-		StartedAt: started.Format(time.RFC3339),
+		Pipeline: doc.Pipeline.Name,
+		RowsRead: map[string]int64{},
+		RunID:    newRunID(started),
+		// UTC with a Z, not RFC3339 in local time. A manifest travels between
+		// machines and a "-04:00" offset makes two runs on two hosts
+		// incomparable without knowing where each ran; the schema requires the
+		// Z form for that reason.
+		StartedAt: started.UTC().Format("2006-01-02T15:04:05.000Z"),
 		Status:    "succeeded",
 		Nodes:     map[string]int{},
 	}

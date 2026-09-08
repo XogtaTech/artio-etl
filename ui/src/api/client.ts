@@ -193,15 +193,32 @@ export interface RunStage {
 }
 
 export interface RunManifest {
+  manifestVersion?: string
   runId: string
-  pipeline: { name: string; commitSha: string }
-  mode: string
+  /**
+   * Optional in the type, required by the schema. The API serves manifests
+   * written by two engines and this screen must survive one that is wrong —
+   * reading `pipeline.commitSha` off a manifest whose `pipeline` was a bare
+   * string is what used to take the Runs screen down.
+   */
+  pipeline?: { name: string; commitSha: string }
+  mode?: string
   status: 'running' | 'succeeded' | 'failed' | 'cancelled'
   startedAt: string
   finishedAt?: string | null
+  parameters?: Record<string, string>
+  /** Only the PySpark engine times individual stages; the Go engine omits them. */
   stages?: RunStage[]
-  targets?: Array<{ table: string; mode: string; status: string; rowsWritten?: number }>
-  error?: { code: string; message: string; stage: string; retryable: boolean } | null
+  targets?: Array<{
+    block?: string
+    table: string
+    catalog?: string
+    format?: string
+    mode: string
+    status: string
+    rowsWritten?: number
+  }>
+  error?: { code: string; message: string; stage: string; retryable: boolean; path?: string } | null
 }
 
 export const listRuns = async (): Promise<{ status: ApiStatus; runs: RunManifest[] }> => {

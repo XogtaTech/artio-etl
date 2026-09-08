@@ -210,7 +210,7 @@ export const RunsScreen = ({ offline }: { offline: boolean }) => {
             <th>Run</th>
             <th>Pipeline</th>
             <th>Started</th>
-            <th>Stages</th>
+            <th>Rows written</th>
             <th>Status</th>
           </tr>
         </thead>
@@ -221,14 +221,22 @@ export const RunsScreen = ({ offline }: { offline: boolean }) => {
                 {run.runId.slice(0, 18)}…
               </td>
               <td>
-                <span className="mono">{run.pipeline.name}</span>
+                {/* Read defensively. These come from an API serving manifests
+                    written by two engines, and a run that cannot be rendered
+                    should be a row that says so, not a screen that goes
+                    white. */}
+                <span className="mono">{run.pipeline?.name ?? 'unknown'}</span>
                 <div className="description mono" style={{ fontSize: 10.5 }}>
-                  {run.pipeline.commitSha.slice(0, 10)}
+                  {run.pipeline?.commitSha?.slice(0, 10) ?? '—'}
                 </div>
               </td>
               <td style={{ color: 'var(--text-muted)' }}>{run.startedAt.replace('T', ' ').replace('Z', '')}</td>
-              <td style={{ color: 'var(--text-muted)' }}>
-                {(run.stages ?? []).length}
+              <td style={{ color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                {/* Rows rather than a stage count: every manifest carries
+                    targets, only one of the two engines carries stages, and a
+                    bare "0" for the other would read as a run that did
+                    nothing. */}
+                {rowsWritten(run) ?? '—'}
                 {run.error && <div className="description">{run.error.code}</div>}
               </td>
               <td>
@@ -243,6 +251,14 @@ export const RunsScreen = ({ offline }: { offline: boolean }) => {
       </table>
     </div>
   )
+}
+
+/** Total rows a run wrote, or null when no target reported any. */
+const rowsWritten = (run: RunManifest): number | null => {
+  const counted = (run.targets ?? []).filter((target) => typeof target.rowsWritten === 'number')
+  if (counted.length === 0) return null
+
+  return counted.reduce((total, target) => total + (target.rowsWritten ?? 0), 0)
 }
 
 const statusTone = (status: RunManifest['status']): string =>
