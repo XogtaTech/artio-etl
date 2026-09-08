@@ -114,7 +114,11 @@
       "type": "object",
       "required": ["block", "table", "mode", "status"],
       "properties": {
-        "block": { "type": "string", "pattern": "^df_[a-z0-9_]*$" },
+        "block": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "The dataframe that fed this target, spelled as pipeline.schema.json spells a dataframe name. The \"df_\" prefix is a convention in some documents, not a rule; requiring it here made a valid pipeline unable to produce a valid manifest."
+        },
         "table": { "type": "string", "minLength": 1 },
         "catalog": { "type": "string", "minLength": 1 },
         "format": { "enum": ["iceberg", "delta"] },
