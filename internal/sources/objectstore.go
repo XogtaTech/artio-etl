@@ -5,4 +5,11 @@ package sources
 // metadata lives in s3://, gs:// or abfs:// fails to load with "io scheme
 // not registered" — which is every table a REST catalog on MinIO or a
 // cloud bucket holds. snook-load learned the same lesson.
-import _ "github.com/apache/iceberg-go/io/gocloud"
+import (
+	_ "github.com/apache/iceberg-go/io/gocloud"
+
+	// And HDFS, for the same reason one layer along: the Hive catalog kind
+	// is the one whose warehouse is usually not an object store at all. This
+	// package does not exist upstream — see SNOOK-PATCHES.md in the fork.
+	_ "github.com/apache/iceberg-go/io/hdfs"
+)

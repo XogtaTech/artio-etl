@@ -135,8 +135,12 @@ same pipeline documents the PySpark engine runs:
   `hive` is a Hive Metastore over Thrift — the one catalog here that is not a
   cloud service, and the one a bank is most likely to already run. The
   metastore records where a table's metadata lives and nothing more, so the
-  warehouse can be any filesystem the engine can reach. `deploy/hive-test`
-  brings a metastore up and the live tests write a table through it.
+  warehouse can be any filesystem the engine can reach, **`hdfs://` included**:
+  the fork carries an HDFS FileIO that upstream does not have, since a
+  metastore's warehouse is usually not an object store at all. It speaks to a
+  cluster with simple authentication; Kerberos and encryption zones are not
+  wired up. `deploy/hive-test` brings a metastore up and the live tests write
+  a table through it, over a local warehouse and over HDFS.
   `biglake` is
   Google's Iceberg REST endpoint, opened with a refreshing Google token (a
   service-account key, or Application Default Credentials where an identity is

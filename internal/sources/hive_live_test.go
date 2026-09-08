@@ -3,9 +3,11 @@ package sources
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/apache/iceberg-go"
 	icecatalog "github.com/apache/iceberg-go/catalog"
@@ -89,13 +91,18 @@ func TestHiveMetastoreTakesAnIcebergTable(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 
-	ns := table.Identifier{"snook_probe"}
+	// A namespace per run. A fixed name survives in the metastore with the
+	// location it was first created under, so a run against a different
+	// warehouse inherits the old one and fails on a path this metastore
+	// cannot see — which is a property of the leftover, not of the code.
+	name := fmt.Sprintf("snook_probe_%d", time.Now().UnixNano())
+	ns := table.Identifier{name}
 	if err := cat.CreateNamespace(ctx, ns, iceberg.Properties{}); err != nil &&
 		!errors.Is(err, icecatalog.ErrNamespaceAlreadyExists) {
 		t.Fatalf("create the namespace: %v", err)
 	}
-	ident := table.Identifier{"snook_probe", "smoke"}
-	_ = cat.DropTable(ctx, ident)
+	ident := table.Identifier{name, "smoke"}
+	t.Cleanup(func() { _ = cat.DropNamespace(context.Background(), ns) })
 
 	schema := iceberg.NewSchema(0,
 		iceberg.NestedField{ID: 1, Name: "id", Type: iceberg.PrimitiveTypes.Int64, Required: true},

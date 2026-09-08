@@ -38,7 +38,7 @@ services:
       # fails with "guarantee(PageArmed == 0)" and the JVM aborts mid-startup.
       # The flag swaps that mechanism for memory barriers. Emulation-only
       # workaround; harmless on a native amd64 host.
-      SERVICE_OPTS: "-XX:+UseMembar -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://postgres:5432/metastore_snooketl"
+      SERVICE_OPTS: "-XX:+UseMembar -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://snooketl-hive-pg:5432/metastore_snooketl"
       # Skip schematool: seed.sh provisions the schema. Under emulation
       # schematool hangs or core-dumps, and it has nothing to do once the
       # schema exists.
@@ -59,6 +59,39 @@ services:
     ports:
       - "9083:9083"
 
+  # The same metastore with its warehouse on HDFS, for `--profile hdfs`. It
+  # joins artio-dr's test network to reach that cluster's namenode, and keeps
+  # its own Postgres for the metastore database. See README.md; the tests have
+  # to run on that network too, because HDFS hands a reader a datanode address
+  # the host cannot route to.
+  #
+  # Its database is addressed as snooketl-hive-pg, not postgres: artio's
+  # compose has a host of that name on the shared network too, and this
+  # container would otherwise resolve whichever answered first and die on a
+  # database that is not there.
+  metastore-hdfs:
+    image: apache/hive:3.1.3
+    hostname: metastore-hdfs
+    container_name: snooketl-hive-metastore-hdfs
+    profiles: ["hdfs"]
+    environment:
+      SERVICE_NAME: metastore
+      DB_DRIVER: postgres
+      HIVE_CUSTOM_CONF_DIR: /hive_custom_conf
+      SERVICE_OPTS: "-XX:+UseMembar -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://snooketl-hive-pg:5432/metastore_snooketl"
+      IS_RESUME: "true"
+    volumes:
+      - ./conf-hdfs:/hive_custom_conf:ro
+    networks: [hive-test-net, artio]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9084:9083"
+
 networks:
   hive-test-net:
     driver: bridge
+  artio:
+    external: true
+    name: artio-test_artio-test-net
