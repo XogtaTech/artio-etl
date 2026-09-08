@@ -27,6 +27,13 @@ import {
   SettingsScreen,
 } from '../screens/OtherScreens'
 
+import { BrandMark } from '../brand/BrandMark'
+
+/** The ingestion tool's address, overridable for a deployment that splits
+ *  the two across hosts. */
+const INGESTION_URL =
+  (import.meta.env.VITE_INGESTION_URL as string | undefined) ?? 'http://localhost:5199'
+
 type ScreenName = 'overview' | 'pipelines' | 'connections' | 'runs' | 'settings'
 
 const SCREENS: Array<{ id: ScreenName; label: string; icon: JSX.Element; eyebrow: string }> = [
@@ -70,16 +77,26 @@ export const App = () => {
   const current = useMemo(() => SCREENS.find((entry) => entry.id === screen)!, [screen])
   const offline = status === 'offline'
 
+  // Where the authoring tool is. Same machine by default; VITE_INGESTION_URL
+  // moves it without a rebuild of anything but this app.
+
   return (
     <div className="shell">
       <nav className="sidebar">
         <div className="brand">
-          <div className="brand-tile">E</div>
+          <span className="brand-mark"><BrandMark height={40} /></span>
           <div>
             <div className="brand-name">Snook ETL</div>
             <div className="brand-by">BY XOGTATECH</div>
           </div>
         </div>
+
+        {/* The two tools are one product and one estate: a contract authored
+            next door is what these pipelines read. A person who needs the
+            other one should not have to be told its port. */}
+        <a className="tool-switch" href={INGESTION_URL}>
+          Ingestion &amp; contracts →
+        </a>
 
         <div className="nav">
           {SCREENS.map((entry) => (
