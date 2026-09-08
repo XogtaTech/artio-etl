@@ -58,6 +58,15 @@ const (
 //
 // hive and sql exist in the dependency and are deliberately absent: surface
 // with no deployment behind it is surface that cannot be tested.
+//
+// Hive is wanted — it is the catalog a bank already has, and the estate now
+// runs a metastore to test against (deploy/blogstack, hive-metastore). It is
+// still not listed because the dependency's Hive client cannot complete a
+// single call against one: Hive 4.0.1 answers "Invalid method name:
+// get_table", which is the pre-3 Thrift API the client speaks, and Hive 3.1.3
+// closes the connection on the first request with no server-side log. The
+// driver is not imported for the same reason. internal/sources/hive_live_test.go
+// records the attempt and runs the moment the client can talk to a metastore.
 var supportedCatalogKinds = map[string]string{
 	"hadoop":         "hadoop",
 	"iceberg-hadoop": "hadoop",
