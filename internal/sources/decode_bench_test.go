@@ -108,7 +108,7 @@ func BenchmarkDriverScanOnly(b *testing.B) {
 	cols := benchColumns(99, "cs")
 	names := make([]string, len(cols))
 	for i, c := range cols {
-		names[i] = quoteIdent(c.Name)
+		names[i], _ = quoteIdent(c.Name)
 	}
 	query := "SELECT " + names[0]
 	for _, n := range names[1:] {
@@ -145,9 +145,11 @@ func BenchmarkDriverScanOnly(b *testing.B) {
 
 // benchQuery builds the same 100-column SELECT the other benchmarks use.
 func benchQuery(cols []contract.Column) string {
-	q := "SELECT " + quoteIdent(cols[0].Name)
+	first, _ := quoteIdent(cols[0].Name)
+	q := "SELECT " + first
 	for _, c := range cols[1:] {
-		q += ", " + quoteIdent(c.Name)
+		next, _ := quoteIdent(c.Name)
+		q += ", " + next
 	}
 	return q + " FROM bench.customers"
 }

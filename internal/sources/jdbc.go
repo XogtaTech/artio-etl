@@ -629,7 +629,11 @@ func buildQueryWithFilters(
 	}
 	names := make([]string, 0, len(cols))
 	for _, c := range cols {
-		names = append(names, quoteIdent(c.Name))
+		quoted, err := quoteIdent(c.Name)
+		if err != nil {
+			return "", ds, err
+		}
+		names = append(names, quoted)
 	}
 	if len(names) == 0 {
 		names = append(names, "*")
@@ -714,12 +718,24 @@ func headRows(f *frame.Frame, n int) *frame.Frame {
 // Both Postgres and MySQL (in ANSI_QUOTES-less default mode) accept double
 // quotes for identifiers in a SELECT list of this shape; the fixtures use plain
 // lowercase names, and anything exotic is rejected rather than interpolated.
-func quoteIdent(name string) string {
-	if strings.ContainsAny(name, `"'`+"`;()") {
-		// Never interpolate something that could close the identifier.
-		return "/* rejected */ NULL"
+func quoteIdent(name string) (string, error) {
+	if strings.TrimSpace(name) == "" {
+		return "", fmt.Errorf("UNSUPPORTED_SOURCE: a column with no name cannot be selected")
 	}
-	return name
+	if strings.ContainsAny(name, `"'`+"`;()"+" \t\r\n") {
+		// Never interpolate something that could close the identifier — and
+		// never quietly substitute for it either. This used to return
+		// "/* rejected */ NULL", which is valid SQL: the read succeeded, the
+		// column came back null for every row, and a document with a mistyped
+		// name produced a run that looked like it had worked. A name this
+		// engine will not interpolate is an error, the way an unusable table
+		// name already was.
+		return "", fmt.Errorf(
+			"UNSUPPORTED_SOURCE: %q is not a column name this engine will select; "+
+				"quotes, spaces, semicolons and parentheses are not part of one", name)
+	}
+
+	return name, nil
 }
 
 // safeTable checks the table a document names before it reaches a FROM clause.
