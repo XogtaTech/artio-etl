@@ -89,9 +89,19 @@ interface RemotePipeline extends RemoteSummary {
  * pipelines should not serialise a thousand documents to render a picker — so
  * the editor pays one request per pipeline it is about to show.
  */
+/** A list, whatever the control plane actually sent.
+ *
+ *  The promise at the top of this file is that a call degrades rather than
+ *  breaks. It held for a request that fails and not for one that succeeds with
+ *  a body of the wrong shape: `page.runs` on a response that is an array gives
+ *  undefined, and the screen reading `.length` off it goes white. A proxy
+ *  answering 200 with an error page is enough to do it.
+ */
+const asList = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : [])
+
 export const listPipelines = async (): Promise<PipelineListing> => {
   try {
-    const summaries = await request<RemoteSummary[]>('/pipelines')
+    const summaries = asList<RemoteSummary>(await request('/pipelines'))
     const pipelines = await Promise.all(
       summaries.map(async (summary) => {
         const full = await request<RemotePipeline>(`/pipelines/${summary.path}`)
@@ -168,7 +178,7 @@ export interface Connection {
 
 export const listConnections = async (): Promise<{ status: ApiStatus; connections: Connection[] }> => {
   try {
-    return { status: 'live', connections: await request<Connection[]>('/connections') }
+    return { status: 'live', connections: asList<Connection>(await request('/connections')) }
   } catch {
     return { status: 'offline', connections: [] }
   }
@@ -196,8 +206,8 @@ export interface RunManifest {
 
 export const listRuns = async (): Promise<{ status: ApiStatus; runs: RunManifest[] }> => {
   try {
-    const page = await request<{ runs: RunManifest[] }>('/runs')
-    return { status: 'live', runs: page.runs }
+    const page = await request<{ runs: RunManifest[] } | RunManifest[]>('/runs')
+    return { status: 'live', runs: asList<RunManifest>(Array.isArray(page) ? page : page?.runs) }
   } catch {
     return { status: 'offline', runs: [] }
   }
