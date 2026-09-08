@@ -16,6 +16,7 @@ package sources
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ import (
 	icetable "github.com/apache/iceberg-go/table"
 
 	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/decimal"
 	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
@@ -119,10 +121,24 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt
 			continue
 		}
 		k := kindFromArrow(f.Type)
+		precision, scale := arrowDecimalType(f.Type)
 		if t, ok := declared[strings.ToLower(f.Name)]; ok {
-			k = frame.KindFromContract(t)
+			// A declared type wins, and carries its own precision and scale:
+			// dropping them here rebuilt the column at scale zero, which
+			// renders the unscaled integer rather than the number.
+			declaredKind, p, sc, err := frame.TypeFromContract(t)
+			if err != nil {
+				return nil, fmt.Errorf("column %q: %w", f.Name, err)
+			}
+			k, precision, scale = declaredKind, p, sc
 		}
-		fields[i] = frame.Field{Name: f.Name, Kind: k}
+		if k == frame.KindDecimal && precision > decimal.MaxPrecision {
+			return nil, fmt.Errorf(
+				"column %q is decimal(%d,%d): this engine carries %d significant "+
+					"digits exactly, and will not read a wider one as a float",
+				f.Name, precision, scale, decimal.MaxPrecision)
+		}
+		fields[i] = frame.Field{Name: f.Name, Kind: k, Precision: precision, Scale: scale}
 	}
 
 	// An Arrow record is already a batch of columns, so it is the natural unit
@@ -161,8 +177,13 @@ func kindFromArrow(t arrow.DataType) frame.Kind {
 	case arrow.INT8, arrow.INT16, arrow.INT32, arrow.INT64,
 		arrow.UINT8, arrow.UINT16, arrow.UINT32, arrow.UINT64:
 		return frame.KindInt
-	case arrow.FLOAT16, arrow.FLOAT32, arrow.FLOAT64, arrow.DECIMAL128, arrow.DECIMAL256:
+	case arrow.FLOAT16, arrow.FLOAT32, arrow.FLOAT64:
 		return frame.KindFloat
+	case arrow.DECIMAL128, arrow.DECIMAL256:
+		// Decimals mapped to KindFloat here, which meant a table read from
+		// Iceberg lost its exactness at the door — and Iceberg to ETL to
+		// Iceberg is the path this engine is actually used on.
+		return frame.KindDecimal
 	case arrow.BOOL:
 		return frame.KindBool
 	case arrow.DATE32, arrow.DATE64:
@@ -207,9 +228,17 @@ func valueFromArrow(col arrow.Array, i int, k frame.Kind) frame.Value {
 		return frame.Time(a.Value(i).ToTime(unit).UTC())
 	case *array.Decimal128:
 		dt := a.DataType().(*arrow.Decimal128Type)
+		if k == frame.KindDecimal {
+			return decimalFromBig(a.Value(i).BigInt(), dt.Scale)
+		}
+		// The column was declared double, so the operator asked for a float.
 		return frame.Float(a.Value(i).ToFloat64(dt.Scale))
 	case *array.Decimal256:
 		dt := a.DataType().(*arrow.Decimal256Type)
+		if k == frame.KindDecimal {
+			return decimalFromBig(a.Value(i).BigInt(), dt.Scale)
+		}
+
 		return frame.Float(a.Value(i).ToFloat64(dt.Scale))
 	}
 	return frame.Str(col.ValueStr(i))
@@ -372,4 +401,33 @@ func scanFields(ctx context.Context, tbl *icetable.Table, filter iceberg.Boolean
 		return nil, fmt.Errorf("READ_FAILED: %v", err)
 	}
 	return fieldsFromArrowSchema(schema), nil
+}
+
+// arrowDecimalType reads an Arrow decimal's precision and scale; zero for any
+// other type.
+func arrowDecimalType(t arrow.DataType) (int32, int32) {
+	switch dt := t.(type) {
+	case *arrow.Decimal128Type:
+		return dt.Precision, dt.Scale
+	case *arrow.Decimal256Type:
+		return dt.Precision, dt.Scale
+	}
+
+	return 0, 0
+}
+
+// decimalFromBig narrows Arrow's 128- or 256-bit unscaled integer to the
+// int64 this engine carries.
+//
+// A value too wide is a null rather than a truncation. It should not arrive —
+// the schema is checked when the read opens and a wider decimal is refused
+// there — but a table whose declared precision understates its data would
+// otherwise silently produce a wrong number, which is the failure this whole
+// type exists to prevent.
+func decimalFromBig(unscaled *big.Int, scale int32) frame.Value {
+	if !unscaled.IsInt64() {
+		return frame.NullOf(frame.KindDecimal)
+	}
+
+	return frame.Decimal(unscaled.Int64(), scale)
 }

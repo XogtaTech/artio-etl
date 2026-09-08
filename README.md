@@ -221,6 +221,13 @@ same pipeline documents the PySpark engine runs:
   more precision than its column declares reads as null rather than being
   quietly rounded to fit.
 
+  Reading from Iceberg is exact too, which is the boundary that matters: an
+  Iceberg `decimal(p,s)` becomes a decimal rather than a double, and a table
+  whose decimal is wider than 18 digits is refused when the read opens rather
+  than silently read as a float. `internal/targets` covers the write, so the
+  Iceberg-to-ETL-to-Iceberg loop the platform runs on is exact end to end and
+  the committed table declares a real Iceberg decimal.
+
   Arithmetic *transforms* on a decimal — multiply, divide, the scalar function
   library — are not implemented and refuse rather than falling back to float.
   That boundary is deliberate: exact or an error, never a plausible number.

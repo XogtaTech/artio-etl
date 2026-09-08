@@ -1,0 +1,171 @@
+package sources
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/decimal128"
+	"github.com/apache/arrow-go/v18/arrow/memory"
+	"github.com/apache/iceberg-go"
+	icetable "github.com/apache/iceberg-go/table"
+
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/frame"
+)
+
+// Reading a decimal out of Iceberg.
+//
+// This boundary was the last place money went through a float64, and it is the
+// one that matters most: Iceberg to ETL to Iceberg is the path this engine is
+// used on. Both Arrow decimal branches called ToFloat64 unconditionally, so
+// declaring a column decimal in the document changed nothing — the values had
+// already been through a float by the time the declaration was consulted.
+func writeDecimalTable(t *testing.T, precision, scale int32, unscaled []int64) Catalogs {
+	t.Helper()
+	ctx := context.Background()
+	cats := Catalogs{"lake": {Kind: "hadoop", Warehouse: t.TempDir()}}
+	cat, err := openCatalog(ctx, "lake", cats["lake"])
+	if err != nil {
+		t.Fatalf("open catalog: %v", err)
+	}
+
+	schema := iceberg.NewSchema(0,
+		iceberg.NestedField{ID: 1, Name: "payment_id", Type: iceberg.PrimitiveTypes.Int64},
+		iceberg.NestedField{
+			ID: 2, Name: "amount",
+			Type: iceberg.DecimalTypeOf(int(precision), int(scale)),
+		},
+	)
+	if err := cat.CreateNamespace(ctx, icetable.Identifier{"ledger"}, nil); err != nil {
+		t.Fatalf("create namespace: %v", err)
+	}
+	tbl, err := cat.CreateTable(ctx, icetable.Identifier{"ledger", "payments"}, schema)
+	if err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+
+	arrowSchema := arrow.NewSchema([]arrow.Field{
+		{Name: "payment_id", Type: arrow.PrimitiveTypes.Int64, Nullable: true},
+		{Name: "amount", Type: &arrow.Decimal128Type{Precision: precision, Scale: scale}, Nullable: true},
+	}, nil)
+
+	b := array.NewRecordBuilder(memory.DefaultAllocator, arrowSchema)
+	defer b.Release()
+	ids := make([]int64, len(unscaled))
+	amounts := make([]decimal128.Num, len(unscaled))
+	for i, u := range unscaled {
+		ids[i] = int64(i + 1)
+		amounts[i] = decimal128.FromI64(u)
+	}
+	b.Field(0).(*array.Int64Builder).AppendValues(ids, nil)
+	b.Field(1).(*array.Decimal128Builder).AppendValues(amounts, nil)
+	rec := b.NewRecord()
+	defer rec.Release()
+
+	txn := tbl.NewTransaction()
+	rdr, err := array.NewRecordReader(arrowSchema, []arrow.Record{rec})
+	if err != nil {
+		t.Fatalf("record reader: %v", err)
+	}
+	defer rdr.Release()
+	if err := txn.Append(ctx, rdr, nil); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if _, err := txn.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	return cats
+}
+
+func TestAnIcebergDecimalArrivesExact(t *testing.T) {
+	// 0.01, 123.45 and a value whose float64 reading is not itself: 8.07 is
+	// 8.069999999999999 as a double, so a float round trip is visible.
+	cats := writeDecimalTable(t, 11, 2, []int64{1, 12345, 807})
+
+	f, _, err := Read(contract.Source{Kind: "iceberg", Catalog: "lake", Table: "ledger.payments"},
+		[]contract.Column{{Name: "amount", Type: "decimal(11,2)", Keep: true}}, nil, cats)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if got := f.Fields[0].Kind; got != frame.KindDecimal {
+		t.Fatalf("amount came back as %v, not a decimal", got)
+	}
+	if f.Fields[0].Scale != 2 || f.Fields[0].Precision != 11 {
+		t.Fatalf("precision/scale = %d/%d, want 11/2", f.Fields[0].Precision, f.Fields[0].Scale)
+	}
+
+	// Assert the cell's kind, not only its rendering. A float64 0.01 prints as
+	// "0.01" too, so a rendering check passes against the very bug this test
+	// exists for: the column widens to hold whatever it is given, and the
+	// float goes through wearing the right clothes.
+	want := []string{"0.01", "123.45", "8.07"}
+	for i, w := range want {
+		cell := f.Col(0).At(i)
+		if cell.Kind != frame.KindDecimal {
+			t.Errorf("row %d arrived as %v, not a decimal — it went through a float", i, cell.Kind)
+		}
+		if got := cell.String(); got != w {
+			t.Errorf("row %d = %s, want %s", i, got, w)
+		}
+	}
+}
+
+// The declaration is what decides. A column an operator declares double is
+// still read as one, because they asked for it.
+func TestADecimalDeclaredDoubleIsStillAFloat(t *testing.T) {
+	cats := writeDecimalTable(t, 11, 2, []int64{12345})
+
+	f, _, err := Read(contract.Source{Kind: "iceberg", Catalog: "lake", Table: "ledger.payments"},
+		[]contract.Column{{Name: "amount", Type: "double", Keep: true}}, nil, cats)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if got := f.Fields[0].Kind; got != frame.KindFloat {
+		t.Fatalf("a column declared double came back as %v", got)
+	}
+}
+
+// Undeclared, the table's own type decides — and an Iceberg decimal is a
+// decimal, not a double. This is the case that was silently wrong: the schema
+// said decimal, the engine said float, and nothing in between disagreed.
+func TestAnUndeclaredIcebergDecimalIsNotSilentlyAFloat(t *testing.T) {
+	cats := writeDecimalTable(t, 9, 4, []int64{10001})
+
+	f, _, err := Read(contract.Source{Kind: "iceberg", Catalog: "lake", Table: "ledger.payments"},
+		nil, nil, cats)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	for i, fl := range f.Fields {
+		if fl.Name != "amount" {
+			continue
+		}
+		if fl.Kind != frame.KindDecimal || fl.Scale != 4 {
+			t.Fatalf("amount = %v scale %d, want a decimal at scale 4", fl.Kind, fl.Scale)
+		}
+		if cell := f.Col(i).At(0); cell.Kind != frame.KindDecimal || cell.String() != "1.0001" {
+			t.Fatalf("value = %s (%v), want 1.0001 as a decimal", cell.String(), cell.Kind)
+		}
+	}
+}
+
+// A table wider than an int64 carries is refused when the read opens, naming
+// the limit — not read as a float and not truncated per row.
+func TestAWiderIcebergDecimalIsRefusedAtTheDoor(t *testing.T) {
+	cats := writeDecimalTable(t, 30, 2, []int64{100})
+
+	_, _, err := Read(contract.Source{Kind: "iceberg", Catalog: "lake", Table: "ledger.payments"},
+		nil, nil, cats)
+	if err == nil {
+		t.Fatal("decimal(30,2) must be refused rather than read as a float")
+	}
+	for _, want := range []string{"decimal(30,2)", "18"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the message is missing %q: %v", want, err)
+		}
+	}
+}
