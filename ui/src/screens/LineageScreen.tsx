@@ -127,7 +127,11 @@ export const LineageScreen = ({ offline, onOpenPipeline }: LineageScreenProps) =
         source: edge.from,
         target: edge.to,
         animated: false,
-        className: lit !== null && !(lit.has(edge.from) && lit.has(edge.to)) ? 'dimmed' : '',
+        // Three states, not two: with nothing selected an edge is ordinary;
+        // inside a selected neighbourhood it is part of the traced path and
+        // is drawn in the accent; outside it recedes.
+        className:
+          lit === null ? '' : lit.has(edge.from) && lit.has(edge.to) ? 'lit' : 'dimmed',
       })),
     [graph, lit],
   )
@@ -221,7 +225,7 @@ export const LineageScreen = ({ offline, onOpenPipeline }: LineageScreenProps) =
             {/* Finding a node by name, because hunting for one table on a
                 canvas of forty pipelines is not a thing anyone should have to
                 do, and the canvas is the wrong tool for "where is X". */}
-            <div className="lineage-list">
+            <div className="lineage-list lineage-find">
               <label className="label" htmlFor="lineage-find">
                 Find
               </label>

@@ -155,10 +155,6 @@
   margin-top: 6px;
 }
 
-.react-flow__edge.dimmed {
-  opacity: 0.18;
-}
-
 .lineage-hint {
   color: var(--text-faint);
   margin-left: auto;
@@ -169,4 +165,32 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(360px, 1fr) auto;
   }
+}
+
+/* The find field: label above its input, both full width. */
+.lineage-find .label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.lineage-find .input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* Edges carry the trace, so they get an explicit colour rather than React
+   Flow's default grey — which is nearly invisible on the dark ground and
+   indistinguishable from a dimmed edge on the light one. */
+.react-flow__edge-path {
+  stroke: var(--text-faint);
+  stroke-width: 1.4;
+}
+
+.react-flow__edge.lit .react-flow__edge-path {
+  stroke: var(--blue-600);
+  stroke-width: 2;
+}
+
+.react-flow__edge.dimmed {
+  opacity: 0.12;
 }
