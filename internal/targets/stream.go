@@ -119,27 +119,58 @@ func newStagingDir(opts Options, table string) (string, error) {
 	return dir, nil
 }
 
-// promote swaps a staged table directory into its final home. The old data
-// moves aside first and is removed only once the rename has succeeded, so a
-// crash between the two renames leaves the previous version in place rather
-// than nothing at all.
+// promote swaps a staged table directory into its final home.
+//
+// The old data moves aside first and is removed only once the new data is in
+// place, so an interruption between the two renames leaves the previous
+// version rather than nothing at all.
+//
+// The removal used to be a `defer`, which made that claim true for a crash —
+// where a deferred call never runs — and false for the more likely failure,
+// an error. A returned error runs deferred calls: the second rename failing
+// (a full disk, a permission, a staging directory across a device boundary)
+// deleted the only remaining copy of the table on its way out. The table was
+// then gone, not stale.
+//
+// So: delete only after success, and on failure put the previous version
+// back. If it cannot be put back, the backup is deliberately left on disk and
+// its path named in the error — a stray directory an operator can rename is a
+// far better outcome than a tidy one with no data in it.
 func promote(staging, final string) error {
 	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
 		return fmt.Errorf("WRITE_FAILED: %v", err)
 	}
 	trash := fmt.Sprintf("%s.replaced-%d-%d", final,
 		time.Now().UTC().UnixNano(), atomic.AddUint64(&partSeq, 1))
+
+	movedAside := false
 	if _, err := os.Lstat(final); err == nil {
 		if err := os.Rename(final, trash); err != nil {
 			return fmt.Errorf("WRITE_FAILED: %v", err)
 		}
-		defer os.RemoveAll(trash)
+		movedAside = true
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("WRITE_FAILED: %v", err)
 	}
+
 	if err := os.Rename(staging, final); err != nil {
+		if movedAside {
+			if back := os.Rename(trash, final); back != nil {
+				return fmt.Errorf(
+					"WRITE_FAILED: %v; the previous table could not be restored either (%v) "+
+						"and is at %s", err, back, trash)
+			}
+		}
+
 		return fmt.Errorf("WRITE_FAILED: %v", err)
 	}
+
+	if movedAside {
+		// Best effort: the new data is in place, and a leftover directory is
+		// not a reason to report a successful write as failed.
+		_ = os.RemoveAll(trash)
+	}
+
 	return nil
 }
 
