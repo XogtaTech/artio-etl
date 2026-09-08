@@ -144,7 +144,9 @@ same pipeline documents the PySpark engine runs:
   ADLS file layer already reaches.
   It is **read-only, and says so itself**: the `endpoints` list its
   `/v1/config` returns carries only `GET` and `HEAD`, and Fabric's own
-  documentation states metadata writes are not supported. The tables are Delta
+  documentation states metadata writes are not supported. Declaring such a
+  catalog `readwrite` is refused when it is opened rather than at the first
+  commit, quoting the list back. The tables are Delta
   underneath with Iceberg metadata generated from them — every table it hands
   back carries an `XTABLE_METADATA` property naming `sourceTableFormat: DELTA`
   — so this is the UniForm case exactly, and `access` stays `read`.
@@ -289,6 +291,12 @@ an outside writer put files in object storage and report success while the
 metadata that decides the table's contents ignores them — the right row count,
 the wrong contents. There is no reliable negative signal to probe for, so the
 only trustworthy source is a person saying so.
+
+One signal does exist, and is used for the little it is worth: a REST catalog
+publishes its capabilities in `/v1/config`, so a catalog declared `readwrite`
+that lists only read endpoints is refused when it is opened. That refuses a
+write the catalog had already refused — it never grants one, and it says
+nothing about the UniForm case above, which is the one that hurts.
 
 Reading works everywhere. Writing is for catalogs you own: Glue, Polaris or
 another spec REST catalog, or a self-managed Iceberg table that BigQuery or

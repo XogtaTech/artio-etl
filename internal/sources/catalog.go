@@ -39,7 +39,7 @@ import (
 	_ "github.com/apache/iceberg-go/catalog/glue"
 	_ "github.com/apache/iceberg-go/catalog/hadoop"
 	_ "github.com/apache/iceberg-go/catalog/hive"
-	_ "github.com/apache/iceberg-go/catalog/rest"
+	icerest "github.com/apache/iceberg-go/catalog/rest"
 )
 
 // Access levels a catalog entry may declare.
@@ -284,5 +284,60 @@ func (c Catalogs) OpenForWrite(ctx context.Context, name string) (icecatalog.Cat
 			name, AccessReadWrite)
 	}
 	cat, err := openCatalog(ctx, name, def)
-	return cat, def, err
+	if err != nil {
+		return nil, def, err
+	}
+	if err := refuseIfTheCatalogPublishesNoWrites(name, cat); err != nil {
+		return nil, def, err
+	}
+
+	return cat, def, nil
+}
+
+// refuseIfTheCatalogPublishesNoWrites fails a declared-writable catalog that
+// says, itself, that it cannot be written.
+//
+// A REST catalog answers /v1/config with an "endpoints" list in the spec's
+// "METHOD /path" form. Microsoft Fabric's OneLake returns only GET and HEAD
+// entries, because its Iceberg view is generated from Delta tables and the
+// endpoint accepts no metadata writes at all. Without this the declaration
+// stands until the first commit, which means a run does its reads, its joins
+// and its whole transform before failing on the one thing that was knowable
+// when the catalog was opened.
+//
+// This does not weaken "declared, never detected" — see
+// docs/adr/0001-iceberg-writes-without-spark.md. It refuses a write the
+// catalog has already refused; it never grants one. The dangerous case is
+// still the catalog that accepts a commit and lets a Delta log outrank it,
+// and nothing here can see that.
+//
+// Silence is not a "no". The field is optional, so a catalog that returns no
+// list has said nothing, and a list this cannot parse is equally uninformative
+// — both are left to the declaration.
+func refuseIfTheCatalogPublishesNoWrites(name string, cat icecatalog.Catalog) error {
+	rc, ok := cat.(*icerest.Catalog)
+	if !ok {
+		return nil
+	}
+	endpoints := rc.Endpoints()
+	if len(endpoints) == 0 {
+		return nil
+	}
+
+	for _, e := range endpoints {
+		method, _, found := strings.Cut(strings.TrimSpace(e), " ")
+		if !found || method == "" {
+			return nil // unparseable: no conclusion to draw
+		}
+		switch strings.ToUpper(method) {
+		case "GET", "HEAD", "OPTIONS":
+		default:
+			return nil // it publishes a write
+		}
+	}
+
+	return fmt.Errorf(
+		"CATALOG_READ_ONLY: catalog %q declares access %q, but the catalog itself "+
+			"publishes only read endpoints (%s); nothing can be committed to it",
+		name, AccessReadWrite, strings.Join(endpoints, ", "))
 }
