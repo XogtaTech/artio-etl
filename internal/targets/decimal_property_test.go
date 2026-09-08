@@ -1,0 +1,110 @@
+package targets
+
+import (
+	"context"
+	"fmt"
+	"math/rand"
+	"testing"
+
+	"github.com/apache/iceberg-go"
+	icecatalog "github.com/apache/iceberg-go/catalog"
+
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/decimal"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/sources"
+)
+
+// The whole path, over generated data: a decimal frame written through the
+// engine's Iceberg target and read back through its Iceberg source.
+//
+// This is the boundary that was still going through a float64 after the rest
+// of the type was exact, and it is the one the platform runs on. A single
+// hand-written case proved the fix; a generator asks whether it holds for
+// values nobody thought to write down.
+func TestPropertyADecimalSurvivesTheIcebergRoundTrip(t *testing.T) {
+	rnd := rand.New(rand.NewSource(20260914))
+
+	for round := 0; round < 12; round++ {
+		scale := int32(rnd.Intn(7))
+		precision := scale + 1 + int32(rnd.Intn(int(decimal.MaxPrecision-scale)))
+		rows := 1 + rnd.Intn(300)
+
+		field := frame.DecimalField("amount", precision, scale)
+		f := frame.New([]frame.Field{{Name: "id", Kind: frame.KindInt}, field})
+		want := make([]string, 0, rows)
+		limit := pow10(precision)
+		for i := 0; i < rows; i++ {
+			var unscaled int64
+			switch rnd.Intn(6) {
+			case 0:
+				unscaled = 0
+			case 1:
+				unscaled = limit - 1 // the largest this precision holds
+			case 2:
+				unscaled = -(limit - 1)
+			case 3:
+				unscaled = int64(rnd.Intn(1000)) * 100 // trailing zeros
+			default:
+				unscaled = rnd.Int63n(limit)
+				if rnd.Intn(3) == 0 {
+					unscaled = -unscaled
+				}
+			}
+			if err := f.Append([]frame.Value{frame.Int(int64(i)), frame.Decimal(unscaled, scale)}); err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, decimal.Format(unscaled, scale))
+		}
+
+		ctx := context.Background()
+		warehouse := t.TempDir()
+		cats := sources.Catalogs{"lake": {
+			Kind: "hadoop", Warehouse: warehouse, Access: sources.AccessReadWrite,
+		}}
+		cat, err := icecatalog.Load(ctx, "lake", iceberg.Properties{
+			"type": "hadoop", "warehouse": warehouse,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		table := fmt.Sprintf("gold.round_%d", round)
+		target := contract.Target{
+			Block: "df_p", Format: "iceberg", Catalog: "lake", Table: table,
+			Load: contract.Load{Mode: "overwrite"},
+		}
+		if _, err := WriteIceberg(ctx, cat, target, f, nil); err != nil {
+			t.Fatalf("decimal(%d,%d), %d rows: write: %v", precision, scale, rows, err)
+		}
+
+		declared := fmt.Sprintf("decimal(%d,%d)", precision, scale)
+		back, _, err := sources.Read(
+			contract.Source{Kind: "iceberg", Catalog: "lake", Table: table},
+			[]contract.Column{{Name: "amount", Type: declared, Keep: true}}, nil, cats)
+		if err != nil {
+			t.Fatalf("%s, %d rows: read: %v", declared, rows, err)
+		}
+		if back.NumRows() != rows {
+			t.Fatalf("%s: wrote %d rows, read %d", declared, rows, back.NumRows())
+		}
+		for i := 0; i < rows; i++ {
+			cell := back.Col(0).At(i)
+			if cell.Kind != frame.KindDecimal {
+				t.Fatalf("%s row %d came back as %v — it went through a float", declared, i, cell.Kind)
+			}
+			if cell.String() != want[i] {
+				t.Fatalf("%s row %d: wrote %s, read %s", declared, i, want[i], cell.String())
+			}
+		}
+	}
+}
+
+func pow10(n int32) int64 {
+	out := int64(1)
+	for i := int32(0); i < n; i++ {
+		out *= 10
+	}
+
+	return out
+}
