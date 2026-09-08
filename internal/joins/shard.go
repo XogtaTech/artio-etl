@@ -533,6 +533,24 @@ const bufferShare = 2
 func shardPlan(buildBytes, budget, rowBytes, shardBytes int64, workers int) (parts, batch int) {
 	if shardBytes <= 0 {
 		shardBytes = TargetShardBytes
+		// 128MiB is the size a shard should be when there is room for one.
+		// When the budget is smaller than that, the size it should be is the
+		// size that fits: bufferShare already says the open shards' buffers
+		// may take half the budget, leaving the other half for the shard being
+		// joined, and a target above that half is asking for a shard the run
+		// was never allowed to hold. It planned one anyway — 128MiB shards
+		// under a 16MiB budget — and then reported itself over budget, which
+		// is honest about a failure it had chosen in advance.
+		//
+		// An explicit spec.ShardBytes is left alone: that is an operator
+		// overriding the size deliberately, and the budget still reports what
+		// the choice cost.
+		if fits := budget / bufferShare; budget > 0 && fits < shardBytes {
+			shardBytes = fits
+		}
+	}
+	if shardBytes < 1 {
+		shardBytes = 1
 	}
 	parts = 2
 	if buildBytes > 0 {

@@ -88,10 +88,22 @@ type Result struct {
 	// it spilled is a budget that needs raising.
 	Spilled    bool
 	Partitions int
-	// Held is what the returned frame retains.
+	// Held is the most this join held at one time: the largest build-side
+	// partition and the table over it on the spilled path, or the returned
+	// frame, whichever is bigger. It does not include the input frames, which
+	// the caller already held before the join was asked for.
 	Held int64
-	// OverBudget records that Held alone exceeds the budget, so no amount of
-	// partitioning inside the join could have honoured it.
+	// OverBudget records that Held exceeded the budget — that the join could
+	// not honour it however it was executed.
+	//
+	// Two shapes reach this, and they are not the same problem. The output can
+	// be what does not fit, and partitioning divides the hash table and not the
+	// result, so spilling would be slower for nothing. Or one partition can be
+	// what does not fit, which is skew: when a single key carries most of the
+	// build side, every row hashes to one partition and re-partitioning cannot
+	// separate rows that are genuinely equal. A block-nested-loop pass over an
+	// oversized partition would keep the budget in that second case and is not
+	// implemented; until it is, the honest answer is the one this field gives.
 	//
 	// This exists because the budget was, for a while, a promise the engine
 	// could not keep and did not admit to: a join holding gigabytes would
@@ -269,7 +281,12 @@ func Execute(left, right *frame.Frame, spec Spec) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if res.Frame != nil {
+	// The peak, not the last thing standing: a path that reported what it held
+	// while running keeps that figure when it is the larger, and every path
+	// answers for its output. Overwriting instead of taking the maximum is how
+	// a spilled join that held a whole partition resident came back claiming
+	// the few hundred bytes its result happened to be.
+	if res.Frame != nil && res.Frame.Bytes() > res.Held {
 		res.Held = res.Frame.Bytes()
 	}
 	res.OverBudget = spec.Budget.Exceeds(res.Held)

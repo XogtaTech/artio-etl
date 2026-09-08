@@ -56,7 +56,10 @@ import (
 // When the build side is so large that even 128 partitions do not bring a slice
 // under the budget, the slice is joined anyway and the budget is exceeded for
 // that partition — recursive re-partitioning is the standard answer and is not
-// implemented here.
+// implemented here. That case is now reported rather than only written down:
+// the largest partition is what Result.Held carries, so a run that could not
+// be divided far enough says so instead of returning the size of its output
+// and appearing to have kept a budget it did not.
 const maxParts = 128
 
 // What a build-side hash table costs, per row, measured on this machine by
@@ -144,11 +147,22 @@ const (
 // It takes the table's estimated size, not the frame's: partitioning the build
 // side divides the table, and dividing it enough times that a *frame* slice
 // fits would be answering a question nobody asked.
-func chooseParts(tableBytes, budget int64) int {
-	if budget <= 0 || tableBytes <= 0 {
+func chooseParts(residentBytes, budget int64) int {
+	if budget <= 0 || residentBytes <= 0 {
 		return 1
 	}
-	need := (tableBytes + budget - 1) / budget
+	// Against seven eighths of the budget, not all of it: batchRowsFor gives
+	// the write buffers the other eighth, and the two used to divide the same
+	// bytes twice. The headroom also absorbs what a hash does not divide
+	// evenly — partitions come out within a few percent of each other rather
+	// than exactly equal, and a partition a few percent over a budget it was
+	// sized to fill exactly would report over-budget on an ordinary join. A
+	// signal that fires on ordinary joins is one operators learn to ignore.
+	usable := budget - budget/8
+	if usable < 1 {
+		usable = 1
+	}
+	need := (residentBytes + usable - 1) / usable
 	if need < 2 {
 		return 2
 	}
@@ -218,7 +232,15 @@ func graceJoinOn[K comparable](
 	left, right *frame.Frame, lIdx, rIdx []int, spec Spec, budget memory.Budget,
 	bind keyBinder[K], bucket func(K) uint64, packed bool,
 ) (*Result, error) {
-	parts := chooseParts(tableBytes(right, rIdx, packed), budget.Allocated)
+	// What one partition costs is the slice of the build side it holds *and*
+	// the table over it — joinPartition loads the partition's whole frame, all
+	// columns, not just the key. Sizing the partition count from the table
+	// alone was the budget's largest hole: a build side with anything beyond
+	// its key column overshot by roughly the ratio of the row's width to the
+	// key's, so a 4.8MiB build side under a 1MiB budget took two partitions
+	// and held 2.4MiB. That is not a hostile shape, it is every join with a
+	// payload.
+	parts := chooseParts(right.Bytes()+tableBytes(right, rIdx, packed), budget.Allocated)
 
 	// Output schema. Semi and anti emit left columns only — they answer a
 	// question about the right side rather than reading from it.
@@ -286,11 +308,20 @@ func graceJoinOn[K comparable](
 	}
 	defer outRun.Close()
 
+	// The largest partition is what the budget was meant to bound, so it is
+	// what has to be measured. joinPartition has always returned it and the
+	// caller has always dropped it, which left the one path that exists to
+	// keep the budget as the one path that never said whether it had.
+	var peak int64
 	for p := 0; p <= parts; p++ {
-		if _, err := joinPartition(
+		held, err := joinPartition(
 			p, parts, leftRun, rightRun, outRun, lIdx, rIdx, keep, width, spec, bind,
-		); err != nil {
+		)
+		if err != nil {
 			return nil, err
+		}
+		if held > peak {
+			peak = held
 		}
 	}
 	if err := outRun.Seal(); err != nil {
@@ -305,6 +336,7 @@ func graceJoinOn[K comparable](
 		Frame:      applyAliases(out, spec.Aliases),
 		Spilled:    true,
 		Partitions: parts,
+		Held:       peak,
 	}, nil
 }
 

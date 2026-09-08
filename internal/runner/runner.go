@@ -59,13 +59,15 @@ type Result struct {
 	// was slow because it was given too little memory" are the same observation
 	// only if the second one is written down.
 	Spilled []string `json:"spilled,omitempty"`
-	// OverBudget names the joins whose result alone exceeded the declared
+	// OverBudget names the joins that exceeded the declared
 	// budget, with what it actually held.
 	//
 	// Spilling divides a join's hash table and nothing else, so when the output
-	// is what does not fit there is nothing the engine can do about it. Saying
-	// so is the difference between a budget that is a guarantee and a budget
-	// that is a setting which appears to have been accepted.
+	// is what does not fit there is nothing the engine can do about it — and
+	// when a single key carries most of the build side there is nothing to
+	// divide, because re-partitioning cannot separate rows that are equal.
+	// Saying so is the difference between a budget that is a guarantee and a
+	// budget that is a setting which appears to have been accepted.
 	OverBudget []string `json:"overBudget,omitempty"`
 	Failure    *Failure `json:"error,omitempty"`
 }
@@ -391,8 +393,12 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				fmt.Sprintf("%s (%d partitions)", j.Name, out.Partitions))
 		}
 		if out.OverBudget {
+			// "held", not "result holds": the figure is the peak the join
+			// reached, which is the largest build-side partition when a hot
+			// key put most of the rows in one of them, and the result only
+			// when the result is the bigger of the two.
 			res.OverBudget = append(res.OverBudget,
-				fmt.Sprintf("%s (result holds %s)", j.Name, memory.FormatSize(out.Held)))
+				fmt.Sprintf("%s (held %s)", j.Name, memory.FormatSize(out.Held)))
 		}
 
 		result := out.Frame
