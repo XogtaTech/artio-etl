@@ -138,6 +138,11 @@ AWS-native case. Two kinds retire the platform matrix as a code problem and
 leave it a per-deployment policy question. `hive` and `sql` exist in the
 dependency and are refused until something asks for them.
 
+*Amended:* `hive` was added once a metastore could be tested against — see
+`deploy/hive-test`. The bar in this record is not "the dependency has it" but
+"something asks for it and it can be proven", and a metastore is what an
+existing on-premises estate has. `sql` still has neither.
+
 ## Alternatives considered
 
 - **Infer writability by probing the catalog.** Reports success on exactly the
@@ -148,8 +153,9 @@ dependency and are refused until something asks for them.
 - **A per-target `readOnly` flag instead of a per-catalog one.** Writability is
   a property of the deployment, not of one document. Per-target would restate
   the same fact once per document and let two documents disagree.
-- **Implement every catalog kind in the dependency.** `hive` and `sql` add
-  surface with no current deployment behind them.
+- **Implement every catalog kind in the dependency.** `sql` adds surface with
+  no current deployment behind it. (`hive` had the same status until a
+  metastore was stood up to test it; the rule held, the answer changed.)
 - **Keep committing as `pushparq`'s job** (the position README states today).
   Still viable for plain landed output, and this record does not retire it. But
   a committer that only sees landed files cannot prune the target read by the

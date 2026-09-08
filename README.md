@@ -119,7 +119,7 @@ same pipeline documents the PySpark engine runs:
   lineage edge.
 - **Quality gates**: six column rule kinds, row predicates, tolerance, and a
   dead-letter that appends.
-- **Iceberg catalogs**: `hadoop`, `rest`, `glue` and `biglake`, each carrying its own
+- **Iceberg catalogs**: `hadoop`, `rest`, `glue`, `biglake` and `hive`, each carrying its own
   properties, so a warehouse on `s3://`, `gs://` or `abfss://` is reachable —
   a hadoop catalog is local-filesystem only by construction. REST covers
   Polaris, BigLake, Unity Catalog, Nessie and Gravitino, and `polaris`
@@ -132,6 +132,11 @@ same pipeline documents the PySpark engine runs:
   field ids anyway, which is what names their columns instead. The data files
   follow the table's `write.data.path` where it declares one, which for a
   managed table is not the directory its location names.
+  `hive` is a Hive Metastore over Thrift — the one catalog here that is not a
+  cloud service, and the one a bank is most likely to already run. The
+  metastore records where a table's metadata lives and nothing more, so the
+  warehouse can be any filesystem the engine can reach. `deploy/hive-test`
+  brings a metastore up and the live tests write a table through it.
   `biglake` is
   Google's Iceberg REST endpoint, opened with a refreshing Google token (a
   service-account key, or Application Default Credentials where an identity is
@@ -344,7 +349,7 @@ engine reads, so the designer cannot emit a document the engine would reject.
 | `internal/joins` | the eight join types as hash joins |
 | `internal/transforms` | the curated function registry |
 | `internal/predicate` | the small closed grammar a passthrough filter is written in |
-| `internal/sources` | JDBC reads with the projection pushed down, Iceberg catalogs (hadoop, rest — also as polaris and unity — glue, biglake) and their access declaration |
+| `internal/sources` | JDBC reads with the projection pushed down, Iceberg catalogs (hadoop, rest — also as polaris and unity — glue, biglake, hive) and their access declaration |
 | `internal/targets` | landed files, and the Iceberg writer: append, overwrite (optionally filtered), and the scd2 history merge — close-and-insert, soft deletes, both encodings, streaming |
 | `internal/aggregate` | grouping and the 28 registered aggregates |
 | `internal/guards` | `when` conditions, and why an unresolvable one errors |

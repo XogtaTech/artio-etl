@@ -122,11 +122,11 @@ func TestAnIcebergReadProjectsTheDeclaredColumns(t *testing.T) {
 func TestAnUnsupportedCatalogKindIsRefusedBeforeTheRead(t *testing.T) {
 	src := contract.Source{Kind: "iceberg", Catalog: "lake", Table: "sales.orders"}
 	cols := []contract.Column{{Name: "order_id", Type: "bigint", Keep: true}}
-	cats := Catalogs{"lake": {Kind: "hive", Warehouse: "/tmp/nope"}}
+	cats := Catalogs{"lake": {Kind: "sql", Warehouse: "/tmp/nope"}}
 
 	_, _, err := Read(src, cols, nil, cats)
 	if err == nil {
-		t.Fatal("a hive catalog must be refused")
+		t.Fatal("a sql catalog must be refused")
 	}
 	if !strings.HasPrefix(err.Error(), "UNSUPPORTED_CATALOG:") {
 		t.Fatalf("error = %q, want UNSUPPORTED_CATALOG", err)

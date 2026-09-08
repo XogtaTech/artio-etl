@@ -38,6 +38,7 @@ import (
 	"github.com/XogtaTech/snook-secrets"
 	_ "github.com/apache/iceberg-go/catalog/glue"
 	_ "github.com/apache/iceberg-go/catalog/hadoop"
+	_ "github.com/apache/iceberg-go/catalog/hive"
 	_ "github.com/apache/iceberg-go/catalog/rest"
 )
 
@@ -56,17 +57,13 @@ const (
 // serve the Iceberg REST protocol and open exactly as rest, the kind only
 // keeps the operator's naming.
 //
-// hive and sql exist in the dependency and are deliberately absent: surface
-// with no deployment behind it is surface that cannot be tested.
+// sql exists in the dependency and is deliberately absent: surface with no
+// deployment behind it is surface that cannot be tested.
 //
-// Hive is wanted — it is the catalog a bank already has, and the estate now
-// runs a metastore to test against (deploy/blogstack, hive-metastore). It is
-// still not listed because the dependency's Hive client cannot complete a
-// single call against one: Hive 4.0.1 answers "Invalid method name:
-// get_table", which is the pre-3 Thrift API the client speaks, and Hive 3.1.3
-// closes the connection on the first request with no server-side log. The
-// driver is not imported for the same reason. internal/sources/hive_live_test.go
-// records the attempt and runs the moment the client can talk to a metastore.
+// hive is listed because it is now tested. It is the catalog a bank already
+// has, and it is the only one here that is not a cloud service — a metastore
+// is something an operator runs. deploy/hive-test brings one up and
+// hive_live_test.go drives a table through it end to end.
 var supportedCatalogKinds = map[string]string{
 	"hadoop":         "hadoop",
 	"iceberg-hadoop": "hadoop",
@@ -74,6 +71,7 @@ var supportedCatalogKinds = map[string]string{
 	"polaris":        "rest", // Apache Polaris: an Iceberg REST catalog
 	"unity":          "rest", // Databricks Unity Catalog's Iceberg REST endpoint
 	"glue":           "glue",
+	"hive":           "hive",    // Hive Metastore over Thrift; see deploy/hive-test
 	"biglake":        "biglake", // Google's Iceberg REST catalog; opened as rest with its credentials (gcp.go)
 }
 

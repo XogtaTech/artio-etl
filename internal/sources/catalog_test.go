@@ -69,14 +69,15 @@ func TestOnlyUnitySuppressesTheDefaultNameMapping(t *testing.T) {
 	}
 }
 
-// hive and sql are in the dependency but not wired here, so they must be
-// refused rather than reaching a constructor nothing has exercised.
+// sql is in the dependency but not wired here, so it must be refused rather
+// than reaching a constructor nothing has exercised. (hive was in the same
+// position until deploy/hive-test made it testable.)
 func TestAnUnsupportedKindIsRefusedByName(t *testing.T) {
-	err := (CatalogDef{Kind: "hive"}).Validate("lake")
+	err := (CatalogDef{Kind: "sql"}).Validate("lake")
 	if err == nil {
-		t.Fatal("hive must be refused")
+		t.Fatal("sql must be refused")
 	}
-	for _, want := range []string{"UNSUPPORTED_CATALOG", `"lake"`, `"hive"`} {
+	for _, want := range []string{"UNSUPPORTED_CATALOG", `"lake"`, `"sql"`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error %q missing %s", err, want)
 		}

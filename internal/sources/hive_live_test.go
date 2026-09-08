@@ -2,7 +2,9 @@ package sources
 
 import (
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/apache/iceberg-go"
@@ -54,19 +56,30 @@ import (
 func TestHiveMetastoreTakesAnIcebergTable(t *testing.T) {
 	uri := os.Getenv("SNOOK_HIVE_TEST_URI")
 	if uri == "" {
-		t.Skip("SNOOK_HIVE_TEST_URI is not set; start the estate's hive-metastore first")
+		t.Skip("SNOOK_HIVE_TEST_URI is not set; see deploy/hive-test/README.md")
 	}
 	ctx := context.Background()
+	// The warehouse is a local directory, not an object store, and that is a
+	// deliberate limit on what this test claims. The metastore creates a
+	// database directory itself, so an s3:// warehouse would need hadoop-aws
+	// inside the metastore container — a second emulated-JVM problem that
+	// tests the container, not this code. What is under the warehouse is the
+	// FileIO's business and is covered wherever S3 is covered; what is being
+	// proven here is the catalog protocol.
+	warehouse := os.Getenv("SNOOK_HIVE_TEST_WAREHOUSE")
+	if warehouse == "" {
+		// deploy/hive-test mounts this directory into the metastore at the
+		// identical absolute path, so a location stored by one is readable by
+		// the other.
+		abs, err := filepath.Abs("../../deploy/hive-test/warehouse")
+		if err != nil {
+			t.Fatal(err)
+		}
+		warehouse = "file://" + abs
+	}
 	def := CatalogDef{
-		Kind: "hive", Warehouse: "s3://warehouse/hive", Access: AccessReadWrite,
-		Properties: map[string]string{
-			"uri":                  uri,
-			"s3.endpoint":          "http://127.0.0.1:9000",
-			"s3.access-key-id":     "minioadmin",
-			"s3.secret-access-key": "minioadmin",
-			"s3.region":            "us-east-1",
-			"s3.path-style-access": "true",
-		},
+		Kind: "hive", Warehouse: warehouse, Access: AccessReadWrite,
+		Properties: map[string]string{"uri": uri, "warehouse": warehouse},
 	}
 	if err := def.Validate("lake"); err != nil {
 		t.Skipf("hive is not a supported kind yet: %v", err)
@@ -77,7 +90,10 @@ func TestHiveMetastoreTakesAnIcebergTable(t *testing.T) {
 	}
 
 	ns := table.Identifier{"snook_probe"}
-	_ = cat.CreateNamespace(ctx, ns, iceberg.Properties{})
+	if err := cat.CreateNamespace(ctx, ns, iceberg.Properties{}); err != nil &&
+		!errors.Is(err, icecatalog.ErrNamespaceAlreadyExists) {
+		t.Fatalf("create the namespace: %v", err)
+	}
 	ident := table.Identifier{"snook_probe", "smoke"}
 	_ = cat.DropTable(ctx, ident)
 
