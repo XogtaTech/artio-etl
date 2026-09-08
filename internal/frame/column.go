@@ -74,6 +74,10 @@ type Column struct {
 
 // NewColumn builds an empty column of the given kind, with room for capacity
 // cells.
+//
+// Cannot build a decimal column: a Kind is not a decimal's whole type, and a
+// field with no precision is refused below. Use NewColumnFor with a field from
+// DecimalField.
 func NewColumn(kind Kind, capacity int) *Column {
 	return NewColumnFor(Field{Kind: kind}, capacity)
 }
@@ -81,7 +85,16 @@ func NewColumn(kind Kind, capacity int) *Column {
 // NewColumnFor builds an empty column for a field, which for a KindList also
 // builds the child column its elements share.
 func NewColumnFor(f Field, capacity int) *Column {
-	c := &Column{kind: f.Kind, elem: f.Elem, scale: f.Scale}
+	c := &Column{kind: f.Kind, elem: f.Elem, scale: f.scale}
+	if f.Kind == KindDecimal && f.precision == 0 {
+		// The last net. A decimal field with no precision was not built by
+		// DecimalField, which means it was rebuilt from a Kind somewhere and
+		// lost its scale — and a decimal column at scale zero renders the
+		// unscaled integer, silently, as a number a hundred times too large.
+		// Failing here names the column and the moment; the alternative is a
+		// wrong figure in a ledger.
+		panic("frame: a decimal column needs a precision and scale — use DecimalField")
+	}
 	switch f.Kind {
 	case KindList:
 		if f.Elem == nil {

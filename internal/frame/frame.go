@@ -141,7 +141,11 @@ func FieldFromContract(name, t string) Field {
 			return Field{Name: name, Kind: KindString}
 		}
 
-		return Field{Name: name, Kind: kind, Precision: precision, Scale: scale}
+		if kind == KindDecimal {
+			return DecimalField(name, precision, scale)
+		}
+
+		return Field{Name: name, Kind: kind}
 	}
 }
 
@@ -571,18 +575,48 @@ func (v Value) AsFloat() (float64, bool) {
 type Field struct {
 	Name string
 	Kind Kind
-	// Precision and Scale describe a KindDecimal column: 11 and 2 for
+	// precision and scale describe a KindDecimal column: 11 and 2 for
 	// decimal(11,2). Zero for every other kind. The scale is on the field
 	// rather than the value because a column has one scale by definition —
 	// which is also how Parquet, Iceberg and Arrow store it.
-	Precision int32
-	Scale     int32
+	//
+	// Unexported deliberately. Five separate places rebuilt a field as
+	// `Field{Name: x, Kind: k}` and dropped the scale, and each one rendered
+	// a decimal column as its unscaled integer — 123.45 as 12345 — silently.
+	// Another package cannot set these in a literal, so the only way to make
+	// a decimal field is DecimalField, which cannot be called without them.
+	// Copying a field still carries them, which is what every join relies on.
+	precision int32
+	scale     int32
 	// Elem describes the element type of a KindList column. Nil for every
 	// other kind; itself recursive, so list<list<string>> reads naturally.
 	Elem *Field
 	// Child describes a KindStruct's fields, positionally matched to the
 	// column's children. Recursive for nested records.
 	Child []Field
+}
+
+// Precision is a decimal field's total digits; zero for any other kind.
+func (f Field) Precision() int32 { return f.precision }
+
+// Scale is a decimal field's digits after the point; zero for any other kind.
+func (f Field) Scale() int32 { return f.scale }
+
+// DecimalField builds a decimal column's field.
+//
+// The only way to make one from outside this package, so a caller that rebuilds
+// a field cannot forget the half of the type that says what the numbers mean.
+// Precision beyond what an int64 holds is not rejected here: the readers check
+// it against the data they are about to read and refuse with a message naming
+// the table, which is more useful than a panic in a constructor.
+func DecimalField(name string, precision, scale int32) Field {
+	if precision < 1 || scale < 0 || scale > precision {
+		panic(fmt.Sprintf(
+			"frame: decimal(%d,%d) is not a type: precision must be at least 1 "+
+				"and scale between 0 and the precision", precision, scale))
+	}
+
+	return Field{Name: name, Kind: KindDecimal, precision: precision, scale: scale}
 }
 
 // Frame is a materialised result: a schema and its columns.

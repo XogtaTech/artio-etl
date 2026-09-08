@@ -94,8 +94,8 @@ func TestAnIcebergDecimalArrivesExact(t *testing.T) {
 	if got := f.Fields[0].Kind; got != frame.KindDecimal {
 		t.Fatalf("amount came back as %v, not a decimal", got)
 	}
-	if f.Fields[0].Scale != 2 || f.Fields[0].Precision != 11 {
-		t.Fatalf("precision/scale = %d/%d, want 11/2", f.Fields[0].Precision, f.Fields[0].Scale)
+	if f.Fields[0].Scale() != 2 || f.Fields[0].Precision() != 11 {
+		t.Fatalf("precision/scale = %d/%d, want 11/2", f.Fields[0].Precision(), f.Fields[0].Scale())
 	}
 
 	// Assert the cell's kind, not only its rendering. A float64 0.01 prints as
@@ -144,8 +144,8 @@ func TestAnUndeclaredIcebergDecimalIsNotSilentlyAFloat(t *testing.T) {
 		if fl.Name != "amount" {
 			continue
 		}
-		if fl.Kind != frame.KindDecimal || fl.Scale != 4 {
-			t.Fatalf("amount = %v scale %d, want a decimal at scale 4", fl.Kind, fl.Scale)
+		if fl.Kind != frame.KindDecimal || fl.Scale() != 4 {
+			t.Fatalf("amount = %v scale %d, want a decimal at scale 4", fl.Kind, fl.Scale())
 		}
 		if cell := f.Col(i).At(0); cell.Kind != frame.KindDecimal || cell.String() != "1.0001" {
 			t.Fatalf("value = %s (%v), want 1.0001 as a decimal", cell.String(), cell.Kind)
@@ -181,9 +181,9 @@ func TestTheScanPathKeepsTheStoredScale(t *testing.T) {
 	}, nil)
 
 	fields := fieldsFromArrowSchema(arrowSchema)
-	if fields[0].Kind != frame.KindDecimal || fields[0].Scale != 2 || fields[0].Precision != 11 {
+	if fields[0].Kind != frame.KindDecimal || fields[0].Scale() != 2 || fields[0].Precision() != 11 {
 		t.Fatalf("amount = %v(%d,%d), want decimal(11,2)",
-			fields[0].Kind, fields[0].Precision, fields[0].Scale)
+			fields[0].Kind, fields[0].Precision(), fields[0].Scale())
 	}
 	// And the same width check the read path applies, since this path would
 	// otherwise truncate per row instead of refusing once.

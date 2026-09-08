@@ -234,6 +234,16 @@ same pipeline documents the PySpark engine runs:
   Iceberg-to-ETL-to-Iceberg loop the platform runs on is exact end to end and
   the committed table declares a real Iceberg decimal.
 
+  A decimal's precision and scale are unexported on `frame.Field`, so no other
+  package can build one in a struct literal and `frame.DecimalField` cannot be
+  called without them. That is the compiler enforcing what review had been
+  catching one site at a time: the same mistake — rebuilding a field from its
+  `Kind` and dropping the rest of the type — was made in five places, and each
+  one rendered a decimal column as its unscaled integer with nothing to say so.
+  A `Field{Kind: KindDecimal}` literal still compiles inside the package, so
+  building a column from one panics naming `DecimalField`, which turns the
+  remaining case from a wrong figure into a stack trace.
+
   Arithmetic *transforms* on a decimal — multiply, divide, the scalar function
   library — are not implemented and refuse rather than falling back to float.
   That boundary is deliberate: exact or an error, never a plausible number.

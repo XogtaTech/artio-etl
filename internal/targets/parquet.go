@@ -91,7 +91,7 @@ func arrowTypeOf(f frame.Field) arrow.DataType {
 		// values stored are the unscaled integers the frame already holds, so
 		// nothing is converted on the way out — writing a decimal as a double
 		// here would have undone the exactness at the last step.
-		return &arrow.Decimal128Type{Precision: f.Precision, Scale: f.Scale}
+		return &arrow.Decimal128Type{Precision: f.Precision(), Scale: f.Scale()}
 	default:
 		return arrowType(f.Kind)
 	}

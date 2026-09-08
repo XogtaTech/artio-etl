@@ -55,7 +55,7 @@ func sparkEncode(v frame.Value) ([]byte, error) {
 		}
 		return []byte{0}, nil
 	case frame.KindDate:
-		days := int64(v.T.UTC().Truncate(24 * time.Hour).Sub(time.Unix(0, 0).UTC()).Hours() / 24)
+		days := int64(v.T.UTC().Truncate(24*time.Hour).Sub(time.Unix(0, 0).UTC()).Hours() / 24)
 		var b [4]byte
 		binary.LittleEndian.PutUint32(b[:], uint32(days))
 		return b[:], nil

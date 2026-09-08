@@ -9,7 +9,7 @@ import "testing"
 // error but a hundredfold one. That escaped into a real run before this test
 // existed.
 func TestAColumnKeepsItsScale(t *testing.T) {
-	f := Field{Name: "amount", Kind: KindDecimal, Precision: 11, Scale: 2}
+	f := DecimalField("amount", 11, 2)
 	c := NewColumnFor(f, 4)
 	c.Append(Decimal(12345, 2))
 	c.Append(Decimal(1, 2))

@@ -12,8 +12,8 @@ import (
 // an outer join that has to invent a null for one.
 func ledger() *frame.Frame {
 	f := frame.New([]frame.Field{
-		{Name: "rate_id", Kind: frame.KindDecimal, Precision: 9, Scale: 4},
-		{Name: "amount", Kind: frame.KindDecimal, Precision: 11, Scale: 2},
+		frame.DecimalField("rate_id", 9, 4),
+		frame.DecimalField("amount", 11, 2),
 	})
 	mustSet(f, [][]frame.Value{
 		{frame.Decimal(10000, 4), frame.Decimal(12345, 2)}, // 1.0000 | 123.45
@@ -26,7 +26,7 @@ func ledger() *frame.Frame {
 
 func rates() *frame.Frame {
 	f := frame.New([]frame.Field{
-		{Name: "rate_id", Kind: frame.KindDecimal, Precision: 9, Scale: 4},
+		frame.DecimalField("rate_id", 9, 4),
 		{Name: "label", Kind: frame.KindString},
 	})
 	mustSet(f, [][]frame.Value{
@@ -60,9 +60,9 @@ func TestADecimalJoinKeyMatchesAndTheColumnsStayExact(t *testing.T) {
 			t.Fatalf("%s is missing from the join output", want.name)
 		}
 		got := out.Fields[i]
-		if got.Kind != frame.KindDecimal || got.Precision != want.precision || got.Scale != want.scale {
+		if got.Kind != frame.KindDecimal || got.Precision() != want.precision || got.Scale() != want.scale {
 			t.Errorf("%s = %v(%d,%d), want decimal(%d,%d)",
-				want.name, got.Kind, got.Precision, got.Scale, want.precision, want.scale)
+				want.name, got.Kind, got.Precision(), got.Scale(), want.precision, want.scale)
 		}
 	}
 
@@ -109,10 +109,10 @@ func TestAnUnmatchedDecimalRowKeepsItsColumnDecimal(t *testing.T) {
 // 1.00 at scale 2 are the same rate, and a join that treats them as different
 // silently drops rows.
 func TestKeysAtDifferentScalesAreTheSameKey(t *testing.T) {
-	left := frame.New([]frame.Field{{Name: "rate_id", Kind: frame.KindDecimal, Precision: 9, Scale: 4}})
+	left := frame.New([]frame.Field{frame.DecimalField("rate_id", 9, 4)})
 	mustSet(left, [][]frame.Value{{frame.Decimal(10000, 4)}})
 	right := frame.New([]frame.Field{
-		{Name: "rate_id", Kind: frame.KindDecimal, Precision: 9, Scale: 2},
+		frame.DecimalField("rate_id", 9, 2),
 		{Name: "label", Kind: frame.KindString},
 	})
 	mustSet(right, [][]frame.Value{{frame.Decimal(100, 2), frame.Str("standard")}})

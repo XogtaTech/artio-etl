@@ -1,9 +1,9 @@
 package aggregate
 
 import (
-	"strings"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
@@ -496,7 +496,7 @@ func TestSkewnessAndKurtosisMatchTheAdjustedForms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := out.At(0, 1).F; math.Abs(got-42*math.Sqrt(8)/math.Pow(32,1.5)) > 1e-9 {
+	if got := out.At(0, 1).F; math.Abs(got-42*math.Sqrt(8)/math.Pow(32, 1.5)) > 1e-9 {
 		t.Errorf("skewness = %v, want %v (biased ratio, normalized)", got, 5.25/8.0)
 	}
 	if got := out.At(0, 2).F; math.Abs(got+0.21875) > 1e-9 {

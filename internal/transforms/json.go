@@ -64,7 +64,7 @@ func init() {
 		// so accepting one would let a document run here and fail there.
 		if len(args) > 0 {
 			return frame.Value{}, fmt.Errorf(
-				"ARGUMENT_COUNT: json_array_length takes the payload alone; "+
+				"ARGUMENT_COUNT: json_array_length takes the payload alone; " +
 					"extract the array with get_json_object first")
 		}
 		if o.Null {
@@ -283,7 +283,7 @@ func singleFieldSchema(ddl string) (string, frame.Kind, error) {
 	fields := strings.Fields(trimmed)
 	if len(fields) != 2 || strings.Contains(ddl, ",") {
 		return "", frame.KindString, fmt.Errorf(
-			"INVALID_SCHEMA: from_json supports exactly one primitive field (`field type`); "+
+			"INVALID_SCHEMA: from_json supports exactly one primitive field (`field type`); " +
 				"a multi-field record needs struct kinds this frame does not have")
 	}
 	return fields[0], ddlKind(fields[1]), nil
@@ -299,7 +299,7 @@ func singleFieldSchemaJSON(raw string) (string, frame.Kind, error) {
 	}
 	if err := json.Unmarshal([]byte(raw), &s); err != nil || len(s.Fields) != 1 {
 		return "", frame.KindString, fmt.Errorf(
-			"INVALID_SCHEMA: from_json supports exactly one primitive field; "+
+			"INVALID_SCHEMA: from_json supports exactly one primitive field; " +
 				"a multi-field record needs struct kinds this frame does not have")
 	}
 	typeName := s.Fields[0].Type

@@ -1,7 +1,5 @@
 package predicate
 
-
-
 // The pushdown surface: operations over a compiled filter tree that source
 // translators need. Splitting routes conjuncts independently; column and
 // intolerance classification decide WHERE each conjunct can go; rendering

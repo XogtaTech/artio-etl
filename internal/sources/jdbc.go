@@ -460,7 +460,12 @@ func openJDBC(
 			k, precision, scale = resolved, p, sc
 		}
 		kinds[i] = k
-		fields[i] = frame.Field{Name: n, Kind: k, Precision: precision, Scale: scale}
+		if k == frame.KindDecimal {
+			fields[i] = frame.DecimalField(n, precision, scale)
+
+			continue
+		}
+		fields[i] = frame.Field{Name: n, Kind: k}
 	}
 
 	batchRows := opt.BatchRows
@@ -509,7 +514,7 @@ func scanRows(
 			return
 		}
 		for i, h := range holders {
-			row[i] = convert(*(h.(*any)), kinds[i], fields[i].Scale)
+			row[i] = convert(*(h.(*any)), kinds[i], fields[i].Scale())
 		}
 		if err := batch.Append(row); err != nil {
 			emit(nil, err)

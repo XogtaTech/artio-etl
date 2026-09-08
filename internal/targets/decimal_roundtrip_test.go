@@ -33,7 +33,7 @@ func TestADecimalSurvivesIcebergToIceberg(t *testing.T) {
 	}
 
 	// 0.01, 123.45, and 8.07 — whose nearest float64 is 8.069999999999999.
-	amounts := frame.Field{Name: "amount", Kind: frame.KindDecimal, Precision: 11, Scale: 2}
+	amounts := frame.DecimalField("amount", 11, 2)
 	f := frame.New([]frame.Field{{Name: "id", Kind: frame.KindInt}, amounts})
 	for i, unscaled := range []int64{1, 12345, 807} {
 		if err := f.Append([]frame.Value{frame.Int(int64(i + 1)), frame.Decimal(unscaled, 2)}); err != nil {

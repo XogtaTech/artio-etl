@@ -138,7 +138,12 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt
 					"digits exactly, and will not read a wider one as a float",
 				f.Name, precision, scale, decimal.MaxPrecision)
 		}
-		fields[i] = frame.Field{Name: f.Name, Kind: k, Precision: precision, Scale: scale}
+		if k == frame.KindDecimal {
+			fields[i] = frame.DecimalField(f.Name, precision, scale)
+
+			continue
+		}
+		fields[i] = frame.Field{Name: f.Name, Kind: k}
 	}
 
 	// An Arrow record is already a batch of columns, so it is the natural unit
@@ -234,14 +239,14 @@ func valueFromArrow(col arrow.Array, i int, want frame.Field) frame.Value {
 	case *array.Decimal128:
 		dt := a.DataType().(*arrow.Decimal128Type)
 		if k == frame.KindDecimal {
-			return decimalAt(a.Value(i).BigInt(), dt.Scale, want.Scale)
+			return decimalAt(a.Value(i).BigInt(), dt.Scale, want.Scale())
 		}
 		// The column was declared double, so the operator asked for a float.
 		return frame.Float(a.Value(i).ToFloat64(dt.Scale))
 	case *array.Decimal256:
 		dt := a.DataType().(*arrow.Decimal256Type)
 		if k == frame.KindDecimal {
-			return decimalAt(a.Value(i).BigInt(), dt.Scale, want.Scale)
+			return decimalAt(a.Value(i).BigInt(), dt.Scale, want.Scale())
 		}
 
 		return frame.Float(a.Value(i).ToFloat64(dt.Scale))
@@ -392,10 +397,14 @@ func fieldsFromArrowSchema(schema *arrow.Schema) []frame.Field {
 		// Precision and scale belong to the type. Without them this path —
 		// which is what a merge and a history read use — rebuilt every
 		// decimal column at scale zero, so 123.45 came back as 12345.
-		precision, scale := arrowDecimalType(f.Type)
-		fields[i] = frame.Field{
-			Name: f.Name, Kind: kindFromArrow(f.Type), Precision: precision, Scale: scale,
+		kind := kindFromArrow(f.Type)
+		if kind == frame.KindDecimal {
+			precision, scale := arrowDecimalType(f.Type)
+			fields[i] = frame.DecimalField(f.Name, precision, scale)
+
+			continue
 		}
+		fields[i] = frame.Field{Name: f.Name, Kind: kind}
 	}
 	return fields
 }
@@ -408,10 +417,10 @@ func fieldsFromArrowSchema(schema *arrow.Schema) []frame.Field {
 // truncate per row.
 func UnsupportedDecimals(fields []frame.Field) error {
 	for _, f := range fields {
-		if f.Kind == frame.KindDecimal && f.Precision > decimal.MaxPrecision {
+		if f.Kind == frame.KindDecimal && f.Precision() > decimal.MaxPrecision {
 			return fmt.Errorf(
 				"column %q is decimal(%d,%d): this engine carries %d significant digits exactly",
-				f.Name, f.Precision, f.Scale, decimal.MaxPrecision)
+				f.Name, f.Precision(), f.Scale(), decimal.MaxPrecision)
 		}
 	}
 

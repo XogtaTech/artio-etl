@@ -194,7 +194,7 @@ func aggField(name, fn string, in frame.Field) frame.Field {
 		// scale zero and the unscaled integer is what a reader sees: a total
 		// of 1000.00 rendered as 100000, which is not a rounding error but a
 		// hundredfold one.
-		precision, scale := in.Precision, in.Scale
+		precision, scale := in.Precision(), in.Scale()
 		if fn == "avg" {
 			// avg divides to four more places; see decimalResult.
 			if scale+4 <= decimal.MaxPrecision {
@@ -205,7 +205,7 @@ func aggField(name, fn string, in frame.Field) frame.Field {
 			precision = decimal.MaxPrecision
 		}
 
-		return frame.Field{Name: name, Kind: kind, Precision: precision, Scale: scale}
+		return frame.DecimalField(name, precision, scale)
 	}
 
 	return frame.Field{Name: name, Kind: kind}

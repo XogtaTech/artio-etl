@@ -1,12 +1,12 @@
 package targets
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
-	"encoding/json"
 	"strconv"
 	"strings"
-	"context"
 	"testing"
 	"time"
 
