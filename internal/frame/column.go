@@ -536,15 +536,27 @@ func (c *Column) WriteKey(b *strings.Builder, i int) bool {
 		if i < len(c.text) {
 			s = c.text[i]
 		}
-		writeKey(b, k, 0, s)
+		writeKey(b, k, 0, s, c.scale)
 		return true
 	}
-	writeKey(b, k, c.fixedAt(i), "")
+	writeKey(b, k, c.fixedAt(i), "", c.scale)
 	return true
 }
 
 // writeKey is the single definition of a key's bytes, over the packed form.
-func writeKey(b *strings.Builder, k Kind, i int64, s string) {
+// canonicalDecimal removes trailing zeros so that equal numbers written at
+// different scales reduce to one form: 10000 at scale 4 and 100 at scale 2
+// both become 1 at scale 0.
+func canonicalDecimal(unscaled int64, scale int32) (int64, int32) {
+	for scale > 0 && unscaled%10 == 0 {
+		unscaled /= 10
+		scale--
+	}
+
+	return unscaled, scale
+}
+
+func writeKey(b *strings.Builder, k Kind, i int64, s string, scaleOf int32) {
 	switch k {
 	case KindInt:
 		b.WriteString("i:")
@@ -553,11 +565,21 @@ func writeKey(b *strings.Builder, k Kind, i int64, s string) {
 		b.WriteString("f:")
 		b.WriteString(strconv.FormatFloat(math.Float64frombits(uint64(i)), 'g', -1, 64))
 	case KindDecimal:
-		// The unscaled integer, not the rendered number: this is a grouping
-		// key, and a column has one scale, so the integers order and compare
-		// exactly as the decimals do.
+		// Written in the canonical form — trailing zeros removed from the
+		// unscaled value, the scale reduced to match — so two spellings of one
+		// number are one key.
+		//
+		// The unscaled integer alone was not enough: a rate stored as 1.0000
+		// and the same rate stored as 1.00 gave 10000 and 100, so a join on a
+		// decimal key silently dropped every row whose sides had been written
+		// at different scales. compareKey already treated them as equal, so
+		// the hash and the comparison disagreed — which is the shape of bug
+		// that loses rows rather than failing.
 		b.WriteString("n:")
-		b.WriteString(strconv.FormatInt(i, 10))
+		unscaled, scale := canonicalDecimal(i, scaleOf)
+		b.WriteString(strconv.FormatInt(unscaled, 10))
+		b.WriteByte(':')
+		b.WriteString(strconv.FormatInt(int64(scale), 10))
 	case KindBool:
 		b.WriteString("b:")
 		b.WriteString(strconv.FormatBool(i != 0))

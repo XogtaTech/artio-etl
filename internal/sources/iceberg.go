@@ -162,7 +162,7 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt
 					continue
 				}
 				for r := 0; r < n; r++ {
-					b.Col(c).Append(valueFromArrow(col, r, fields[c].Kind))
+					b.Col(c).Append(valueFromArrow(col, r, fields[c]))
 				}
 			}
 			return yield(b, nil)
@@ -196,7 +196,12 @@ func kindFromArrow(t arrow.DataType) frame.Kind {
 }
 
 // valueFromArrow reads one cell, preserving nulls.
-func valueFromArrow(col arrow.Array, i int, k frame.Kind) frame.Value {
+//
+// Takes the whole declared field rather than its Kind: a decimal declared at a
+// scale the table does not store has to be rescaled, and a Kind alone cannot
+// say which scale was asked for.
+func valueFromArrow(col arrow.Array, i int, want frame.Field) frame.Value {
+	k := want.Kind
 	if col.IsNull(i) {
 		return frame.NullOf(k)
 	}
@@ -229,14 +234,14 @@ func valueFromArrow(col arrow.Array, i int, k frame.Kind) frame.Value {
 	case *array.Decimal128:
 		dt := a.DataType().(*arrow.Decimal128Type)
 		if k == frame.KindDecimal {
-			return decimalFromBig(a.Value(i).BigInt(), dt.Scale)
+			return decimalAt(a.Value(i).BigInt(), dt.Scale, want.Scale)
 		}
 		// The column was declared double, so the operator asked for a float.
 		return frame.Float(a.Value(i).ToFloat64(dt.Scale))
 	case *array.Decimal256:
 		dt := a.DataType().(*arrow.Decimal256Type)
 		if k == frame.KindDecimal {
-			return decimalFromBig(a.Value(i).BigInt(), dt.Scale)
+			return decimalAt(a.Value(i).BigInt(), dt.Scale, want.Scale)
 		}
 
 		return frame.Float(a.Value(i).ToFloat64(dt.Scale))
@@ -365,7 +370,7 @@ func ScanTableBatches(ctx context.Context, tbl *icetable.Table, filter iceberg.B
 				continue
 			}
 			for r := 0; r < n; r++ {
-				batch.Col(c).Append(valueFromArrow(col, r, fields[c].Kind))
+				batch.Col(c).Append(valueFromArrow(col, r, fields[c]))
 			}
 		}
 		if err := each(batch); err != nil {
@@ -384,9 +389,33 @@ func fieldsFromArrowSchema(schema *arrow.Schema) []frame.Field {
 			fields[i] = fieldFromArrow(f.Name, f.Type)
 			continue
 		}
-		fields[i] = frame.Field{Name: f.Name, Kind: kindFromArrow(f.Type)}
+		// Precision and scale belong to the type. Without them this path —
+		// which is what a merge and a history read use — rebuilt every
+		// decimal column at scale zero, so 123.45 came back as 12345.
+		precision, scale := arrowDecimalType(f.Type)
+		fields[i] = frame.Field{
+			Name: f.Name, Kind: kindFromArrow(f.Type), Precision: precision, Scale: scale,
+		}
 	}
 	return fields
+}
+
+// UnsupportedDecimals names any column in a schema whose decimal is wider than
+// this engine carries exactly.
+//
+// The read path refuses these when it opens. This is the same check for the
+// scan path, which has no schema of its own to consult and would otherwise
+// truncate per row.
+func UnsupportedDecimals(fields []frame.Field) error {
+	for _, f := range fields {
+		if f.Kind == frame.KindDecimal && f.Precision > decimal.MaxPrecision {
+			return fmt.Errorf(
+				"column %q is decimal(%d,%d): this engine carries %d significant digits exactly",
+				f.Name, f.Precision, f.Scale, decimal.MaxPrecision)
+		}
+	}
+
+	return nil
 }
 
 // scanFields is the frame shape a scan would produce, for a scan that
@@ -430,4 +459,25 @@ func decimalFromBig(unscaled *big.Int, scale int32) frame.Value {
 	}
 
 	return frame.Decimal(unscaled.Int64(), scale)
+}
+
+// decimalAt reads a stored value at the scale the column was declared with.
+//
+// The two are usually the same and were assumed to be: the declared scale was
+// put on the field while the stored unscaled integer was kept as it was, so a
+// table storing 123.45 at scale 2, declared at scale 4, produced 12345 read as
+// scale 4 — 1.2345, a hundredth of the real figure. Rescaling is exact or it
+// is a null; there is no rounding here, because a declaration that cannot hold
+// the data is a contract error rather than a rounding instruction.
+func decimalAt(unscaled *big.Int, stored, declared int32) frame.Value {
+	v := decimalFromBig(unscaled, stored)
+	if v.Null || declared == stored {
+		return v
+	}
+	moved, err := decimal.Rescale(v.I, stored, declared)
+	if err != nil {
+		return frame.NullOf(frame.KindDecimal)
+	}
+
+	return frame.Decimal(moved, declared)
 }

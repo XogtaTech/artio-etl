@@ -222,9 +222,15 @@ same pipeline documents the PySpark engine runs:
   quietly rounded to fit.
 
   Reading from Iceberg is exact too, which is the boundary that matters: an
-  Iceberg `decimal(p,s)` becomes a decimal rather than a double, and a table
-  whose decimal is wider than 18 digits is refused when the read opens rather
-  than silently read as a float. `internal/targets` covers the write, so the
+  Iceberg `decimal(p,s)` becomes a decimal rather than a double on both read
+  paths — the projected read and the scan a merge or a history read uses — and
+  a table whose decimal is wider than 18 digits is refused rather than silently
+  read as a float. Declaring a column at a scale the table does not store
+  rescales it exactly, or yields a null: a declaration the data will not fit is
+  a contract error, not a rounding instruction.
+
+  A decimal join key matches on the number rather than on how it was written,
+  so a rate stored as `1.0000` on one side and `1.00` on the other is one key. `internal/targets` covers the write, so the
   Iceberg-to-ETL-to-Iceberg loop the platform runs on is exact end to end and
   the committed table declares a real Iceberg decimal.
 

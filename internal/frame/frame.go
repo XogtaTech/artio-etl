@@ -510,7 +510,7 @@ func (v Value) Key() (string, bool) {
 	// reads them straight from columns, and if the two ever disagreed a join
 	// would find different matches depending on how much memory it was given.
 	var b strings.Builder
-	writeKey(&b, v.Kind, packed(v), v.S)
+	writeKey(&b, v.Kind, packed(v), v.S, v.Scale)
 	return b.String(), true
 }
 
@@ -719,7 +719,10 @@ func (f *Frame) Append(row []Value) error {
 func (f *Frame) SetRows(rows [][]Value) error {
 	f.cols = make([]*Column, len(f.Fields))
 	for i, fl := range f.Fields {
-		f.cols[i] = NewColumn(fl.Kind, len(rows))
+		// NewColumnFor, not NewColumn: the second takes a Kind and loses the
+		// rest of the field, which for a decimal is its scale — and a decimal
+		// column at scale zero renders the unscaled integer.
+		f.cols[i] = NewColumnFor(fl, len(rows))
 	}
 	f.n = 0
 	for _, r := range rows {

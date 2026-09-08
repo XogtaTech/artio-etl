@@ -163,7 +163,7 @@ func fillColumn(c *frame.Column, arr arrow.Array, f frame.Field) error {
 	}
 
 	for r := 0; r < n; r++ {
-		c.Append(valueFromArrow(arr, r, f.Kind))
+		c.Append(valueFromArrow(arr, r, f))
 	}
 	return nil
 }

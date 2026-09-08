@@ -169,3 +169,61 @@ func TestAWiderIcebergDecimalIsRefusedAtTheDoor(t *testing.T) {
 		}
 	}
 }
+
+// The scan path — what a merge and a history read use — built its fields from
+// the Arrow schema with name and kind only, so every decimal came back at
+// scale zero: 123.45 read as 12345. It has no declared schema to consult, so
+// the type has to come from the table.
+func TestTheScanPathKeepsTheStoredScale(t *testing.T) {
+	arrowSchema := arrow.NewSchema([]arrow.Field{
+		{Name: "amount", Type: &arrow.Decimal128Type{Precision: 11, Scale: 2}, Nullable: true},
+		{Name: "wide", Type: &arrow.Decimal128Type{Precision: 30, Scale: 2}, Nullable: true},
+	}, nil)
+
+	fields := fieldsFromArrowSchema(arrowSchema)
+	if fields[0].Kind != frame.KindDecimal || fields[0].Scale != 2 || fields[0].Precision != 11 {
+		t.Fatalf("amount = %v(%d,%d), want decimal(11,2)",
+			fields[0].Kind, fields[0].Precision, fields[0].Scale)
+	}
+	// And the same width check the read path applies, since this path would
+	// otherwise truncate per row instead of refusing once.
+	if err := UnsupportedDecimals(fields); err == nil {
+		t.Error("a decimal(30,2) on the scan path must be refused")
+	}
+}
+
+// A column declared at a different scale from the one the table stores.
+//
+// The declared scale went on the field while the stored unscaled integer was
+// kept as it was, so a table holding 123.45 at scale 2, declared at scale 4,
+// produced 12345 read as scale 4 — 1.2345, a hundredth of the figure. The
+// value is rescaled to the declaration, exactly, or it is a null.
+func TestADeclaredScaleIsReconciledWithTheStoredOne(t *testing.T) {
+	cats := writeDecimalTable(t, 11, 2, []int64{12345})
+
+	f, _, err := Read(contract.Source{Kind: "iceberg", Catalog: "lake", Table: "ledger.payments"},
+		[]contract.Column{{Name: "amount", Type: "decimal(11,4)", Keep: true}}, nil, cats)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	cell := f.Col(0).At(0)
+	if cell.Kind != frame.KindDecimal || cell.String() != "123.4500" {
+		t.Fatalf("value = %s (%v), want 123.4500 — the stored 123.45 at the declared scale",
+			cell.String(), cell.Kind)
+	}
+}
+
+// Declaring a scale the data cannot fit into is a contract error, not a
+// rounding instruction: 123.45 does not fit at scale 1.
+func TestADeclarationTooNarrowForTheDataIsNotRounded(t *testing.T) {
+	cats := writeDecimalTable(t, 11, 2, []int64{12345})
+
+	f, _, err := Read(contract.Source{Kind: "iceberg", Catalog: "lake", Table: "ledger.payments"},
+		[]contract.Column{{Name: "amount", Type: "decimal(11,1)", Keep: true}}, nil, cats)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if cell := f.Col(0).At(0); !cell.Null {
+		t.Fatalf("value = %s, want a null rather than a rounded 123.5", cell.String())
+	}
+}
