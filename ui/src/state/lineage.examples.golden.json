@@ -1,0 +1,25 @@
+{
+  "pipelines": [
+    {
+      "inputs": [
+        "jdbc:oracle_crm/(query)",
+        "file:mainframe_landing/"
+      ],
+      "outputs": [
+        "iceberg://polaris_prod/gold.customer_dim"
+      ],
+      "job": "customer_dim_load"
+    },
+    {
+      "inputs": [
+        "jdbc:postgres_oltp/sales.orders_cdc",
+        "file:reference_landing/"
+      ],
+      "outputs": [
+        "iceberg://polaris_prod/gold.orders",
+        "iceberg://polaris_prod/gold.region_snapshot"
+      ],
+      "job": "orders_cdc_load"
+    }
+  ]
+}

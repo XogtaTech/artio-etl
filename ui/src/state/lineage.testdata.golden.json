@@ -1,0 +1,75 @@
+{
+  "pipelines": [
+    {
+      "inputs": [
+        "jdbc:finance_pg/orders",
+        "jdbc:finance_pg/customers"
+      ],
+      "outputs": [
+        "landed:/rollup.by_region"
+      ],
+      "job": "aggregate_rollup"
+    },
+    {
+      "inputs": [
+        "jdbc:finance_pg/orders"
+      ],
+      "outputs": [
+        "landed:/guarded.full_load"
+      ],
+      "job": "guarded_load"
+    },
+    {
+      "inputs": [
+        "jdbc:finance_pg/orders",
+        "jdbc:finance_pg/customers"
+      ],
+      "outputs": [
+        "landed:/answer_key.inner",
+        "landed:/answer_key.left",
+        "landed:/answer_key.full",
+        "landed:/answer_key.anti",
+        "landed:/answer_key.semi"
+      ],
+      "job": "join_answer_key"
+    },
+    {
+      "inputs": [
+        "jdbc:finance_pg/customers"
+      ],
+      "outputs": [
+        "landed:/pruned.us_positive"
+      ],
+      "job": "pruned_read"
+    },
+    {
+      "inputs": [
+        "jdbc:finance_pg/customers"
+      ],
+      "outputs": [
+        "landed:/clean.customers"
+      ],
+      "job": "quality_quarantine"
+    },
+    {
+      "inputs": [
+        "jdbc:finance_pg/orders",
+        "jdbc:finance_pg/customers"
+      ],
+      "outputs": [
+        "landed:/rollup.by_city",
+        "landed:/clean.customers"
+      ],
+      "job": "ui_e2e"
+    },
+    {
+      "inputs": [
+        "jdbc:finance_pg/events"
+      ],
+      "outputs": [
+        "landed:/events.latest_per_customer"
+      ],
+      "job": "window_dedup"
+    }
+  ]
+}

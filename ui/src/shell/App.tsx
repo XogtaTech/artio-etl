@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from 'react'
 import './theme.css'
 import {
   ConnectionIcon,
+  LineageIcon,
   MoonIcon,
   OverviewIcon,
   PipelineIcon,
@@ -20,6 +21,7 @@ import {
 } from './icons'
 import { listPipelines, type ApiStatus, type PipelineSummary } from '../api/client'
 import { PipelinesScreen } from '../screens/PipelinesScreen'
+import { LineageScreen } from '../screens/LineageScreen'
 import {
   ConnectionsScreen,
   OverviewScreen,
@@ -34,11 +36,12 @@ import { BrandMark } from '../brand/BrandMark'
 const INGESTION_URL =
   (import.meta.env.VITE_INGESTION_URL as string | undefined) ?? 'http://localhost:5199'
 
-type ScreenName = 'overview' | 'pipelines' | 'connections' | 'runs' | 'settings'
+type ScreenName = 'overview' | 'pipelines' | 'lineage' | 'connections' | 'runs' | 'settings'
 
 const SCREENS: Array<{ id: ScreenName; label: string; icon: JSX.Element; eyebrow: string }> = [
   { id: 'overview', label: 'Overview', icon: <OverviewIcon />, eyebrow: 'xogtatech · data platform' },
   { id: 'pipelines', label: 'Pipelines', icon: <PipelineIcon />, eyebrow: 'pipeline designer' },
+  { id: 'lineage', label: 'Lineage', icon: <LineageIcon />, eyebrow: 'across every pipeline' },
   { id: 'connections', label: 'Connections', icon: <ConnectionIcon />, eyebrow: 'registry' },
   { id: 'runs', label: 'Runs', icon: <RunsIcon />, eyebrow: 'execution history' },
   { id: 'settings', label: 'Settings', icon: <SettingsIcon />, eyebrow: 'workspace' },
@@ -56,6 +59,9 @@ export const App = () => {
   const [pipelines, setPipelines] = useState<PipelineSummary[]>([])
   const [status, setStatus] = useState<ApiStatus>('offline')
   const [reloads, setReloads] = useState(0)
+  // Set when the lineage graph sends the reader to a pipeline; the designer
+  // reads it and opens that document.
+  const [openPipeline, setOpenPipeline] = useState<string | null>(null)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -143,16 +149,26 @@ export const App = () => {
           </div>
         </header>
 
-        <div className={`content${screen === 'pipelines' ? ' flush' : ''}`}>
+        <div className={`content${screen === 'pipelines' || screen === 'lineage' ? ' flush' : ''}`}>
           {screen === 'overview' && <OverviewScreen pipelines={pipelines} offline={offline} />}
           {screen === 'pipelines' && (
             <PipelinesScreen
               pipelines={pipelines}
               offline={offline}
               onReload={() => setReloads((count) => count + 1)}
+              openName={openPipeline}
             />
           )}
           {screen === 'connections' && <ConnectionsScreen offline={offline} />}
+          {screen === 'lineage' && (
+            <LineageScreen
+              offline={offline}
+              onOpenPipeline={(name) => {
+                setOpenPipeline(name)
+                setScreen('pipelines')
+              }}
+            />
+          )}
           {screen === 'runs' && <RunsScreen offline={offline} />}
           {screen === 'settings' && (
             <SettingsScreen

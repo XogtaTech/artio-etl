@@ -203,7 +203,8 @@ same pipeline documents the PySpark engine runs:
   uses, so ingestion and aggregation share one dashboard folder;
   `snook-etl metrics --manifest <file>` replays a manifest for a gateway that
   was away.
-- **CLI**: `validate`, `plan`, `lineage`, `run`, `metrics` — the same verbs as
+- **CLI**: `validate`, `plan`, `lineage` (one document, or `--dir` for the
+  whole estate as one graph), `run`, `metrics` — the same verbs as
   the PySpark engine, plus the metrics replay.
 
 Against the 25 real pipeline documents in the e2e suite: **25 validate, 23 run**.
@@ -316,6 +317,7 @@ W=~/Desktop/xogtatech-e2e/live/work
 ./snook-etl validate --file $W/join_inner.pipeline.json
 ./snook-etl plan     --file $W/join_inner.pipeline.json
 ./snook-etl lineage  --file $W/join_inner.pipeline.json
+./snook-etl lineage  --dir  $W          # every document, as one graph
 ./snook-etl run      --file $W/join_inner.pipeline.json \
                      --connections-file $W/connections.json \
                      --warehouse ./warehouse --format jsonl

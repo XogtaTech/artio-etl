@@ -7,7 +7,7 @@
  * document, and the document is what saves.
  */
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Canvas } from '../canvas/Canvas'
 import { Inspector } from '../panels/Inspector'
 import { emptyDocument, serialize, useEditor } from '../state/editor'
@@ -24,13 +24,29 @@ interface PipelinesScreenProps {
   offline: boolean
   /** Re-read the list from the API, after a save creates or moves a file. */
   onReload: () => void
+  /**
+   * A pipeline to open, by name, when arriving from somewhere else — the
+   * lineage graph sends the reader here after they click a pipeline node.
+   * Carried as a name rather than a path because that is what lineage knows;
+   * a document's identity there is its pipeline name, not the file it sits in.
+   */
+  openName?: string | null
 }
 
-export const PipelinesScreen = ({ pipelines, offline, onReload }: PipelinesScreenProps) => {
+export const PipelinesScreen = ({ pipelines, offline, onReload, openName }: PipelinesScreenProps) => {
   const [drafts, setDrafts] = useState<PipelineSummary[]>([])
   const [selectedPath, setSelectedPath] = useState('')
 
   const all = useMemo(() => [...pipelines, ...drafts], [pipelines, drafts])
+
+  // Follow an arrival from the lineage graph. Keyed on the name so returning
+  // to the same pipeline twice works, and silent when the name matches
+  // nothing rather than clearing whatever was open.
+  useEffect(() => {
+    if (!openName) return
+    const match = all.find((pipeline) => pipeline.name === openName)
+    if (match) setSelectedPath(match.path)
+  }, [openName, all])
   const active = all.find((pipeline) => pipeline.path === selectedPath) ?? all[0]
 
   // A draft exists only in the browser until the control-plane API commits it,

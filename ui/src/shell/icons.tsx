@@ -31,6 +31,17 @@ export const PipelineIcon = ({ size = 17 }: IconProps) => (
   </svg>
 )
 
+/** Lineage: two upstream nodes converging on one, and continuing. */
+export const LineageIcon = ({ size = 17 }: IconProps) => (
+  <svg {...base(size)}>
+    <circle cx="4.5" cy="5.5" r="2.5" />
+    <circle cx="4.5" cy="18.5" r="2.5" />
+    <circle cx="12" cy="12" r="2.5" />
+    <circle cx="19.5" cy="12" r="2.5" />
+    <path d="M6.6 7.1 10.2 10.4M6.6 16.9 10.2 13.6M14.5 12h2.5" />
+  </svg>
+)
+
 export const ConnectionIcon = ({ size = 17 }: IconProps) => (
   <svg {...base(size)}>
     <ellipse cx="12" cy="5.5" rx="7" ry="2.8" />

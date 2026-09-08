@@ -21,6 +21,7 @@ import (
 
 	"github.com/xogtatech/snook-etl/internal/contract"
 	"github.com/xogtatech/snook-etl/internal/guards"
+	"github.com/xogtatech/snook-etl/internal/lineage"
 	"github.com/xogtatech/snook-etl/internal/memory"
 	"github.com/xogtatech/snook-etl/internal/observe"
 	"github.com/xogtatech/snook-etl/internal/runner"
@@ -44,6 +45,8 @@ func main() {
 		"Prometheus Pushgateway base URL to push the run's last-run gauges to (default $SNOOK_PUSHGATEWAY); empty means no push")
 	manifestIn := fs.String("manifest", "", "metrics: a run manifest to push the gauges of")
 	dryRun := fs.Bool("dry-run", false, "resolve and compute but write nothing")
+	lineageDir := fs.String("dir", "",
+		"lineage: a directory of pipeline documents to emit the whole graph of, instead of --file")
 	memSize := fs.String("memory", "",
 		"memory this run may use, e.g. 4GiB; joins spill to disk rather than exceed it. "+
 			"Empty means unbounded. Must not exceed what the host has.")
@@ -83,6 +86,13 @@ func main() {
 			fatalErr(err)
 		}
 		fmt.Printf("pushed %s (%s) to %s\n", res.Pipeline, res.Status, *metricsPush)
+		return
+	}
+	// Lineage across a directory answers a question one document cannot, so it
+	// takes --dir instead of --file and never loads a single document.
+	if cmd == "lineage" && *lineageDir != "" {
+		printLineageAcross(*lineageDir)
+
 		return
 	}
 	if *file == "" {
@@ -279,28 +289,50 @@ func printPlan(doc *contract.Document) {
 // name here to another pipeline's input name is what joins the graph, so the
 // naming has to agree with the PySpark engine's exactly.
 func printLineage(doc *contract.Document) {
-	type edge struct {
-		Inputs  []string `json:"inputs"`
-		Outputs []string `json:"outputs"`
-		Job     string   `json:"job"`
+	out, _ := json.MarshalIndent(lineage.Of(doc), "", "  ")
+	fmt.Println(string(out))
+}
+
+// printLineageAcross emits the lineage of every pipeline document in a
+// directory as one graph.
+//
+// One document answers "what does this read and write". Only the set answers
+// "who else reads this table", which is the question that matters when a
+// change is proposed, and the one a per-pipeline view cannot be made to
+// answer however good it looks.
+func printLineageAcross(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		fatal("UNREADABLE_DIRECTORY", err.Error())
 	}
-	e := edge{Job: doc.Pipeline.Name}
-	for _, b := range doc.Pipeline.Blocks {
-		switch b.Source.Kind {
-		case "iceberg", "delta":
-			e.Inputs = append(e.Inputs, fmt.Sprintf("%s://%s/%s", b.Source.Kind, b.Source.Catalog, b.Source.Table))
-		default:
-			name := b.Source.Table
-			if b.Source.Mode == "sql" {
-				name = "(query)"
-			}
-			e.Inputs = append(e.Inputs, fmt.Sprintf("%s:%s/%s", b.Source.Kind, b.Source.Connection, name))
+	docs := make([]*contract.Document, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
 		}
+		path := filepath.Join(dir, entry.Name())
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			fatal("UNREADABLE_DOCUMENT", err.Error())
+		}
+		// A directory of pipelines usually has other JSON beside them —
+		// connections, expectations, fixtures. Those are skipped, but a file
+		// that means to be a pipeline document and is not one is an error:
+		// silently omitting it would drop a pipeline out of the lineage graph
+		// and leave a picture that looks complete.
+		var probe struct {
+			Pipeline *json.RawMessage `json:"pipeline"`
+		}
+		if err := json.Unmarshal(raw, &probe); err != nil || probe.Pipeline == nil {
+			continue
+		}
+		doc, err := contract.Parse(raw)
+		if err != nil {
+			fatal("INVALID_DOCUMENT", fmt.Sprintf("%s: %v", path, err))
+		}
+		docs = append(docs, doc)
 	}
-	for _, t := range doc.Pipeline.Targets {
-		e.Outputs = append(e.Outputs, fmt.Sprintf("%s://%s/%s", t.Format, t.Catalog, t.Table))
-	}
-	out, _ := json.MarshalIndent(e, "", "  ")
+	out, _ := json.MarshalIndent(lineage.Across(docs), "", "  ")
 	fmt.Println(string(out))
 }
 
@@ -313,6 +345,7 @@ func writeManifest(dir string, res *runner.Result) error {
 	if err != nil {
 		return err
 	}
+
 	return os.WriteFile(filepath.Join(dir, name), raw, 0o644)
 }
 
@@ -332,6 +365,7 @@ func usage() {
   snook-etl validate --file p.json
   snook-etl plan     --file p.json
   snook-etl lineage  --file p.json
+  snook-etl lineage  --dir  pipelines/
   snook-etl run      --file p.json --connections-file connections.json \
                      --warehouse ./warehouse [--catalogs-file catalogs.json]
                      [--format csv|jsonl|parquet] [--manifest-dir m] [--dry-run] [--metrics-push url]
