@@ -9,10 +9,16 @@ import (
 )
 
 // The streamed merge, bounded so it spills into every partition and fed one
-// row at a time, lands exactly what the resident merge lands: a snapshot that
-// leaves the unchanged key alone, closes the changed one and inserts the
-// unseen one, with the closed history untouched.
-func TestAStreamedSnapshotMergeLandsWhatTheResidentOneDoes(t *testing.T) {
+// row at a time: a snapshot that leaves the unchanged key alone, closes the
+// changed one and inserts the unseen one, with the closed history untouched.
+//
+// The rows are written out by hand here, which makes this a test of what the
+// streamed merge does and not of the two merges agreeing — it never runs the
+// resident one. TestTheStreamedAndResidentMergesLandTheSameTable is that
+// comparison, over a batch wide enough to fill every partition. Both are worth
+// having: this one says what the answer is, that one says the answer does not
+// depend on the machine's memory.
+func TestAStreamedSnapshotMergeLandsTheExpectedRows(t *testing.T) {
 	for _, version := range []int{1, 2} {
 		cat, tbl := historizedFixture(t, version)
 		incoming := historyFrame(t, []histRow{
