@@ -330,6 +330,11 @@ func nativeArg(v frame.Value) transforms.Arg {
 	switch v.Kind {
 	case frame.KindInt:
 		return transforms.Arg{Kind: transforms.ArgLiteral, Value: v.I}
+	case frame.KindDecimal:
+		// The rendered decimal, not the unscaled integer: a predicate
+		// comparing against "123.45" must see that number, and the unscaled
+		// 12345 would compare as a different one.
+		return transforms.Arg{Kind: transforms.ArgLiteral, Value: v.String()}
 	case frame.KindFloat:
 		return transforms.Arg{Kind: transforms.ArgLiteral, Value: v.F}
 	case frame.KindBool:

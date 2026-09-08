@@ -270,7 +270,15 @@ func projectedFields(cols []contract.Column) ([]frame.Field, error) {
 			kind = k
 		}
 		input.Kind = kind
-		fields[i] = frame.Field{Name: c.Output(), Kind: kind, Elem: input.Elem, Child: input.Child}
+		out := frame.Field{Name: c.Output(), Kind: kind, Elem: input.Elem, Child: input.Child}
+		if kind == frame.KindDecimal {
+			// The precision and scale are part of the type, not decoration on
+			// it. Dropped here, the column downstream is built at scale zero
+			// and renders the unscaled integer: a total of 1000.00 reads as
+			// 100000, which is not a rounding error but a hundredfold one.
+			out.Precision, out.Scale = input.Precision, input.Scale
+		}
+		fields[i] = out
 	}
 	return fields, nil
 }

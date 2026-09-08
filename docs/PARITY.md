@@ -162,9 +162,14 @@ The harness compares scalar results for literal inputs. It does not yet cover:
   `{"kind": "column"}` arguments.
 - **Type coercion** — Spark's implicit casts between a declared column type and
   a function's expected input are not compared.
-- **Decimal** — the Go frame holds `numeric` as float64, so anything depending
-  on exact decimal arithmetic will diverge and is out of scope until a decimal
-  type exists.
+- **Decimal** — *no longer true as of 2026-09-08.* The frame holds a decimal
+  exactly, as an unscaled int64 with the column's scale, and `internal/decimal`
+  does the arithmetic. `sum` and `avg` are exact; `avg` divides to four more
+  places, half-up, which is what Spark does. What is still not compared here is
+  decimal behaviour *against Spark* — the harness feeds literals through scalar
+  transforms, and arithmetic transforms on a decimal are refused rather than
+  computed, so there is nothing yet to compare. See "What decimal covers" in
+  the README.
 - **The 28 aggregates** — covered by `internal/aggregate` and swept separately
   in §8, not by this harness.
 - **Window functions** — nine of them, verified by `internal/transforms`'

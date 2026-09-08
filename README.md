@@ -203,6 +203,27 @@ same pipeline documents the PySpark engine runs:
   uses, so ingestion and aggregation share one dashboard folder;
   `snook-etl metrics --manifest <file>` replays a manifest for a gateway that
   was away.
+- **Exact decimals**: a `decimal(p,s)` or `numeric(p,s)` column is carried as
+  an unscaled `int64` at the column's scale — the representation Parquet,
+  Iceberg and Arrow all use — and never through `float64`. Summing ten million
+  pennies as floats lands 1.37 cents out, and lands there identically in every
+  cloud, so three clouds agreeing on the total is not evidence that it is
+  right. `sum` and `min`/`max` are exact; `avg` divides to four more decimal
+  places rounded half-up, matching Spark, because division cannot be exact and
+  the rounding should be declared rather than discovered.
+
+  Two things are refused rather than approximated. A decimal wider than 18
+  significant digits does not fit an `int64`, so `decimal(38,2)` is rejected at
+  the point the column is read, naming the limit. And a bare `decimal` with no
+  precision and scale is rejected too: Postgres allows an unconstrained
+  `numeric` and there is no scale to choose for it, so choosing one silently is
+  how a column of pennies becomes a column of tenths. A value arriving with
+  more precision than its column declares reads as null rather than being
+  quietly rounded to fit.
+
+  Arithmetic *transforms* on a decimal — multiply, divide, the scalar function
+  library — are not implemented and refuse rather than falling back to float.
+  That boundary is deliberate: exact or an error, never a plausible number.
 - **Live throughput**: `--progress-addr` makes the engine serve what is
   flowing through each block and join *while the run executes* —
   `GET /progress` as server-sent events, `/progress.json` for one snapshot.

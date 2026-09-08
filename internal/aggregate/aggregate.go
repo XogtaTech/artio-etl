@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/xogtatech/snook-etl/internal/decimal"
 	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
@@ -156,7 +157,15 @@ func resultKind(fn string, input frame.Kind) frame.Kind {
 	switch fn {
 	case "count", "approx_count_distinct", "bit_and", "bit_or", "bit_xor":
 		return frame.KindInt
-	case "avg", "stddev", "variance", "sum",
+	case "sum", "avg":
+		// An exact column stays exact through its total and its mean. The
+		// other moments genuinely need floats and say so below.
+		if input == frame.KindDecimal {
+			return frame.KindDecimal
+		}
+
+		return frame.KindFloat
+	case "stddev", "variance",
 		"stddev_pop", "stddev_samp", "var_pop", "var_samp", "skewness", "kurtosis":
 		return frame.KindFloat
 	case "bool_and", "bool_or", "every", "any":
@@ -179,7 +188,27 @@ func aggField(name, fn string, in frame.Field) frame.Field {
 		elem.Name = ""
 		return frame.Field{Name: name, Kind: frame.KindList, Elem: &elem}
 	}
-	return frame.Field{Name: name, Kind: resultKind(fn, in.Kind)}
+	kind := resultKind(fn, in.Kind)
+	if kind == frame.KindDecimal {
+		// The scale travels with the type. Without it the column is built at
+		// scale zero and the unscaled integer is what a reader sees: a total
+		// of 1000.00 rendered as 100000, which is not a rounding error but a
+		// hundredfold one.
+		precision, scale := in.Precision, in.Scale
+		if fn == "avg" {
+			// avg divides to four more places; see decimalResult.
+			if scale+4 <= decimal.MaxPrecision {
+				scale += 4
+			} else {
+				scale = decimal.MaxPrecision
+			}
+			precision = decimal.MaxPrecision
+		}
+
+		return frame.Field{Name: name, Kind: kind, Precision: precision, Scale: scale}
+	}
+
+	return frame.Field{Name: name, Kind: kind}
 }
 
 // OutputFields is the schema a grouping produces, from the input schema alone.
@@ -360,6 +389,15 @@ type accumulator struct {
 	seen bool
 	num  bool // whether any non-null value was numeric
 
+	// The exact side, for a decimal column. Money is summed as an integer
+	// count of its smallest unit, never through float64: adding a column of
+	// pennies as floats drifts, and drifts identically everywhere, so three
+	// clouds agreeing on the wrong total proves nothing.
+	dec      bool  // a decimal was seen
+	decSum   int64 // unscaled, at decScale
+	decScale int32
+	decLost  bool // the exact sum overflowed, so there is no answer to give
+
 	// median's values, kept sorted at result time. This is a memory-bound
 	// aggregate: every non-null value in the group is resident until Apply
 	// returns.
@@ -455,6 +493,9 @@ func (a *accumulator) add(v frame.Value) {
 		if f, ok := v.AsFloat(); ok {
 			a.qs.insert(f)
 		}
+	}
+	if v.Kind == frame.KindDecimal {
+		a.addDecimal(v)
 	}
 	if f, ok := v.AsFloat(); ok {
 		a.num = true
@@ -670,6 +711,12 @@ func (a *accumulator) result(s Spec, kind frame.Kind) frame.Value {
 		return frame.Int(int64(len(a.distinct)))
 	}
 
+	// A decimal column answers sum and avg exactly, before the float path
+	// below gets a chance to approximate them.
+	if a.dec && (fn == "sum" || fn == "avg") {
+		return a.decimalResult(fn)
+	}
+
 	// The remaining functions are numeric. A group with no non-null numeric
 	// value yields null rather than zero.
 	if a.nf == 0 || !a.num {
@@ -721,4 +768,77 @@ func less(a, b frame.Value) bool {
 	default:
 		return a.String() < b.String()
 	}
+}
+
+// addDecimal accumulates one exact value.
+//
+// Values in a column share a scale by construction, but a frame can be handed
+// a value that disagrees, so the wider scale wins and the running total is
+// lifted to meet it rather than the new value being truncated to fit.
+func (a *accumulator) addDecimal(v frame.Value) {
+	if a.decLost {
+		return
+	}
+	if !a.dec {
+		a.dec, a.decScale, a.decSum = true, v.Scale, v.I
+
+		return
+	}
+	unscaled, scale := v.I, v.Scale
+	if scale != a.decScale {
+		if scale > a.decScale {
+			lifted, err := decimal.Rescale(a.decSum, a.decScale, scale)
+			if err != nil {
+				a.decLost = true
+
+				return
+			}
+			a.decSum, a.decScale = lifted, scale
+		} else {
+			lifted, err := decimal.Rescale(unscaled, scale, a.decScale)
+			if err != nil {
+				a.decLost = true
+
+				return
+			}
+			unscaled = lifted
+		}
+	}
+	sum, err := decimal.Add(a.decSum, unscaled)
+	if err != nil {
+		// A total past eighteen digits has no exact answer here, and a
+		// wrapped one would be a smaller number reported as the truth.
+		a.decLost = true
+
+		return
+	}
+	a.decSum = sum
+}
+
+// decimalResult answers sum and avg for a decimal column.
+//
+// avg divides, which cannot be exact, so the scale and rounding are declared:
+// four more places than the column carries, rounded half-up, which is what
+// Spark does for decimal division. A pipeline moved from that engine gets the
+// same number rather than a differently-rounded one.
+func (a *accumulator) decimalResult(fn string) frame.Value {
+	// Guarded on the non-null count, not the numeric-float count: AsFloat
+	// refuses decimals by design, so nf is zero for a decimal column and
+	// using it here made every exact total report as null.
+	if a.decLost || a.n == 0 {
+		return frame.NullOf(frame.KindDecimal)
+	}
+	if fn == "sum" {
+		return frame.Decimal(a.decSum, a.decScale)
+	}
+	target := a.decScale + 4
+	if target > decimal.MaxPrecision {
+		target = decimal.MaxPrecision
+	}
+	avg, err := decimal.Div(a.decSum, a.n, a.decScale, 0, target, decimal.HalfUp)
+	if err != nil {
+		return frame.NullOf(frame.KindDecimal)
+	}
+
+	return frame.Decimal(avg, target)
 }

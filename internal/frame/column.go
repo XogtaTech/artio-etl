@@ -46,7 +46,9 @@ import (
 // widens: it allocates a per-cell kind array from that point on. Uniform
 // columns, which is all of them in practice, never allocate it.
 type Column struct {
-	kind  Kind
+	kind Kind
+	// scale reads a KindDecimal column's fixed values; zero otherwise.
+	scale int32
 	n     int
 	nulls []uint64
 	fixed []int64
@@ -79,7 +81,7 @@ func NewColumn(kind Kind, capacity int) *Column {
 // NewColumnFor builds an empty column for a field, which for a KindList also
 // builds the child column its elements share.
 func NewColumnFor(f Field, capacity int) *Column {
-	c := &Column{kind: f.Kind, elem: f.Elem}
+	c := &Column{kind: f.Kind, elem: f.Elem, scale: f.Scale}
 	switch f.Kind {
 	case KindList:
 		if f.Elem == nil {
@@ -369,7 +371,8 @@ func (c *Column) Append(v Value) {
 // packed is a non-string value's 8-byte form.
 func packed(v Value) int64 {
 	switch v.Kind {
-	case KindInt:
+	case KindInt, KindDecimal:
+		// A decimal is already an integer; its scale is the column's.
 		return v.I
 	case KindFloat:
 		return int64(math.Float64bits(v.F))
@@ -410,6 +413,8 @@ func (c *Column) At(i int) Value {
 		return Value{Kind: KindString}
 	case KindInt:
 		return Value{Kind: KindInt, I: c.fixedAt(i)}
+	case KindDecimal:
+		return Value{Kind: KindDecimal, I: c.fixedAt(i), Scale: c.scale}
 	case KindFloat:
 		return Value{Kind: KindFloat, F: math.Float64frombits(uint64(c.fixedAt(i)))}
 	case KindBool:
@@ -440,7 +445,7 @@ func (c *Column) AppendFrom(src *Column, i int) {
 		for j := int(start); j < int(end); j++ {
 			c.child.AppendFrom(src.child, j)
 		}
-	c.offsets = append(c.offsets, int32(c.child.n))
+		c.offsets = append(c.offsets, int32(c.child.n))
 		c.n++
 		return
 	}
@@ -547,6 +552,12 @@ func writeKey(b *strings.Builder, k Kind, i int64, s string) {
 	case KindFloat:
 		b.WriteString("f:")
 		b.WriteString(strconv.FormatFloat(math.Float64frombits(uint64(i)), 'g', -1, 64))
+	case KindDecimal:
+		// The unscaled integer, not the rendered number: this is a grouping
+		// key, and a column has one scale, so the integers order and compare
+		// exactly as the decimals do.
+		b.WriteString("n:")
+		b.WriteString(strconv.FormatInt(i, 10))
 	case KindBool:
 		b.WriteString("b:")
 		b.WriteString(strconv.FormatBool(i != 0))

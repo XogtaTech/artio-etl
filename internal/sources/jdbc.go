@@ -31,6 +31,7 @@ import (
 	_ "github.com/trinodb/trino-go-client/trino"
 
 	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/decimal"
 	"github.com/xogtatech/snook-etl/internal/frame"
 	"github.com/xogtatech/snook-etl/internal/predicate"
 )
@@ -448,12 +449,18 @@ func openJDBC(
 	}
 	fields := make([]frame.Field, len(names))
 	for i, n := range names {
-		k := frame.KindString
+		k, precision, scale := frame.KindString, int32(0), int32(0)
 		if t, ok := declared[strings.ToLower(n)]; ok {
-			k = frame.KindFromContract(t)
+			resolved, p, sc, err := frame.TypeFromContract(t)
+			if err != nil {
+				// A decimal this engine cannot carry exactly stops the read
+				// rather than quietly becoming something else.
+				return nil, fmt.Errorf("column %q: %w", n, err)
+			}
+			k, precision, scale = resolved, p, sc
 		}
 		kinds[i] = k
-		fields[i] = frame.Field{Name: n, Kind: k}
+		fields[i] = frame.Field{Name: n, Kind: k, Precision: precision, Scale: scale}
 	}
 
 	batchRows := opt.BatchRows
@@ -502,7 +509,7 @@ func scanRows(
 			return
 		}
 		for i, h := range holders {
-			row[i] = convert(*(h.(*any)), kinds[i])
+			row[i] = convert(*(h.(*any)), kinds[i], fields[i].Scale)
 		}
 		if err := batch.Append(row); err != nil {
 			emit(nil, err)
@@ -734,11 +741,29 @@ func safeTable(name string) (string, error) {
 }
 
 // convert coerces a driver value into a typed frame value.
-func convert(v any, k frame.Kind) frame.Value {
+func convert(v any, k frame.Kind, scale int32) frame.Value {
 	if v == nil {
 		return frame.NullOf(k)
 	}
 	switch k {
+	case frame.KindDecimal:
+		// Never through float64. A driver hands numeric back as bytes or a
+		// string precisely because it does not fit a float, and routing it
+		// through one here would undo the whole point of the type.
+		switch t := v.(type) {
+		case []byte:
+			return decimalFrom(string(t), scale)
+		case string:
+			return decimalFrom(t, scale)
+		case int64:
+			if unscaled, err := decimal.Rescale(t, 0, scale); err == nil {
+				return frame.Decimal(unscaled, scale)
+			}
+
+			return frame.NullOf(k)
+		}
+
+		return frame.NullOf(k)
 	case frame.KindInt:
 		switch t := v.(type) {
 		case int64:
@@ -884,4 +909,19 @@ func isAuthError(err error) bool {
 		}
 	}
 	return false
+}
+
+// decimalFrom parses a driver's textual numeric at the column's scale.
+//
+// A value carrying more precision than the column declares is a null rather
+// than a rounded number: the column said what it holds, and quietly rounding
+// a payment to fit is the failure this type exists to prevent. The read
+// reports it as a null the quality gate can catch.
+func decimalFrom(text string, scale int32) frame.Value {
+	unscaled, err := decimal.Parse(text, scale)
+	if err != nil {
+		return frame.NullOf(frame.KindDecimal)
+	}
+
+	return frame.Decimal(unscaled, scale)
 }

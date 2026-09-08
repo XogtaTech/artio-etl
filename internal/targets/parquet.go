@@ -15,6 +15,7 @@ package targets
 import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/decimal128"
 	"math"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
@@ -84,6 +85,13 @@ func arrowTypeOf(f frame.Field) arrow.DataType {
 			val = f.Elem.Child[1].Kind
 		}
 		return arrow.MapOf(arrowTypeOf(frame.Field{Kind: key}), arrowTypeOf(frame.Field{Kind: val}))
+	case frame.KindDecimal:
+		// Decimal128 with the column's declared precision and scale, which is
+		// what Parquet, Iceberg and every engine reading them expect. The
+		// values stored are the unscaled integers the frame already holds, so
+		// nothing is converted on the way out — writing a decimal as a double
+		// here would have undone the exactness at the last step.
+		return &arrow.Decimal128Type{Precision: f.Precision, Scale: f.Scale}
 	default:
 		return arrowType(f.Kind)
 	}
@@ -100,6 +108,8 @@ func appendValue(bld array.Builder, v frame.Value, k frame.Kind) {
 	switch k {
 	case frame.KindInt:
 		bld.(*array.Int64Builder).Append(v.I)
+	case frame.KindDecimal:
+		bld.(*array.Decimal128Builder).Append(decimal128.FromI64(v.I))
 	case frame.KindFloat:
 		bld.(*array.Float64Builder).Append(v.F)
 	case frame.KindBool:
@@ -221,6 +231,12 @@ func appendColumnRange(bld array.Builder, c *frame.Column, k frame.Kind, from, t
 			ts[i] = arrow.Timestamp(d.Fixed[from+i])
 		}
 		bld.(*array.TimestampBuilder).AppendValues(ts, valid)
+	case frame.KindDecimal:
+		vs := make([]decimal128.Num, n)
+		for i := range vs {
+			vs[i] = decimal128.FromI64(d.Fixed[from+i])
+		}
+		bld.(*array.Decimal128Builder).AppendValues(vs, valid)
 	case frame.KindFloat:
 		vs := make([]float64, n)
 		for i := range vs {

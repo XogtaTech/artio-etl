@@ -24,6 +24,7 @@ package frame
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/xogtatech/snook-etl/internal/decimal"
 	"iter"
 	"strconv"
 	"strings"
@@ -51,6 +52,14 @@ const (
 	// KindMap is a dictionary: offsets like a list, but two child columns —
 	// keys and values — aligned entry for entry.
 	KindMap
+	// KindDecimal is an exact base-ten number: an unscaled int64 in Value.I,
+	// read at the column's Scale. 12345 at scale 2 is 123.45.
+	//
+	// Appended rather than inserted beside KindFloat because Kind is an iota
+	// and its numbers are compared; renumbering the existing kinds to put
+	// this one in its natural place would change what every stored number
+	// means.
+	KindDecimal
 )
 
 func (k Kind) String() string {
@@ -59,6 +68,8 @@ func (k Kind) String() string {
 		return "bigint"
 	case KindFloat:
 		return "double"
+	case KindDecimal:
+		return "decimal"
 	case KindBool:
 		return "boolean"
 	case KindDate:
@@ -121,9 +132,16 @@ func FieldFromContract(name, t string) Field {
 		}
 		return Field{Name: name, Kind: KindStruct, Child: children}
 	default:
-		f := Field{Name: name, Kind: KindString}
-		f.Kind = KindFromContract(t)
-		return f
+		// A malformed decimal falls back to string here rather than failing:
+		// this constructor has no error to return, and the loaders that do —
+		// jdbc and iceberg — refuse it properly. A string column is at least
+		// lossless.
+		kind, precision, scale, err := TypeFromContract(t)
+		if err != nil {
+			return Field{Name: name, Kind: KindString}
+		}
+
+		return Field{Name: name, Kind: kind, Precision: precision, Scale: scale}
 	}
 }
 
@@ -241,12 +259,47 @@ func (v Value) jsonScalar() string {
 	}
 }
 
+// Decimal builds an exact decimal value from an unscaled integer and a scale.
+func Decimal(unscaled int64, scale int32) Value {
+	return Value{Kind: KindDecimal, I: unscaled, Scale: scale}
+}
+
 // KindFromContract maps a declared column type onto a Kind.
+//
+// Decimals lose their scale here, so this is for callers that only need to
+// know the shape of a type. Anything building a Field must use
+// TypeFromContract, which carries the precision and scale a decimal is
+// meaningless without.
 func KindFromContract(t string) Kind {
+	k, _, _, _ := TypeFromContract(t)
+
+	return k
+}
+
+// TypeFromContract maps a declared column type onto a Kind and, for a decimal,
+// its precision and scale.
+//
+// An unparseable decimal is an error rather than a fallback. `decimal` used to
+// become a float64 here, silently, which is how a column of pennies became a
+// column that drifts; the whole point of the type is that it never does that
+// quietly.
+func TypeFromContract(t string) (Kind, int32, int32, error) {
+	if precision, scale, isDecimal, err := decimal.ParseType(t); isDecimal {
+		if err != nil {
+			return KindString, 0, 0, err
+		}
+
+		return KindDecimal, precision, scale, nil
+	}
+
+	return kindOnly(t), 0, 0, nil
+}
+
+func kindOnly(t string) Kind {
 	switch strings.ToLower(strings.TrimSpace(t)) {
 	case "bigint", "int", "integer", "long", "smallint":
 		return KindInt
-	case "double", "float", "decimal", "numeric", "real":
+	case "double", "float", "real":
 		return KindFloat
 	case "boolean", "bool":
 		return KindBool
@@ -264,11 +317,17 @@ func KindFromContract(t string) Kind {
 type Value struct {
 	Null bool
 	Kind Kind
-	I    int64
-	F    float64
-	S    string
-	B    bool
-	T    time.Time
+	// I is the integer for KindInt and the unscaled value for KindDecimal.
+	I int64
+	// Scale reads I as a decimal. Carried on the value as well as the field
+	// because a value travels through comparisons and transforms that never
+	// see its column, and an unscaled integer without its scale is not a
+	// number — it is a number and a guess.
+	Scale int32
+	F     float64
+	S     string
+	B     bool
+	T     time.Time
 	// nv carries a container cell as a view over its column — elements,
 	// fields and entries stay in the child columns and are read on demand,
 	// never copied into the value. Built only by Column.At; nil means the
@@ -410,6 +469,13 @@ func compareKey(a, b Value) bool {
 	switch a.Kind {
 	case KindInt:
 		return a.I == b.I
+	case KindDecimal:
+		// Compared through the scale, so 1.5 and 1.50 are the same number.
+		// Without this case a decimal fell to the string branch below, where
+		// every decimal has the same empty S and every pair was equal.
+		same, err := decimal.Compare(a.I, a.Scale, b.I, b.Scale)
+
+		return err == nil && same == 0
 	case KindFloat:
 		return a.F == b.F
 	case KindBool:
@@ -462,6 +528,8 @@ func (v Value) String() string {
 		return v.renderContainer()
 	case KindInt:
 		return strconv.FormatInt(v.I, 10)
+	case KindDecimal:
+		return decimal.Format(v.I, v.Scale)
 	case KindFloat:
 		return strconv.FormatFloat(v.F, 'f', -1, 64)
 	case KindBool:
@@ -477,6 +545,11 @@ func (v Value) String() string {
 }
 
 // AsFloat coerces a numeric value for arithmetic transforms.
+//
+// A decimal is deliberately not coerced. Handing one to float arithmetic is
+// exactly the loss this type exists to prevent, and it would be invisible:
+// the caller would get a plausible number. Callers that meet a decimal and
+// have no exact path must refuse, which is what a false return means here.
 func (v Value) AsFloat() (float64, bool) {
 	if v.Null {
 		return 0, false
@@ -498,6 +571,12 @@ func (v Value) AsFloat() (float64, bool) {
 type Field struct {
 	Name string
 	Kind Kind
+	// Precision and Scale describe a KindDecimal column: 11 and 2 for
+	// decimal(11,2). Zero for every other kind. The scale is on the field
+	// rather than the value because a column has one scale by definition —
+	// which is also how Parquet, Iceberg and Arrow store it.
+	Precision int32
+	Scale     int32
 	// Elem describes the element type of a KindList column. Nil for every
 	// other kind; itself recursive, so list<list<string>> reads naturally.
 	Elem *Field
