@@ -19,20 +19,24 @@ import (
 //	docker-compose -f deploy/blogstack/docker-compose.yml up -d hive-metastore minio
 //	SNOOK_HIVE_TEST_URI=thrift://127.0.0.1:9083 go test ./internal/sources/ -run Hive
 //
-// Against it, iceberg-go v0.6.0's Hive client (beltran/gohive, NOSASL, binary
-// transport) completes nothing:
+// Against it, nothing completes — and the first diagnosis of that was wrong,
+// so it is written down properly here.
 //
-//	Hive 4.0.1  — "Invalid method name: 'get_table'". The client speaks the
-//	              pre-3 metastore API; 4.x removed those calls.
-//	Hive 3.1.3  — EOF on the first request, including ListNamespaces, with
-//	              nothing in the metastore's log. The TCP connect succeeds and
-//	              the connection is closed at the first Thrift call.
+//	Hive 4.0.1  — "Invalid method name: 'get_table'". Real, and a genuine
+//	              limitation: the client speaks the pre-3 metastore API that
+//	              4.x removed.
+//	Hive 3.1.3  — EOF on the first request, ListNamespaces included, with
+//	              nothing in the metastore's log.
 //
-// So the fault is between the client and the metastore, not in the wiring
-// above, which is one import and one map entry. Three ways forward: patch the
-// Hive client in third_party/iceberg-go, which is already a fork; swap in a
-// different Go Thrift client; or run this against a real bank metastore,
-// which is the only one that proves the thing anybody cares about.
+// The EOF was blamed on the dependency. It is not the dependency: artio-drd's
+// own metastore client, which has talked to real metastores in anger, gets the
+// identical EOF against the same container (see its probe_live_test.go). What
+// the two have in common is the container — an x86 Hive image running under
+// QEMU emulation on Apple Silicon.
+//
+// So the wiring above is one import and one map entry, the client is very
+// likely fine for 3.x, and the open question is only whether it holds against
+// a metastore that is actually serving. Point this at one and it answers.
 //
 // Skipped without the variable, and it needs the kind registered before it
 // can pass.
