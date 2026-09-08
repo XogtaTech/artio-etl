@@ -308,9 +308,11 @@ func jsonValueOf(v frame.Value) any {
 	case frame.KindMap:
 		out := make(map[string]any, v.MapLen())
 		for i := 0; i < v.MapLen(); i++ {
-			k := v.MapKey(i)
-			val, _ := v.MapGet(k)
-			out[k.String()] = jsonValueOf(val)
+			// The entry at i, taken by position. Rendering walked the entries
+			// and then looked each key up again, so every key was written
+			// with whichever entry MapGet's equality matched first — the first
+			// one, for a map keyed by a date or a timestamp.
+			out[v.MapKey(i).String()] = jsonValueOf(v.MapValue(i))
 		}
 		return out
 	case frame.KindStruct:

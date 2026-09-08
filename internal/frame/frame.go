@@ -214,12 +214,13 @@ func writeContainer(b *strings.Builder, v Value) {
 			if i > 0 {
 				b.WriteByte(',')
 			}
-			k := v.MapKey(i)
-			kb, _ := json.Marshal(k.String())
+			kb, _ := json.Marshal(v.MapKey(i).String())
 			b.Write(kb)
 			b.WriteByte(':')
-			val, _ := v.MapGet(k)
-			writeContainer(b, val)
+			// By position, not by looking the key up again: the entry wanted
+			// is the one at i, and MapGet would answer with whichever entry
+			// its equality happened to match first.
+			writeContainer(b, v.MapValue(i))
 		}
 		b.WriteByte('}')
 	case KindStruct:
@@ -484,6 +485,23 @@ func compareKey(a, b Value) bool {
 		return a.F == b.F
 	case KindBool:
 		return a.B == b.B
+	case KindDate:
+		// The calendar date in UTC, which is what the key bytes carry
+		// (writeKey formats a date as 2006-01-02). Comparing the instants
+		// instead would make two spellings of one day unequal here and equal
+		// there — the disagreement this whole pair of definitions exists to
+		// avoid.
+		ay, am, ad := a.T.UTC().Date()
+		by, bm, bd := b.T.UTC().Date()
+
+		return ay == by && am == bm && ad == bd
+	case KindTimestamp:
+		return a.T.Equal(b.T)
+	case KindList, KindStruct, KindMap:
+		// Structural equality, through the one rendering both sides already
+		// agree on. A nested value carries nothing in S, so without this it
+		// fell to the branch below and every list was equal to every other.
+		return a.String() == b.String()
 	default:
 		return a.S == b.S
 	}
