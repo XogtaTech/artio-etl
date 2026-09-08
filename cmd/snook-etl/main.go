@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/xogtatech/snook-etl/internal/contract"
 	"github.com/xogtatech/snook-etl/internal/guards"
@@ -24,6 +25,7 @@ import (
 	"github.com/xogtatech/snook-etl/internal/manifest"
 	"github.com/xogtatech/snook-etl/internal/memory"
 	"github.com/xogtatech/snook-etl/internal/observe"
+	"github.com/xogtatech/snook-etl/internal/progress"
 	"github.com/xogtatech/snook-etl/internal/runner"
 	"github.com/xogtatech/snook-etl/internal/sources"
 )
@@ -45,6 +47,11 @@ func main() {
 		"Prometheus Pushgateway base URL to push the run's last-run gauges to (default $SNOOK_PUSHGATEWAY); empty means no push")
 	manifestIn := fs.String("manifest", "", "metrics: a run manifest to push the gauges of")
 	dryRun := fs.Bool("dry-run", false, "resolve and compute but write nothing")
+	progressAddr := fs.String("progress-addr", "",
+		"serve live per-node row and byte counts while the run executes, e.g. 127.0.0.1:877. "+
+			"GET /progress is server-sent events, /progress.json is one snapshot")
+	progressEvery := fs.Duration("progress-interval", 250*time.Millisecond,
+		"how often the progress endpoint samples the run")
 	commitSha := fs.String("commit-sha", "",
 		"the commit the document was read at; recorded in the manifest. "+
 			"Empty is written as \"local\", which marks a run against a working copy")
@@ -187,7 +194,24 @@ func main() {
 		// instead of leaving them until the process is killed.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+
+		// The run id and start time are the collector's, so a watcher can tell
+		// one run from the next on the same address; the runner's own id is
+		// generated inside Run, which is later than a viewer may connect.
+		var watcher *progress.Collector
+		if *progressAddr != "" {
+			watcher = progress.New("", doc.Pipeline.Name, time.Now())
+			served, err := progress.Serve(ctx, *progressAddr, watcher, *progressEvery)
+			if err != nil {
+				fatalErr(err)
+			}
+			// To stderr: stdout carries the run's own output, and a watcher's
+			// address printed into it would end up in whatever consumes that.
+			fmt.Fprintf(os.Stderr, "progress: http://%s/progress\n", served)
+		}
+
 		res, runErr := runner.Run(doc, runner.Options{
+			Progress:      watcher,
 			Connections:   conns,
 			Catalogs:      cats,
 			Params:        guards.Params(params),

@@ -9,6 +9,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { Canvas } from '../canvas/Canvas'
+import { compactRows, liveByNode, useHeat, useLiveRun, type LiveState } from '../state/live'
 import { Inspector } from '../panels/Inspector'
 import { emptyDocument, serialize, useEditor } from '../state/editor'
 import { dataframeNames, type PipelineDocument, type SourceKind } from '../state/pipeline'
@@ -112,6 +113,12 @@ interface EditorProps {
 
 const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => {
   const { state, dispatch, problems } = useEditor(summary.document, summary.commitSha)
+  // The address the engine printed when started with --progress-addr. Null
+  // disconnects; the engine closes the stream itself when the run ends.
+  const [watching, setWatching] = useState<string | null>(null)
+  const liveState = useLiveRun(watching)
+  const liveNodes = useMemo(() => liveByNode(liveState), [liveState])
+  const heat = useHeat(liveNodes)
   const [tab, setTab] = useState<'canvas' | 'json'>('canvas')
   const [sourceKind, setSourceKind] = useState<SourceKind>('jdbc')
 
@@ -244,6 +251,11 @@ const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => 
             >
               JSON
             </button>
+            <LiveControl
+              state={liveState}
+              onWatch={setWatching}
+              editing={state.document.pipeline.name}
+            />
           </div>
           <button className="button" onClick={download}>
             <DownloadIcon /> Download
@@ -278,6 +290,8 @@ const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => 
               selected={state.selectedNodeName}
               onSelect={(name) => dispatch({ type: 'select', name })}
               onMove={(name, x, y) => dispatch({ type: 'moveNode', name, x, y })}
+              live={liveNodes}
+              heat={heat}
             />
           ) : (
             <JsonView document={state.document} />
@@ -345,3 +359,78 @@ const JsonView = ({ document }: { document: PipelineDocument }) => (
     <pre className="json-view">{serialize(document)}</pre>
   </div>
 )
+
+/**
+ * Attach the canvas to a running engine.
+ *
+ * The address is asked for rather than discovered because there is no control
+ * plane to ask: `snook-etl run --progress-addr` prints the URL it is serving,
+ * and this is where it goes. A run watched this way needs nothing between the
+ * browser and the process doing the work.
+ */
+const LiveControl = ({
+  state,
+  onWatch,
+  editing,
+}: {
+  state: LiveState
+  onWatch: (url: string | null) => void
+  /** The pipeline on the canvas, to check the run being watched is the same one. */
+  editing: string
+}) => {
+  const [address, setAddress] = useState('http://127.0.0.1:8791')
+
+  if (state.kind === 'idle') {
+    return (
+      <div className="live-control">
+        <input
+          className="input"
+          aria-label="Progress endpoint"
+          value={address}
+          onChange={(event) => setAddress(event.target.value)}
+          placeholder="http://127.0.0.1:8791"
+        />
+        <button className="btn" onClick={() => onWatch(address)}>
+          Watch a run
+        </button>
+      </div>
+    )
+  }
+
+  const report = state.kind === 'watching' || state.kind === 'ended' ? state.report : null
+  // Watching a run of a different pipeline is silent otherwise: the counts
+  // are keyed by node name, none of them match, and the canvas simply shows
+  // nothing while the header cheerfully counts millions of rows.
+  const mismatched = report !== null && report.pipeline !== '' && report.pipeline !== editing
+
+  return (
+    <div className="live-control">
+      {mismatched && (
+        <span className="chip amber" title={`Watching ${report.pipeline}, editing ${editing}`}>
+          {report.pipeline}, not this pipeline
+        </span>
+      )}
+      <span className={`chip ${liveTone(state)}`}>
+        {state.kind === 'connecting' && 'connecting'}
+        {state.kind === 'unreachable' && 'nothing there'}
+        {report && `${report.status} · ${compactRows(report.totalRows)} rows`}
+      </span>
+      {report && (
+        <span className="description mono" style={{ fontSize: 11 }}>
+          {(report.elapsedMs / 1000).toFixed(1)}s
+        </span>
+      )}
+      <button className="btn ghost" onClick={() => onWatch(null)}>
+        Stop watching
+      </button>
+    </div>
+  )
+}
+
+const liveTone = (state: LiveState): string => {
+  if (state.kind === 'unreachable') return 'red'
+  if (state.kind === 'watching') return state.report.status === 'failed' ? 'red' : 'amber'
+  if (state.kind === 'ended') return state.report.status === 'succeeded' ? 'green' : 'red'
+
+  return 'gray'
+}

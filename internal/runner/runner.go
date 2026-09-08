@@ -29,6 +29,7 @@ import (
 	"github.com/xogtatech/snook-etl/internal/joins"
 	"github.com/xogtatech/snook-etl/internal/memory"
 	"github.com/xogtatech/snook-etl/internal/predicate"
+	"github.com/xogtatech/snook-etl/internal/progress"
 	"github.com/xogtatech/snook-etl/internal/quality"
 	"github.com/xogtatech/snook-etl/internal/sources"
 	"github.com/xogtatech/snook-etl/internal/targets"
@@ -103,6 +104,9 @@ type Options struct {
 	// Zero or one keeps the single file, which is the default because writing
 	// several trades the output's global row order for the parallelism.
 	TargetWriters int
+	// Progress receives per-node counts as batches pass, for a watcher outside
+	// the run. Nil means nobody is watching, and costs a nil check per batch.
+	Progress *progress.Collector
 	// Ctx cancels a run whose caller has given up on it — a database that has
 	// stopped answering, or a process the scheduler is tearing down. Sources
 	// honour it; nil means context.Background.
@@ -123,6 +127,24 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		StartedAt: started.UTC().Format("2006-01-02T15:04:05.000Z"),
 		Status:    "succeeded",
 		Nodes:     map[string]int{},
+	}
+	// Whichever way the run leaves — the end, or any of the fail paths, which
+	// all set Status on this same result — a watcher is told it is over. A
+	// progress view left saying "running" after the process has gone is worse
+	// than no view at all.
+	defer func() { opts.Progress.Finish(res.Status) }()
+
+	// Declare the whole shape before any of it runs. A watcher that connects
+	// during the first read would otherwise see an empty panel until a source
+	// returned its first batch — several seconds on a large table — and then
+	// a pipeline apparently assembling itself out of nothing. Every block and
+	// join is known from the document, so the picture can be complete from
+	// the first frame and fill in.
+	for _, b := range doc.Pipeline.Blocks {
+		opts.Progress.Declare(b.Name)
+	}
+	for _, j := range doc.Pipeline.Joins {
+		opts.Progress.Declare(j.Name)
 	}
 
 	// Refuse anything this engine cannot honour before reading a row, so an
@@ -205,6 +227,16 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		res.Inputs = append(res.Inputs,
 			fmt.Sprintf("%s/%s", src.Dataset.Namespace, src.Dataset.Name))
 
+		// Count the read itself. Whether this block ends up streamed or
+		// collected is the planner's business and changes when another join
+		// is added; a watcher should see a large table arriving either way.
+		if opts.Progress != nil {
+			name := b.Name
+			src.Batches = observed(src.Batches, func(rows int, bytes int64) {
+				opts.Progress.Add(name, rows, bytes)
+			})
+		}
+
 		// A block carrying a window function reads whole-frame: its values
 		// answer questions about position among peers, which no batch can
 		// answer alone. The source is collected raw, then the projection runs
@@ -262,6 +294,11 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			}
 			res.Nodes[b.Name] = f.NumRows()
 		}
+		// Not watch(): this block's rows were counted as they were read, and
+		// counting the node as well would report each row twice. Closing it
+		// is still this node's business, since the read ending and the block
+		// being finished with are not the same moment.
+		opts.Progress.Close(b.Name)
 		nodes[b.Name] = n
 	}
 
@@ -327,7 +364,9 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			if out, err = filterStream(fields, out, j.Filters); err != nil {
 				return fail(res, started, "FILTER_FAILED", "", err)
 			}
-			nodes[j.Name] = streaming(fields, out)
+			joined := streaming(fields, out)
+			watch(opts.Progress, j.Name, joined)
+			nodes[j.Name] = joined
 			continue
 		}
 
@@ -388,7 +427,9 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			return fail(res, started, "HAVING_WITHOUT_GROUPING", "",
 				fmt.Errorf("%q declares `having` but does not group", j.Name))
 		}
-		nodes[j.Name] = materialised(result)
+		done := materialised(result)
+		watch(opts.Progress, j.Name, done)
+		nodes[j.Name] = done
 		res.Nodes[j.Name] = result.NumRows()
 	}
 

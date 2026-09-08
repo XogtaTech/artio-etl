@@ -12,6 +12,7 @@ import (
 	"github.com/xogtatech/snook-etl/internal/guards"
 	"github.com/xogtatech/snook-etl/internal/joins"
 	"github.com/xogtatech/snook-etl/internal/predicate"
+	"github.com/xogtatech/snook-etl/internal/progress"
 	"github.com/xogtatech/snook-etl/internal/transforms"
 )
 
@@ -26,10 +27,35 @@ type node struct {
 	stream frame.Stream
 	taken  bool
 	rows   int
+
+	// observe is told about each batch as it passes, for a watcher outside the
+	// run. Nil for a run nobody is watching, which is the common case and
+	// costs one comparison per batch.
+	observe func(rows int, bytes int64)
+	// finished is called once this node's stream is exhausted, which is what
+	// tells a watcher the difference between "nothing yet" and "no more".
+	finished func()
 }
 
 func materialised(f *frame.Frame) *node {
 	return &node{fields: f.Fields, frame: f, rows: f.NumRows()}
+}
+
+// watch attaches an observer, reporting what the node already holds.
+//
+// A materialised node has counted its rows before anyone could be watching, so
+// the whole amount is reported at once rather than lost; a streaming node has
+// counted nothing yet and reports as it goes.
+func (n *node) watch(observe func(rows int, bytes int64), finished func()) {
+	n.observe, n.finished = observe, finished
+	if n.frame != nil {
+		if n.rows > 0 {
+			observe(n.rows, n.frame.Bytes())
+		}
+		// A materialised node is already whole; there is no later moment at
+		// which it becomes complete.
+		finished()
+	}
 }
 
 // streaming wraps a stream so the node counts its rows as they pass. That is
@@ -38,12 +64,23 @@ func materialised(f *frame.Frame) *node {
 func streaming(fields []frame.Field, s frame.Stream) *node {
 	n := &node{fields: fields}
 	n.stream = func(yield func(*frame.Frame, error) bool) {
+		// Whatever ends this stream — exhaustion, an error, or a consumer that
+		// stopped ranging — the node is finished, and a watcher left showing
+		// it mid-flight would be showing something untrue.
+		defer func() {
+			if n.finished != nil {
+				n.finished()
+			}
+		}()
 		for batch, err := range s {
 			if err != nil {
 				yield(nil, err)
 				return
 			}
 			n.rows += batch.NumRows()
+			if n.observe != nil {
+				n.observe(batch.NumRows(), batch.Bytes())
+			}
 			if !yield(batch, nil) {
 				return
 			}
@@ -840,4 +877,47 @@ func literalArgs(args []contract.Arg) []transforms.Arg {
 		out[i] = transforms.Arg{Kind: transforms.ArgKind(a.Kind), Value: a.Value}
 	}
 	return out
+}
+
+// watch wires a node to the run's progress collector, if there is one.
+//
+// Declaring the node as well as counting it is deliberate: a watcher should
+// see the whole shape of the pipeline from its first snapshot, including the
+// nodes that have not produced a row yet and the ones that never will.
+func watch(p *progress.Collector, name string, n *node) {
+	if p == nil {
+		return
+	}
+	p.Declare(name)
+	n.watch(
+		func(rows int, bytes int64) { p.Add(name, rows, bytes) },
+		func() { p.Close(name) },
+	)
+}
+
+// observed wraps a stream so a watcher is told about each batch as it passes.
+//
+// This sits at the source rather than on the node the source becomes, because
+// the node may not exist yet: a block read by several joins has to be
+// collected first, and by the time there is a node to attach a counter to,
+// the whole read is over. Watching the read itself is what makes a large
+// table's progress visible while it is still arriving.
+func observed(s frame.Stream, report func(rows int, bytes int64)) frame.Stream {
+	if report == nil {
+		return s
+	}
+
+	return func(yield func(*frame.Frame, error) bool) {
+		for batch, err := range s {
+			if err != nil {
+				yield(nil, err)
+
+				return
+			}
+			report(batch.NumRows(), batch.Bytes())
+			if !yield(batch, nil) {
+				return
+			}
+		}
+	}
 }

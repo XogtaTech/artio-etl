@@ -203,6 +203,20 @@ same pipeline documents the PySpark engine runs:
   uses, so ingestion and aggregation share one dashboard folder;
   `snook-etl metrics --manifest <file>` replays a manifest for a gateway that
   was away.
+- **Live throughput**: `--progress-addr` makes the engine serve what is
+  flowing through each block and join *while the run executes* —
+  `GET /progress` as server-sent events, `/progress.json` for one snapshot.
+  Rows and bytes per node, each node's own rate, and which have finished. The
+  engine serves it itself, so a run on a laptop or in a pod with no control
+  plane reachable is watchable, which is when it matters most. The UI's canvas
+  overlays it on the nodes already on screen: `Watch a run`, paste the address
+  the engine printed.
+
+  The read is counted at the source rather than at the node it becomes,
+  because a block feeding several joins has to be collected first and by the
+  time there is a node to hang a counter on the whole read is over. Snapshots
+  are sampled on a timer, not pushed per batch, so the cost of being watched
+  follows the tick rate rather than the volume.
 - **Run manifests**: `--manifest-dir` writes two files per run. `<runId>.json`
   is the manifest `schemas/run-manifest.schema.json` defines — the same shape
   the PySpark engine emits, so one control-plane API serves both. Beside it,

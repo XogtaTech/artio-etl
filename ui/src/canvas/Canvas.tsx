@@ -26,6 +26,7 @@ import '@xyflow/react/dist/style.css'
 import './canvas.css'
 import { nodeTypes } from './nodes'
 import { joinInputs, type PipelineDocument, targetsOf } from '../state/pipeline'
+import type { LiveNode } from '../state/live'
 
 const COLUMN_WIDTH = 300
 const ROW_HEIGHT = 150
@@ -90,9 +91,13 @@ interface CanvasProps {
   selected: string | null
   onSelect: (name: string | null) => void
   onMove: (name: string, x: number, y: number) => void
+  /** Live per-node counts while a run is being watched; empty otherwise. */
+  live?: Map<string, LiveNode>
+  /** A node's share of the busiest node's rows, for the bar on each node. */
+  heat?: (name: string) => number
 }
 
-export const Canvas = ({ document, selected, onSelect, onMove }: CanvasProps) => {
+export const Canvas = ({ document, selected, onSelect, onMove, live, heat }: CanvasProps) => {
   const nodes = useMemo<Node[]>(() => {
     const fallback = layout(document)
     const saved = document.pipeline.design?.nodes ?? {}
@@ -103,7 +108,12 @@ export const Canvas = ({ document, selected, onSelect, onMove }: CanvasProps) =>
       type: 'block',
       position: at(block.name),
       selected: selected === block.name,
-      data: { block, targets: targetsOf(document, block.name) },
+      data: {
+        block,
+        targets: targetsOf(document, block.name),
+        live: live?.get(block.name),
+        heat: heat?.(block.name),
+      },
     }))
 
     const joinNodes: Node[] = (document.pipeline.joins ?? []).map((join) => ({
@@ -111,11 +121,16 @@ export const Canvas = ({ document, selected, onSelect, onMove }: CanvasProps) =>
       type: 'join',
       position: at(join.name),
       selected: selected === join.name,
-      data: { join, targets: targetsOf(document, join.name) },
+      data: {
+        join,
+        targets: targetsOf(document, join.name),
+        live: live?.get(join.name),
+        heat: heat?.(join.name),
+      },
     }))
 
     return [...blockNodes, ...joinNodes]
-  }, [document, selected])
+  }, [document, selected, live, heat])
 
   const edges = useMemo<Edge[]>(
     () =>

@@ -8,6 +8,7 @@
 
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { TargetIcon } from '../shell/icons'
+import { compactBytes, compactRows, type LiveNode } from '../state/live'
 import {
   describeGuard,
   describeSource,
@@ -22,11 +23,43 @@ import {
 export interface BlockNodeData extends Record<string, unknown> {
   block: Block
   targets: Target[]
+  live?: LiveNode
+  heat?: number
 }
 
 export interface JoinNodeData extends Record<string, unknown> {
   join: Join
   targets: Target[]
+  live?: LiveNode
+  heat?: number
+}
+
+/**
+ * What has come through this point, while it is coming.
+ *
+ * Shown on the node rather than in a side panel because the question is about
+ * a place in the pipeline, and the canvas is where places are. The bar is the
+ * node's share of the busiest node's rows, so a glance finds where the volume
+ * actually is rather than requiring five numbers to be compared.
+ */
+const LiveCount = ({ live, heat }: { live?: LiveNode; heat?: number }) => {
+  if (!live) return null
+
+  return (
+    <div className={`live-count${live.done ? ' done' : ''}`}>
+      <div className="live-bar">
+        <span style={{ width: `${Math.round((heat ?? 0) * 100)}%` }} />
+      </div>
+      <div className="live-figures">
+        <span className="live-rows">{compactRows(live.rows)}</span>
+        <span className="live-note">
+          {live.done
+            ? compactBytes(live.bytes)
+            : `${compactRows(Math.round(live.rowsPerSecond))}/s`}
+        </span>
+      </div>
+    </div>
+  )
 }
 
 const TargetBadges = ({ targets }: { targets: Target[] }) => (
@@ -73,7 +106,7 @@ const QualityBadge = ({ quality, targets }: { quality?: Block['quality']; target
 }
 
 export const BlockNode = ({ data, selected }: NodeProps) => {
-  const { block, targets } = data as BlockNodeData
+  const { block, targets, live, heat } = data as BlockNodeData
   const kept = (block.columns ?? []).filter((column) => column.keep).length
   const transformed = (block.columns ?? []).filter((column) => column.transform).length
 
@@ -109,6 +142,7 @@ export const BlockNode = ({ data, selected }: NodeProps) => {
           <TargetBadges targets={targets} />
           <GuardBadge guard={block.when} targets={targets} />
         </div>
+        <LiveCount live={live} heat={heat} />
       </div>
       <Handle type="source" position={Position.Right} />
       <Handle type="target" position={Position.Left} />
@@ -117,7 +151,7 @@ export const BlockNode = ({ data, selected }: NodeProps) => {
 }
 
 export const JoinNode = ({ data, selected }: NodeProps) => {
-  const { join, targets } = data as JoinNodeData
+  const { join, targets, live, heat } = data as JoinNodeData
   const keys = (join.using ?? []).join(', ')
   const isPassthrough = join.type === 'passthrough'
 
@@ -164,6 +198,7 @@ export const JoinNode = ({ data, selected }: NodeProps) => {
             <GuardBadge guard={join.when} targets={targets} />
           </div>
         )}
+        <LiveCount live={live} heat={heat} />
       </div>
       <Handle type="source" position={Position.Right} />
       <Handle type="target" position={Position.Left} />
