@@ -148,6 +148,18 @@ existing on-premises estate has. `sql` still has neither.
 - **Infer writability by probing the catalog.** Reports success on exactly the
   tables where it must not — UniForm's Delta log silently outranks whatever we
   commit.
+
+  *Qualified later:* a spec REST catalog does advertise its capabilities. The
+  `/v1/config` response carries an `endpoints` list, and Microsoft Fabric's
+  contains only `GET` and `HEAD` — a machine-readable "no writes here", which
+  this record said did not exist. It does, for that class of catalog. The
+  conclusion is unchanged, because the signal is present exactly where it is
+  least needed: a catalog honest enough to publish it also refuses the write.
+  The dangerous case is the one that accepts a commit and lets a Delta log
+  outrank it, and no `endpoints` list describes that. What the list is good
+  for is failing early — refusing a declared `readwrite` against a catalog
+  that publishes no write endpoint, before a run gets half way — not
+  replacing the declaration.
 - **Allow writes by default, refuse on failure.** Inverts the safe default, and
   the failure it relies on does not always arrive.
 - **A per-target `readOnly` flag instead of a per-catalog one.** Writability is

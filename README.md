@@ -132,6 +132,22 @@ same pipeline documents the PySpark engine runs:
   field ids anyway, which is what names their columns instead. The data files
   follow the table's `write.data.path` where it declares one, which for a
   managed table is not the directory its location names.
+  **Microsoft Fabric / OneLake** needs no kind of its own: its table API is a
+  spec Iceberg REST catalog at
+  `https://onelake.table.fabric.microsoft.com/iceberg`, opened as `rest` with
+  the Entra OAuth properties Unity already uses — `rest.authorization-url` at
+  the tenant's `/oauth2/v2.0/token`, a client credential, and
+  `scope: https://storage.azure.com/.default`. Its `warehouse` is
+  `<workspaceID>/<dataItemID>` (or the friendly `MyWorkspace/MyItem.Lakehouse`),
+  which goes to `/v1/config` and comes back as the prefix for every later call.
+  Files live under `abfss://…@onelake.dfs.fabric.microsoft.com/…`, which the
+  ADLS file layer already reaches.
+  It is **read-only, and says so itself**: the `endpoints` list its
+  `/v1/config` returns carries only `GET` and `HEAD`, and Fabric's own
+  documentation states metadata writes are not supported. The tables are Delta
+  underneath with Iceberg metadata generated from them — every table it hands
+  back carries an `XTABLE_METADATA` property naming `sourceTableFormat: DELTA`
+  — so this is the UniForm case exactly, and `access` stays `read`.
   `hive` is a Hive Metastore over Thrift — the one catalog here that is not a
   cloud service, and the one a bank is most likely to already run. The
   metastore records where a table's metadata lives and nothing more, so the
