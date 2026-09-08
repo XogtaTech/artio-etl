@@ -234,6 +234,13 @@ same pipeline documents the PySpark engine runs:
   Iceberg-to-ETL-to-Iceberg loop the platform runs on is exact end to end and
   the committed table declares a real Iceberg decimal.
 
+  A decimal join gives the same answer whichever way it executes — resident,
+  spilled to disk, or across several workers — and that is asserted rather than
+  reasoned about: changing a memory budget is an operational decision, and if
+  it changes a total then a business decision has been made that nobody made.
+  The first version of that test failed, which is the point of having written
+  it.
+
   A decimal's precision and scale are unexported on `frame.Field`, so no other
   package can build one in a struct literal and `frame.DecimalField` cannot be
   called without them. That is the compiler enforcing what review had been

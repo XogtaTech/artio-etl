@@ -826,6 +826,13 @@ func FromData(fields []Field, data []ColumnData) (*Frame, error) {
 		if err != nil {
 			return nil, fmt.Errorf("column %d (%s): %w", i, fields[i].Name, err)
 		}
+		// The schema is authoritative over the data it describes. Column data
+		// written before it carried a scale, or built by a caller by hand,
+		// would otherwise rebuild a decimal at scale zero — which is how a
+		// spilled join stopped matching its own keys.
+		if fields[i].Kind == KindDecimal {
+			c.scale = fields[i].scale
+		}
 		f.cols[i] = c
 	}
 	if !f.Consistent() {

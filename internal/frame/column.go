@@ -689,7 +689,12 @@ func RowBytes(fields []Field) int64 {
 // The slices are the column's own, not copies. That is safe for writing, which
 // is all this is for; a decoder builds a fresh column from decoded slices.
 type ColumnData struct {
-	Kind  Kind
+	Kind Kind
+	// Scale reads a KindDecimal column's fixed values. Part of the data
+	// because the data is written to disk and read back by a spilling join:
+	// a decimal that travels without its scale comes back as its unscaled
+	// integer, which compares as a different number and matches nothing.
+	Scale int32
 	N     int
 	Nulls []uint64
 	Fixed []int64
@@ -709,7 +714,7 @@ type ColumnData struct {
 // Data exposes the column's storage for an encoder.
 func (c *Column) Data() ColumnData {
 	d := ColumnData{
-		Kind: c.kind, N: c.n,
+		Kind: c.kind, Scale: c.scale, N: c.n,
 		Nulls: c.nulls, Fixed: c.fixed, Text: c.text, Kinds: c.kinds,
 	}
 	switch c.kind {
@@ -763,7 +768,7 @@ func ColumnFromData(d ColumnData) (*Column, error) {
 		return nil, fmt.Errorf("column of %d cells carries no values", d.N)
 	}
 	c := &Column{
-		kind: d.Kind, n: d.N,
+		kind: d.Kind, scale: d.Scale, n: d.N,
 		nulls: d.Nulls, fixed: d.Fixed, text: d.Text, kinds: d.Kinds,
 		offsets: d.Offsets,
 	}
