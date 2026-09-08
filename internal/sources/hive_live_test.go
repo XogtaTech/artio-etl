@@ -14,9 +14,13 @@ import (
 // dependency can talk to one.
 //
 // Hive is not in supportedCatalogKinds yet, and this records why rather than
-// leaving the next person to rediscover it. The estate runs a metastore:
+// leaving the next person to rediscover it. Point it at artio-dr's test
+// cluster, which has two metastores and has been run with data flowing:
 //
-//	docker-compose -f deploy/blogstack/docker-compose.yml up -d hive-metastore minio
+//	cd artio-dr/docker/test
+//	docker build -f Dockerfile.hadoop -t artio-test-hadoop:3.3.6 .
+//	docker-compose up -d postgres primary-nn primary-dn
+//	./seed-hms.sh && docker-compose --profile hms up -d primary-hms
 //	SNOOK_HIVE_TEST_URI=thrift://127.0.0.1:9083 go test ./internal/sources/ -run Hive
 //
 // Against it, nothing completes — and the first diagnosis of that was wrong,
@@ -28,11 +32,18 @@ import (
 //	Hive 3.1.3  — EOF on the first request, ListNamespaces included, with
 //	              nothing in the metastore's log.
 //
-// The EOF was blamed on the dependency. It is not the dependency: artio-drd's
-// own metastore client, which has talked to real metastores in anger, gets the
-// identical EOF against the same container (see its probe_live_test.go). What
-// the two have in common is the container — an x86 Hive image running under
-// QEMU emulation on Apple Silicon.
+// The EOF was blamed on the dependency twice, and it was neither time.
+// artio-drd's own metastore client gets the identical EOF against the same
+// container (see its probe_live_test.go), which is two independent clients
+// failing the same way on one server. The server was the fault, and not
+// merely because it was emulated: apache/hive publishes no arm64 image, and
+// under x86 emulation HotSpot's safepoint arming aborts the JVM while
+// `schematool -initSchema` hangs. The metastore never reached "Starting Hive
+// Metastore Server"; the open port was Docker's proxy accepting and closing.
+//
+// artio-dr/docker/test had all of that solved already — Postgres rather than
+// Derby, -XX:+UseMembar, and the schema cloned once with IS_RESUME so no
+// container runs schematool. Use that cluster; do not build a second one.
 //
 // So the wiring above is one import and one map entry, the client is very
 // likely fine for 3.x, and the open question is only whether it holds against
