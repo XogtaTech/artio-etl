@@ -16,6 +16,9 @@ ARG TARGETARCH
 WORKDIR /src
 RUN apk add --no-cache ca-certificates git
 COPY snook/snook-secrets /src/snook/snook-secrets
+# The patched iceberg-go go.mod replaces the upstream with: without it the
+# module cannot resolve and the image cannot be built at all.
+COPY snook/third_party/iceberg-go /src/snook/third_party/iceberg-go
 COPY snooketl /src/snooketl
 WORKDIR /src/snooketl
 RUN go mod download

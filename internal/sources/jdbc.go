@@ -21,9 +21,10 @@ import (
 	"sync"
 	"time"
 
+	mysqldriver "github.com/go-sql-driver/mysql"
+
 	_ "github.com/ClickHouse/clickhouse-go/v2"
 	_ "github.com/databricks/databricks-sql-go"
-	_ "github.com/go-sql-driver/mysql"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "github.com/microsoft/go-mssqldb"
 	_ "github.com/snowflakedb/gosnowflake"
@@ -236,8 +237,15 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 	case "mysql":
 		// parseTime hands back time.Time rather than []byte for DATE and
 		// DATETIME, so the frame gets a real instant instead of a string.
-		return "mysql", fmt.Sprintf("%s:%s@tcp(%s)/%s?parseTime=true&loc=UTC",
-			user, pass, u.Host, db), nil
+		// Built by the driver's own formatter rather than by hand: a password
+		// containing @, : or / is legal and breaks a hand-built DSN, which
+		// then fails as an unreachable host rather than as a bad password.
+		cfg := mysqldriver.NewConfig()
+		cfg.User, cfg.Passwd = user, pass
+		cfg.Net, cfg.Addr, cfg.DBName = "tcp", u.Host, db
+		cfg.ParseTime = true
+		cfg.Loc = time.UTC
+		return "mysql", cfg.FormatDSN(), nil
 
 	case "clickhouse":
 		q := u.Query()
@@ -614,8 +622,12 @@ func buildQueryWithFilters(
 	if len(names) == 0 {
 		names = append(names, "*")
 	}
+	table, err := safeTable(src.Table)
+	if err != nil {
+		return "", ds, err
+	}
 	top, tail := limitSyntax(driver, limit)
-	query := fmt.Sprintf("SELECT %s%s FROM %s", top, strings.Join(names, ", "), src.Table)
+	query := fmt.Sprintf("SELECT %s%s FROM %s", top, strings.Join(names, ", "), table)
 	if len(filters) == 0 {
 		return query + tail, ds, nil
 	}
@@ -696,6 +708,29 @@ func quoteIdent(name string) string {
 		return "/* rejected */ NULL"
 	}
 	return name
+}
+
+// safeTable checks the table a document names before it reaches a FROM clause.
+// Columns have gone through quoteIdent since the beginning; the table went in
+// raw, which is an asymmetry rather than an exploit — a document author already
+// owns the connection — but a name is not a place to relax about it, and a
+// mistyped one should say so rather than become SQL.
+//
+// A qualified name is allowed: each dot-separated part is checked on its own.
+func safeTable(name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return "", fmt.Errorf("UNSUPPORTED_SOURCE: the source names no table")
+	}
+	for _, part := range strings.Split(trimmed, ".") {
+		if part == "" || strings.ContainsAny(part, `"'`+"`;()"+" \t\r\n") {
+			return "", fmt.Errorf(
+				"UNSUPPORTED_SOURCE: %q is not a table name; a qualified name is "+
+					"schema.table, and quotes, spaces, semicolons and parentheses "+
+					"are not part of one", name)
+		}
+	}
+	return trimmed, nil
 }
 
 // convert coerces a driver value into a typed frame value.

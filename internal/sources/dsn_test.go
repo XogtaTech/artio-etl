@@ -1,6 +1,7 @@
 package sources
 
 import (
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"strings"
 	"testing"
 
@@ -31,7 +32,7 @@ func TestNativeURLsMapToDriverDSNs(t *testing.T) {
 			name:   "mysql",
 			conn:   contract.Connection{URL: "mysql://db.internal:3306/finance"},
 			driver: "mysql",
-			want:   ":@tcp(db.internal:3306)/finance",
+			want:   "tcp(db.internal:3306)/finance",
 		},
 		{
 			name: "clickhouse native with credentials from properties",
@@ -165,5 +166,34 @@ func TestDatabricksWithoutHTTPPathIsRefused(t *testing.T) {
 	_, _, err := dsn(contract.Connection{URL: "databricks://dbc.example.com"})
 	if err == nil || !strings.Contains(err.Error(), "httpPath") {
 		t.Fatalf("expected a refusal naming httpPath, got %v", err)
+	}
+}
+
+// A MySQL password is not URL-encoded in that driver's DSN, and @ : / are all
+// legal in one. Hand-building the string put the password's own @ where the
+// driver looks for the host separator, so a correct credential failed as an
+// unreachable address. The driver's formatter is the only thing that knows
+// its own escaping rules.
+func TestMySQLPasswordWithSeparatorsSurvives(t *testing.T) {
+	conn := contract.Connection{
+		URL:        "mysql://db.internal:3306/finance",
+		Properties: props(map[string]string{"user": "etl", "password": "p@ss:w/rd"}),
+	}
+	gotDriver, gotDSN, err := dsn(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotDriver != "mysql" {
+		t.Fatalf("driver = %q", gotDriver)
+	}
+	cfg, err := mysqldriver.ParseDSN(gotDSN)
+	if err != nil {
+		t.Fatalf("the driver cannot parse the DSN we built for it: %v (%q)", err, gotDSN)
+	}
+	if cfg.Passwd != "p@ss:w/rd" {
+		t.Errorf("password round-tripped as %q", cfg.Passwd)
+	}
+	if cfg.Addr != "db.internal:3306" || cfg.DBName != "finance" || cfg.User != "etl" {
+		t.Errorf("addr/db/user = %q/%q/%q", cfg.Addr, cfg.DBName, cfg.User)
 	}
 }

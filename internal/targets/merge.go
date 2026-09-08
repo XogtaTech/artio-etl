@@ -53,7 +53,9 @@ const (
 
 // Strategy values a load spec may carry for the physical encoding.
 const (
-	// EncodingAuto lets the target's format version decide. The default.
+	// EncodingAuto is the default, and resolves to copy-on-write wherever
+	// copy-on-write is possible. It is a name for "let the engine choose",
+	// not a name for "the cheapest write".
 	EncodingAuto = "auto"
 	// EncodingCopyOnWrite pins copy-on-write regardless of support.
 	EncodingCopyOnWrite = "copy-on-write"
@@ -84,11 +86,13 @@ func (c TargetCapability) SupportsDeleteFiles() bool {
 func SelectEncoding(requested string, cap TargetCapability) (Encoding, error) {
 	switch requested {
 	case "", EncodingAuto:
-		// The only place support decides. Everything else is the operator's
-		// word, honoured or refused but never reinterpreted.
-		if cap.SupportsDeleteFiles() {
-			return MergeOnRead, nil
-		}
+		// Copy-on-write is the standard, at every format version. It is
+		// readable by anything that reads Iceberg, and it keeps the table
+		// replicable: a catalog that will not accept delete files below
+		// format version 3 — Unity Catalog is one — refuses the whole table
+		// and not merely the snapshot that carries them, because a replica
+		// replays the lineage from its beginning. One cheap write can strand
+		// a table in one cloud forever, so cheapness is opt-in.
 		return CopyOnWrite, nil
 
 	case EncodingCopyOnWrite:

@@ -123,15 +123,18 @@ func TestBothEncodingsProduceTheSameTable(t *testing.T) {
 
 	results := map[Encoding][]string{}
 	for _, tc := range []struct {
-		version int
-		want    Encoding
+		version  int
+		strategy string
+		want     Encoding
 	}{
-		{1, CopyOnWrite},
-		{2, MergeOnRead},
+		// Both encodings are asked for by name: since copy-on-write became the
+		// default, the encoding no longer follows from the format version.
+		{1, EncodingCopyOnWrite, CopyOnWrite},
+		{2, EncodingMergeOnRead, MergeOnRead},
 	} {
 		cat, tbl := customerFixture(t, tc.version)
 		res, err := MergeIceberg(context.Background(), tbl, frameOf(t, batch),
-			MergeSpec{Keys: []string{"cust_id"}, Retention: RetainNothing}) // auto
+			MergeSpec{Keys: []string{"cust_id"}, Retention: RetainNothing, Strategy: tc.strategy})
 		if err != nil {
 			t.Fatalf("v%d merge: %v", tc.version, err)
 		}
@@ -150,13 +153,14 @@ func TestBothEncodingsProduceTheSameTable(t *testing.T) {
 	}
 }
 
-// Auto-selection is the feature, so it must be visibly driven by the target
-// rather than by a constant.
-func TestTheTargetsFormatVersionSelectsTheEncoding(t *testing.T) {
+// The default does not vary with the target: copy-on-write is what a spec
+// that says nothing gets, on a table that could hold deletes as much as on
+// one that could not.
+func TestTheDefaultIsCopyOnWriteWhateverTheTargetSupports(t *testing.T) {
 	for _, tc := range []struct {
 		version int
 		want    Encoding
-	}{{1, CopyOnWrite}, {2, MergeOnRead}} {
+	}{{1, CopyOnWrite}, {2, CopyOnWrite}} {
 		_, tbl := customerFixture(t, tc.version)
 		res, err := MergeIceberg(context.Background(), tbl,
 			frameOf(t, [][2]any{{int64(9), "Oslo"}}), MergeSpec{Keys: []string{"cust_id"}, Retention: RetainNothing})
@@ -174,7 +178,8 @@ func TestTheTargetsFormatVersionSelectsTheEncoding(t *testing.T) {
 func TestMergeOnReadWritesADeleteFile(t *testing.T) {
 	_, tbl := customerFixture(t, 2)
 	res, err := MergeIceberg(context.Background(), tbl,
-		frameOf(t, [][2]any{{int64(2), "Lyon"}}), MergeSpec{Keys: []string{"cust_id"}, Retention: RetainNothing})
+		frameOf(t, [][2]any{{int64(2), "Lyon"}}),
+		MergeSpec{Keys: []string{"cust_id"}, Retention: RetainNothing, Strategy: EncodingMergeOnRead})
 	if err != nil {
 		t.Fatal(err)
 	}

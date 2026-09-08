@@ -29,26 +29,32 @@ func TestAnUnsetStrategyMeansAuto(t *testing.T) {
 	}
 }
 
-// The whole point of detecting: a table that cannot hold delete files gets
-// copy-on-write without anyone having to know that about it.
-func TestAutoFallsToCopyOnWriteWhereDeletesCannotLand(t *testing.T) {
-	got, err := SelectEncoding(EncodingAuto, v1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != CopyOnWrite {
-		t.Fatalf("v1 auto = %q, want copy-on-write", got)
-	}
-}
-
-func TestAutoTakesMergeOnReadWhereTheTargetSupportsIt(t *testing.T) {
-	for _, cap := range []TargetCapability{v2, v3} {
+// Copy-on-write is the default at every format version, including the ones
+// that could hold delete files. A table that takes one merge-on-read snapshot
+// can no longer be replicated into a catalog that requires format version 3
+// for deletes, and the refusal is of the whole table, so the cheap write is
+// opt-in and never arrives by default.
+func TestAutoIsCopyOnWriteAtEveryFormatVersion(t *testing.T) {
+	for _, cap := range []TargetCapability{v1, v2, v3} {
 		got, err := SelectEncoding(EncodingAuto, cap)
 		if err != nil {
 			t.Fatal(err)
 		}
+		if got != CopyOnWrite {
+			t.Fatalf("v%d auto = %q, want copy-on-write", cap.FormatVersion, got)
+		}
+	}
+}
+
+// Merge-on-read is still reachable: it is a choice, not a default.
+func TestMergeOnReadIsStillAvailableWhenAskedFor(t *testing.T) {
+	for _, cap := range []TargetCapability{v2, v3} {
+		got, err := SelectEncoding(EncodingMergeOnRead, cap)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if got != MergeOnRead {
-			t.Fatalf("v%d auto = %q, want merge-on-read", cap.FormatVersion, got)
+			t.Fatalf("v%d merge-on-read = %q", cap.FormatVersion, got)
 		}
 	}
 }
