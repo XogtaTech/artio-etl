@@ -13,6 +13,7 @@ package sources
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -207,7 +208,9 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "", "", fmt.Errorf("CONNECTION_UNAVAILABLE: cannot parse %q: %v", c.URL, err)
+		// Neither the URL nor url.Error is safe to serialize: both can hold
+		// userinfo, query tokens, and semicolon-style JDBC credentials.
+		return "", "", fmt.Errorf("CONNECTION_UNAVAILABLE: invalid connection URL")
 	}
 	user := c.Properties["user"]
 	pass := c.Properties["password"]
@@ -405,6 +408,7 @@ func openJDBC(
 	}
 	query, ds, err := buildQueryWithFilters(src, cols, conn, opt.Filters, driver, opt.Limit)
 	if err != nil {
+		db.Close()
 		return nil, err
 	}
 
@@ -430,14 +434,14 @@ func openJDBC(
 	rows, err := db.QueryContext(opt.Ctx, describe)
 	if err != nil {
 		db.Close()
-		return nil, fmt.Errorf("READ_FAILED: %v", err)
+		return nil, jdbcFailure("READ_FAILED", err)
 	}
 
 	names, err := rows.Columns()
 	if err != nil {
 		rows.Close()
 		db.Close()
-		return nil, fmt.Errorf("READ_FAILED: %v", err)
+		return nil, jdbcFailure("READ_FAILED", err)
 	}
 
 	// The declared type wins over whatever the driver guesses, so the two
@@ -455,6 +459,8 @@ func openJDBC(
 			if err != nil {
 				// A decimal this engine cannot carry exactly stops the read
 				// rather than quietly becoming something else.
+				rows.Close()
+				db.Close()
 				return nil, fmt.Errorf("column %q: %w", n, err)
 			}
 			k, precision, scale = resolved, p, sc
@@ -510,7 +516,7 @@ func scanRows(
 	}
 	for rows.Next() {
 		if err := rows.Scan(holders...); err != nil {
-			emit(nil, fmt.Errorf("READ_FAILED: %v", err))
+			emit(nil, jdbcFailure("READ_FAILED", err))
 			return
 		}
 		for i, h := range holders {
@@ -528,7 +534,7 @@ func scanRows(
 		}
 	}
 	if err := rows.Err(); err != nil {
-		emit(nil, fmt.Errorf("READ_FAILED: %v", err))
+		emit(nil, jdbcFailure("READ_FAILED", err))
 		return
 	}
 	if batch.NumRows() > 0 {
@@ -571,7 +577,7 @@ func readParts(
 				if err != nil {
 					// A cancelled read is the consumer stopping, not a failure.
 					if ctx.Err() == nil {
-						send(nil, fmt.Errorf("READ_FAILED: %v", err))
+						send(nil, jdbcFailure("READ_FAILED", err))
 					}
 					return
 				}
@@ -598,8 +604,11 @@ func readParts(
 
 // datasetOf names the source for lineage: host namespace, table or query.
 func datasetOf(src contract.Source, conn contract.Connection) Dataset {
-	host := conn.URL
-	if u, err := url.Parse(strings.TrimPrefix(conn.URL, "jdbc:")); err == nil {
+	// Lineage is portable; never fall back to the credential-bearing input
+	// when parsing fails. Normalize JDBC parameters before taking the host.
+	host := "jdbc"
+	raw := normaliseSemicolonParams(strings.TrimPrefix(strings.TrimSpace(conn.URL), "jdbc:"))
+	if u, err := url.Parse(raw); err == nil && u.Scheme != "" && u.Host != "" {
 		host = u.Scheme + "://" + u.Host
 	}
 	if src.Mode == "sql" {
@@ -907,7 +916,7 @@ func parseIntoField(s string, f frame.Field) frame.Value {
 func openWithGrace(ctx context.Context, driver, target string, conn contract.Connection) (*sql.DB, error) {
 	db, err := sql.Open(driver, target)
 	if err != nil {
-		return nil, err
+		return nil, jdbcFailure("connection configuration", err)
 	}
 	pingCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -918,23 +927,39 @@ func openWithGrace(ctx context.Context, driver, target string, conn contract.Con
 	prev, ok := conn.Previous()
 	if !ok || !isAuthError(perr) {
 		db.Close()
-		return nil, perr
+		return nil, jdbcFailure("connection", perr)
 	}
 	db.Close()
 	_, prevTarget, err := dsn(prev)
 	if err != nil || prevTarget == target {
-		return nil, perr
+		return nil, jdbcFailure("connection", perr)
 	}
 	fmt.Fprintf(os.Stderr, "snook-etl: %s refused the current credential; retrying with the previous version\n", driver)
 	db, err = sql.Open(driver, prevTarget)
 	if err != nil {
-		return nil, err
+		return nil, jdbcFailure("previous connection configuration", err)
 	}
 	if err := db.PingContext(pingCtx); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("both the current and the previous credential were refused: %w", err)
+		return nil, jdbcFailure("current and previous connection attempts", err)
 	}
 	return db, nil
+}
+
+// jdbcFailure crosses the driver-to-manifest boundary. Driver errors may
+// contain an entire DSN, a query, or rejected row values. Keep a useful class
+// but never serialize the provider's text, including through Unwrap.
+func jdbcFailure(operation string, err error) error {
+	if errors.Is(err, context.Canceled) {
+		return fmt.Errorf("%s: %w", operation, context.Canceled)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s: %w", operation, context.DeadlineExceeded)
+	}
+	if isAuthError(err) {
+		return fmt.Errorf("%s: database authentication failed", operation)
+	}
+	return fmt.Errorf("%s: database operation failed (driver details withheld)", operation)
 }
 
 // isAuthError recognises the drivers' ways of saying the credential was
