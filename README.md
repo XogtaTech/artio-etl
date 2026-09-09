@@ -282,6 +282,43 @@ same pipeline documents the PySpark engine runs:
 Against the 25 real pipeline documents in the e2e suite: **25 validate, 23 run**.
 The two that do not are `customer_scd2` and `orders_cdc`.
 
+## What a target asks for
+
+Everything else a target declares is an instruction — this load mode, this
+merge strategy, this catalog. A guarantee is the other direction: a property
+the author needs the table to have, which the planner answers before anything
+opens.
+
+```json
+{ "block": "gold_balances", "table": "gold.balances", "format": "iceberg",
+  "load": { "mode": "overwrite", "overwriteFilter": "business_date = '${business_date}'" },
+  "guarantees": ["exact-numbers", "replayable", "no-delete-files"] }
+```
+
+| Guarantee | What it refuses |
+|---|---|
+| `exact-numbers` | a float column reaching the table, by name |
+| `replayable` | a load whose second run is not the first run's answer — an append |
+| `no-delete-files` | a merge-on-read strategy, whose delete files need format version 3 |
+
+Each is a failure this platform actually had. The engine grew an exact decimal
+type so that money is money, and nothing stopped a pipeline pointing a double
+at the money table. Reruns are ordinary — a lost response, an operator
+retrying a failed day — and an append is not the same table afterwards. Delete
+files strand a table in the cloud that wrote it, because Unity Catalog refuses
+the whole table rather than the snapshot carrying them.
+
+The answer is a refusal or nothing. The planner does not switch a load mode to
+make a guarantee true: an author who asked for a replayable target and got a
+silently different load would have neither what they asked for nor what they
+wrote. And a guarantee this engine does not know is refused when the document
+is parsed, not ignored — a misspelled guarantee that quietly does nothing is
+worse than none, because the document then says the table is protected and
+nothing checks it.
+
+Guarantees are `version: "1.8"` and opt-in; a pipeline that asks for none
+behaves exactly as before.
+
 ## What is deliberately not here
 
 - **Governed-table commits from landed files.** `pushparq` commits landed

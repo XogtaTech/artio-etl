@@ -220,6 +220,16 @@ type Target struct {
 	Load    Load          `json:"load"`
 	When    *guards.Guard `json:"when,omitempty"`
 	Quality *quality.Spec `json:"quality,omitempty"`
+
+	// Guarantees are properties this target must have, stated by the author
+	// and answered by the planner before anything runs. They say what the
+	// table needs rather than how to achieve it, which is the difference
+	// between a pipeline that documents an intention and one that cannot be
+	// run without it: a guarantee the planner cannot deliver is a refusal at
+	// plan time, naming the guarantee and what contradicted it.
+	//
+	// See guarantee.go for the ones that exist and what each is worth.
+	Guarantees []string `json:"guarantees,omitempty"`
 }
 
 // Load is the write mode.
@@ -289,7 +299,7 @@ func Parse(raw []byte) (*Document, error) {
 // The ladder, which the shared schema states: 1.1 quality, 1.2 when, 1.3 a
 // passthrough join, 1.4 groupBy/aggregates on a join, 1.5 Iceberg or Delta
 // sources, 1.6 an scd2 load declaring how deletes arrive, 1.7 aggregate
-// arguments and a block limit.
+// arguments and a block limit, 1.8 target guarantees.
 //
 // Every one of them is READ. A version this engine could not read at all would
 // refuse an Iceberg pipeline outright — Iceberg sources need 1.5, and this
@@ -300,7 +310,7 @@ func Parse(raw []byte) (*Document, error) {
 // quietly wrong.
 var supportedVersions = map[string]bool{
 	"1.0": true, "1.1": true, "1.2": true, "1.3": true, "1.4": true,
-	"1.5": true, "1.6": true, "1.7": true,
+	"1.5": true, "1.6": true, "1.7": true, "1.8": true,
 }
 
 // Validate checks the document's structure, returning the first typed error.
@@ -493,6 +503,11 @@ func (d *Document) Validate() error {
 		}
 		if err := t.Quality.Validate(); err != nil {
 			return errAt("QUALITY_INVALID", ptr+"/quality", "%v", err)
+		}
+		// The names, here. Whether they hold is the planner's answer, and it
+		// needs the computed schemas to give it.
+		if err := validateGuarantees(ptr+"/guarantees", t.Guarantees); err != nil {
+			return err
 		}
 	}
 	return nil

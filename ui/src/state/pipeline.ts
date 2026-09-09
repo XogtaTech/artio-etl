@@ -250,6 +250,13 @@ export interface Target {
   load: Load
   quality?: Quality
   when?: Guard
+  /**
+   * Properties the target must have, answered by the engine before a run
+   * starts (schema 1.8). The editor preserves them across an edit — a target
+   * update spreads the existing object — and does not yet offer a control for
+   * setting them, so today they are authored in the JSON.
+   */
+  guarantees?: ('exact-numbers' | 'no-delete-files' | 'replayable')[]
 }
 
 export interface Parameter {

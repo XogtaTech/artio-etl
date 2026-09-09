@@ -758,6 +758,14 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		if t.Quality != nil || dryRun {
 			p.materialise[t.Block] = true
 		}
+		// What the target asked for, answered here because here is where the
+		// schemas are and here is before anything opens. A pipeline that
+		// cannot keep its promise is refused without reading a row.
+		if len(t.Guarantees) > 0 {
+			if err := checkGuarantees(t, p.schema[t.Block]); err != nil {
+				return p, err
+			}
+		}
 	}
 
 	for name, n := range uses {

@@ -11,8 +11,8 @@
   "properties": {
     "version": {
       "type": "string",
-      "pattern": "^1\\.[0-7]$",
-      "description": "1.0; 1.1 for `quality`; 1.2 for `when`; 1.3 for a `passthrough` join; 1.4 for `groupBy`/`aggregates` on a join; 1.5 for Iceberg or Delta table sources; 1.6 for an scd2 load declaring how deletes arrive; 1.7 for aggregate arguments and a block `limit`. The engine reads all of them."
+      "pattern": "^1\\.[0-8]$",
+      "description": "1.0; 1.1 for `quality`; 1.2 for `when`; 1.3 for a `passthrough` join; 1.4 for `groupBy`/`aggregates` on a join; 1.5 for Iceberg or Delta table sources; 1.6 for an scd2 load declaring how deletes arrive; 1.7 for aggregate arguments and a block `limit`; 1.8 for target `guarantees`. The engine reads all of them."
     },
     "pipeline": {
       "type": "object",
@@ -1144,6 +1144,19 @@
         "when": {
           "$ref": "#/$defs/guard",
           "description": "Write only when the guard holds. `{\"kind\":\"rowCount\",\"dataframe\":<this target's block>,\"operator\":\"greaterThan\",\"value\":0}` is the \"don't write an empty batch\" case."
+        },
+        "guarantees": {
+          "description": "Properties this target must have, answered by the engine before the run starts. A guarantee the pipeline does not deliver is a refusal naming what contradicted it, not a warning and not a silent change of plan. exact-numbers: no approximate number reaches the table. replayable: running the target again leaves the same table, so an append is refused. no-delete-files: the table holds data files only, so an engine reading to format version 2 can read it and a catalog that refuses delete files can hold a replica.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "exact-numbers",
+              "no-delete-files",
+              "replayable"
+            ]
+          },
+          "uniqueItems": true
         }
       },
       "additionalProperties": false
