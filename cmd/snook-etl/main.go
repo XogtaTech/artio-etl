@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/XogtaTech/snook-secrets"
+	"github.com/xogtatech/snook-etl/internal/version"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -36,6 +37,14 @@ func main() {
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
+	// Before the flag set, because -version takes no other argument and an
+	// installed binary has to be able to say which build it is without being
+	// told what pipeline to run.
+	switch cmd {
+	case "-version", "--version", "version":
+		fmt.Println(version.String("snook-etl"))
+		os.Exit(0)
+	}
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	file := fs.String("file", "", "pipeline document")
 	connFile := fs.String("connections-file", "", "connections file")
