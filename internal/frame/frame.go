@@ -60,6 +60,14 @@ const (
 	// this one in its natural place would change what every stored number
 	// means.
 	KindDecimal
+
+	// kindCount is one past the last kind. It exists so a test can enumerate
+	// every kind rather than every kind somebody remembered: the round-trip
+	// through the spill encoding used to be a test per kind, written when the
+	// kind was added, and KindDecimal's scale was dropped by that encoding
+	// because the test that would have caught it was one nobody had written
+	// yet. Anything added above this line now has to be given a sample.
+	kindCount
 )
 
 func (k Kind) String() string {
