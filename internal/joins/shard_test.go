@@ -27,7 +27,7 @@ func TestShardedJoinMatchesTheResidentJoin(t *testing.T) {
 			got, err := frame.Collect(ExecuteSharded(
 				frame.Batches(l, batch), frame.Batches(r, batch),
 				Spec{Type: typ, LeftKeys: []string{"key"}, RightKeys: []string{"key"}},
-				memory.Budget{Allocated: 64 << 10, Dir: t.TempDir()},
+				forcedSpill(64<<10, t.TempDir()),
 				&stats,
 			))
 			if err != nil {
@@ -50,7 +50,7 @@ func TestShardedJoinMatchesTheResidentJoin(t *testing.T) {
 // is not a value, so it matches nothing on either side.
 func TestShardedJoinNeverMatchesANullKey(t *testing.T) {
 	l, r := bigSides(40_000)
-	budget := memory.Budget{Allocated: 64 << 10, Dir: t.TempDir()}
+	budget := forcedSpill(64<<10, t.TempDir())
 	spec := func(typ Type) Spec {
 		return Spec{Type: typ, LeftKeys: []string{"key"}, RightKeys: []string{"key"}}
 	}
@@ -135,7 +135,7 @@ func TestShardedJoinOnACompositeKeyMatchesTheResidentJoin(t *testing.T) {
 	var stats Stats
 	got, err := frame.Collect(ExecuteSharded(
 		frame.Batches(l, 256), frame.Batches(r, 256), spec,
-		memory.Budget{Allocated: 32 << 10, Dir: t.TempDir()}, &stats))
+		forcedSpill(32<<10, t.TempDir()), &stats))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestShardedJoinOnACompositeKeyMatchesTheResidentJoin(t *testing.T) {
 func TestAnEmptyBuildSideIsAnsweredPerType(t *testing.T) {
 	l, _ := bigSides(1_000)
 	empty := func(yield func(*frame.Frame, error) bool) {}
-	budget := memory.Budget{Allocated: 64 << 10, Dir: t.TempDir()}
+	budget := forcedSpill(64<<10, t.TempDir())
 
 	for _, c := range []struct {
 		typ  Type
@@ -199,7 +199,7 @@ func TestAnEmptyProbeSideShardsNothing(t *testing.T) {
 	got, err := frame.Rows(ExecuteSharded(
 		empty, frame.Batches(r, 128),
 		Spec{Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}},
-		memory.Budget{Allocated: 1, Dir: t.TempDir()}, &stats))
+		forcedSpill(1, t.TempDir()), &stats))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestShardsJoinedConcurrentlyGiveTheSameAnswer(t *testing.T) {
 			got, err := frame.Collect(ExecuteSharded(
 				frame.Batches(l, 256), frame.Batches(r, 256),
 				Spec{Type: typ, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: w},
-				memory.Budget{Allocated: 64 << 10, Dir: t.TempDir()},
+				forcedSpill(64<<10, t.TempDir()),
 				&stats,
 			))
 			if err != nil {
@@ -265,7 +265,7 @@ func TestAFailingShardStopsTheJoin(t *testing.T) {
 	var got error
 	for _, err := range ExecuteSharded(failing, frame.Batches(r, 256),
 		Spec{Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 8},
-		memory.Budget{Allocated: 64 << 10, Dir: t.TempDir()}, nil) {
+		forcedSpill(64<<10, t.TempDir()), nil) {
 		if err != nil {
 			got = err
 			break
@@ -358,7 +358,7 @@ func TestAShardedJoinReportsWhatItHeld(t *testing.T) {
 	if _, err := frame.Collect(ExecuteSharded(
 		frame.Batches(l, 256), frame.Batches(r, 256),
 		Spec{Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 4},
-		memory.Budget{Allocated: 64 << 10, Dir: t.TempDir()}, &stats,
+		forcedSpill(64<<10, t.TempDir()), &stats,
 	)); err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +374,7 @@ func TestAShardedJoinReportsWhatItHeld(t *testing.T) {
 	if _, err := frame.Collect(ExecuteSharded(
 		frame.Batches(l, 256), frame.Batches(r, 256),
 		Spec{Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}},
-		memory.Budget{Allocated: 1 << 30, Dir: t.TempDir()}, &resident,
+		forcedSpill(1<<30, t.TempDir()), &resident,
 	)); err != nil {
 		t.Fatal(err)
 	}

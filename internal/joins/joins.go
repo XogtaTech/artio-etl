@@ -290,6 +290,25 @@ func Execute(left, right *frame.Frame, spec Spec) (*Result, error) {
 		res.Held = res.Frame.Bytes()
 	}
 	res.OverBudget = spec.Budget.Exceeds(res.Held)
+	if res.OverBudget && spec.Budget.Policy == memory.Refuse {
+		// The catch-all. The paths that can see the figure coming refuse
+		// before they hold it — a skewed partition is refused after loading
+		// one partition and before probing it. This is for the shape that
+		// cannot be seen coming: a result larger than the budget is only
+		// known once it has been produced, because partitioning divides the
+		// hash table and not the output.
+		//
+		// Refusing here does not un-hold the memory, and saying otherwise
+		// would be a lie the operator finds out about at the worst moment.
+		// What it does is stop the run before the result is written anywhere,
+		// so an over-budget answer never becomes a committed one, and the next
+		// operator in the pipeline never adds its own working set on top.
+		return nil, spec.Budget.Refusal(memory.ShapeFanOut, "join "+string(spec.Type),
+			res.Held,
+			"Raise --memory, or narrow the join: a result this size came from the "+
+				"rows matching, not from the inputs being large")
+	}
+
 	return res, nil
 }
 

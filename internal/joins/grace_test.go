@@ -21,7 +21,7 @@ func spillWith(t *testing.T, l, r *frame.Frame, typ Type, budget int64) *frame.F
 		LeftKeys:  []string{"key"},
 		RightKeys: []string{"key"},
 		Workers:   1,
-		Budget:    memory.Budget{Allocated: budget, Dir: t.TempDir()},
+		Budget:    forcedSpill(budget, t.TempDir()),
 	})
 	if err != nil {
 		t.Fatalf("%s join under a %s budget: %v", typ, memory.FormatSize(budget), err)
@@ -120,7 +120,7 @@ func TestAJoinInsideItsBudgetDoesNotSpill(t *testing.T) {
 	res, err := Execute(l, r, Spec{
 		Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"},
 		Workers: 1,
-		Budget:  memory.Budget{Allocated: 1 << 30, Dir: t.TempDir()},
+		Budget:  forcedSpill(1<<30, t.TempDir()),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -228,7 +228,7 @@ func TestSpillingJoinOnACompositeKeyMatchesInMemory(t *testing.T) {
 			t.Fatalf("%s in memory: %v", typ, err)
 		}
 
-		spec.Budget = memory.Budget{Allocated: 256 << 10, Dir: t.TempDir()}
+		spec.Budget = forcedSpill(256<<10, t.TempDir())
 		spilled, err := Execute(l, r, spec)
 		if err != nil {
 			t.Fatalf("%s spilled: %v", typ, err)
@@ -270,7 +270,7 @@ func TestSpillingSurvivesASingleRowBatch(t *testing.T) {
 	res, err := Execute(l, r, Spec{
 		Type: Left, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
 		// A budget small enough that batchRowsFor bottoms out at its floor.
-		Budget: memory.Budget{Allocated: 4 << 10, Dir: t.TempDir()},
+		Budget: forcedSpill(4<<10, t.TempDir()),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -385,7 +385,7 @@ func TestAWideBuildSideIsNotMistakenForALargeTable(t *testing.T) {
 
 	res, err := Execute(narrow, wide, Spec{
 		Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
-		Budget: memory.Budget{Allocated: budget, Dir: t.TempDir()},
+		Budget: forcedSpill(budget, t.TempDir()),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -415,7 +415,7 @@ func TestAJoinThatCannotHonourItsBudgetSaysSo(t *testing.T) {
 	budget := int64(128 << 10)
 	res, err := Execute(wide, narrow, Spec{
 		Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
-		Budget: memory.Budget{Allocated: budget, Dir: t.TempDir()},
+		Budget: forcedSpill(budget, t.TempDir()),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -432,7 +432,7 @@ func TestAJoinThatCannotHonourItsBudgetSaysSo(t *testing.T) {
 	// And a budget it can honour must not be flagged.
 	ok, err := Execute(wide, narrow, Spec{
 		Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
-		Budget: memory.Budget{Allocated: res.Held * 2, Dir: t.TempDir()},
+		Budget: forcedSpill(res.Held*2, t.TempDir()),
 	})
 	if err != nil {
 		t.Fatal(err)

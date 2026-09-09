@@ -58,8 +58,14 @@ func main() {
 	lineageDir := fs.String("dir", "",
 		"lineage: a directory of pipeline documents to emit the whole graph of, instead of --file")
 	memSize := fs.String("memory", "",
-		"memory this run may use, e.g. 4GiB; joins spill to disk rather than exceed it. "+
-			"Empty means unbounded. Must not exceed what the host has.")
+		"memory this run may use, e.g. 4GiB; joins spill to disk rather than exceed it, and a "+
+			"run that cannot stay inside it stops. Empty means unbounded. Must not exceed "+
+			"what the host has.")
+	overBudget := fs.Bool("permit-over-budget", false,
+		"finish a run that cannot stay inside -memory instead of stopping it, recording what "+
+			"it held. The shapes this covers — skew, and a result larger than the budget — "+
+			"cannot be made to fit by spilling, so this is a decision to use more of the host "+
+			"than was allocated")
 	spillDir := fs.String("spill-dir", "", "where spill files go; empty uses the OS temp dir")
 	shardSize := fs.String("shard-size", "",
 		"how much build-side data one shard holds when a join spills, e.g. 256MiB; "+
@@ -185,7 +191,11 @@ func main() {
 			}
 		}
 
-		budget, err := memory.Resolve(*memSize, *spillDir)
+		policy := memory.Refuse
+		if *overBudget {
+			policy = memory.Permit
+		}
+		budget, err := memory.ResolveWithPolicy(*memSize, *spillDir, policy)
 		if err != nil {
 			fatalErr(err)
 		}

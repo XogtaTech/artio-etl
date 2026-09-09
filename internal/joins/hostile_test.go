@@ -1,6 +1,7 @@
 package joins
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -60,18 +61,50 @@ func hotKeySides(t *testing.T, buildRows int) (*frame.Frame, *frame.Frame) {
 // overBudget=false. The number an operator would have planned capacity from
 // was off by a factor of nearly three hundred, in the direction that gets a
 // host killed.
-func TestAHotKeyIsReportedRatherThanQuietlyHeld(t *testing.T) {
+func TestAHotKeyIsRefusedBeforeItIsHeld(t *testing.T) {
+	left, right := hotKeySides(t, 200_000)
+	const budget = 64 << 10
+
+	_, err := Execute(left, right, Spec{
+		Type: Anti, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
+		Budget: memory.Budget{Allocated: budget, Dir: t.TempDir()},
+	})
+
+	var exceeded *memory.Exceeded
+	if !errors.As(err, &exceeded) {
+		t.Fatalf("a build side of %s under one key, against a %s budget, was not refused: %v",
+			memory.FormatSize(right.Bytes()), memory.FormatSize(budget), err)
+	}
+	if exceeded.Shape != memory.ShapeSkew {
+		t.Errorf("refused as %q; a single key carrying the build side is skew", exceeded.Shape)
+	}
+	// Refused before the partition was probed and before a result existed,
+	// which is the difference between a bound and a measurement. The figure is
+	// one partition's table, not the whole build side: partitioning did what it
+	// could and the remainder is rows that share a key.
+	if exceeded.Held <= budget {
+		t.Errorf("refused at %s, which is inside the %s budget",
+			memory.FormatSize(exceeded.Held), memory.FormatSize(budget))
+	}
+	if exceeded.Remedy == "" {
+		t.Error("the refusal does not say what would let the run succeed")
+	}
+}
+
+// The same shape, permitted. The policy is the only difference, and an
+// operator who has asked to exceed the budget gets what the engine used to do
+// for everybody: the run finishes, and the figure is reported honestly.
+func TestAHotKeyIsStillReportedWhenExceedingIsPermitted(t *testing.T) {
 	left, right := hotKeySides(t, 200_000)
 	const budget = 64 << 10
 
 	res, err := Execute(left, right, Spec{
 		Type: Anti, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
-		Budget: memory.Budget{Allocated: budget, Dir: t.TempDir()},
+		Budget: forcedSpill(budget, t.TempDir()),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The answer is still right: the shape is about resources, not results.
 	if res.Frame.NumRows() != 10 {
 		t.Fatalf("anti join returned %d rows, want the 10 that matched nothing", res.Frame.NumRows())
 	}
@@ -92,8 +125,53 @@ func TestAHotKeyIsReportedRatherThanQuietlyHeld(t *testing.T) {
 // The output being what does not fit — the shape the field was written for.
 // A many-to-many join over a handful of keys returns far more rows than either
 // side holds, and no amount of partitioning divides a result.
-func TestAnExplodingOutputIsReported(t *testing.T) {
+func TestAnExplodingOutputIsRefused(t *testing.T) {
 	const each = 700 // 4 keys x 700 x 700 rows out
+	left := frame.New([]frame.Field{
+		{Name: "key", Kind: frame.KindString}, {Name: "l", Kind: frame.KindString}})
+	right := frame.New([]frame.Field{
+		{Name: "key", Kind: frame.KindString}, {Name: "r", Kind: frame.KindString}})
+	var lrows, rrows [][]frame.Value
+	for k := 0; k < 4; k++ {
+		for i := 0; i < each; i++ {
+			key := frame.Str(fmt.Sprintf("k%d", k))
+			lrows = append(lrows, []frame.Value{key, frame.Str("l")})
+			rrows = append(rrows, []frame.Value{key, frame.Str("r")})
+		}
+	}
+	mustSet(left, lrows)
+	mustSet(right, rrows)
+
+	const budget = 64 << 10
+	_, err := Execute(left, right, Spec{
+		Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
+		Budget: memory.Budget{Allocated: budget, Dir: t.TempDir()},
+	})
+
+	var exceeded *memory.Exceeded
+	if !errors.As(err, &exceeded) {
+		t.Fatalf("a result far larger than the %s budget was not refused: %v",
+			memory.FormatSize(budget), err)
+	}
+	if exceeded.Shape != memory.ShapeFanOut {
+		t.Errorf("refused as %q; a result larger than either input is fan-out", exceeded.Shape)
+	}
+	// Unlike skew, this one cannot be seen coming: the size of a result is not
+	// known until the rows have matched, and partitioning divides the hash
+	// table rather than the output. So the memory was held before the refusal,
+	// and the refusal's worth is that the result is never returned to the
+	// caller, never written, and never has the next operator's working set
+	// stacked on top of it. Pretending otherwise would be a promise the
+	// operator discovers is false at the worst possible moment.
+	if exceeded.Held <= budget {
+		t.Errorf("refused at %s, which is inside the %s budget",
+			memory.FormatSize(exceeded.Held), memory.FormatSize(budget))
+	}
+}
+
+// The same shape, permitted: the run finishes and every row is produced.
+func TestAnExplodingOutputStillCompletesWhenPermitted(t *testing.T) {
+	const each = 700
 	left := frame.New([]frame.Field{
 		{Name: "key", Kind: frame.KindString}, {Name: "l", Kind: frame.KindString}})
 	right := frame.New([]frame.Field{
@@ -112,7 +190,7 @@ func TestAnExplodingOutputIsReported(t *testing.T) {
 	const budget = 64 << 10
 	res, err := Execute(left, right, Spec{
 		Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
-		Budget: memory.Budget{Allocated: budget, Dir: t.TempDir()},
+		Budget: forcedSpill(budget, t.TempDir()),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +206,7 @@ func TestAnExplodingOutputIsReported(t *testing.T) {
 
 // A single cell larger than the whole budget. Nothing can divide one value, so
 // the only question is whether the run admits to holding it.
-func TestOneCellLargerThanTheBudgetIsReported(t *testing.T) {
+func TestOneCellLargerThanTheBudgetIsRefused(t *testing.T) {
 	const budget = 64 << 10
 	big := strings.Repeat("x", 4*budget)
 
@@ -139,19 +217,25 @@ func TestOneCellLargerThanTheBudgetIsReported(t *testing.T) {
 	mustSet(left, [][]frame.Value{{frame.Str("a"), frame.Str(big)}})
 	mustSet(right, [][]frame.Value{{frame.Str("a"), frame.Str("r")}})
 
-	res, err := Execute(left, right, Spec{
+	_, err := Execute(left, right, Spec{
 		Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
 		Budget: memory.Budget{Allocated: budget, Dir: t.TempDir()},
 	})
-	if err != nil {
-		t.Fatal(err)
+
+	var exceeded *memory.Exceeded
+	if !errors.As(err, &exceeded) {
+		t.Fatalf("a single %s cell under a %s budget was not refused: %v",
+			memory.FormatSize(int64(len(big))), memory.FormatSize(budget), err)
 	}
-	if res.Frame.NumRows() != 1 {
-		t.Fatalf("produced %d rows, want 1", res.Frame.NumRows())
-	}
-	if !res.OverBudget {
-		t.Errorf("a single %s cell under a %s budget was not reported as over",
-			memory.FormatSize(int64(len(big))), memory.FormatSize(budget))
+	// Nothing divides one value, so no execution strategy makes this fit and
+	// refusing is the whole of the contract here. What is still missing is
+	// refusing it *earlier*: a declared maximum cell size would stop this at
+	// the point the value is read rather than at the point a join holds it,
+	// and docs/SUPPORTED.md says so rather than implying this is the earliest
+	// it could be caught.
+	if exceeded.Held <= budget {
+		t.Errorf("refused at %s, which is inside the %s budget",
+			memory.FormatSize(exceeded.Held), memory.FormatSize(budget))
 	}
 }
 
@@ -223,15 +307,25 @@ func TestTheOrdinaryHostileShapesStayWithinBudget(t *testing.T) {
 		mustSet(left, lrows)
 		mustSet(right, rrows)
 
+		// Permitted, because this subcase does not stay within the budget and
+		// never did: an anti join where nothing matches returns the whole left
+		// side, which is 5MiB against a 1MiB ceiling. The enclosing test's
+		// name claimed otherwise and nothing checked it — the old code set
+		// OverBudget and no assertion read the field. What this is actually
+		// about is null-key semantics, so it says so and exceeds the budget on
+		// purpose.
 		res, err := Execute(left, right, Spec{
 			Type: Anti, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
-			Budget: memory.Budget{Allocated: budget, Dir: t.TempDir()},
+			Budget: forcedSpill(budget, t.TempDir()),
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if res.Frame.NumRows() != n {
 			t.Fatalf("anti join returned %d rows, want all %d — a null matches nothing", res.Frame.NumRows(), n)
+		}
+		if !res.OverBudget {
+			t.Error("the result is larger than the budget and the join did not say so")
 		}
 	})
 
@@ -387,4 +481,22 @@ func TestAnExplicitShardSizeIsNotCappedByTheBudget(t *testing.T) {
 		t.Errorf("an explicit %s shard size under a 16MiB budget produced shards of %s; "+
 			"the override was ignored", memory.FormatSize(huge), memory.FormatSize(shard))
 	}
+}
+
+// forcedSpill is a budget small enough to drive the spilled path, with the
+// refusal turned off.
+//
+// The equivalence tests use it. They set a tiny budget for one reason — to make
+// the join take the partitioned path so its answer can be compared with the
+// in-memory one — and under the default policy the same tiny budget now stops
+// the run, because a result larger than the ceiling is a fan-out and a fan-out
+// is refused. That refusal is the point of the resource contract and these
+// tests are not about it: they are about the two paths agreeing, and they
+// exceed the budget deliberately in order to have two paths at all.
+//
+// Naming it here rather than writing memory.Permit at fifteen call sites means
+// the reason is written once, and a test that quietly wanted the refusal
+// disabled for some other reason has to say so itself.
+func forcedSpill(allocated int64, dir string) memory.Budget {
+	return memory.Budget{Allocated: allocated, Dir: dir, Policy: memory.Permit}
 }

@@ -34,6 +34,10 @@ type Budget struct {
 	Allocated int64
 	// Dir is where spill files are written. Empty means the OS temp dir.
 	Dir string
+	// Policy is what to do when the ceiling cannot be honoured. The zero
+	// value refuses, so a stated ceiling is enforced without being asked for
+	// twice. See policy.go.
+	Policy Policy
 }
 
 // Unbounded reports whether this budget imposes any limit at all.
@@ -132,7 +136,10 @@ func FormatSize(n int64) string {
 // When the host total cannot be read the check is skipped rather than guessed.
 // An unknown total is not evidence that the request is too large, and refusing
 // on it would make the flag unusable on any platform this does not implement.
-func Resolve(size, dir string) (Budget, error) {
+func Resolve(size, dir string) (Budget, error) { return ResolveWithPolicy(size, dir, Refuse) }
+
+// ResolveWithPolicy is Resolve plus what to do when the ceiling cannot be met.
+func ResolveWithPolicy(size, dir string, policy Policy) (Budget, error) {
 	// A named spill directory is made if it is not there: a pod's scratch
 	// space starts empty, and a run that spills must not fail on the first
 	// spill because nobody made the directory first.
@@ -142,14 +149,14 @@ func Resolve(size, dir string) (Budget, error) {
 		}
 	}
 	if strings.TrimSpace(size) == "" {
-		return Budget{Dir: dir}, nil
+		return Budget{Dir: dir, Policy: policy}, nil
 	}
 	allocated, err := ParseSize(size)
 	if err != nil {
 		return Budget{}, err
 	}
 	if allocated == 0 {
-		return Budget{Dir: dir}, nil
+		return Budget{Dir: dir, Policy: policy}, nil
 	}
 	if avail := Available(); avail > 0 && allocated > avail {
 		return Budget{}, fmt.Errorf(
@@ -157,5 +164,5 @@ func Resolve(size, dir string) (Budget, error) {
 				"allocate at most what is available",
 			FormatSize(allocated), FormatSize(avail))
 	}
-	return Budget{Allocated: allocated, Dir: dir}, nil
+	return Budget{Allocated: allocated, Dir: dir, Policy: policy}, nil
 }

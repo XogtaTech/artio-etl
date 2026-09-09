@@ -365,6 +365,26 @@ func joinPartition[K comparable](
 		// What this shard costs: the slice of the build side it holds, and the
 		// table over it. The largest shard is what the budget was meant to bound.
 		held = build.Bytes() + int64(build.NumRows())*packedEntryBytes
+
+		// The one place skew is knowable in advance, and therefore the place
+		// to act on it. Partitioning has already divided the build side as far
+		// as it can: rows that are genuinely equal hash to one partition, so a
+		// partition that does not fit will not fit however many more there
+		// are. That was previously discovered by probing it anyway and
+		// reporting the peak afterwards, which is a measurement of a run that
+		// has already held the memory.
+		//
+		// Stopping here holds one partition and no result. The alternative
+		// that would let it finish — a block-nested-loop pass over the
+		// oversized partition, keeping the budget at the cost of a scan per
+		// block — is not implemented, and the refusal says so rather than
+		// leaving the operator to guess whether more memory is the answer.
+		if spec.Budget.Refuses(held) {
+			return held, spec.Budget.Refusal(memory.ShapeSkew,
+				fmt.Sprintf("join partition %d of %d", p+1, parts), held,
+				"Raise --memory, or reduce the skew on the join key. Partitioning "+
+					"cannot separate rows that share a key, so more partitions will not help")
+		}
 	}
 
 	reader, err := leftRun.Reader(p)

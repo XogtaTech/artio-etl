@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/memory"
 )
 
 // The rule packable() rests on, made executable.
@@ -233,7 +232,7 @@ func TestEveryKeyKindAgreesAcrossExecutionPaths(t *testing.T) {
 			pl, pr := keyedSides(t, kind, rows)
 			parallel, err := Execute(pl, pr, Spec{
 				Type: typ, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 4,
-				Budget: memory.Budget{Allocated: 96 << 10, Dir: t.TempDir()},
+				Budget: forcedSpill(96<<10, t.TempDir()),
 			})
 			if err != nil {
 				t.Fatalf("%s %s parallel: %v", kind, typ, err)

@@ -72,36 +72,44 @@ already happened; it has not kept a promise about the next one.
 ### skew (a hot key)
 
 - **Supported:** a build side whose largest partition and its hash table fit the memory budget
-- **Outside:** the join runs and reports that it held more than the budget: rows that are genuinely equal hash to one partition, and re-partitioning cannot separate them
-- **Held by:** detected
-- **To make it a bound:** a block-nested-loop pass over an oversized partition, which would keep the budget at the cost of a scan per block
+- **Outside:** refused after one partition is loaded and before it is probed, so the run stops rather than holding it. Partitioning has already divided the build side as far as it can — rows that share a key hash together — so a partition that does not fit will not fit however many more there are
+- **Held by:** refused
 
 ### fan-out (an exploding output)
 
 - **Supported:** a result that fits the memory budget
-- **Outside:** the join runs and reports that it held more than the budget: partitioning divides the hash table and not the result, so spilling would be slower for nothing
-- **Held by:** detected
-- **To make it a bound:** a streaming result the caller consumes as it is produced, rather than a frame
+- **Outside:** refused, and the result is never returned, written, or built on by the next operator. Unlike skew this cannot be seen coming: the size of a result is not known until the rows have matched, and partitioning divides the hash table rather than the output, so the memory is held before the refusal
+- **Held by:** refused
 
 ### an oversized row
 
 - **Supported:** a row whose cells each fit the memory budget
-- **Outside:** the join runs and reports that one cell alone exceeded the budget
-- **Held by:** detected
-- **To make it a bound:** a declared maximum cell size, refused at read time rather than at join time
+- **Outside:** refused when a join holds it. Nothing divides one value, so no execution strategy makes it fit
+- **Held by:** refused
 
 ### a slow consumer
 
-- **Supported:** not characterised
-- **Outside:** not characterised: nothing today bounds what accumulates when a destination accepts rows more slowly than the source produces them
+- **Supported:** any destination speed: the queue between a producer and each writer holds two batches, and the producer blocks when it is full, so at most writers x 3 batches are resident between them
+- **Outside:** there is no outside. A slow destination slows the source down instead of accumulating behind it — a bound by construction rather than one that has to be measured
+- **Held by:** refused
+
+### the size of a queued batch
+
+- **Supported:** a bounded number of batches between a producer and each writer
+- **Outside:** the count is bounded and the bytes are not: how much writers x 3 batches comes to depends on the batch size and the row width, and that product is not checked against the budget
 - **Held by:** detected
-- **To make it a bound:** a bounded queue between producer and consumer, and a declared behaviour when it fills — block the producer, or refuse the run
+- **To make it a bound:** sizing the queue in bytes against the budget rather than in batches
+
+### when an oversized row is caught
+
+- **Supported:** a row whose cells each fit the budget
+- **Outside:** refused at the point a join holds the value, which is later than it could be: the value was read, carried and partitioned first
+- **Held by:** detected
+- **To make it a bound:** a declared maximum cell size, refused at read time
 
 ## What is not yet bounded
 
-4 of 11 boundaries are measured rather than enforced. They are listed here together so the shortfall is one paragraph rather than something a reader has to assemble from the tables above.
+2 of 13 boundaries are measured rather than enforced. They are listed here together so the shortfall is one paragraph rather than something a reader has to assemble from the tables above.
 
-- **skew (a hot key)** (workload shapes) — a block-nested-loop pass over an oversized partition, which would keep the budget at the cost of a scan per block
-- **fan-out (an exploding output)** (workload shapes) — a streaming result the caller consumes as it is produced, rather than a frame
-- **an oversized row** (workload shapes) — a declared maximum cell size, refused at read time rather than at join time
-- **a slow consumer** (workload shapes) — a bounded queue between producer and consumer, and a declared behaviour when it fills — block the producer, or refuse the run
+- **the size of a queued batch** (workload shapes) — sizing the queue in bytes against the budget rather than in batches
+- **when an oversized row is caught** (workload shapes) — a declared maximum cell size, refused at read time

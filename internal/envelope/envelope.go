@@ -126,8 +126,9 @@ func Boundaries() []Boundary {
 		},
 	}
 	out = append(out, providerBoundaries()...)
+	out = append(out, workloadBoundaries()...)
 
-	return append(out, workloadBoundaries()...)
+	return append(out, notYetBound()...)
 }
 
 // providerBoundaries reads the capability table rather than restating it, so a
@@ -166,38 +167,71 @@ func workloadBoundaries() []Boundary {
 			Dimension: DimWorkload,
 			Name:      "skew (a hot key)",
 			Inside:    "a build side whose largest partition and its hash table fit the memory budget",
-			Outside: "the join runs and reports that it held more than the budget: rows that are " +
-				"genuinely equal hash to one partition, and re-partitioning cannot separate them",
-			How: Detected,
-			Missing: "a block-nested-loop pass over an oversized partition, which would keep the " +
-				"budget at the cost of a scan per block",
+			Outside: "refused after one partition is loaded and before it is probed, so the run " +
+				"stops rather than holding it. Partitioning has already divided the build side " +
+				"as far as it can — rows that share a key hash together — so a partition that " +
+				"does not fit will not fit however many more there are",
+			How: Refused,
 		},
 		{
 			Dimension: DimWorkload,
 			Name:      "fan-out (an exploding output)",
 			Inside:    "a result that fits the memory budget",
-			Outside: "the join runs and reports that it held more than the budget: partitioning " +
-				"divides the hash table and not the result, so spilling would be slower for nothing",
-			How:     Detected,
-			Missing: "a streaming result the caller consumes as it is produced, rather than a frame",
+			Outside: "refused, and the result is never returned, written, or built on by the next " +
+				"operator. Unlike skew this cannot be seen coming: the size of a result is not " +
+				"known until the rows have matched, and partitioning divides the hash table " +
+				"rather than the output, so the memory is held before the refusal",
+			How: Refused,
 		},
 		{
 			Dimension: DimWorkload,
 			Name:      "an oversized row",
 			Inside:    "a row whose cells each fit the memory budget",
-			Outside:   "the join runs and reports that one cell alone exceeded the budget",
-			How:       Detected,
-			Missing:   "a declared maximum cell size, refused at read time rather than at join time",
+			Outside: "refused when a join holds it. Nothing divides one value, so no execution " +
+				"strategy makes it fit",
+			How: Refused,
 		},
 		{
 			Dimension: DimWorkload,
 			Name:      "a slow consumer",
-			Inside:    "not characterised",
-			Outside: "not characterised: nothing today bounds what accumulates when a destination " +
-				"accepts rows more slowly than the source produces them",
-			How: Detected,
-			Missing: "a bounded queue between producer and consumer, and a declared behaviour when " +
-				"it fills — block the producer, or refuse the run",
+			Inside: "any destination speed: the queue between a producer and each writer holds " +
+				"two batches, and the producer blocks when it is full, so at most " +
+				"writers x 3 batches are resident between them",
+			Outside: "there is no outside. A slow destination slows the source down instead of " +
+				"accumulating behind it — a bound by construction rather than one that has to " +
+				"be measured",
+			How: Refused,
+		},
+	}
+}
+
+// notYetBound are the limits that are stated but not enforced against the
+// run's memory budget.
+//
+// These are not shapes with a boundary somewhere else; they are the parts of
+// the four boundaries above that are held in the wrong unit. Keeping them here
+// rather than in a comment means docs/SUPPORTED.md carries them and the gate
+// notices when the list changes.
+func notYetBound() []Boundary {
+	return []Boundary{
+		{
+			Dimension: DimWorkload,
+			Name:      "the size of a queued batch",
+			Inside:    "a bounded number of batches between a producer and each writer",
+			Outside: "the count is bounded and the bytes are not: how much writers x 3 batches " +
+				"comes to depends on the batch size and the row width, and that product is " +
+				"not checked against the budget",
+			How:     Detected,
+			Missing: "sizing the queue in bytes against the budget rather than in batches",
+		},
+		{
+			Dimension: DimWorkload,
+			Name:      "when an oversized row is caught",
+			Inside:    "a row whose cells each fit the budget",
+			Outside: "refused at the point a join holds the value, which is later than it could " +
+				"be: the value was read, carried and partitioned first",
+			How:     Detected,
+			Missing: "a declared maximum cell size, refused at read time",
 		},
 	}
 }

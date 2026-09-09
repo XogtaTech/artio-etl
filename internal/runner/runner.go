@@ -386,6 +386,15 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 
 		out, err := joins.Execute(lf, rf, spec)
 		if err != nil {
+			// A refused budget is its own outcome, not a broken join. The
+			// pipeline is correct and the machine was too small for it, and an
+			// operator reading JOIN_FAILED would go looking for the wrong
+			// thing.
+			var exceeded *memory.Exceeded
+			if errors.As(err, &exceeded) {
+				return fail(res, started, "MEMORY_BUDGET_EXCEEDED", j.Name, err)
+			}
+
 			return fail(res, started, "JOIN_FAILED", "", err)
 		}
 		if out.Spilled {

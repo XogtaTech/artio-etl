@@ -25,6 +25,10 @@ import (
 // What does not change is determinism. The same stream dealt the same way puts
 // the same rows in the same part, so two runs of one pipeline still produce the
 // same bytes; they are simply spread across several files.
+// queueDepth is how many batches may wait for one writer. See the queues below:
+// this is what stops a slow destination becoming resident memory.
+const queueDepth = 2
+
 func WriteStreamParallel(
 	s frame.Stream, fields []frame.Field, table, mode string, opts Options, writers int,
 ) (*Written, error) {
@@ -63,9 +67,22 @@ func WriteStreamParallel(
 
 	// One queue per writer keeps a batch with the writer it was dealt to, so
 	// the order within a part file is the order those batches arrived.
+	//
+	// The depth is the whole of this engine's answer to a slow destination.
+	// The producer's send below blocks once a queue is full, so a destination
+	// that takes rows more slowly than the source produces them slows the
+	// source down instead of accumulating behind it. At most
+	// writers x (queueDepth + 1) batches are resident between the two, whatever
+	// the destination's speed — a bound by construction rather than one that
+	// has to be measured and reported afterwards.
+	//
+	// It bounds the *count* of batches and not their size. How many bytes that
+	// is depends on the batch size and the row width, and that product is not
+	// checked against the run's memory budget. docs/SUPPORTED.md says so
+	// rather than leaving the reader to infer a byte bound from a batch one.
 	queues := make([]chan *frame.Frame, writers)
 	for i := range queues {
-		queues[i] = make(chan *frame.Frame, 2)
+		queues[i] = make(chan *frame.Frame, queueDepth)
 	}
 
 	var (

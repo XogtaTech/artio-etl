@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/memory"
 )
 
 // A decimal join must give the same answer whichever way it is executed.
@@ -85,7 +84,7 @@ func TestADecimalJoinAgreesAcrossExecutionPaths(t *testing.T) {
 		parLeft, parRight := decimalSides(t, rows)
 		parallel, err := Execute(parLeft, parRight, Spec{
 			Type: typ, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 4,
-			Budget: memory.Budget{Allocated: 96 << 10, Dir: t.TempDir()},
+			Budget: forcedSpill(96<<10, t.TempDir()),
 		})
 		if err != nil {
 			t.Fatalf("%s parallel: %v", typ, err)
