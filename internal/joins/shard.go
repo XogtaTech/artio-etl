@@ -76,6 +76,12 @@ func (s *Stats) set(sharded bool, parts, buildRows int) {
 // hold records what the join retained at its peak, and whether that was inside
 // the budget.
 //
+// Recording is not refusing, and for a while this path did only the first. The
+// resident join learned to stop rather than exceed a stated ceiling; the
+// streaming one — the path a pipeline actually takes — kept setting OverBudget
+// and carrying on, which is the same promise broken in the place it matters
+// more. refuse() below is the other half.
+//
 // A streaming join reported nothing here for as long as it existed, which meant
 // a run holding gigabytes under a 64MiB budget said it had succeeded. The frame
 // path has carried Result.Held and Result.OverBudget since the budget was found
@@ -96,6 +102,26 @@ func (s *Stats) hold(held, budget int64) {
 // never accounted for, and on a wide row it is larger than the thing the budget
 // was watching: 128 shards of 64 rows at 10KB a row is about 250MB against a
 // 64MiB budget.
+// refuse reports the budget violation the caller must stop on, or nil.
+//
+// What is measured is the working set — the shards in flight and the write
+// buffers behind them — and deliberately not the size of the result. A
+// streaming join does not hold its output: batches pass through it to whoever
+// is consuming them, and a fan-out that would be refused on the resident path
+// is the case streaming exists to handle. Refusing here because a large answer
+// went by would be enforcing a ceiling on something that was never on the
+// heap.
+func (s *Stats) refuse(budget memory.Budget, where string) error {
+	if s == nil || !budget.Refuses(s.Held) {
+		return nil
+	}
+
+	return budget.Refusal(memory.ShapeSkew, where, s.Held,
+		"Raise --memory, or reduce the skew on the join key. This is the working set — "+
+			"the shards held at once and the buffers behind them — and not the size of the "+
+			"result, which streams past without being held")
+}
+
 func writeBufferBytes(parts, batchRows int, rowBytes int64) int64 {
 	return int64(parts+1) * int64(batchRows) * rowBytes * 3
 }
@@ -270,6 +296,10 @@ func shardedOn[K comparable](
 		// Nothing was sharded, so what the join holds is the whole build side
 		// and its table.
 		stats.hold(buffered.Bytes()+tableBytes(buffered, rIdx, packed), budget.Allocated)
+		if err := stats.refuse(budget, "streaming join"); err != nil {
+			yield(nil, err)
+			return
+		}
 		for batch, err := range ExecuteStream(probe, buffered, spec) {
 			if !yield(batch, err) || err != nil {
 				return
@@ -422,6 +452,13 @@ func shardedOn[K comparable](
 	// of the two.
 	stats.hold(int64(workers)*biggestShard+writeBufferBytes(parts, batchRows, rowBytes),
 		budget.Allocated)
+	// Before the result is merged back and handed out, not after: the figure is
+	// known here, and a refusal that arrives once the caller has the answer is
+	// a report wearing a refusal's clothes.
+	if err := stats.refuse(budget, fmt.Sprintf("sharded join over %d partitions", parts)); err != nil {
+		yield(nil, err)
+		return
+	}
 	if err := outRun.Seal(); err != nil {
 		yield(nil, err)
 		return

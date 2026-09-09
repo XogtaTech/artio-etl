@@ -75,10 +75,16 @@ already happened; it has not kept a promise about the next one.
 - **Outside:** refused after one partition is loaded and before it is probed, so the run stops rather than holding it. Partitioning has already divided the build side as far as it can — rows that share a key hash together — so a partition that does not fit will not fit however many more there are
 - **Held by:** refused
 
-### fan-out (an exploding output)
+### fan-out, held (the resident join)
 
 - **Supported:** a result that fits the memory budget
 - **Outside:** refused, and the result is never returned, written, or built on by the next operator. Unlike skew this cannot be seen coming: the size of a result is not known until the rows have matched, and partitioning divides the hash table rather than the output, so the memory is held before the refusal
+- **Held by:** refused
+
+### fan-out, streamed (the sharded join a pipeline takes)
+
+- **Supported:** any result size. Batches pass through to whoever is consuming them and are never all resident, so the budget does not apply to the answer's size
+- **Outside:** there is no outside for the result. What is bounded is the working set — the shards held at once and the write buffers behind them — and exceeding that is refused before the result is merged and handed out
 - **Held by:** refused
 
 ### an oversized row
@@ -109,7 +115,7 @@ already happened; it has not kept a promise about the next one.
 
 ## What is not yet bounded
 
-2 of 13 boundaries are measured rather than enforced. They are listed here together so the shortfall is one paragraph rather than something a reader has to assemble from the tables above.
+2 of 14 boundaries are measured rather than enforced. They are listed here together so the shortfall is one paragraph rather than something a reader has to assemble from the tables above.
 
 - **the size of a queued batch** (workload shapes) — sizing the queue in bytes against the budget rather than in batches
 - **when an oversized row is caught** (workload shapes) — a declared maximum cell size, refused at read time

@@ -67,9 +67,17 @@ func TestGoMatchesPinnedSpark(t *testing.T) {
 			t.Errorf("%s: no pinned Spark answer; regenerate the golden", got.Expr)
 			continue
 		}
-		// An error on either side is a case neither engine answered, and the
-		// messages are not comparable across engines.
-		if got.Error != "" || want.Error != "" {
+		// Both refusing is comparable and fine: the messages differ across
+		// engines and there is nothing to compare beyond the refusal itself.
+		// One refusing where the other answered is a divergence, and skipping
+		// it was a hole big enough to drive a regression through — an
+		// injected error on a previously passing case slipped by unnoticed.
+		if got.Error != "" && want.Error != "" {
+			continue
+		}
+		if (got.Error == "") != (want.Error == "") {
+			unexpected = append(unexpected, got.Expr+
+				": go="+outcomeWord(got)+", spark="+outcomeWord(want))
 			continue
 		}
 		if got.Value == want.Value && got.IsNull == want.IsNull && got.Type == want.Type {
@@ -82,6 +90,16 @@ func TestGoMatchesPinnedSpark(t *testing.T) {
 			if d.GoType != got.Type || d.SparkType != want.Type {
 				t.Errorf("%s: the listed divergence changed shape — was go=%s spark=%s, "+
 					"now go=%s spark=%s", got.Expr, d.GoType, d.SparkType, got.Type, want.Type)
+			}
+			// And the list permits a difference of *type*, never of value. That
+			// was not enforced, and the hole was exactly the size of the thing
+			// the list exists to prevent: abs(-5) could answer 999 instead of 5,
+			// keep its listed bigint-against-int difference, and pass. A wrong
+			// answer is not a known divergence whatever else is true about it.
+			if got.Value != want.Value || got.IsNull != want.IsNull {
+				t.Errorf("%s is listed as a type difference and the values now differ too: "+
+					"go=%q spark=%q. Only the type may differ",
+					got.Expr, got.Value, want.Value)
 			}
 			continue
 		}
@@ -166,3 +184,14 @@ func load[T any](t *testing.T, path string) T {
 }
 
 func quoteVal(s string) string { return "\"" + s + "\"" }
+
+// outcomeWord describes an outcome for the success-versus-error message, where
+// quoting a value that does not exist would read as an empty answer rather
+// than as no answer.
+func outcomeWord(o outcome) string {
+	if o.Error != "" {
+		return "error(" + o.Error + ")"
+	}
+
+	return "answered " + quoteVal(o.Value)
+}

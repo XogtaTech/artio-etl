@@ -175,12 +175,22 @@ func workloadBoundaries() []Boundary {
 		},
 		{
 			Dimension: DimWorkload,
-			Name:      "fan-out (an exploding output)",
+			Name:      "fan-out, held (the resident join)",
 			Inside:    "a result that fits the memory budget",
 			Outside: "refused, and the result is never returned, written, or built on by the next " +
 				"operator. Unlike skew this cannot be seen coming: the size of a result is not " +
 				"known until the rows have matched, and partitioning divides the hash table " +
 				"rather than the output, so the memory is held before the refusal",
+			How: Refused,
+		},
+		{
+			Dimension: DimWorkload,
+			Name:      "fan-out, streamed (the sharded join a pipeline takes)",
+			Inside: "any result size. Batches pass through to whoever is consuming them and " +
+				"are never all resident, so the budget does not apply to the answer's size",
+			Outside: "there is no outside for the result. What is bounded is the working set — " +
+				"the shards held at once and the write buffers behind them — and exceeding " +
+				"that is refused before the result is merged and handed out",
 			How: Refused,
 		},
 		{
