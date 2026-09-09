@@ -111,12 +111,22 @@ func (s *Stats) hold(held, budget int64) {
 // is the case streaming exists to handle. Refusing here because a large answer
 // went by would be enforcing a ceiling on something that was never on the
 // heap.
-func (s *Stats) refuse(budget memory.Budget, where string) error {
-	if s == nil || !budget.Refuses(s.Held) {
+// refuseHeld is the budget check, taking the figure rather than reading it off
+// a Stats.
+//
+// It used to be a method on *Stats that began `if s == nil || ...`, which meant
+// a caller passing no statistics got no enforcement: the same fixture refused
+// with statistics and succeeded without them. The runner passes them, so the
+// bypass sat in the operator API rather than in any pipeline — which is the
+// kind of hole that survives until somebody else calls the function. Recording
+// a number and enforcing it are now separate concerns, and only one of them is
+// optional.
+func refuseHeld(budget memory.Budget, where string, held int64) error {
+	if !budget.Refuses(held) {
 		return nil
 	}
 
-	return budget.Refusal(memory.ShapeSkew, where, s.Held,
+	return budget.Refusal(memory.ShapeSkew, where, held,
 		"Raise --memory, or reduce the skew on the join key. This is the working set — "+
 			"the shards held at once and the buffers behind them — and not the size of the "+
 			"result, which streams past without being held")
@@ -295,8 +305,9 @@ func shardedOn[K comparable](
 		stats.set(false, 0, buffered.NumRows())
 		// Nothing was sharded, so what the join holds is the whole build side
 		// and its table.
-		stats.hold(buffered.Bytes()+tableBytes(buffered, rIdx, packed), budget.Allocated)
-		if err := stats.refuse(budget, "streaming join"); err != nil {
+		held := buffered.Bytes() + tableBytes(buffered, rIdx, packed)
+		stats.hold(held, budget.Allocated)
+		if err := refuseHeld(budget, "streaming join", held); err != nil {
 			yield(nil, err)
 			return
 		}
@@ -450,12 +461,12 @@ func shardedOn[K comparable](
 	// every open shard keeps in each of the three runs. The second term is
 	// memory the budget never accounted for, and on a wide row it is the larger
 	// of the two.
-	stats.hold(int64(workers)*biggestShard+writeBufferBytes(parts, batchRows, rowBytes),
-		budget.Allocated)
+	held := int64(workers)*biggestShard + writeBufferBytes(parts, batchRows, rowBytes)
+	stats.hold(held, budget.Allocated)
 	// Before the result is merged back and handed out, not after: the figure is
 	// known here, and a refusal that arrives once the caller has the answer is
 	// a report wearing a refusal's clothes.
-	if err := stats.refuse(budget, fmt.Sprintf("sharded join over %d partitions", parts)); err != nil {
+	if err := refuseHeld(budget, fmt.Sprintf("sharded join over %d partitions", parts), held); err != nil {
 		yield(nil, err)
 		return
 	}

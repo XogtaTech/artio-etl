@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/memory"
 )
 
 // The streaming join: the probe side arrives a batch at a time and the output
@@ -304,6 +305,7 @@ func newProber(
 		p := &prober[int64]{
 			right: right, bind: bindPacked, lIdx: lIdx, rIdx: rIdx,
 			keep: keep, fields: fields, width: len(first.Fields), typ: spec.Type,
+			budget: spec.Budget,
 		}
 		p.table = newTable(nil, right.NumRows(), bindPacked(right, rIdx))
 		return p.probe, nil
@@ -311,6 +313,7 @@ func newProber(
 	p := &prober[string]{
 		right: right, bind: bindString, lIdx: lIdx, rIdx: rIdx,
 		keep: keep, fields: fields, width: len(first.Fields), typ: spec.Type,
+		budget: spec.Budget,
 	}
 	p.table = newTable(nil, right.NumRows(), bindString(right, rIdx))
 	return p.probe, nil
@@ -327,12 +330,19 @@ type prober[K comparable] struct {
 	fields []frame.Field
 	width  int
 	typ    Type
+	budget memory.Budget
 }
 
 // probe joins one batch, returning its output batch.
 //
 // It is the same body as the resident and spilling paths, which is the point:
 // the three differ in where the rows come from, not in what they decide.
+//
+// The budget check lives here rather than at the two yield sites because there
+// are two: the serial loop and streamParallel. Putting it at the point both
+// converge is what stops one of them being fixed and the other not — which had
+// already happened once, when the check went in at the serial site and the
+// parallel one carried on unbounded.
 func (p *prober[K]) probe(batch *frame.Frame) (*frame.Frame, error) {
 	out := frame.NewSized(p.fields, batch.NumRows())
 	lkey := p.bind(batch, p.lIdx)
@@ -362,5 +372,17 @@ func (p *prober[K]) probe(batch *frame.Frame) (*frame.Frame, error) {
 			}
 		}
 	}
+	// One output batch is resident, whatever the total streamed comes to. A
+	// many-to-many join turns an input batch of n rows into n x m output rows
+	// in a single frame, and that frame is held while the consumer takes it —
+	// so a 64KiB budget saw a 3.7MiB batch go past with the reported figure
+	// stuck at the build side's 14KiB and nothing refused.
+	//
+	// The cumulative output stays unrestricted, which is the point of
+	// streaming. What is bounded is the one frame that exists at a time.
+	if err := refuseHeld(p.budget, "one streamed output batch", out.Bytes()); err != nil {
+		return nil, err
+	}
+
 	return out, nil
 }

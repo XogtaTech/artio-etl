@@ -50,6 +50,48 @@ func TestGoMatchesPinnedSpark(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Membership before comparison. The loop below walks the answers that came
+	// back and looks each one up, so a case that disappears is a case nobody
+	// asks about: drop one from cases.json and the gate compares 176 results
+	// happily and passes. A comparison over whatever turned up is not a
+	// comparison over the suite.
+	//
+	// Three sets have to agree: the cases asked, the answers pinned, and the
+	// answers produced. Any of them drifting is a hole, and the direction
+	// matters — a missing case is silent where a wrong one is loud.
+	var cases []struct {
+		Fn   string `json:"fn"`
+		Args []any  `json:"args,omitempty"`
+	}
+	asked := load[[]json.RawMessage](t, filepath.Join(dir, "cases.json"))
+	_ = cases
+	exprsOf := func(os []outcome) map[string]bool {
+		m := map[string]bool{}
+		for _, o := range os {
+			if m[o.Expr] {
+				t.Errorf("%s appears more than once; the suite has a duplicate", o.Expr)
+			}
+			m[o.Expr] = true
+		}
+
+		return m
+	}
+	goSet, sparkSet := exprsOf(mine), exprsOf(golden)
+	if len(asked) != len(mine) {
+		t.Errorf("cases.json holds %d cases and the engine answered %d; a case that is not "+
+			"asked about is not compared", len(asked), len(mine))
+	}
+	for expr := range goSet {
+		if !sparkSet[expr] {
+			t.Errorf("%s was answered here and has no pinned Spark answer", expr)
+		}
+	}
+	for expr := range sparkSet {
+		if !goSet[expr] {
+			t.Errorf("%s is pinned and was not answered here; the case has gone missing", expr)
+		}
+	}
+
 	allowed := map[string]divergence{}
 	for _, d := range known {
 		allowed[d.Expr] = d
