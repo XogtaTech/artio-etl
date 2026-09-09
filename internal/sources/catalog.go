@@ -29,6 +29,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/XogtaTech/snook-catalog"
 	"github.com/apache/iceberg-go"
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
@@ -50,29 +51,44 @@ const (
 	AccessReadWrite = "readwrite"
 )
 
-// supportedCatalogKinds maps what a catalogs file may say to the type
-// iceberg-go dispatches on. "iceberg-hadoop" is accepted because documents
-// written against the other engine spell it that way, and "polaris" and
-// "unity" because the loader's catalog profiles spell them that way: both
-// serve the Iceberg REST protocol and open exactly as rest, the kind only
-// keeps the operator's naming.
+// supportedCatalogKinds is what a catalogs file may say here.
 //
-// sql exists in the dependency and is deliberately absent: surface with no
-// deployment behind it is surface that cannot be tested.
+// The kinds are this engine's choice; the type each one opens as is not, and
+// is no longer written down twice. It used to be a map of the same providers
+// to the same types the loader had, spelled that way — the comment said so —
+// "because the loader's catalog profiles spell them that way". Two copies of a
+// fact do not stay equal: these two had already drifted, this one carrying
+// hadoop and the loader's carrying sql. snook-catalog holds what a provider
+// is; each engine holds which it offers.
+//
+// sql exists in the dependency and is deliberately absent here: surface with
+// no deployment behind it is surface that cannot be tested.
 //
 // hive is listed because it is now tested. It is the catalog a bank already
-// has, and it is the only one here that is not a cloud service — a metastore
-// is something an operator runs. deploy/hive-test brings one up and
+// has, and the only one here that is not a cloud service — a metastore is
+// something an operator runs. deploy/hive-test brings one up and
 // hive_live_test.go drives a table through it end to end.
-var supportedCatalogKinds = map[string]string{
-	"hadoop":         "hadoop",
-	"iceberg-hadoop": "hadoop",
-	"rest":           "rest",
-	"polaris":        "rest", // Apache Polaris: an Iceberg REST catalog
-	"unity":          "rest", // Databricks Unity Catalog's Iceberg REST endpoint
-	"glue":           "glue",
-	"hive":           "hive",    // Hive Metastore over Thrift; see deploy/hive-test
-	"biglake":        "biglake", // Google's Iceberg REST catalog; opened as rest with its credentials (gcp.go)
+//
+// iceberg-hadoop is accepted because documents written against the other
+// engine spell it that way.
+var supportedCatalogKinds = kindsFor(
+	"hadoop", "iceberg-hadoop", "rest", "polaris", "unity", "glue", "hive", "biglake")
+
+// kindsFor resolves each kind this engine offers to the type the Iceberg
+// client dispatches on, and panics on one the shared table has never heard of
+// — a typo here is a catalog that silently cannot be opened, and a build that
+// stops is better than a run that does.
+func kindsFor(kinds ...string) map[string]string {
+	out := make(map[string]string, len(kinds))
+	for _, k := range kinds {
+		protocol, ok := catalog.Protocol(k)
+		if !ok {
+			panic("sources: catalog kind " + k + " is not one snook-catalog knows")
+		}
+		out[k] = protocol
+	}
+
+	return out
 }
 
 // Catalogs is the catalogs file: a catalog name to its definition.
@@ -237,7 +253,7 @@ func openCatalog(ctx context.Context, name string, def CatalogDef) (icecatalog.C
 // opened at the point the target is written, so the value in force at a
 // commit is the one that commit's catalog asked for.
 func suppressNameMapping(kind string) {
-	icetable.SuppressDefaultNameMapping = strings.EqualFold(kind, "unity")
+	icetable.SuppressDefaultNameMapping = !catalog.Of(kind, catalog.AcceptsNameMapping).Available
 }
 
 // awsEnvFrom puts a catalog's region and credentials where the AWS SDK's

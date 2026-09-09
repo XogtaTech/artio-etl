@@ -123,8 +123,9 @@ same pipeline documents the PySpark engine runs:
   properties, so a warehouse on `s3://`, `gs://` or `abfss://` is reachable —
   a hadoop catalog is local-filesystem only by construction. REST covers
   Polaris, BigLake, Unity Catalog, Nessie and Gravitino, and `polaris`
-  and `unity` are accepted as aliases of `rest` (the names snook-load's
-  catalog profiles use; they open exactly as `rest`). A Databricks Unity
+  and `unity` are accepted as aliases of `rest` (they open exactly as `rest`;
+  which name maps to which protocol is `snook-catalog`'s, shared with the
+  loader rather than copied from it). A Databricks Unity
   Catalog managed table is written as well as read: `unity` opens with the
   client's `schema.name-mapping.default` write turned off, because Unity
   refuses any request carrying that property — on table creation and on

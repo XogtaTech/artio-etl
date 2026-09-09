@@ -4,6 +4,7 @@ go 1.26.8
 
 require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.48.0
+	github.com/XogtaTech/snook-catalog v0.0.0-00010101000000-000000000000
 	github.com/XogtaTech/snook-secrets v0.0.0
 	github.com/ajitpratap0/GoSQLX v1.14.0
 	github.com/apache/arrow-go/v18 v18.6.0
@@ -200,3 +201,5 @@ replace github.com/XogtaTech/snook-secrets => ../snook/snook-secrets
 // (see ../snook/third_party/iceberg-go/SNOOK-PATCHES.md). Unity refuses both,
 // so a managed Iceberg table there cannot be written without them.
 replace github.com/apache/iceberg-go => ../snook/third_party/iceberg-go
+
+replace github.com/XogtaTech/snook-catalog => ../snook/snook-catalog
