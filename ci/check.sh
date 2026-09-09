@@ -1,0 +1,66 @@
+#!/bin/sh
+# Everything this engine claims, checked in one command.
+#
+# The claims are in the tests — that a decimal is exact through every path,
+# that a join gives one answer whichever way it is executed, that the memory
+# budget is kept or reported, that a spilled column comes back the way it went
+# in. A claim nobody runs is a claim about the day it was written, and this
+# repository had no gate at all: no workflow, no script, nothing that failed
+# when one of them stopped being true.
+#
+#   ci/check.sh
+#
+# What it does NOT cover is printed at the end. That list is the point as much
+# as the checks are: a gate that quietly covers less than the reader assumes is
+# how a guarantee turns back into a habit.
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+
+echo "== gofmt"
+unformatted=$(gofmt -l . | grep -vE 'vendor/|third_party/' || true)
+if [ -n "$unformatted" ]; then
+	echo "gofmt would rewrite:" >&2
+	echo "$unformatted" >&2
+	exit 1
+fi
+
+echo "== vet"
+go vet ./...
+
+echo "== build"
+go build ./...
+
+# -race because the engine is concurrent by design: streaming joins probe on
+# several workers, targets write several part files, and the progress collector
+# is read by an HTTP handler while the run writes to it.
+echo "== test"
+go test ./... -race -count=1 -timeout=900s
+
+if [ -d ui/node_modules ]; then
+	echo "== ui"
+	npm test --prefix ui
+	npm run build --prefix ui
+else
+	echo "== ui  SKIPPED: ui/node_modules is absent (npm ci --prefix ui)"
+fi
+
+cat <<'GAPS'
+
+== passed. what this gate does not cover:
+
+  - The live databases. Every source adapter is tested against fixtures and
+    the Iceberg paths against a real catalog in a temp warehouse, but no
+    Postgres, MySQL, SQL Server, Snowflake or Databricks is reached from here.
+    docs/CONFORMANCE.md is how those are run.
+  - The cloud catalogs. Glue, BigLake and Unity are declared in the loader's
+    capability table and checked against a live catalog only when one is
+    named; nothing here reaches them.
+  - Fuzzing beyond its seed corpus. `go test` replays the corpus and finds
+    what it already found; new inputs need `go test -run xxx -fuzz Fuzz...`
+    and time.
+  - Throughput. Nothing here fails when the engine gets slower.
+  - The UI end to end. vitest covers the components; the Playwright pass over
+    a real run is manual.
+GAPS
