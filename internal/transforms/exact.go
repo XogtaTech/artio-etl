@@ -1,0 +1,152 @@
+package transforms
+
+import (
+	"math"
+
+	"github.com/xogtatech/snook-etl/internal/decimal"
+	"github.com/xogtatech/snook-etl/internal/frame"
+)
+
+// Functions whose answer is as exact as what they were given.
+//
+// These used to answer a double whatever they were handed, and that is not a
+// cosmetic difference: abs(-9007199254740993) came back as 9007199254740992,
+// the wrong number, silently. The cross-engine comparison could not see it
+// either, because it rendered both sides through a float before comparing —
+// so an exactness bug was invisible to the tool built to find exactness bugs.
+//
+// Spark keeps the type: abs of an int is an int, round of a decimal is a
+// decimal. Doing the same is not deference to Spark for its own sake; it is
+// what the exact-numbers guarantee promises, and a guarantee the engine breaks
+// inside its own arithmetic is not a guarantee.
+
+// preservesKind names the functions whose result kind is their input's.
+//
+// The planner asks KindFor before a row is read, and it used to be told
+// "double" for all of these because the registry holds one static kind per
+// function. The set is small and explicit rather than a rule about groups: a
+// function belongs here because its answer is the same kind as its argument,
+// which is a fact about each one and not about the family it is filed under.
+var preservesKind = map[string]bool{
+	"abs": true, "negative": true, "positive": true,
+	"nullifzero": true, "zeroifnull": true,
+	"greatest": true, "least": true, "pmod": true,
+	"round": true, "bround": true,
+}
+
+// PreservesInputKind reports whether fn answers in the kind it was given.
+func PreservesInputKind(fn string) bool { return preservesKind[fn] }
+
+// exactUnary registers a function that answers in its input's kind: integers
+// stay integers, decimals stay decimals at their own scale, and everything
+// else goes through a float as before.
+//
+// The declared kind stays KindFloat because the registry holds one, and it is
+// what a caller gets for a float input; KindFor overrides it from the input
+// for the kinds that matter. That split is not elegant and it is honest: the
+// static kind is what the registry can express, and the real answer needs the
+// input.
+func exactUnary(name, group string, i func(int64) int64, f func(float64) float64) {
+	register(name, group, frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		if o.Null {
+			return frame.NullOf(o.Kind), nil
+		}
+		switch o.Kind {
+		case frame.KindInt:
+			return frame.Int(i(o.I)), nil
+		case frame.KindDecimal:
+			// The unscaled integer carries the digits; the scale is untouched
+			// by a sign change, so the same integer operation applies.
+			return frame.Decimal(i(o.I), o.Scale), nil
+		}
+		x, ok := o.AsApproximate()
+		if !ok {
+			return frame.NullOf(frame.KindFloat), nil
+		}
+
+		return frame.Float(f(x)), nil
+	})
+}
+
+// roundTo registers round or bround: the same function with a different rule
+// for the halves.
+func roundTo(name string, mode decimal.Rounding) {
+	register(name, "math", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		if o.Null {
+			return frame.NullOf(o.Kind), nil
+		}
+		scale := 0
+		if len(args) > 0 {
+			if s, ok := args[0].asInt(); ok {
+				scale = int(s)
+			}
+		}
+		switch o.Kind {
+		case frame.KindInt:
+			// Rounding an integer to zero or more places is the integer. A
+			// negative scale rounds to tens, hundreds and so on, which is
+			// what Spark does and is still exact.
+			if scale >= 0 {
+				return o, nil
+			}
+			unscaled, err := decimal.Round(o.I, 0, int32(scale), mode)
+			if err != nil {
+				return frame.NullOf(frame.KindInt), nil
+			}
+			for i := 0; i < -scale; i++ {
+				unscaled *= 10
+			}
+
+			return frame.Int(unscaled), nil
+
+		case frame.KindDecimal:
+			unscaled, err := decimal.Round(o.I, o.Scale, int32(scale), mode)
+			if err != nil {
+				return frame.NullOf(frame.KindDecimal), nil
+			}
+			if scale < 0 {
+				// Spark keeps scale 0 rather than a negative one; the value is
+				// the rounded figure scaled back up.
+				for i := 0; i < -scale; i++ {
+					unscaled *= 10
+				}
+
+				return frame.Decimal(unscaled, 0), nil
+			}
+
+			return frame.Decimal(unscaled, int32(scale)), nil
+		}
+
+		x, ok := o.AsApproximate()
+		if !ok {
+			return frame.NullOf(frame.KindFloat), nil
+		}
+		p := math.Pow(10, float64(scale))
+		if mode == decimal.HalfEven {
+			return frame.Float(math.RoundToEven(x*p) / p), nil
+		}
+
+		return frame.Float(math.Round(x*p) / p), nil
+	})
+}
+
+// widestExact is the kind a comparison over several values answers in.
+//
+// greatest and least return one of their arguments, so the answer's kind is
+// the widest of what went in: all integers give an integer, a decimal among
+// them gives a decimal, and one approximate value makes the whole thing
+// approximate — which is the ordinary numeric tower and the reason a float
+// anywhere in an expression is worth noticing.
+func widestExact(values ...frame.Value) frame.Kind {
+	kind := frame.KindInt
+	for _, v := range values {
+		switch v.Kind {
+		case frame.KindFloat:
+			return frame.KindFloat
+		case frame.KindDecimal:
+			kind = frame.KindDecimal
+		}
+	}
+
+	return kind
+}

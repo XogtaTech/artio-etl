@@ -265,8 +265,15 @@ func TestModFollowsTheDividendAndShiftsAreInteger(t *testing.T) {
 	if got := apply(t, "shiftrightunsigned", frame.Int(-1), lit(60)).I; got != 15 {
 		t.Errorf("shiftrightunsigned(-1, 60) = %d, want 15", got)
 	}
-	if got := apply(t, "pmod", frame.Int(-7), lit(3)).F; got != 2 {
-		t.Errorf("pmod(-7, 3) = %v, want 2", got)
+	// .String() rather than .F: pmod of two integers is an integer now, and
+	// reading the float field of an integer value gives zero whatever the
+	// answer was. The value is what this asserts; which field carries it is
+	// the thing that changed.
+	if got := apply(t, "pmod", frame.Int(-7), lit(3)).String(); got != "2" {
+		t.Errorf("pmod(-7, 3) = %s, want 2", got)
+	}
+	if got := apply(t, "pmod", frame.Int(-7), lit(3)).Kind; got != frame.KindInt {
+		t.Errorf("pmod of two integers answered %v, want an integer", got)
 	}
 }
 

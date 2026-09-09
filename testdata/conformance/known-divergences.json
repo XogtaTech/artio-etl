@@ -2,10 +2,10 @@
  {
   "fn": "abs",
   "expr": "abs(-5)",
-  "class": "exactness-lost",
-  "goType": "double",
+  "class": "integer-width",
+  "goType": "bigint",
   "sparkType": "int",
-  "why": "BUG (task #78): Go answers a double where Spark keeps an exact type, so a large integer or a money amount can be corrupted"
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
   "fn": "ascii",
@@ -54,30 +54,6 @@
   "goType": "bigint",
   "sparkType": "int",
   "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
- },
- {
-  "fn": "bround",
-  "expr": "bround(2.5)",
-  "class": "exactness-lost",
-  "goType": "double",
-  "sparkType": "decimal(*,0)",
-  "why": "BUG (task #78): Go answers a double where Spark keeps an exact type, so a large integer or a money amount can be corrupted"
- },
- {
-  "fn": "bround",
-  "expr": "bround(3.5)",
-  "class": "exactness-lost",
-  "goType": "double",
-  "sparkType": "decimal(*,0)",
-  "why": "BUG (task #78): Go answers a double where Spark keeps an exact type, so a large integer or a money amount can be corrupted"
- },
- {
-  "fn": "bround",
-  "expr": "bround(2.567, 2)",
-  "class": "exactness-lost",
-  "goType": "double",
-  "sparkType": "decimal(*,2)",
-  "why": "BUG (task #78): Go answers a double where Spark keeps an exact type, so a large integer or a money amount can be corrupted"
  },
  {
   "fn": "ceil",
@@ -170,10 +146,10 @@
  {
   "fn": "greatest",
   "expr": "greatest(99, 100)",
-  "class": "exactness-lost",
-  "goType": "double",
+  "class": "integer-width",
+  "goType": "bigint",
   "sparkType": "int",
-  "why": "BUG (task #78): Go answers a double where Spark keeps an exact type, so a large integer or a money amount can be corrupted"
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
   "fn": "instr",
@@ -202,10 +178,10 @@
  {
   "fn": "least",
   "expr": "least(1250, 100)",
-  "class": "exactness-lost",
-  "goType": "double",
+  "class": "integer-width",
+  "goType": "bigint",
   "sparkType": "int",
-  "why": "BUG (task #78): Go answers a double where Spark keeps an exact type, so a large integer or a money amount can be corrupted"
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
   "fn": "len",
@@ -242,10 +218,10 @@
  {
   "fn": "negative",
   "expr": "negative(5)",
-  "class": "exactness-lost",
-  "goType": "double",
+  "class": "integer-width",
+  "goType": "bigint",
   "sparkType": "int",
-  "why": "BUG (task #78): Go answers a double where Spark keeps an exact type, so a large integer or a money amount can be corrupted"
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
   "fn": "nullifzero",
@@ -274,42 +250,26 @@
  {
   "fn": "pmod",
   "expr": "pmod(-7, 3)",
-  "class": "exactness-lost",
-  "goType": "double",
+  "class": "integer-width",
+  "goType": "bigint",
   "sparkType": "int",
-  "why": "BUG (task #78): Go answers a double where Spark keeps an exact type, so a large integer or a money amount can be corrupted"
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
   "fn": "pmod",
   "expr": "pmod(7, 3)",
-  "class": "exactness-lost",
-  "goType": "double",
+  "class": "integer-width",
+  "goType": "bigint",
   "sparkType": "int",
-  "why": "BUG (task #78): Go answers a double where Spark keeps an exact type, so a large integer or a money amount can be corrupted"
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
   "fn": "positive",
   "expr": "positive(-5)",
-  "class": "exactness-lost",
-  "goType": "double",
+  "class": "integer-width",
+  "goType": "bigint",
   "sparkType": "int",
-  "why": "BUG (task #78): Go answers a double where Spark keeps an exact type, so a large integer or a money amount can be corrupted"
- },
- {
-  "fn": "round",
-  "expr": "round(2.5)",
-  "class": "exactness-lost",
-  "goType": "double",
-  "sparkType": "decimal(*,0)",
-  "why": "BUG (task #78): Go answers a double where Spark keeps an exact type, so a large integer or a money amount can be corrupted"
- },
- {
-  "fn": "round",
-  "expr": "round(-17.25, 1)",
-  "class": "exactness-lost",
-  "goType": "double",
-  "sparkType": "decimal(*,1)",
-  "why": "BUG (task #78): Go answers a double where Spark keeps an exact type, so a large integer or a money amount can be corrupted"
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
   "fn": "unbase64",
@@ -338,10 +298,10 @@
  {
   "fn": "zeroifnull",
   "expr": "zeroifnull(NULL)",
-  "class": "exactness-lost",
+  "class": "untyped-null-literal",
   "goType": "double",
   "sparkType": "int",
-  "why": "BUG (task #78): Go answers a double where Spark keeps an exact type, so a large integer or a money amount can be corrupted"
+  "why": "a bare NULL literal has no type in either engine and the two pick different defaults; a real column carries its kind and the answer follows it, so nothing is lost"
  },
  {
   "fn": "zeroifnull",

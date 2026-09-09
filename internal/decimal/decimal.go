@@ -342,3 +342,57 @@ func ParseType(t string) (precision, scale int32, ok bool, err error) {
 
 	return precision, scale, true, nil
 }
+
+// Round moves a value to a new scale, rounding rather than refusing.
+//
+// Rescale is the strict one: it will not drop a place that carries a digit,
+// because a silent loss inside arithmetic is the thing this package exists to
+// prevent. Rounding is a different act — the caller asked for two decimal
+// places and means it — so it gets its own name, and the mode says which way
+// the halves go. round() in SQL is HalfUp; bround() is HalfEven.
+//
+// Widening is exact and defers to Rescale.
+func Round(unscaled int64, from, to int32, mode Rounding) (int64, error) {
+	if to >= from {
+		return Rescale(unscaled, from, to)
+	}
+	shift := from - to
+	if shift >= int32(len(pow10)) {
+		// Every digit is dropped, so the answer is zero or one unit of the
+		// target scale depending on the leading digit — and at this distance
+		// the value is smaller than half a unit either way.
+		return 0, nil
+	}
+	factor := pow10[shift]
+	q, r := unscaled/factor, unscaled%factor
+	if r == 0 {
+		return q, nil
+	}
+
+	// Compare twice the remainder against the factor rather than halving the
+	// factor: an odd factor cannot be halved exactly, and integer division
+	// would quietly bias every tie downward.
+	neg := r < 0
+	if neg {
+		r = -r
+	}
+	twice := r * 2
+	up := false
+	switch {
+	case twice > factor:
+		up = true
+	case twice == factor:
+		// The tie. HalfUp goes away from zero; HalfEven goes to the even
+		// neighbour, which is what stops a long column of .5s drifting upward.
+		up = mode == HalfUp || (mode == HalfEven && q%2 != 0)
+	}
+	if up {
+		if neg {
+			q--
+		} else {
+			q++
+		}
+	}
+
+	return q, nil
+}

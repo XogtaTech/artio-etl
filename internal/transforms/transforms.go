@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xogtatech/snook-etl/internal/decimal"
 	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
@@ -81,6 +82,29 @@ type resolved struct {
 	val frame.Value
 	raw any // the literal, for functions that want a Go-native argument
 	lit bool
+}
+
+// value is the argument as a typed frame value, so a function that returns one
+// of its arguments can return it whole rather than as a float. A literal that
+// arrived as a Go native is converted; anything else already is one.
+func (r resolved) value() frame.Value {
+	if !r.lit {
+		return r.val
+	}
+	switch t := r.raw.(type) {
+	case int64:
+		return frame.Int(t)
+	case int:
+		return frame.Int(int64(t))
+	case float64:
+		return frame.Float(t)
+	case string:
+		return frame.Str(t)
+	case bool:
+		return frame.Bool(t)
+	}
+
+	return r.val
 }
 
 func (r resolved) asString() string {
@@ -218,6 +242,20 @@ func KindFor(fn string, input frame.Kind, args ...Arg) (frame.Kind, bool) {
 	if WindowKnown(fn) {
 		return WindowResultKind(fn, input), true
 	}
+	// A function that answers in the kind it was given cannot be described by
+	// the one static kind the registry holds. The registry says "double" for
+	// all of these, which is right for a double input and wrong for the two
+	// that matter: an integer column through abs() would be planned as
+	// approximate, and a target declaring exact-numbers would refuse a
+	// pipeline that is in fact exact — or, worse, accept the double the old
+	// implementation actually produced.
+	if PreservesInputKind(fn) {
+		switch input {
+		case frame.KindInt, frame.KindDecimal:
+			return input, true
+		}
+	}
+
 	return ResultKind(fn)
 }
 
@@ -394,77 +432,88 @@ func init() {
 		// answering with a number would quietly disagree about whether the
 		// comparison happened at all.
 		if o.Null {
-			return frame.NullOf(frame.KindFloat), nil
+			return frame.NullOf(o.Kind), nil
 		}
+		// The answer is one of the inputs, so it keeps that input's kind
+		// rather than becoming a double. Comparison still goes through a
+		// float: ordering two exact numbers by their approximate images is
+		// safe where choosing between them is not, because the comparison is
+		// discarded and the value is returned whole.
 		best, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
+		chosen := o
+		kinds := []frame.Value{o}
 		for _, a := range args {
 			if a.isNull() {
-				return frame.NullOf(frame.KindFloat), nil
+				return frame.NullOf(o.Kind), nil
 			}
 			f, ok := a.asFloat()
 			if !ok {
 				return frame.NullOf(frame.KindFloat), nil
 			}
+			kinds = append(kinds, a.value())
 			if f > best {
-				best = f
+				best, chosen = f, a.value()
 			}
 		}
-		return frame.Float(best), nil
+		// One approximate input makes the whole answer approximate, which is
+		// the ordinary numeric tower and worth surfacing rather than hiding.
+		if widestExact(kinds...) == frame.KindFloat {
+			return frame.Float(best), nil
+		}
+
+		return chosen, nil
 	})
 	register("least", "conditional", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		// Spark returns NULL if any argument is null; skipping the null and
+		// answering with a number would quietly disagree about whether the
+		// comparison happened at all.
 		if o.Null {
-			return frame.NullOf(frame.KindFloat), nil
+			return frame.NullOf(o.Kind), nil
 		}
+		// The answer is one of the inputs, so it keeps that input's kind
+		// rather than becoming a double. Comparison still goes through a
+		// float: ordering two exact numbers by their approximate images is
+		// safe where choosing between them is not, because the comparison is
+		// discarded and the value is returned whole.
 		best, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
+		chosen := o
+		kinds := []frame.Value{o}
 		for _, a := range args {
 			if a.isNull() {
-				return frame.NullOf(frame.KindFloat), nil
+				return frame.NullOf(o.Kind), nil
 			}
 			f, ok := a.asFloat()
 			if !ok {
 				return frame.NullOf(frame.KindFloat), nil
 			}
+			kinds = append(kinds, a.value())
 			if f < best {
-				best = f
+				best, chosen = f, a.value()
 			}
 		}
-		return frame.Float(best), nil
+		// One approximate input makes the whole answer approximate, which is
+		// the ordinary numeric tower and worth surfacing rather than hiding.
+		if widestExact(kinds...) == frame.KindFloat {
+			return frame.Float(best), nil
+		}
+
+		return chosen, nil
 	})
 
 	// ---- math ------------------------------------------------------------
-	register("abs", "math", frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		f, ok := o.AsApproximate()
-		if !ok {
-			return frame.NullOf(frame.KindFloat), nil
+	exactUnary("abs", "math", func(i int64) int64 {
+		if i < 0 {
+			return -i
 		}
-		return frame.Float(math.Abs(f)), nil
-	})
-	register("round", "math", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		f, ok := o.AsApproximate()
-		if !ok {
-			return frame.NullOf(frame.KindFloat), nil
-		}
-		scale := 0
-		if len(args) > 0 {
-			if s, ok := args[0].asInt(); ok {
-				scale = s
-			}
-		}
-		// Half-away-from-zero, which is what SQL round does with a negative
-		// balance: round(-17.25, 1) is -17.3, not -17.2.
-		p := math.Pow(10, float64(scale))
-		r := math.Round(math.Abs(f)*p) / p
-		if f < 0 {
-			r = -r
-		}
-		return frame.Float(r), nil
-	})
+		return i
+	}, math.Abs)
+	roundTo("round", decimal.HalfUp)
 	register("ceil", "math", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
 		f, ok := o.AsApproximate()
 		if !ok {

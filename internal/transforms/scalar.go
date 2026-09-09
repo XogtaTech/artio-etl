@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/xogtatech/snook-etl/internal/decimal"
 	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
@@ -149,33 +150,50 @@ func init() {
 	binary("pow", math.Pow)
 	binary("power", math.Pow)
 	// pmod is a floored modulo: pmod(-7, 3) is 2, where Go's % gives -1.
-	binary("pmod", func(a, b float64) float64 {
+	// pmod keeps its inputs' kind: a remainder of two integers is an integer,
+	// and routing it through a double loses digits above 2^53 for no reason —
+	// the operation is exact arithmetic on whole numbers.
+	register("pmod", "math", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		if o.Null || len(args) == 0 || args[0].isNull() {
+			return frame.NullOf(o.Kind), nil
+		}
+		if o.Kind == frame.KindInt {
+			if bi, ok := args[0].asInt(); ok {
+				b := int64(bi)
+				if b == 0 {
+					return frame.NullOf(frame.KindInt), nil
+				}
+				m := o.I % b
+				if m != 0 && (m < 0) != (b < 0) {
+					m += b
+				}
+
+				return frame.Int(m), nil
+			}
+		}
+		a, ok := o.AsApproximate()
+		if !ok {
+			return frame.NullOf(frame.KindFloat), nil
+		}
+		b, ok := args[0].asFloat()
+		if !ok {
+			return frame.NullOf(frame.KindFloat), nil
+		}
 		if b == 0 {
-			return math.NaN()
+			return frame.Float(math.NaN()), nil
 		}
 		m := math.Mod(a, b)
 		if m != 0 && (m < 0) != (b < 0) {
 			m += b
 		}
-		return m
+
+		return frame.Float(m), nil
 	})
 
 	register("sign", "math", frame.KindFloat, false, signum)
 	register("signum", "math", frame.KindFloat, false, signum)
-	register("negative", "math", frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		x, ok := o.AsApproximate()
-		if !ok {
-			return frame.NullOf(frame.KindFloat), nil
-		}
-		return frame.Float(-x), nil
-	})
-	register("positive", "math", frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		x, ok := o.AsApproximate()
-		if !ok {
-			return frame.NullOf(frame.KindFloat), nil
-		}
-		return frame.Float(x), nil
-	})
+	exactUnary("negative", "math", func(i int64) int64 { return -i }, func(f float64) float64 { return -f })
+	exactUnary("positive", "math", func(i int64) int64 { return i }, func(f float64) float64 { return f })
 	register("ceiling", "math", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
 		x, ok := o.AsApproximate()
 		if !ok {
@@ -202,20 +220,7 @@ func init() {
 	})
 	// bround is banker's rounding — half to even — where round is half away
 	// from zero. bround(2.5) is 2 and bround(3.5) is 4.
-	register("bround", "math", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		x, ok := o.AsApproximate()
-		if !ok {
-			return frame.NullOf(frame.KindFloat), nil
-		}
-		scale := 0
-		if len(args) > 0 {
-			if s, ok := args[0].asInt(); ok {
-				scale = s
-			}
-		}
-		p := math.Pow(10, float64(scale))
-		return frame.Float(math.RoundToEven(x*p) / p), nil
-	})
+	roundTo("bround", decimal.HalfEven)
 	register("isnan", "math", frame.KindBool, true, func(o frame.Value, _ []resolved) (frame.Value, error) {
 		if o.Null {
 			return frame.Bool(false), nil
@@ -288,10 +293,21 @@ func init() {
 		return o, nil
 	})
 	register("zeroifnull", "conditional", frame.KindFloat, true, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		if o.Null {
-			return frame.Float(0), nil
+		if !o.Null {
+			return o, nil
 		}
-		return o, nil
+		// The zero of the column's own kind. A null carries the kind it would
+		// have held, so an integer column's null becomes an integer zero and
+		// not a double one — which is the whole of this function's effect on
+		// a table's type.
+		switch o.Kind {
+		case frame.KindInt:
+			return frame.Int(0), nil
+		case frame.KindDecimal:
+			return frame.Decimal(0, o.Scale), nil
+		}
+
+		return frame.Float(0), nil
 	})
 	// equal_null is the null-safe equality: two nulls are equal to each other,
 	// which is exactly what `=` does not do.
