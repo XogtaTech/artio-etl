@@ -30,7 +30,10 @@ echo "== vet"
 go vet ./...
 
 echo "== build"
-go build ./...
+# Into a temporary directory: `go build ./...` writes a binary beside every
+# main package, and a gate that leaves the working tree dirty is one whose
+# output people learn to ignore.
+go build -o "$(mktemp -d)/" ./...
 
 # -race because the engine is concurrent by design: streaming joins probe on
 # several workers, targets write several part files, and the progress collector
