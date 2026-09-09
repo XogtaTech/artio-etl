@@ -106,7 +106,17 @@ func NewRun(dir, name string, parts int, fields []frame.Field, batch int) (*Run,
 		counts:  make([]int64, parts),
 	}
 	for i := 0; i < parts; i++ {
-		f, err := os.Create(filepath.Join(root, fmt.Sprintf("p%04d.gob", i)))
+		// 0600, not os.Create's 0666-before-umask. These files hold the rows
+		// themselves — every column of every spilled batch, in the clear.
+		//
+		// The 0700 directory above already keeps other users out, and this
+		// makes the files safe on their own rather than safe because of where
+		// they happen to sit. That matters when the spill directory is not the
+		// OS temp dir: --spill-dir points a run at whatever an operator gives
+		// it, and on a shared volume the parent's mode is theirs to set, not
+		// ours.
+		f, err := os.OpenFile(filepath.Join(root, fmt.Sprintf("p%04d.gob", i)),
+			os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			r.Close()
 			return nil, fmt.Errorf("SPILL_FAILED: %w", err)
