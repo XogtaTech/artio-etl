@@ -18,6 +18,10 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
+echo "== environment"
+# What this run was gated against, recorded in the log rather than assumed.
+sh ci/environment.sh
+
 echo "== gofmt"
 unformatted=$(gofmt -l . | grep -vE 'vendor/|third_party/' || true)
 if [ -n "$unformatted" ]; then
@@ -53,6 +57,16 @@ go run ./cmd/supported -o - | diff -u docs/SUPPORTED.md - || {
 
 echo "== test"
 go test ./... -race -count=1 -timeout=900s
+
+echo "== performance floors"
+# Run verbosely and without -race, for two different reasons. Verbosely because
+# the ratios are the record: the floors catch a change of shape and not a
+# uniform slowdown, so the numbers have to be readable by somebody comparing
+# releases even on the runs that pass. Without -race because the detector's
+# overhead is not uniform across input sizes, which is exactly the axis being
+# measured — it would be timing the detector.
+go test ./internal/joins/ -run 'StaysLinear' -count=1 -v | grep -E 'ratio|--- (PASS|FAIL|SKIP)'
+
 
 if [ -d ui/node_modules ]; then
 	echo "== ui"

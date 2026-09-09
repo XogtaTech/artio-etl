@@ -126,23 +126,10 @@ func TestAHotKeyIsStillReportedWhenExceedingIsPermitted(t *testing.T) {
 // A many-to-many join over a handful of keys returns far more rows than either
 // side holds, and no amount of partitioning divides a result.
 func TestAnExplodingOutputIsRefused(t *testing.T) {
-	const each = 700 // 4 keys x 700 x 700 rows out
-	left := frame.New([]frame.Field{
-		{Name: "key", Kind: frame.KindString}, {Name: "l", Kind: frame.KindString}})
-	right := frame.New([]frame.Field{
-		{Name: "key", Kind: frame.KindString}, {Name: "r", Kind: frame.KindString}})
-	var lrows, rrows [][]frame.Value
-	for k := 0; k < 4; k++ {
-		for i := 0; i < each; i++ {
-			key := frame.Str(fmt.Sprintf("k%d", k))
-			lrows = append(lrows, []frame.Value{key, frame.Str("l")})
-			rrows = append(rrows, []frame.Value{key, frame.Str("r")})
-		}
-	}
-	mustSet(left, lrows)
-	mustSet(right, rrows)
+	left, right, _ := fanOutSides()
 
-	const budget = 64 << 10
+	const budget = fanOutBudget
+	assertOnlyFanOut(t, right, budget)
 	_, err := Execute(left, right, Spec{
 		Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
 		Budget: memory.Budget{Allocated: budget, Dir: t.TempDir()},
@@ -171,23 +158,10 @@ func TestAnExplodingOutputIsRefused(t *testing.T) {
 
 // The same shape, permitted: the run finishes and every row is produced.
 func TestAnExplodingOutputStillCompletesWhenPermitted(t *testing.T) {
-	const each = 700
-	left := frame.New([]frame.Field{
-		{Name: "key", Kind: frame.KindString}, {Name: "l", Kind: frame.KindString}})
-	right := frame.New([]frame.Field{
-		{Name: "key", Kind: frame.KindString}, {Name: "r", Kind: frame.KindString}})
-	var lrows, rrows [][]frame.Value
-	for k := 0; k < 4; k++ {
-		for i := 0; i < each; i++ {
-			key := frame.Str(fmt.Sprintf("k%d", k))
-			lrows = append(lrows, []frame.Value{key, frame.Str("l")})
-			rrows = append(rrows, []frame.Value{key, frame.Str("r")})
-		}
-	}
-	mustSet(left, lrows)
-	mustSet(right, rrows)
+	left, right, wantRows := fanOutSides()
 
-	const budget = 64 << 10
+	const budget = fanOutBudget
+	assertOnlyFanOut(t, right, budget)
 	res, err := Execute(left, right, Spec{
 		Type: Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
 		Budget: forcedSpill(budget, t.TempDir()),
@@ -195,8 +169,8 @@ func TestAnExplodingOutputStillCompletesWhenPermitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := 4 * each * each; res.Frame.NumRows() != want {
-		t.Fatalf("produced %d rows, want %d", res.Frame.NumRows(), want)
+	if res.Frame.NumRows() != wantRows {
+		t.Fatalf("produced %d rows, want %d", res.Frame.NumRows(), wantRows)
 	}
 	if !res.OverBudget {
 		t.Errorf("a result of %s under a %s budget was not reported as over",
@@ -499,4 +473,59 @@ func TestAnExplicitShardSizeIsNotCappedByTheBudget(t *testing.T) {
 // disabled for some other reason has to say so itself.
 func forcedSpill(allocated int64, dir string) memory.Budget {
 	return memory.Budget{Allocated: allocated, Dir: dir, Policy: memory.Permit}
+}
+
+// fanOutSides builds a join whose *result* is what does not fit, and whose
+// partitions comfortably do.
+//
+// The distinction matters because the two hostile shapes are not exclusive and
+// a fixture can be both. The first version of this used four keys with 700 rows
+// each: the output was indeed enormous, and each key also carried a quarter of
+// the build side, so the join was skewed as well. Which refusal fired then
+// depended on which check the execution reached first, and the test asserting
+// "fan-out" passed standalone and failed in a full-suite run.
+//
+// So the keys are many and the multiplicity is modest. Each partition holds a
+// few dozen build rows and fits any budget; the result is the product summed
+// over every key, and is enormous. Only one of the two shapes is present, and
+// the test can assert which one it got.
+// fanOutBudget is above the whole build side and far below the result, so a
+// fan-out fixture cannot also present as skew.
+const fanOutBudget = 1 << 20
+
+// assertOnlyFanOut checks the fixture isolates the shape it claims.
+//
+// The skew refusal fires when one partition's table exceeds the budget. If the
+// entire build side fits, no partition can, so the only thing left that can
+// exceed the budget is the result — which is the shape under test. Without
+// this the fixture drifted back into ambiguity twice, and the failure appeared
+// in two runs out of five rather than reliably.
+func assertOnlyFanOut(t *testing.T, right *frame.Frame, budget int64) {
+	t.Helper()
+	if right.Bytes() >= budget {
+		t.Fatalf("the build side is %s against a %s budget, so a partition may exceed it too "+
+			"and this fixture no longer isolates fan-out from skew",
+			memory.FormatSize(right.Bytes()), memory.FormatSize(budget))
+	}
+}
+
+func fanOutSides() (left, right *frame.Frame, wantRows int) {
+	const (
+		keys = 400
+		each = 45 // 400 x 45 x 45 rows out, from 18,000 rows in
+	)
+	left = frame.New([]frame.Field{
+		{Name: "key", Kind: frame.KindString}, {Name: "l", Kind: frame.KindString}})
+	right = frame.New([]frame.Field{
+		{Name: "key", Kind: frame.KindString}, {Name: "r", Kind: frame.KindString}})
+	var lrows, rrows [][]frame.Value
+	for k := 0; k < keys; k++ {
+		key := frame.Str(fmt.Sprintf("k%04d", k))
+		for i := 0; i < each; i++ {
+			lrows = append(lrows, []frame.Value{key, frame.Str("l")})
+			rrows = append(rrows, []frame.Value{key, frame.Str("r")})
+		}
+	}
+
+	return mustSet(left, lrows), mustSet(right, rrows), keys * each * each
 }
