@@ -15,6 +15,94 @@ it existed and without it in mind.
 So: the Go engine is never verified against itself. It is verified against the
 answer key, and against the PySpark engine's output on the same document.
 
+## What is compared, and the one tolerance
+
+The comparison is exact everywhere it can be, and carries exactly one
+tolerance. That is a change: it used to convert every number to a float and
+print nine significant digits before comparing, on both sides.
+
+    // Go
+    case frame.KindInt:
+        return fmt.Sprintf("%.9g", float64(v.I))
+
+    # Python
+    if isinstance(v, (int,)):
+        return "%.9g" % float(v)
+    ...
+    f = float(v)          # a Decimal reached here
+    return "%.9g" % f
+
+Under that rule 9007199254740993 and 9007199254740992 were the same answer, and
+because a Python `Decimal` is neither bytes nor an `int` it fell through to the
+last branch — so every decimal Spark produced was converted to a double before
+being compared with the Go engine's exact one. The harness could not have seen
+a decimal diverge, which is the one property the engine exists to guarantee.
+
+| Type | Compared | Tolerance |
+|---|---|---|
+| integers | exactly, every digit | none |
+| decimals | exactly, at their own scale | none |
+| float32, float64 | to 9 significant digits | the only one |
+| booleans, strings, dates, timestamps, lists | exactly | none |
+| result type | exactly, against Spark's `typeof()` | none |
+
+Nine digits for approximate numbers, because they are approximate on both
+sides, the two engines round the last places differently for reasons that are
+not semantic, and a difference in the fifteenth digit of a double is not one
+anybody can act on. Decimal *precision* is not compared: a `frame.Value`
+carries the scale it holds and not the width the column was declared with, so
+the comparison is on scale alone. That limit is stated in code as
+`conform.DecimalPrecisionIsNotCompared` rather than left for someone to find.
+
+Result types are compared because values alone hide a whole class of
+divergence: `round()` on a decimal answers 123.5 in both engines, and in Spark
+that is a decimal while here it is a double. The rendered values match, a
+value-only diff is clean, and a money column has quietly become approximate.
+
+The rule is written twice, once per engine — internal/conform.Canonical and
+scripts/conform_canonical.py — and `TestTheTwoCanonicalisersAgree` runs the
+same values through both, because two copies of a rule are two chances to get
+it wrong. Both old copies were wrong in the *same* direction, which is why the
+diff stayed clean while the information was being destroyed.
+
+## The gate
+
+Spark needs a JVM, a Python environment and half a minute of startup, and a
+gate that heavy is a gate people find ways not to run — which is what happened:
+this document described a procedure and `ci/check.sh` never ran any of it, so
+"the two engines agree" was a claim with no mechanism behind it.
+
+So Spark's answers are pinned. `testdata/conformance/spark.golden.json` is what
+a real Spark 4.2.0 produced for `testdata/conformance/cases.json`, and
+`TestGoMatchesPinnedSpark` runs the same cases through the Go engine and
+compares. It needs nothing but Go, so it rides `go test ./...` and cannot be
+skipped. `scripts/refresh_conformance.sh` regenerates the golden against a live
+Spark, which is how the pinned answers stay true.
+
+Divergences are pinned as well, in `testdata/conformance/known-divergences.json`,
+and the test fails in both directions: an unlisted divergence fails, and a
+listed divergence that has *stopped* diverging fails too. The second half is
+what stops the list rotting into a place where problems go to be forgotten —
+fixing something forces you to strike it off. No value difference may be listed,
+only a type difference: a value difference means the engines computed different
+answers, and pinning that would be using the list to hide the thing it exists
+to surface.
+
+### The four classes on the list
+
+- **integer-width** (25) — Go has one integer width where Spark has four.
+  `length()` answers bigint where Spark answers int. Same exact integer;
+  accepted permanently.
+- **exactness-lost** (13) — **a bug, tracked as task #78.** `abs`, `greatest`,
+  `least`, `negative`, `positive`, `pmod` and `zeroifnull` answer a double for
+  integer input, and `round`/`bround` answer a double for decimal input. This
+  corrupts values and not merely types: `abs(-9007199254740993)` returns
+  9007199254740992.
+- **integer-for-decimal** (4) — `ceil`/`floor` answer an exact integer where
+  Spark answers decimal(n,0). Both exact, same value.
+- **binary-as-string** (2) — `unbase64`/`unhex`; Go has no binary kind.
+
+
 ## Level 1 — unit, no databases
 
 ```bash

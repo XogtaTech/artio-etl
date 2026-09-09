@@ -70,6 +70,12 @@ cat <<'GAPS'
     the Iceberg paths against a real catalog in a temp warehouse, but no
     Postgres, MySQL, SQL Server, Snowflake or Databricks is reached from here.
     docs/CONFORMANCE.md is how those are run.
+  - A live Spark. The cross-engine comparison IS gated, against answers a real
+    Spark 4.2.0 gave for testdata/conformance/cases.json; what is not gated is
+    that those pinned answers are still what Spark says. Re-pin them with
+    scripts/refresh_conformance.sh after a Spark upgrade or a change to the
+    case list. Known divergences are pinned beside them, and the gate fails
+    both when a new one appears and when a listed one is silently fixed.
   - The cloud catalogs. Glue, BigLake and Unity are declared in the loader's
     capability table and checked against a live catalog only when one is
     named; nothing here reaches them.

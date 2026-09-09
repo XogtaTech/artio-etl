@@ -396,7 +396,7 @@ func init() {
 		if o.Null {
 			return frame.NullOf(frame.KindFloat), nil
 		}
-		best, ok := o.AsFloat()
+		best, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
@@ -418,7 +418,7 @@ func init() {
 		if o.Null {
 			return frame.NullOf(frame.KindFloat), nil
 		}
-		best, ok := o.AsFloat()
+		best, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
@@ -439,14 +439,14 @@ func init() {
 
 	// ---- math ------------------------------------------------------------
 	register("abs", "math", frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		f, ok := o.AsFloat()
+		f, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
 		return frame.Float(math.Abs(f)), nil
 	})
 	register("round", "math", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		f, ok := o.AsFloat()
+		f, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
@@ -466,14 +466,14 @@ func init() {
 		return frame.Float(r), nil
 	})
 	register("ceil", "math", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		f, ok := o.AsFloat()
+		f, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindInt), nil
 		}
 		return frame.Int(int64(math.Ceil(f))), nil
 	})
 	register("floor", "math", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		f, ok := o.AsFloat()
+		f, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindInt), nil
 		}

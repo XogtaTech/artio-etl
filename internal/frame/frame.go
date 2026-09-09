@@ -597,6 +597,36 @@ func (v Value) AsFloat() (float64, bool) {
 	}
 }
 
+// AsApproximate is AsFloat, plus the deliberate decimal-to-double cast.
+//
+// AsFloat refuses a decimal on purpose, and that refusal is right: it is the
+// generic accessor, sixty call sites read values through it, and a decimal
+// quietly becoming a float in any one of them is the exact loss KindDecimal
+// exists to prevent — the caller gets a plausible number and no warning.
+//
+// But refusing is only half an answer, and the missing half was doing real
+// damage. A function whose result is a double however it is asked — acos, ln,
+// sqrt — got `ok == false` for a decimal and returned NULL. Spark casts the
+// decimal to a double and answers a number. So a pipeline computing over a
+// money column got silent nulls here and numbers there, and the cross-engine
+// harness could not see it, because it fed this side a float where it fed
+// Spark a decimal literal.
+//
+// The cast therefore exists, and it is named rather than hidden inside the
+// common accessor: a caller reaching for AsApproximate is saying that this
+// particular answer is approximate whatever it is given, which is true of the
+// trigonometric and logarithmic families and false of round, abs and their
+// neighbours. Those should stay exact, and that they do not yet is recorded in
+// testdata/conformance/known-divergences.json rather than left to be
+// rediscovered.
+func (v Value) AsApproximate() (float64, bool) {
+	if !v.Null && v.Kind == KindDecimal {
+		return decimal.Float(v.I, v.Scale), true
+	}
+
+	return v.AsFloat()
+}
+
 // Field is one column of a frame's schema.
 type Field struct {
 	Name string

@@ -9,12 +9,15 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
+	"strconv"
 	"strings"
 
+	"github.com/xogtatech/snook-etl/internal/conform"
+	"github.com/xogtatech/snook-etl/internal/decimal"
 	"github.com/xogtatech/snook-etl/internal/frame"
 	"github.com/xogtatech/snook-etl/internal/transforms"
 )
@@ -30,8 +33,17 @@ type Case struct {
 
 // Outcome is what the engine produced, in a form a diff can compare.
 type Outcome struct {
-	Fn     string `json:"fn"`
-	Expr   string `json:"expr"`
+	Fn   string `json:"fn"`
+	Expr string `json:"expr"`
+	// Type is the result type, compared alongside the value.
+	//
+	// Comparing values alone passes a whole class of divergence: round() on a
+	// decimal returns 123.5 in both engines, and in Spark that is a decimal
+	// while here it was a double. The rendered answers match, so a value-only
+	// diff is clean, and a money column has quietly become approximate — which
+	// is the one thing the exact-numbers guarantee exists to prevent. A type
+	// is part of an answer.
+	Type   string `json:"type"`
 	Value  string `json:"value"`
 	IsNull bool   `json:"isNull"`
 	Error  string `json:"error,omitempty"`
@@ -47,8 +59,15 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	// UseNumber, so a case can carry an exact value. Decoded the ordinary way
+	// every JSON number becomes a float64, and the cases that matter most to a
+	// money engine are exactly the ones that cannot survive that: an int64
+	// beyond 2^53 arrives already rounded, and 0.1 is not 0.1. A harness whose
+	// inputs are approximate cannot demonstrate exact agreement about them.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
 	var cases []Case
-	if err := json.Unmarshal(raw, &cases); err != nil {
+	if err := dec.Decode(&cases); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -65,7 +84,7 @@ func main() {
 
 		call := transforms.Call{Fn: c.Fn}
 		for _, a := range c.Args {
-			call.Args = append(call.Args, transforms.Arg{Kind: transforms.ArgLiteral, Value: a})
+			call.Args = append(call.Args, transforms.Arg{Kind: transforms.ArgLiteral, Value: argLiteral(a)})
 		}
 
 		got, err := transforms.Apply(call, literalValue(c.Owner), nil, map[string]int{})
@@ -73,7 +92,8 @@ func main() {
 			o.Error = err.Error()
 		} else {
 			o.IsNull = got.Null
-			o.Value = canonical(got)
+			o.Type = conform.TypeName(got)
+			o.Value = conform.Canonical(got)
 		}
 		out = append(out, o)
 	}
@@ -84,57 +104,87 @@ func main() {
 }
 
 // literalValue turns a JSON literal into a typed frame value.
+//
+// A number with no fractional part is an integer, exactly, however many digits
+// it has. A number with one is an exact decimal at the scale it was written
+// with — 1.50 is decimal(_,2), which is what Spark's SQL parser also makes of
+// that literal, so the two engines start from the same value rather than from
+// two roundings of it. Only a number in exponent form is taken as approximate,
+// because that is how a case says it means a double.
 func literalValue(v any) frame.Value {
 	switch t := v.(type) {
 	case nil:
 		return frame.NullOf(frame.KindString)
 	case bool:
 		return frame.Bool(t)
-	case float64:
-		if t == math.Trunc(t) && math.Abs(t) < 1e15 {
-			return frame.Int(int64(t))
-		}
-		return frame.Float(t)
+	case json.Number:
+		return numberValue(t)
 	default:
 		return frame.Str(fmt.Sprint(t))
 	}
 }
 
-// canonical renders a value so Go and Spark are compared on meaning rather than
-// formatting: numbers are normalised, and NaN and Infinity get stable names.
-func canonical(v frame.Value) string {
-	if v.Null {
-		return ""
+// argLiteral turns a decoded case argument back into the native Go value the
+// transform layer expects. UseNumber gives every number as a json.Number, and
+// a function handed that in place of an integer sees a string: `conv(x, 3, 2)`
+// reached strconv.FormatInt with base zero and panicked.
+//
+// An integral argument stays exact as an int64. A fractional one becomes a
+// float64, which is the one place this harness is still approximate on the way
+// in — a decimal case puts its decimal in the owner column, which is the path
+// that matters and the path that stays exact.
+func argLiteral(v any) any {
+	n, ok := v.(json.Number)
+	if !ok {
+		return v
 	}
-	switch v.Kind {
-	case frame.KindFloat:
-		switch {
-		case math.IsNaN(v.F):
-			return "NaN"
-		case math.IsInf(v.F, 1):
-			return "Infinity"
-		case math.IsInf(v.F, -1):
-			return "-Infinity"
+	if !strings.ContainsAny(n.String(), ".eE") {
+		if i, err := strconv.ParseInt(n.String(), 10, 64); err == nil {
+			return i
 		}
-		// Round to 9 significant decimals: Spark prints a double with its own
-		// rules, and a difference in the 15th digit is not a semantic one.
-		return fmt.Sprintf("%.9g", v.F)
-	case frame.KindInt:
-		return fmt.Sprintf("%.9g", float64(v.I))
-	case frame.KindBool:
-		if v.B {
-			return "true"
-		}
-		return "false"
-	case frame.KindDate:
-		// Rendered the way Spark prints a date, so the two engines are
-		// compared on meaning rather than on RFC3339 versus SQL formatting.
-		return v.T.UTC().Format("2006-01-02")
-	case frame.KindTimestamp:
-		return v.T.UTC().Format("2006-01-02 15:04:05")
-	default:
-		return v.String()
 	}
+	f, err := n.Float64()
+	if err != nil {
+		return n.String()
+	}
+
+	return f
+}
+
+// numberValue reads a JSON number without going through a float unless the
+// case asked for one.
+func numberValue(n json.Number) frame.Value {
+	text := n.String()
+	if !strings.ContainsAny(text, ".eE") {
+		if i, err := strconv.ParseInt(text, 10, 64); err == nil {
+			return frame.Int(i)
+		}
+	}
+	if scale, ok := decimalScale(text); ok {
+		if unscaled, err := decimal.Parse(text, scale); err == nil {
+			return frame.Decimal(unscaled, scale)
+		}
+	}
+	f, err := n.Float64()
+	if err != nil {
+		return frame.Str(text)
+	}
+
+	return frame.Float(f)
+}
+
+// decimalScale is the number of digits after the point, for a plain decimal
+// literal. Exponent form is not one: a case written as 1e3 means a double.
+func decimalScale(text string) (int32, bool) {
+	if strings.ContainsAny(text, "eE") {
+		return 0, false
+	}
+	dot := strings.Index(text, ".")
+	if dot < 0 {
+		return 0, false
+	}
+
+	return int32(len(text) - dot - 1), true
 }
 
 // expr renders the equivalent SQL, which the Spark side runs verbatim. Keeping
@@ -164,11 +214,10 @@ func sqlLiteral(v any) string {
 			return "true"
 		}
 		return "false"
-	case float64:
-		if t == math.Trunc(t) && math.Abs(t) < 1e15 {
-			return fmt.Sprintf("%d", int64(t))
-		}
-		return fmt.Sprintf("%v", t)
+	case json.Number:
+		// Verbatim: the text a case was written with is the text Spark's
+		// parser sees, so neither side re-renders the value on the way in.
+		return t.String()
 	default:
 		// A single quote inside a literal has to be doubled, or the generated
 		// SQL is malformed and the case reports a parse error as a divergence.

@@ -36,7 +36,7 @@ import (
 // sqrt all return NaN outside their domain; cot(0) returns +Inf.
 func nanUnary(name string, f func(float64) float64) {
 	register(name, "math", frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		x, ok := o.AsFloat()
+		x, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
@@ -49,7 +49,7 @@ func nanUnary(name string, f func(float64) float64) {
 // hand back -Inf and NaN.
 func nullUnary(name string, f func(float64) float64) {
 	register(name, "math", frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		x, ok := o.AsFloat()
+		x, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
@@ -163,21 +163,21 @@ func init() {
 	register("sign", "math", frame.KindFloat, false, signum)
 	register("signum", "math", frame.KindFloat, false, signum)
 	register("negative", "math", frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		x, ok := o.AsFloat()
+		x, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
 		return frame.Float(-x), nil
 	})
 	register("positive", "math", frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		x, ok := o.AsFloat()
+		x, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
 		return frame.Float(x), nil
 	})
 	register("ceiling", "math", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		x, ok := o.AsFloat()
+		x, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindInt), nil
 		}
@@ -203,7 +203,7 @@ func init() {
 	// bround is banker's rounding — half to even — where round is half away
 	// from zero. bround(2.5) is 2 and bround(3.5) is 4.
 	register("bround", "math", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		x, ok := o.AsFloat()
+		x, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
@@ -281,7 +281,7 @@ func init() {
 		return frame.NullOf(frame.KindString), nil
 	})
 	register("nullifzero", "conditional", frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		x, ok := o.AsFloat()
+		x, ok := o.AsApproximate()
 		if ok && x == 0 {
 			return frame.NullOf(o.Kind), nil
 		}
@@ -549,7 +549,7 @@ func init() {
 		return frame.Int(int64(levenshtein(o.String(), args[0].asString()))), nil
 	})
 	register("format_number", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		x, ok := o.AsFloat()
+		x, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindString), nil
 		}

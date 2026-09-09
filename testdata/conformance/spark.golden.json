@@ -1,0 +1,1241 @@
+[
+ {
+  "fn": "abs",
+  "expr": "abs(-5)",
+  "type": "int",
+  "value": "5",
+  "isNull": false
+ },
+ {
+  "fn": "acos",
+  "expr": "acos(0.5)",
+  "type": "double",
+  "value": "1.04719755",
+  "isNull": false
+ },
+ {
+  "fn": "acos",
+  "expr": "acos(2)",
+  "type": "double",
+  "value": "NaN",
+  "isNull": false
+ },
+ {
+  "fn": "acosh",
+  "expr": "acosh(2)",
+  "type": "double",
+  "value": "1.3169579",
+  "isNull": false
+ },
+ {
+  "fn": "acosh",
+  "expr": "acosh(0.5)",
+  "type": "double",
+  "value": "NaN",
+  "isNull": false
+ },
+ {
+  "fn": "ascii",
+  "expr": "ascii('A')",
+  "type": "int",
+  "value": "65",
+  "isNull": false
+ },
+ {
+  "fn": "ascii",
+  "expr": "ascii('')",
+  "type": "int",
+  "value": "0",
+  "isNull": false
+ },
+ {
+  "fn": "asin",
+  "expr": "asin(0.5)",
+  "type": "double",
+  "value": "0.523598776",
+  "isNull": false
+ },
+ {
+  "fn": "asin",
+  "expr": "asin(2)",
+  "type": "double",
+  "value": "NaN",
+  "isNull": false
+ },
+ {
+  "fn": "asinh",
+  "expr": "asinh(1)",
+  "type": "double",
+  "value": "0.881373587",
+  "isNull": false
+ },
+ {
+  "fn": "atan",
+  "expr": "atan(1)",
+  "type": "double",
+  "value": "0.785398163",
+  "isNull": false
+ },
+ {
+  "fn": "atan2",
+  "expr": "atan2(1, 2)",
+  "type": "double",
+  "value": "0.463647609",
+  "isNull": false
+ },
+ {
+  "fn": "atanh",
+  "expr": "atanh(0.5)",
+  "type": "double",
+  "value": "0.549306144",
+  "isNull": false
+ },
+ {
+  "fn": "atanh",
+  "expr": "atanh(2)",
+  "type": "double",
+  "value": "NaN",
+  "isNull": false
+ },
+ {
+  "fn": "base64",
+  "expr": "base64('hello')",
+  "type": "string",
+  "value": "aGVsbG8=",
+  "isNull": false
+ },
+ {
+  "fn": "bigint",
+  "expr": "bigint('42')",
+  "type": "bigint",
+  "value": "42",
+  "isNull": false
+ },
+ {
+  "fn": "bin",
+  "expr": "bin(5)",
+  "type": "string",
+  "value": "101",
+  "isNull": false
+ },
+ {
+  "fn": "bit_count",
+  "expr": "bit_count(7)",
+  "type": "int",
+  "value": "3",
+  "isNull": false
+ },
+ {
+  "fn": "bit_get",
+  "expr": "bit_get(5, 0)",
+  "type": "tinyint",
+  "value": "1",
+  "isNull": false
+ },
+ {
+  "fn": "bit_get",
+  "expr": "bit_get(5, 1)",
+  "type": "tinyint",
+  "value": "0",
+  "isNull": false
+ },
+ {
+  "fn": "bit_length",
+  "expr": "bit_length('abc')",
+  "type": "int",
+  "value": "24",
+  "isNull": false
+ },
+ {
+  "fn": "boolean",
+  "expr": "boolean('true')",
+  "type": "boolean",
+  "value": "true",
+  "isNull": false
+ },
+ {
+  "fn": "boolean",
+  "expr": "boolean('false')",
+  "type": "boolean",
+  "value": "false",
+  "isNull": false
+ },
+ {
+  "fn": "bround",
+  "expr": "bround(2.5)",
+  "type": "decimal(*,0)",
+  "value": "2",
+  "isNull": false
+ },
+ {
+  "fn": "bround",
+  "expr": "bround(3.5)",
+  "type": "decimal(*,0)",
+  "value": "4",
+  "isNull": false
+ },
+ {
+  "fn": "bround",
+  "expr": "bround(2.567, 2)",
+  "type": "decimal(*,2)",
+  "value": "2.57",
+  "isNull": false
+ },
+ {
+  "fn": "btrim",
+  "expr": "btrim('xxabcxx', 'x')",
+  "type": "string",
+  "value": "abc",
+  "isNull": false
+ },
+ {
+  "fn": "cbrt",
+  "expr": "cbrt(27)",
+  "type": "double",
+  "value": "3",
+  "isNull": false
+ },
+ {
+  "fn": "cbrt",
+  "expr": "cbrt(-8)",
+  "type": "double",
+  "value": "-2",
+  "isNull": false
+ },
+ {
+  "fn": "ceil",
+  "expr": "ceil(2.1)",
+  "type": "decimal(*,0)",
+  "value": "3",
+  "isNull": false
+ },
+ {
+  "fn": "ceiling",
+  "expr": "ceiling(2.1)",
+  "type": "decimal(*,0)",
+  "value": "3",
+  "isNull": false
+ },
+ {
+  "fn": "ceiling",
+  "expr": "ceiling(-2.1)",
+  "type": "decimal(*,0)",
+  "value": "-2",
+  "isNull": false
+ },
+ {
+  "fn": "char",
+  "expr": "char(65)",
+  "type": "string",
+  "value": "A",
+  "isNull": false
+ },
+ {
+  "fn": "char_length",
+  "expr": "char_length('\u00c9ve')",
+  "type": "int",
+  "value": "3",
+  "isNull": false
+ },
+ {
+  "fn": "character_length",
+  "expr": "character_length('\u00c9ve')",
+  "type": "int",
+  "value": "3",
+  "isNull": false
+ },
+ {
+  "fn": "chr",
+  "expr": "chr(65)",
+  "type": "string",
+  "value": "A",
+  "isNull": false
+ },
+ {
+  "fn": "coalesce",
+  "expr": "coalesce(NULL, 'fb')",
+  "type": "string",
+  "value": "fb",
+  "isNull": false
+ },
+ {
+  "fn": "coalesce",
+  "expr": "coalesce('x', 'fb')",
+  "type": "string",
+  "value": "x",
+  "isNull": false
+ },
+ {
+  "fn": "concat_ws",
+  "expr": "concat_ws('-', 'a', 'b')",
+  "type": "string",
+  "value": "a-b",
+  "isNull": false
+ },
+ {
+  "fn": "contains",
+  "expr": "contains('hello', 'ell')",
+  "type": "boolean",
+  "value": "true",
+  "isNull": false
+ },
+ {
+  "fn": "conv",
+  "expr": "conv('ff', 16, 10)",
+  "type": "string",
+  "value": "255",
+  "isNull": false
+ },
+ {
+  "fn": "conv",
+  "expr": "conv('255', 10, 16)",
+  "type": "string",
+  "value": "FF",
+  "isNull": false
+ },
+ {
+  "fn": "cos",
+  "expr": "cos(0)",
+  "type": "double",
+  "value": "1",
+  "isNull": false
+ },
+ {
+  "fn": "cosh",
+  "expr": "cosh(1)",
+  "type": "double",
+  "value": "1.54308063",
+  "isNull": false
+ },
+ {
+  "fn": "cot",
+  "expr": "cot(1)",
+  "type": "double",
+  "value": "0.642092616",
+  "isNull": false
+ },
+ {
+  "fn": "cot",
+  "expr": "cot(0)",
+  "type": "double",
+  "value": "Infinity",
+  "isNull": false
+ },
+ {
+  "fn": "crc32",
+  "expr": "crc32('abc')",
+  "type": "bigint",
+  "value": "891568578",
+  "isNull": false
+ },
+ {
+  "fn": "csc",
+  "expr": "csc(1)",
+  "type": "double",
+  "value": "1.18839511",
+  "isNull": false
+ },
+ {
+  "fn": "date_add",
+  "expr": "date_add('2026-07-30', 3)",
+  "type": "date",
+  "value": "2026-08-02",
+  "isNull": false
+ },
+ {
+  "fn": "date_sub",
+  "expr": "date_sub('2026-08-02', 3)",
+  "type": "date",
+  "value": "2026-07-30",
+  "isNull": false
+ },
+ {
+  "fn": "datediff",
+  "expr": "datediff('2026-08-02', '2026-08-01')",
+  "type": "int",
+  "value": "1",
+  "isNull": false
+ },
+ {
+  "fn": "dayofmonth",
+  "expr": "dayofmonth('2026-08-31')",
+  "type": "int",
+  "value": "31",
+  "isNull": false
+ },
+ {
+  "fn": "degrees",
+  "expr": "degrees(3.141592653589793)",
+  "type": "double",
+  "value": "180",
+  "isNull": false
+ },
+ {
+  "fn": "double",
+  "expr": "double('4.5')",
+  "type": "double",
+  "value": "4.5",
+  "isNull": false
+ },
+ {
+  "fn": "elt",
+  "expr": "elt(2, 'a', 'b', 'c')",
+  "type": "string",
+  "value": "b",
+  "isNull": false
+ },
+ {
+  "fn": "endswith",
+  "expr": "endswith('hello', 'lo')",
+  "type": "boolean",
+  "value": "true",
+  "isNull": false
+ },
+ {
+  "fn": "equal_null",
+  "expr": "equal_null(NULL, NULL)",
+  "type": "boolean",
+  "value": "true",
+  "isNull": false
+ },
+ {
+  "fn": "equal_null",
+  "expr": "equal_null('a', 'a')",
+  "type": "boolean",
+  "value": "true",
+  "isNull": false
+ },
+ {
+  "fn": "equal_null",
+  "expr": "equal_null('a', 'b')",
+  "type": "boolean",
+  "value": "false",
+  "isNull": false
+ },
+ {
+  "fn": "exp",
+  "expr": "exp(1)",
+  "type": "double",
+  "value": "2.71828183",
+  "isNull": false
+ },
+ {
+  "fn": "expm1",
+  "expr": "expm1(1)",
+  "type": "double",
+  "value": "1.71828183",
+  "isNull": false
+ },
+ {
+  "fn": "factorial",
+  "expr": "factorial(5)",
+  "type": "bigint",
+  "value": "120",
+  "isNull": false
+ },
+ {
+  "fn": "factorial",
+  "expr": "factorial(-1)",
+  "type": "bigint",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "factorial",
+  "expr": "factorial(21)",
+  "type": "bigint",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "factorial",
+  "expr": "factorial(20)",
+  "type": "bigint",
+  "value": "2432902008176640000",
+  "isNull": false
+ },
+ {
+  "fn": "find_in_set",
+  "expr": "find_in_set('b', 'a,b,c')",
+  "type": "int",
+  "value": "2",
+  "isNull": false
+ },
+ {
+  "fn": "find_in_set",
+  "expr": "find_in_set('z', 'a,b,c')",
+  "type": "int",
+  "value": "0",
+  "isNull": false
+ },
+ {
+  "fn": "floor",
+  "expr": "floor(2.9)",
+  "type": "decimal(*,0)",
+  "value": "2",
+  "isNull": false
+ },
+ {
+  "fn": "format_number",
+  "expr": "format_number(1234567.891, 2)",
+  "type": "string",
+  "value": "1,234,567.89",
+  "isNull": false
+ },
+ {
+  "fn": "getbit",
+  "expr": "getbit(5, 0)",
+  "type": "tinyint",
+  "value": "1",
+  "isNull": false
+ },
+ {
+  "fn": "greatest",
+  "expr": "greatest(99, 100)",
+  "type": "int",
+  "value": "100",
+  "isNull": false
+ },
+ {
+  "fn": "hex",
+  "expr": "hex('abc')",
+  "type": "string",
+  "value": "616263",
+  "isNull": false
+ },
+ {
+  "fn": "hypot",
+  "expr": "hypot(3, 4)",
+  "type": "double",
+  "value": "5",
+  "isNull": false
+ },
+ {
+  "fn": "ifnull",
+  "expr": "ifnull(NULL, 'fallback')",
+  "type": "string",
+  "value": "fallback",
+  "isNull": false
+ },
+ {
+  "fn": "ifnull",
+  "expr": "ifnull('x', 'fallback')",
+  "type": "string",
+  "value": "x",
+  "isNull": false
+ },
+ {
+  "fn": "initcap",
+  "expr": "initcap('ada lovelace')",
+  "type": "string",
+  "value": "Ada Lovelace",
+  "isNull": false
+ },
+ {
+  "fn": "instr",
+  "expr": "instr('hello', 'll')",
+  "type": "int",
+  "value": "3",
+  "isNull": false
+ },
+ {
+  "fn": "instr",
+  "expr": "instr('hello', 'zz')",
+  "type": "int",
+  "value": "0",
+  "isNull": false
+ },
+ {
+  "fn": "int",
+  "expr": "int('42')",
+  "type": "int",
+  "value": "42",
+  "isNull": false
+ },
+ {
+  "fn": "isnan",
+  "expr": "isnan(1)",
+  "type": "boolean",
+  "value": "false",
+  "isNull": false
+ },
+ {
+  "fn": "isnotnull",
+  "expr": "isnotnull(NULL)",
+  "type": "boolean",
+  "value": "false",
+  "isNull": false
+ },
+ {
+  "fn": "isnotnull",
+  "expr": "isnotnull('x')",
+  "type": "boolean",
+  "value": "true",
+  "isNull": false
+ },
+ {
+  "fn": "isnull",
+  "expr": "isnull(NULL)",
+  "type": "boolean",
+  "value": "true",
+  "isNull": false
+ },
+ {
+  "fn": "isnull",
+  "expr": "isnull('x')",
+  "type": "boolean",
+  "value": "false",
+  "isNull": false
+ },
+ {
+  "fn": "last_day",
+  "expr": "last_day('2026-08-01')",
+  "type": "date",
+  "value": "2026-08-31",
+  "isNull": false
+ },
+ {
+  "fn": "lcase",
+  "expr": "lcase('ABC')",
+  "type": "string",
+  "value": "abc",
+  "isNull": false
+ },
+ {
+  "fn": "least",
+  "expr": "least(1250, 100)",
+  "type": "int",
+  "value": "100",
+  "isNull": false
+ },
+ {
+  "fn": "left",
+  "expr": "left('abc', 2)",
+  "type": "string",
+  "value": "ab",
+  "isNull": false
+ },
+ {
+  "fn": "left",
+  "expr": "left('abc', -1)",
+  "type": "string",
+  "value": "",
+  "isNull": false
+ },
+ {
+  "fn": "len",
+  "expr": "len('\u00c9ve')",
+  "type": "int",
+  "value": "3",
+  "isNull": false
+ },
+ {
+  "fn": "length",
+  "expr": "length('\u00c9ve \u00c5dams')",
+  "type": "int",
+  "value": "9",
+  "isNull": false
+ },
+ {
+  "fn": "levenshtein",
+  "expr": "levenshtein('kitten', 'sitting')",
+  "type": "int",
+  "value": "3",
+  "isNull": false
+ },
+ {
+  "fn": "ln",
+  "expr": "ln(1)",
+  "type": "double",
+  "value": "0",
+  "isNull": false
+ },
+ {
+  "fn": "ln",
+  "expr": "ln(0)",
+  "type": "double",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "ln",
+  "expr": "ln(-1)",
+  "type": "double",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "log",
+  "expr": "log(100, 10)",
+  "type": "double",
+  "value": "0.5",
+  "isNull": false
+ },
+ {
+  "fn": "log",
+  "expr": "log(0, 10)",
+  "type": "double",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "log10",
+  "expr": "log10(100)",
+  "type": "double",
+  "value": "2",
+  "isNull": false
+ },
+ {
+  "fn": "log10",
+  "expr": "log10(0)",
+  "type": "double",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "log1p",
+  "expr": "log1p(0)",
+  "type": "double",
+  "value": "0",
+  "isNull": false
+ },
+ {
+  "fn": "log1p",
+  "expr": "log1p(-1)",
+  "type": "double",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "log2",
+  "expr": "log2(8)",
+  "type": "double",
+  "value": "3",
+  "isNull": false
+ },
+ {
+  "fn": "log2",
+  "expr": "log2(0)",
+  "type": "double",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "lower",
+  "expr": "lower('ABC')",
+  "type": "string",
+  "value": "abc",
+  "isNull": false
+ },
+ {
+  "fn": "lpad",
+  "expr": "lpad('ab', 5, '.')",
+  "type": "string",
+  "value": "...ab",
+  "isNull": false
+ },
+ {
+  "fn": "ltrim",
+  "expr": "ltrim('  a')",
+  "type": "string",
+  "value": "a",
+  "isNull": false
+ },
+ {
+  "fn": "luhn_check",
+  "expr": "luhn_check('4111111111111111')",
+  "type": "boolean",
+  "value": "true",
+  "isNull": false
+ },
+ {
+  "fn": "luhn_check",
+  "expr": "luhn_check('4111111111111112')",
+  "type": "boolean",
+  "value": "false",
+  "isNull": false
+ },
+ {
+  "fn": "md5",
+  "expr": "md5('abc')",
+  "type": "string",
+  "value": "900150983cd24fb0d6963f7d28e17f72",
+  "isNull": false
+ },
+ {
+  "fn": "month",
+  "expr": "month('2026-08-31')",
+  "type": "int",
+  "value": "8",
+  "isNull": false
+ },
+ {
+  "fn": "nanvl",
+  "expr": "nanvl(1, 2)",
+  "type": "double",
+  "value": "1",
+  "isNull": false
+ },
+ {
+  "fn": "negative",
+  "expr": "negative(5)",
+  "type": "int",
+  "value": "-5",
+  "isNull": false
+ },
+ {
+  "fn": "nullif",
+  "expr": "nullif('EU', 'EU')",
+  "type": "string",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "nullif",
+  "expr": "nullif('US', 'EU')",
+  "type": "string",
+  "value": "US",
+  "isNull": false
+ },
+ {
+  "fn": "nullifzero",
+  "expr": "nullifzero(0)",
+  "type": "int",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "nullifzero",
+  "expr": "nullifzero(5)",
+  "type": "int",
+  "value": "5",
+  "isNull": false
+ },
+ {
+  "fn": "nvl",
+  "expr": "nvl(NULL, 'fallback')",
+  "type": "string",
+  "value": "fallback",
+  "isNull": false
+ },
+ {
+  "fn": "nvl",
+  "expr": "nvl('x', 'fallback')",
+  "type": "string",
+  "value": "x",
+  "isNull": false
+ },
+ {
+  "fn": "nvl2",
+  "expr": "nvl2(NULL, 'notnull', 'isnull')",
+  "type": "string",
+  "value": "isnull",
+  "isNull": false
+ },
+ {
+  "fn": "nvl2",
+  "expr": "nvl2('x', 'notnull', 'isnull')",
+  "type": "string",
+  "value": "notnull",
+  "isNull": false
+ },
+ {
+  "fn": "octet_length",
+  "expr": "octet_length('abc')",
+  "type": "int",
+  "value": "3",
+  "isNull": false
+ },
+ {
+  "fn": "pmod",
+  "expr": "pmod(-7, 3)",
+  "type": "int",
+  "value": "2",
+  "isNull": false
+ },
+ {
+  "fn": "pmod",
+  "expr": "pmod(7, 3)",
+  "type": "int",
+  "value": "1",
+  "isNull": false
+ },
+ {
+  "fn": "positive",
+  "expr": "positive(-5)",
+  "type": "int",
+  "value": "-5",
+  "isNull": false
+ },
+ {
+  "fn": "pow",
+  "expr": "pow(2, 10)",
+  "type": "double",
+  "value": "1024",
+  "isNull": false
+ },
+ {
+  "fn": "power",
+  "expr": "power(2, 10)",
+  "type": "double",
+  "value": "1024",
+  "isNull": false
+ },
+ {
+  "fn": "quote",
+  "expr": "quote('it''s')",
+  "type": "string",
+  "value": "'it\\'s'",
+  "isNull": false
+ },
+ {
+  "fn": "radians",
+  "expr": "radians(180)",
+  "type": "double",
+  "value": "3.14159265",
+  "isNull": false
+ },
+ {
+  "fn": "regexp_replace",
+  "expr": "regexp_replace('ada@x.com', '^[a-z]+@', 'redacted@')",
+  "type": "string",
+  "value": "redacted@x.com",
+  "isNull": false
+ },
+ {
+  "fn": "repeat",
+  "expr": "repeat('ab', 3)",
+  "type": "string",
+  "value": "ababab",
+  "isNull": false
+ },
+ {
+  "fn": "repeat",
+  "expr": "repeat('ab', -1)",
+  "type": "string",
+  "value": "",
+  "isNull": false
+ },
+ {
+  "fn": "replace",
+  "expr": "replace('a@example.com', '@example.com')",
+  "type": "string",
+  "value": "a",
+  "isNull": false
+ },
+ {
+  "fn": "replace",
+  "expr": "replace('US', 'US', 'USA')",
+  "type": "string",
+  "value": "USA",
+  "isNull": false
+ },
+ {
+  "fn": "reverse",
+  "expr": "reverse('abc')",
+  "type": "string",
+  "value": "cba",
+  "isNull": false
+ },
+ {
+  "fn": "right",
+  "expr": "right('abc', 2)",
+  "type": "string",
+  "value": "bc",
+  "isNull": false
+ },
+ {
+  "fn": "right",
+  "expr": "right('abc', -1)",
+  "type": "string",
+  "value": "",
+  "isNull": false
+ },
+ {
+  "fn": "rint",
+  "expr": "rint(2.5)",
+  "type": "double",
+  "value": "2",
+  "isNull": false
+ },
+ {
+  "fn": "rint",
+  "expr": "rint(3.5)",
+  "type": "double",
+  "value": "4",
+  "isNull": false
+ },
+ {
+  "fn": "round",
+  "expr": "round(2.5)",
+  "type": "decimal(*,0)",
+  "value": "3",
+  "isNull": false
+ },
+ {
+  "fn": "round",
+  "expr": "round(-17.25, 1)",
+  "type": "decimal(*,1)",
+  "value": "-17.3",
+  "isNull": false
+ },
+ {
+  "fn": "rpad",
+  "expr": "rpad('ab', 5, '*')",
+  "type": "string",
+  "value": "ab***",
+  "isNull": false
+ },
+ {
+  "fn": "rtrim",
+  "expr": "rtrim('a  ')",
+  "type": "string",
+  "value": "a",
+  "isNull": false
+ },
+ {
+  "fn": "sec",
+  "expr": "sec(0)",
+  "type": "double",
+  "value": "1",
+  "isNull": false
+ },
+ {
+  "fn": "sha2",
+  "expr": "sha2('abc', 256)",
+  "type": "string",
+  "value": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+  "isNull": false
+ },
+ {
+  "fn": "sha2",
+  "expr": "sha2('abc', 512)",
+  "type": "string",
+  "value": "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
+  "isNull": false
+ },
+ {
+  "fn": "sign",
+  "expr": "sign(-5)",
+  "type": "double",
+  "value": "-1",
+  "isNull": false
+ },
+ {
+  "fn": "sign",
+  "expr": "sign(0)",
+  "type": "double",
+  "value": "0",
+  "isNull": false
+ },
+ {
+  "fn": "signum",
+  "expr": "signum(-5)",
+  "type": "double",
+  "value": "-1",
+  "isNull": false
+ },
+ {
+  "fn": "signum",
+  "expr": "signum(5)",
+  "type": "double",
+  "value": "1",
+  "isNull": false
+ },
+ {
+  "fn": "sin",
+  "expr": "sin(0)",
+  "type": "double",
+  "value": "0",
+  "isNull": false
+ },
+ {
+  "fn": "sinh",
+  "expr": "sinh(1)",
+  "type": "double",
+  "value": "1.17520119",
+  "isNull": false
+ },
+ {
+  "fn": "soundex",
+  "expr": "soundex('Robert')",
+  "type": "string",
+  "value": "R163",
+  "isNull": false
+ },
+ {
+  "fn": "soundex",
+  "expr": "soundex('Rupert')",
+  "type": "string",
+  "value": "R163",
+  "isNull": false
+ },
+ {
+  "fn": "space",
+  "expr": "space(3)",
+  "type": "string",
+  "value": "   ",
+  "isNull": false
+ },
+ {
+  "fn": "split_part",
+  "expr": "split_part('a,b,c', ',', 2)",
+  "type": "string",
+  "value": "b",
+  "isNull": false
+ },
+ {
+  "fn": "sqrt",
+  "expr": "sqrt(9)",
+  "type": "double",
+  "value": "3",
+  "isNull": false
+ },
+ {
+  "fn": "sqrt",
+  "expr": "sqrt(-1)",
+  "type": "double",
+  "value": "NaN",
+  "isNull": false
+ },
+ {
+  "fn": "startswith",
+  "expr": "startswith('hello', 'he')",
+  "type": "boolean",
+  "value": "true",
+  "isNull": false
+ },
+ {
+  "fn": "string",
+  "expr": "string(42)",
+  "type": "string",
+  "value": "42",
+  "isNull": false
+ },
+ {
+  "fn": "substr",
+  "expr": "substr('abcdef', 2, 3)",
+  "type": "string",
+  "value": "bcd",
+  "isNull": false
+ },
+ {
+  "fn": "substring",
+  "expr": "substring('abcdef', 2, 3)",
+  "type": "string",
+  "value": "bcd",
+  "isNull": false
+ },
+ {
+  "fn": "substring_index",
+  "expr": "substring_index('a.b.c', '.', 2)",
+  "type": "string",
+  "value": "a.b",
+  "isNull": false
+ },
+ {
+  "fn": "substring_index",
+  "expr": "substring_index('a.b.c', '.', -2)",
+  "type": "string",
+  "value": "b.c",
+  "isNull": false
+ },
+ {
+  "fn": "tan",
+  "expr": "tan(0)",
+  "type": "double",
+  "value": "0",
+  "isNull": false
+ },
+ {
+  "fn": "tanh",
+  "expr": "tanh(1)",
+  "type": "double",
+  "value": "0.761594156",
+  "isNull": false
+ },
+ {
+  "fn": "to_date",
+  "expr": "to_date('2026-08-31')",
+  "type": "date",
+  "value": "2026-08-31",
+  "isNull": false
+ },
+ {
+  "fn": "translate",
+  "expr": "translate('abcd', 'abc', 'xy')",
+  "type": "string",
+  "value": "xyd",
+  "isNull": false
+ },
+ {
+  "fn": "trim",
+  "expr": "trim('  a  ')",
+  "type": "string",
+  "value": "a",
+  "isNull": false
+ },
+ {
+  "fn": "ucase",
+  "expr": "ucase('abc')",
+  "type": "string",
+  "value": "ABC",
+  "isNull": false
+ },
+ {
+  "fn": "unbase64",
+  "expr": "unbase64('aGVsbG8=')",
+  "type": "binary",
+  "value": "hello",
+  "isNull": false
+ },
+ {
+  "fn": "unhex",
+  "expr": "unhex('616263')",
+  "type": "binary",
+  "value": "abc",
+  "isNull": false
+ },
+ {
+  "fn": "upper",
+  "expr": "upper('abc')",
+  "type": "string",
+  "value": "ABC",
+  "isNull": false
+ },
+ {
+  "fn": "url_decode",
+  "expr": "url_decode('a+b%26c')",
+  "type": "string",
+  "value": "a b&c",
+  "isNull": false
+ },
+ {
+  "fn": "url_encode",
+  "expr": "url_encode('a b&c')",
+  "type": "string",
+  "value": "a+b%26c",
+  "isNull": false
+ },
+ {
+  "fn": "year",
+  "expr": "year('2026-08-31')",
+  "type": "int",
+  "value": "2026",
+  "isNull": false
+ },
+ {
+  "fn": "zeroifnull",
+  "expr": "zeroifnull(NULL)",
+  "type": "int",
+  "value": "0",
+  "isNull": false
+ },
+ {
+  "fn": "zeroifnull",
+  "expr": "zeroifnull(5)",
+  "type": "int",
+  "value": "5",
+  "isNull": false
+ }
+]

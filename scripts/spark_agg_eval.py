@@ -7,6 +7,11 @@ the scalar harness does. Comparison against the Go output is inline at the
 end, so no separate diff script is needed.
 """
 import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from conform_canonical import canonical
 import math
 import subprocess
 import sys
@@ -30,22 +35,6 @@ spark = (
 spark.sparkContext.setLogLevel("ERROR")
 
 
-def canonical(v):
-    if v is None:
-        return ""
-    if isinstance(v, bool):
-        return "true" if v else "false"
-    if isinstance(v, int):
-        return "%.9g" % float(v)
-    if isinstance(v, float):
-        if math.isnan(v):
-            return "NaN"
-        if math.isinf(v):
-            return "Infinity" if v > 0 else "-Infinity"
-        return "%.9g" % v
-    if isinstance(v, list):
-        return "[" + ",".join(canonical(x) for x in v) + "]"
-    return str(v)
 
 
 def sql_type(t):

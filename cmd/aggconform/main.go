@@ -18,12 +18,11 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"sort"
-	"strings"
 
 	"github.com/xogtatech/snook-etl/internal/aggregate"
+	"github.com/xogtatech/snook-etl/internal/conform"
 	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
@@ -142,12 +141,12 @@ func runCase(c aggCase) ([][]string, error) {
 		keyCells := make([]string, nKeys)
 		sortKey := ""
 		for k := 0; k < nKeys; k++ {
-			keyCells[k] = canonical(out.At(r, k))
+			keyCells[k] = conform.Canonical(out.At(r, k))
 			sortKey += keyCells[k] + "\x00"
 		}
 		cells := make([]string, 0, len(c.Aggs))
 		for i := range c.Aggs {
-			cells = append(cells, canonical(out.At(r, nKeys+i)))
+			cells = append(cells, conform.Canonical(out.At(r, nKeys+i)))
 		}
 		rowsOut = append(rowsOut, keyed{sortKey, append(keyCells, cells...)})
 	}
@@ -190,42 +189,4 @@ func coerceCell(raw any, k frame.Kind, caseName string, r, c int) (frame.Value, 
 	}
 	return frame.Value{}, fmt.Errorf(
 		"%s: row %d col %d: %v is not a %s", caseName, r+1, c+1, raw, k)
-}
-
-// canonical renders one cell so both engines are compared on meaning rather
-// than formatting — the same rules the scalar harness uses.
-func canonical(v frame.Value) string {
-	if v.Null {
-		return ""
-	}
-	switch v.Kind {
-	case frame.KindFloat:
-		if math.IsNaN(v.F) {
-			return "NaN"
-		}
-		if math.IsInf(v.F, 0) {
-			if v.F > 0 {
-				return "Infinity"
-			}
-			return "-Infinity"
-		}
-		return fmt.Sprintf("%.9g", v.F)
-	case frame.KindInt:
-		return fmt.Sprintf("%.9g", float64(v.I))
-	case frame.KindBool:
-		if v.B {
-			return "true"
-		}
-		return "false"
-	case frame.KindList:
-		// A collector's cell, rendered elementwise so the comparison is on the
-		// elements and their order rather than on either engine's formatting.
-		parts := make([]string, 0, v.ListLen())
-		for i := 0; i < v.ListLen(); i++ {
-			parts = append(parts, canonical(v.ListAt(i)))
-		}
-		return "[" + strings.Join(parts, ",") + "]"
-	default:
-		return v.String()
-	}
 }
