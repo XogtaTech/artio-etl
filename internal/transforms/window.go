@@ -45,13 +45,34 @@ type WindowOrder struct {
 	Desc   bool
 }
 
+// windowNames are the registered window functions.
+//
+// They live in a list rather than a switch so that something can enumerate
+// them. internal/envelope states how many operations this engine supports and
+// checks that claim against the registries; a set that can only be asked about
+// one name at a time cannot be counted, and an engine that cannot count its
+// own operations cannot honestly declare them.
+var windowNames = []string{
+	"row_number", "rank", "dense_rank", "percent_rank", "cume_dist",
+	"ntile", "lag", "lead", "nth_value", "first_value", "last_value",
+}
+
+// WindowNames lists the registered window functions.
+func WindowNames() []string {
+	out := make([]string, len(windowNames))
+	copy(out, windowNames)
+
+	return out
+}
+
 // WindowKnown reports whether fn is one of the registered window functions.
 func WindowKnown(fn string) bool {
-	switch fn {
-	case "row_number", "rank", "dense_rank", "percent_rank", "cume_dist",
-		"ntile", "lag", "lead", "nth_value", "first_value", "last_value":
-		return true
+	for _, name := range windowNames {
+		if name == fn {
+			return true
+		}
 	}
+
 	return false
 }
 

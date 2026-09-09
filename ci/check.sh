@@ -38,6 +38,19 @@ go build -o "$(mktemp -d)/" ./...
 # -race because the engine is concurrent by design: streaming joins probe on
 # several workers, targets write several part files, and the progress collector
 # is read by an HTTP handler while the run writes to it.
+echo "== supported execution contract"
+# docs/SUPPORTED.md is generated from internal/envelope. Regenerating it here
+# and failing on a difference is what stops the support statement drifting away
+# from the engine it describes: the claim and the behaviour are one object, and
+# this is the join. internal/envelope's own tests check the other direction —
+# that every operation the authoring registry offers is one the planner can
+# actually resolve.
+go run ./cmd/supported -o "$(mktemp -d)/SUPPORTED.md"
+go run ./cmd/supported -o - | diff -u docs/SUPPORTED.md - || {
+	echo "docs/SUPPORTED.md is stale; run: go run ./cmd/supported" >&2
+	exit 1
+}
+
 echo "== test"
 go test ./... -race -count=1 -timeout=900s
 
