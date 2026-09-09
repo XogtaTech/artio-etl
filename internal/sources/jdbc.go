@@ -846,9 +846,31 @@ func convert(v any, k frame.Kind, scale int32) frame.Value {
 	}
 }
 
-func parseInto(s string, k frame.Kind) frame.Value {
+func parseInto(s string, k frame.Kind) frame.Value { return parseIntoField(s, frame.Field{Kind: k}) }
+
+// parseIntoField reads a driver's text into the declared type.
+//
+// It takes the field rather than the kind because a decimal is not a type
+// without its scale: "12.5" is 125 at scale 1 and 1250 at scale 2, and a
+// parser told only "decimal" has to guess. When the decimal kind was added,
+// this function was not given a case for it, so a text column declared
+// decimal fell past every case to the null at the bottom — a money column
+// that read as empty rather than as wrong, which is harder to notice and no
+// better.
+func parseIntoField(s string, f frame.Field) frame.Value {
 	s = strings.TrimSpace(s)
+	k := f.Kind
 	switch k {
+	case frame.KindDecimal:
+		// At the column's own scale, so the value that lands is the value the
+		// schema promised. A string that is not a number stays null, as it
+		// does for every other kind here.
+		unscaled, err := decimal.Parse(s, f.Scale())
+		if err != nil {
+			return frame.NullOf(k)
+		}
+
+		return frame.Decimal(unscaled, f.Scale())
 	case frame.KindInt:
 		var i int64
 		if _, err := fmt.Sscanf(s, "%d", &i); err == nil {

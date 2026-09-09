@@ -225,7 +225,7 @@ func valueFromArrow(col arrow.Array, i int, want frame.Field) frame.Value {
 		if k == frame.KindString {
 			return frame.Str(a.Value(i))
 		}
-		return parseInto(a.Value(i), k)
+		return parseIntoField(a.Value(i), want)
 	case *array.LargeString:
 		return frame.Str(a.Value(i))
 	case *array.Date32:
