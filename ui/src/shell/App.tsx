@@ -11,13 +11,11 @@ import './theme.css'
 import {
   ConnectionIcon,
   LineageIcon,
-  MoonIcon,
   OverviewIcon,
   PipelineIcon,
   RefreshIcon,
   RunsIcon,
   SettingsIcon,
-  SunIcon,
 } from './icons'
 import { listPipelines, type ApiStatus, type PipelineSummary } from '../api/client'
 import { PipelinesScreen } from '../screens/PipelinesScreen'
@@ -30,13 +28,17 @@ import {
 } from '../screens/OtherScreens'
 
 import { BrandMark } from '../brand/BrandMark'
+import { CommandPalette } from './CommandPalette'
+import { useSystemTheme } from './useSystemTheme'
+import { GitRemoteScreen } from '../screens/GitRemoteScreen'
+import './workbench.css'
 
 /** The ingestion tool's address, overridable for a deployment that splits
  *  the two across hosts. */
 const INGESTION_URL =
   (import.meta.env.VITE_INGESTION_URL as string | undefined) ?? 'http://localhost:5199'
 
-type ScreenName = 'overview' | 'pipelines' | 'lineage' | 'connections' | 'runs' | 'settings'
+type ScreenName = 'overview' | 'pipelines' | 'lineage' | 'connections' | 'runs' | 'git' | 'settings'
 
 const SCREENS: Array<{ id: ScreenName; label: string; icon: JSX.Element; eyebrow: string }> = [
   { id: 'overview', label: 'Overview', icon: <OverviewIcon />, eyebrow: 'xogtatech · data platform' },
@@ -44,29 +46,36 @@ const SCREENS: Array<{ id: ScreenName; label: string; icon: JSX.Element; eyebrow
   { id: 'lineage', label: 'Lineage', icon: <LineageIcon />, eyebrow: 'across every pipeline' },
   { id: 'connections', label: 'Connections', icon: <ConnectionIcon />, eyebrow: 'registry' },
   { id: 'runs', label: 'Runs', icon: <RunsIcon />, eyebrow: 'execution history' },
+  { id: 'git', label: 'Git remote', icon: <LineageIcon />, eyebrow: 'GitHub Cloud / Bitbucket Cloud publishing' },
   { id: 'settings', label: 'Settings', icon: <SettingsIcon />, eyebrow: 'workspace' },
 ]
 
-// Deliberately unrenamed: this is a localStorage key, and changing it would
-// silently reset the saved theme for everyone who has already chosen one.
-const THEME_KEY = 'etl-engine-theme'
-
 export const App = () => {
   const [screen, setScreen] = useState<ScreenName>('pipelines')
-  const [theme, setTheme] = useState<'light' | 'dark'>(
-    () => (localStorage.getItem(THEME_KEY) as 'light' | 'dark') ?? 'light',
-  )
+  const theme = useSystemTheme()
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const [pipelines, setPipelines] = useState<PipelineSummary[]>([])
   const [status, setStatus] = useState<ApiStatus>('offline')
   const [reloads, setReloads] = useState(0)
+  const [gitChanges, setGitChanges] = useState(0)
   // Set when the lineage graph sends the reader to a pipeline; the designer
   // reads it and opens that document.
   const [openPipeline, setOpenPipeline] = useState<string | null>(null)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    localStorage.setItem(THEME_KEY, theme)
   }, [theme])
+
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.isComposing && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -88,7 +97,8 @@ export const App = () => {
 
   return (
     <div className="shell">
-      <nav className="sidebar">
+      <a className="skip-link" href="#main-content">Skip to main content</a>
+      <nav className="sidebar" aria-label="Main navigation">
         <div className="brand">
           <span className="brand-mark"><BrandMark height={40} /></span>
           <div>
@@ -105,16 +115,24 @@ export const App = () => {
         </a>
 
         <div className="nav">
-          {SCREENS.map((entry) => (
+          {[
+            { label: 'Develop', ids: ['overview', 'pipelines', 'lineage'] },
+            { label: 'Operate', ids: ['connections', 'runs'] },
+            { label: 'Workspace', ids: ['git', 'settings'] },
+          ].map((group) => <div className="nav-group" key={group.label}>
+            <div className="label nav-label">{group.label}</div>
+            {SCREENS.filter((entry) => group.ids.includes(entry.id)).map((entry) => (
             <button
               key={entry.id}
               className={`nav-item${screen === entry.id ? ' active' : ''}`}
+              aria-current={screen === entry.id ? 'page' : undefined}
               onClick={() => setScreen(entry.id)}
             >
               {entry.icon}
               {entry.label}
             </button>
-          ))}
+            ))}
+          </div>)}
         </div>
 
         <div className="sidebar-foot">
@@ -123,13 +141,17 @@ export const App = () => {
         </div>
       </nav>
 
-      <main className="main">
+      <main className="main" id="main-content" tabIndex={-1}>
         <header className="header">
           <div>
-            <div className="label">{current.eyebrow}</div>
+            <div className="breadcrumb">Workspace <span aria-hidden="true">/</span> <span>Snook ETL</span></div>
             <h1>{current.label}</h1>
+            <p className="header-description">{current.eyebrow}</p>
           </div>
           <div className="header-actions">
+            <button className="button command-trigger" onClick={() => setPaletteOpen(true)} aria-haspopup="dialog">
+              Search screens <kbd>⌘ / Ctrl K</kbd>
+            </button>
             <button
               className="icon-button"
               onClick={() => setReloads((count) => count + 1)}
@@ -138,27 +160,24 @@ export const App = () => {
             >
               <RefreshIcon />
             </button>
-            <button
-              className="icon-button"
-              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              title="Toggle theme"
-              aria-label="Toggle theme"
-            >
-              {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
-            </button>
+            <span className="chip gray">System theme: {theme}</span>
           </div>
         </header>
 
         <div className={`content${screen === 'pipelines' || screen === 'lineage' ? ' flush' : ''}`}>
           {screen === 'overview' && <OverviewScreen pipelines={pipelines} offline={offline} />}
-          {screen === 'pipelines' && (
+          <div className="pipeline-screen" hidden={screen !== 'pipelines'}>
             <PipelinesScreen
+              active={screen === 'pipelines' && !paletteOpen}
+              gitRefreshKey={gitChanges + reloads}
+              onConfigureGit={() => setScreen('git')}
               pipelines={pipelines}
               offline={offline}
               onReload={() => setReloads((count) => count + 1)}
               openName={openPipeline}
+              onOpenHandled={() => setOpenPipeline(null)}
             />
-          )}
+          </div>
           {screen === 'connections' && <ConnectionsScreen offline={offline} />}
           {screen === 'lineage' && (
             <LineageScreen
@@ -170,15 +189,21 @@ export const App = () => {
             />
           )}
           {screen === 'runs' && <RunsScreen offline={offline} />}
+          {screen === 'git' && <GitRemoteScreen refreshKey={reloads} onChanged={() => setGitChanges((value) => value + 1)} />}
           {screen === 'settings' && (
             <SettingsScreen
               theme={theme}
-              onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
               apiStatus={status}
             />
           )}
         </div>
       </main>
+      {paletteOpen && <CommandPalette destinations={SCREENS} onClose={() => setPaletteOpen(false)}
+        onNavigate={(id) => {
+          const destination = SCREENS.find((entry) => entry.id === id)
+          if (destination) setScreen(destination.id)
+          setPaletteOpen(false)
+        }} />}
     </div>
   )
 }

@@ -1,8 +1,8 @@
 # ui/
 
-**React + Vite** web app — the design surface. Follows the xogtatech house design system used by Palate and Raaga (sidebar shell with active-pill nav, "BY XOGTATECH" brand block, eyebrow+title headers, small-caps labels, white rounded cards, blue primary buttons, dark-mode toggle).
+**React + Vite** web app — the design surface. Follows the xogtatech house design system used by Palate and Raaga (sidebar shell with active-pill nav, "BY XOGTATECH" brand block, eyebrow+title headers, small-caps labels, white rounded cards, blue primary buttons, system-driven light/dark theme).
 
-The UI produces and consumes **pipeline JSON** exclusively — it never talks to Spark directly. Saving commits the JSON to Bitbucket via the API service; loading re-renders any valid JSON back onto the canvas (round-trip fidelity is a hard requirement).
+The UI produces and consumes **pipeline JSON** exclusively — it never talks to Spark directly. Save writes a local pipeline file through the control-plane API; **Save does not publish to Git**. Loading re-renders valid JSON back onto the canvas (round-trip fidelity is a hard requirement).
 
 Layout:
 
@@ -21,7 +21,101 @@ Layout:
 - `src/state/` — canvas/pipeline state and JSON (de)serialization against `schemas/pipeline.schema.json`
 - `src/screens/` — one module per screen, assembled by the shell
 
-Screens (v1): Overview, Pipelines (list + canvas editor), Connections, Runs, Settings.
+Screens: Overview, Pipelines (list + canvas editor), Lineage, Connections, Runs, Git remote, Settings.
+
+## Git remote and publishing
+
+- **Workspace → Git remote** (also available in the navigation palette and from
+  the editor's **Configure Git** button) manages server-side settings through
+  `GET/PUT/DELETE /v1/remote`. Unconfigured is a successful response with
+  `configured: false`; unavailable means the service could not supply its state.
+  Retry/reload is explicit. Forget requires confirmation and removes **settings
+  only**, never remote repositories, branches or files.
+- The backend contract supports **GitHub Cloud (github.com)** and **Bitbucket
+  Cloud (bitbucket.org)** only. No enterprise server or custom API base URL is
+  supported. Supply an owner/repo or workspace/repo, branch (default `main`),
+  directory (default `pipelines`), and exactly one **server environment-variable
+  name** or **server token-file path**. Bitbucket username is optional. These
+  are references, not tokens: the browser neither requests nor resolves secret
+  values, reads local files, nor persists Git configuration in browser storage.
+- Open **Publish to Git**, review the displayed repository, branch, directory
+  and settings revision, and check **I reviewed this Git target**. Choose
+  **Commit to branch** (direct push) or **Open pull request**, edit the commit
+  message, and confirm the repository, branch, directory, mode and saved revision
+  in the native confirmation prompt. Saving and keyboard shortcuts never publish.
+- Publishing requires a clean, saved control-plane document, a non-local saved
+  revision, no validation problems, no pending save, and a reviewed remote
+  revision. Drafts and bundled/offline examples cannot be published. Local Save
+  and publishing share a lock; neither can start during the other, and document
+  replacement is blocked until completion. Editing can continue: responses never
+  overwrite newer edits or claim those edits were published. Save reports
+  **Saved revision** and file path; publishing reports its captured saved revision.
+- Requests use `POST /v1/pipelines/{encodeURIComponent(path)}/publish` with
+  `{mode, message, expectedCommitSha, expectedRemoteRevision}`. The exact reviewed
+  settings revision is sent, not a fresh unreviewed target. Opening the panel,
+  returning to the editor, refreshing, and settings changes re-fetch the remote
+  and clear target approval. The backend must reject stale file/settings hashes
+  with `409`. No write is automatically retried. Refresh and review; if the file
+  changed, refresh the listing and switch away/back to load the saved document
+  (download unsaved work first). A failed network response may follow a completed
+  remote write: inspect the remote before attempting it again.
+- A PR operation may commit successfully while PR creation fails. Any returned
+  warning is displayed verbatim as text; missing PR confirmation is not reported
+  as a successfully opened PR. The response's `commit` is a **web URL**, not a
+  SHA, and can be empty. Commit/file/PR links are rendered only for HTTPS URLs on
+  github.com or bitbucket.org, without userinfo or custom ports, with
+  `noopener noreferrer`. API errors use structured detail/validation messages;
+  network/server errors never dump raw responses or exception text.
+
+Git tests use mocked HTTP and component interactions, not live providers. Backend
+deployment, credential provisioning, provider authorization, and end-to-end cloud
+verification are separate from this UI implementation.
+
+## Workbench navigation and editing
+
+- **Navigate without losing a draft.** The shell keeps the pipeline editor
+  mounted while another screen is visible. Sidebar and command-palette
+  navigation preserve the document, selection, and history. Picking a different
+  pipeline, starting another draft, or following lineage to a different document
+  asks before discarding unsaved edits. Refreshing the listing does not replace
+  the open document. Unsaved documents also register a browser tab-exit guard.
+- **Command palette:** Cmd/Ctrl+K searches screen names and descriptions.
+  Arrow keys browse, Enter navigates, and Escape closes and restores focus.
+  This is a navigation-only modal: it cannot run, save, or delete anything.
+  The first keyboard stop is a skip link to the main workspace.
+- **Undo/redo:** buttons or Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z. Text inputs,
+  textareas, selects, and contenteditable controls retain native undo. Selection
+  does not add history entries. New edits invalidate redo; loading another
+  document resets both stacks. Up to **48 undo steps** are retained, keeping
+  history, present, and saved baseline to at most **50 document references**.
+  Save acknowledgements update the baseline without replacing newer edits.
+- **Problems:** open the validation pill and select a problem to inspect its
+  owning source/join (including that dataframe's targets), frame it on the
+  canvas, and focus the inspector. Pipeline-wide or unresolved paths open
+  pipeline details. Links use validator JSON pointers, not message text.
+- **Responsive authoring:** two-row controls wrap at smaller widths; Inspector
+  toggles the details panel and stacks beneath the canvas on narrow screens.
+  Live-run monitoring is tucked under an explicit disclosure; opening it does
+  not connect until Watch a run is pressed.
+- **Appearance:** cool-neutral light surfaces, a dark theme, grouped navigation,
+  workspace breadcrumbs, and high-contrast keyboard focus. Product marks are
+  unchanged. Appearance follows the operating system automatically using
+  `prefers-color-scheme: dark`, including changes while the app is open. No
+  preference, unavailable browser support, or a throwing `matchMedia` defaults
+  to **light**. The header and Settings display **System theme: dark/light**;
+  there is no manual toggle. Change appearance in your operating system.
+  Modern and legacy media-query listeners are guarded and removed on unmount.
+  Old saved `etl-engine-theme` choices are ignored: theme storage is never read,
+  written, or cleared. **Pipeline documents and credentials are never persisted to
+  localStorage.** Drafts/history remain in memory, not across reloads or crashes;
+  use Download or a successful Save to keep the document.
+
+Regression coverage includes document history, navigation/discard safety,
+in-flight saves, keyboard/modal focus, validator-path navigation, and denied
+theme storage; theme tests cover OS startup/changes, light fallbacks, ignored
+saved choices, and modern/legacy listener cleanup. Run `npm test` and `npm run build`. Component tests mock the API
+and canvas geometry; they do not contact live services. Offline examples are
+still validated honestly and may show problems against the current schema.
 
 ## Running it
 
@@ -46,7 +140,7 @@ When the API is not running the editor loads the two pipelines in `examples/`
 and shows an explicit **offline** state — a missing backend must not look like a
 working system with no data.
 
-Saving sends the SHA the document was loaded at. If someone else committed
+Saving sends the SHA the document was loaded at. If someone else saved
 first the API answers `409` and the editor says so, naming the current SHA:
 nothing is overwritten, and the edit is re-based by re-opening the pipeline.
 

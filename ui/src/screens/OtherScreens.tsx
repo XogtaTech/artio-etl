@@ -273,11 +273,9 @@ const RunsEmpty = () => (
 
 export const SettingsScreen = ({
   theme,
-  onToggleTheme,
   apiStatus,
 }: {
   theme: 'light' | 'dark'
-  onToggleTheme: () => void
   apiStatus: string
 }) => (
   <div className="card list-card">
@@ -285,13 +283,11 @@ export const SettingsScreen = ({
       <div>
         <div style={{ fontWeight: 600 }}>Appearance</div>
         <div className="description">
-          Theme tokens are defined once in the shell and consumed everywhere, so both modes stay
-          consistent without per-component overrides.
+          Your operating system controls the theme. Changes to its light/dark setting apply
+          automatically. If no system preference is available, light is the default.
         </div>
       </div>
-      <button className="button" onClick={onToggleTheme}>
-        {theme === 'dark' ? 'Switch to light' : 'Switch to dark'}
-      </button>
+      <span className="chip gray">System theme: {theme}</span>
     </div>
     <div className="settings-row">
       <div>

@@ -488,13 +488,76 @@ export const editorReducer = (state: EditorState, action: EditorAction): EditorS
   }
 }
 
-export const useEditor = (initial: PipelineDocument, commitSha = 'local') => {
-  const [state, dispatch] = useReducer(editorReducer, {
+// At most 50 document references: 48 history entries, present, and baseline.
+// Documents stay immutable and in memory only; selection is never a snapshot.
+export const HISTORY_LIMIT = 48
+export interface EditorHistory {
+  present: EditorState
+  baseline: PipelineDocument
+  past: PipelineDocument[]
+  future: PipelineDocument[]
+}
+export type HistoryAction = EditorAction | { type: 'undo' } | { type: 'redo' }
+  | { type: 'saved'; document: PipelineDocument; commitSha: string }
+
+export const createHistory = (initial: PipelineDocument, commitSha = 'local'): EditorHistory => ({
+  present: {
     document: initial,
     selectedNodeName: null,
     dirty: false,
     baseCommitSha: commitSha,
-  })
+  },
+  baseline: initial,
+  past: [],
+  future: [],
+})
+
+const equalDocument = (a: PipelineDocument, b: PipelineDocument) =>
+  a === b || JSON.stringify(a) === JSON.stringify(b)
+
+const restoreDocument = (state: EditorState, document: PipelineDocument, baseline: PipelineDocument): EditorState => ({
+  ...state,
+  document,
+  dirty: !equalDocument(document, baseline),
+  selectedNodeName: state.selectedNodeName && dataframeNames(document).includes(state.selectedNodeName)
+    ? state.selectedNodeName : null,
+})
+
+export const historyReducer = (history: EditorHistory, action: HistoryAction): EditorHistory => {
+  if (action.type === 'load') return createHistory(action.document, action.commitSha)
+  if (action.type === 'saved') {
+    // A late save response must not replace edits made while it was in flight.
+    return { ...history, baseline: action.document, present: {
+      ...history.present, baseCommitSha: action.commitSha,
+      dirty: !equalDocument(history.present.document, action.document),
+    } }
+  }
+  if (action.type === 'undo' || action.type === 'redo') {
+    const undo = action.type === 'undo'
+    const source = undo ? history.past : history.future
+    const document = source.at(-1)
+    if (!document) return history
+    return {
+      ...history,
+      present: restoreDocument(history.present, document, history.baseline),
+      past: undo ? history.past.slice(0, -1) : [...history.past, history.present.document],
+      future: undo ? [...history.future, history.present.document] : history.future.slice(0, -1),
+    }
+  }
+  const next = editorReducer(history.present, action)
+  if (action.type === 'select') return { ...history, present: next }
+  if (equalDocument(next.document, history.present.document)) return history
+  return {
+    ...history,
+    present: restoreDocument(next, next.document, history.baseline),
+    past: [...history.past, history.present.document].slice(-HISTORY_LIMIT),
+    future: [],
+  }
+}
+
+export const useEditor = (initial: PipelineDocument, commitSha = 'local') => {
+  const [history, dispatch] = useReducer(historyReducer, undefined, () => createHistory(initial, commitSha))
+  const state = history.present
 
   // Validation is derived, not stored: a stored copy can disagree with the
   // document it describes.
@@ -506,7 +569,7 @@ export const useEditor = (initial: PipelineDocument, commitSha = 'local') => {
     [],
   )
 
-  return { state, dispatch, problems, load }
+  return { state, dispatch, problems, load, canUndo: history.past.length > 0, canRedo: history.future.length > 0 }
 }
 
 /** Attach or remove a guard without leaving an empty key behind. */

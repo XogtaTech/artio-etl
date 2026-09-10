@@ -1,0 +1,21 @@
+.git-settings { max-width: 860px; padding: 24px; }
+.git-settings h2 { margin: 8px 0; }
+.git-settings p, .git-publish p { line-height: 1.6; overflow-wrap: anywhere; }
+.git-fields { border: 0; padding: 0; margin: 22px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.git-fields legend { font-weight: 650; margin-bottom: 16px; }
+.git-fields label, .git-publish label { display: flex; flex-direction: column; gap: 7px; font-weight: 600; }
+.git-fields input, .git-fields select { width: 100%; min-width: 0; }
+.git-fields p, .git-fields .git-actions { grid-column: 1 / -1; }
+.git-fields p { color: var(--text-muted); margin: 0; font-weight: 400; }
+.git-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+.git-publish { flex: none; border-bottom: 1px solid var(--border); background: var(--card); padding: 12px 16px; max-height: 45vh; overflow: auto; }
+.git-publish summary { cursor: pointer; font-weight: 650; width: fit-content; }
+.git-publish textarea { max-width: 680px; width: 100%; min-height: 66px; }
+.git-target { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 12px 0; }
+.git-target div { min-width: 0; }
+.git-target dt { color: var(--text-muted); font-size: 12px; }
+.git-target dd { margin: 4px 0; font-family: var(--mono); overflow-wrap: anywhere; }
+.git-result { border-left: 3px solid var(--blue-600); padding: 4px 12px; margin-top: 12px; }
+.git-publish .git-review { flex-direction: row; align-items: center; margin: 14px 0; }
+.git-review input { width: auto; }
+@media (max-width: 640px) { .git-fields { grid-template-columns: 1fr; } .git-settings { padding: 16px; } }

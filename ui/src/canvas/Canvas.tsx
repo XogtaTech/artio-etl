@@ -12,7 +12,7 @@
  * wraps into sub-columns rather than running off the bottom.
  */
 
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Background,
   BackgroundVariant,
@@ -21,6 +21,7 @@ import {
   type Edge,
   type Node,
   type NodeChange,
+  type ReactFlowInstance,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import './canvas.css'
@@ -87,6 +88,7 @@ const layout = (document: PipelineDocument): Record<string, { x: number; y: numb
 }
 
 interface CanvasProps {
+  focusRequest?: { name: string; sequence: number } | null
   document: PipelineDocument
   selected: string | null
   onSelect: (name: string | null) => void
@@ -97,7 +99,12 @@ interface CanvasProps {
   heat?: (name: string) => number
 }
 
-export const Canvas = ({ document, selected, onSelect, onMove, live, heat }: CanvasProps) => {
+export const Canvas = ({ document, selected, onSelect, onMove, live, heat, focusRequest }: CanvasProps) => {
+  const [flow, setFlow] = useState<ReactFlowInstance | null>(null)
+  useEffect(() => {
+    if (!flow || !focusRequest) return
+    void flow.fitView({ nodes: [{ id: focusRequest.name }], padding: 0.5, maxZoom: 1 })
+  }, [flow, focusRequest])
   const nodes = useMemo<Node[]>(() => {
     const fallback = layout(document)
     const saved = document.pipeline.design?.nodes ?? {}
@@ -161,6 +168,7 @@ export const Canvas = ({ document, selected, onSelect, onMove, live, heat }: Can
   return (
     <div className="canvas-wrap">
       <ReactFlow
+        onInit={setFlow}
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}

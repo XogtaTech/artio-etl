@@ -15,23 +15,23 @@
   --blue-600: #2f6fed;
   --blue-700: #2560d8;
   --blue-50: #eef3fe;
-  --green-600: #2fa36b;
+  --green-600: #187747;
   --green-50: #ecf7f1;
-  --amber-600: #e08700;
+  --amber-600: #955b00;
   --amber-50: #fdf5e8;
-  --red-600: #e5484d;
+  --red-600: #c52d38;
   --red-50: #fdeded;
   --violet-600: #7c3aed;
   --violet-50: #f5f3ff;
 
-  --page: #f7f7f8;
-  --sidebar: #f7f7f8;
+  --page: #f6f8fb;
+  --sidebar: #edf1f7;
   --card: #ffffff;
   --border: rgba(0, 0, 0, 0.07);
   --border-strong: rgba(0, 0, 0, 0.14);
-  --text: #1d1d1f;
-  --text-muted: #6e6e73;
-  --text-faint: #9a9aa0;
+  --text: #172338;
+  --text-muted: #52627a;
+  --text-faint: #637188;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.06);
   --shadow-lg: 0 12px 28px rgba(0, 0, 0, 0.10);
@@ -59,19 +59,19 @@
   --violet-600: #a78bfa;
   --violet-50: rgba(167, 139, 250, 0.14);
 
-  --page: #111113;
-  --sidebar: #18181b;
-  --card: #1d1d20;
+  --page: #0f1724;
+  --sidebar: #131e2f;
+  --card: #192538;
   --border: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.16);
   --text: #f5f5f7;
   --text-muted: #b0b0b6;
-  --text-faint: #77777f;
+  --text-faint: #9baac0;
   --shadow-sm: none;
   --shadow-md: none;
   --shadow-lg: none;
 
-  --canvas-dot: #2a2a2e;
+  --canvas-dot: #30415a;
 }
 
 * {
@@ -96,7 +96,7 @@ body {
 /* --- primitives ---------------------------------------------------------- */
 
 .label {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -325,7 +325,7 @@ textarea:focus {
   gap: 16px;
   padding: 20px 26px 16px;
   border-bottom: 1px solid var(--border);
-  background: var(--page);
+  background: var(--card);
 }
 
 .header h1 {

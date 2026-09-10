@@ -47,7 +47,7 @@ import {
   type Target,
 } from '../state/pipeline'
 import { referencesTo, type EditorAction } from '../state/editor'
-import type { Problem } from '../state/validate'
+import { problemNode, type Problem } from '../state/validate'
 import { AlertIcon } from '../shell/icons'
 
 const FILE_FORMATS: FileFormat[] = ['parquet', 'orc', 'avro', 'csv', 'fixed', 'ebcdic']
@@ -73,8 +73,8 @@ export const Inspector = ({ document, selected, problems, dispatch }: InspectorP
   const targets = selected ? targetsOf(document, selected) : []
 
   const scopedProblems = useMemo(
-    () => (selected ? problems.filter((problem) => problem.message.includes(`'${selected}'`)) : problems),
-    [problems, selected],
+    () => (selected ? problems.filter((problem) => problemNode(document, problem.path) === selected) : problems),
+    [problems, selected, document],
   )
 
   if (!selected || (!block && !join)) {
@@ -107,6 +107,7 @@ export const Inspector = ({ document, selected, problems, dispatch }: InspectorP
       <div className="inspector-head">
         <div className="label">{block ? 'Source block' : 'Join'}</div>
         <NameField
+          key={selected}
           name={selected}
           onRename={(to) => dispatch({ type: 'renameNode', from: selected, to })}
         />
@@ -250,6 +251,7 @@ const PipelineSection = ({
       <div className="field-row tall">
         <label>Description</label>
         <textarea
+          aria-label="Pipeline description"
           rows={2}
           value={body.description ?? ''}
           onChange={(event) => dispatch({ type: 'setDescription', description: event.target.value })}

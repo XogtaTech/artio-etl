@@ -7,7 +7,7 @@
  * document, and the document is what saves.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { Canvas } from '../canvas/Canvas'
 import { compactRows, liveByNode, useHeat, useLiveRun, type LiveState } from '../state/live'
 import { Inspector } from '../panels/Inspector'
@@ -15,12 +15,18 @@ import { emptyDocument, serialize, useEditor } from '../state/editor'
 import { dataframeNames, type PipelineDocument, type SourceKind } from '../state/pipeline'
 import { savePipeline, type PipelineSummary, type SaveOutcome } from '../api/client'
 import { CheckIcon, AlertIcon, DownloadIcon } from '../shell/icons'
+import { isTextEditing } from '../shell/shortcuts'
+import { problemNode } from '../state/validate'
+import { GitPublishPanel } from '../panels/GitPublishPanel'
 import './screens.css'
 
 /** A draft lives only in the browser until the API gives it a path. */
 const DRAFT_PREFIX = 'draft:'
 
 interface PipelinesScreenProps {
+  active?: boolean
+  gitRefreshKey?: number
+  onConfigureGit?: () => void
   pipelines: PipelineSummary[]
   offline: boolean
   /** Re-read the list from the API, after a save creates or moves a file. */
@@ -32,13 +38,26 @@ interface PipelinesScreenProps {
    * a document's identity there is its pipeline name, not the file it sits in.
    */
   openName?: string | null
+  onOpenHandled?: () => void
 }
 
-export const PipelinesScreen = ({ pipelines, offline, onReload, openName }: PipelinesScreenProps) => {
+export const PipelinesScreen = ({ pipelines, offline, onReload, openName, onOpenHandled, active: visible = true, gitRefreshKey = 0, onConfigureGit = () => {} }: PipelinesScreenProps) => {
   const [drafts, setDrafts] = useState<PipelineSummary[]>([])
-  const [selectedPath, setSelectedPath] = useState('')
+  const [chosen, setChosen] = useState<PipelineSummary | null>(null)
+  const [editorKey, setEditorKey] = useState(0)
+  const beforeReplace = useRef<() => boolean>(() => true)
 
   const all = useMemo(() => [...pipelines, ...drafts], [pipelines, drafts])
+  // Pin the open document: a listing refresh must not silently replace it,
+  // even if the server has removed its path or switches to offline examples.
+  const active = chosen ?? all[0]
+  useEffect(() => { if (!chosen && all[0]) setChosen(all[0]) }, [chosen, all])
+  const pick = (path: string) => {
+    const next = all.find((pipeline) => pipeline.path === path)
+    if (!next || next.path === active?.path || !beforeReplace.current()) return
+    setChosen(next)
+    setEditorKey((key) => key + 1)
+  }
 
   // Follow an arrival from the lineage graph. Keyed on the name so returning
   // to the same pipeline twice works, and silent when the name matches
@@ -46,13 +65,15 @@ export const PipelinesScreen = ({ pipelines, offline, onReload, openName }: Pipe
   useEffect(() => {
     if (!openName) return
     const match = all.find((pipeline) => pipeline.name === openName)
-    if (match) setSelectedPath(match.path)
-  }, [openName, all])
-  const active = all.find((pipeline) => pipeline.path === selectedPath) ?? all[0]
+    if (!match) return
+    pick(match.path)
+    onOpenHandled?.()
+  }, [openName, all, onOpenHandled])
 
-  // A draft exists only in the browser until the control-plane API commits it,
+  // A draft exists only in the browser until the control-plane API saves it,
   // so it is kept beside the fetched list rather than pretending to be one.
   const startDraft = () => {
+    if (!beforeReplace.current()) return
     const name = `new_pipeline${drafts.length ? `_${drafts.length + 1}` : ''}`
     const draft: PipelineSummary = {
       path: `${DRAFT_PREFIX}${name}`,
@@ -62,7 +83,8 @@ export const PipelinesScreen = ({ pipelines, offline, onReload, openName }: Pipe
       document: emptyDocument(name),
     }
     setDrafts((current) => [...current, draft])
-    setSelectedPath(draft.path)
+    setChosen(draft)
+    setEditorKey((key) => key + 1)
   }
 
   if (!active) {
@@ -74,7 +96,7 @@ export const PipelinesScreen = ({ pipelines, offline, onReload, openName }: Pipe
           Pipelines are JSON documents in the runtime repository.{' '}
           {offline
             ? 'The control-plane API is not answering, so nothing can be listed or saved yet.'
-            : 'The control-plane API lists them; a new one is committed on save.'}
+            : 'The control-plane API lists them; a new local file is created on save.'}
         </p>
         <button className="button primary" onClick={startDraft}>
           New pipeline
@@ -85,18 +107,23 @@ export const PipelinesScreen = ({ pipelines, offline, onReload, openName }: Pipe
 
   // A saved draft stops being a draft: it now has a path in the repository, so
   // the next save is an update rather than a second create.
-  const adopt = (path: string) => {
+  const adopt = (path: string, document: PipelineDocument, commitSha: string) => {
     setDrafts((current) => current.filter((draft) => draft.path !== active.path))
-    setSelectedPath(path)
+    setChosen({ path, document, commitSha, name: document.pipeline.name, description: document.pipeline.description })
     onReload()
   }
 
   return (
     <Editor
-      key={active.path}
+      key={editorKey}
+      active={visible}
+      offline={offline}
+      gitRefreshKey={gitRefreshKey}
+      onConfigureGit={onConfigureGit}
+      beforeReplace={beforeReplace}
       summary={active}
-      pipelines={all}
-      onPick={setSelectedPath}
+      pipelines={all.some((item) => item.path === active.path) ? all : [active, ...all]}
+      onPick={pick}
       onNew={startDraft}
       onSaved={adopt}
     />
@@ -104,15 +131,20 @@ export const PipelinesScreen = ({ pipelines, offline, onReload, openName }: Pipe
 }
 
 interface EditorProps {
+  active: boolean
+  offline: boolean
+  gitRefreshKey: number
+  onConfigureGit: () => void
+  beforeReplace: MutableRefObject<() => boolean>
   summary: PipelineSummary
   pipelines: PipelineSummary[]
   onPick: (path: string) => void
   onNew: () => void
-  onSaved: (path: string) => void
+  onSaved: (path: string, document: PipelineDocument, commitSha: string) => void
 }
 
-const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => {
-  const { state, dispatch, problems } = useEditor(summary.document, summary.commitSha)
+const Editor = ({ summary, pipelines, onPick, onNew, onSaved, active, offline, beforeReplace, gitRefreshKey, onConfigureGit }: EditorProps) => {
+  const { state, dispatch, problems, canUndo, canRedo } = useEditor(summary.document, summary.commitSha)
   // The address the engine printed when started with --progress-addr. Null
   // disconnects; the engine closes the stream itself when the run ends.
   const [watching, setWatching] = useState<string | null>(null)
@@ -121,6 +153,21 @@ const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => 
   const heat = useHeat(liveNodes)
   const [tab, setTab] = useState<'canvas' | 'json'>('canvas')
   const [sourceKind, setSourceKind] = useState<SourceKind>('jdbc')
+  const [inspectorOpen, setInspectorOpen] = useState(true)
+  const [showProblems, setShowProblems] = useState(false)
+  const [focusRequest, setFocusRequest] = useState<{ name: string; sequence: number } | null>(null)
+
+  useEffect(() => {
+    if (!active) return
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || isTextEditing(event.target)) return
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return
+      event.preventDefault()
+      dispatch({ type: event.shiftKey ? 'redo' : 'undo' })
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [active, dispatch])
 
   const counts = useMemo(() => {
     const body = state.document.pipeline
@@ -133,23 +180,41 @@ const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => 
   }, [state.document])
 
   const [saving, setSaving] = useState(false)
+  const [publishing, setPublishing] = useState(false)
+  const operation = useRef<'save' | 'publish' | null>(null)
   const [saveOutcome, setSaveOutcome] = useState<SaveOutcome | null>(null)
 
   const isDraft = summary.path.startsWith(DRAFT_PREFIX)
+  useEffect(() => {
+    beforeReplace.current = () => operation.current ? false : !(state.dirty || isDraft) || window.confirm(
+      'Discard this pipeline’s unsaved changes and open another document? Download it first to keep a copy.',
+    )
+    return () => { beforeReplace.current = () => true }
+  }, [state.dirty, isDraft, beforeReplace])
+
+  useEffect(() => {
+    if (!state.dirty && !isDraft && !saving && !publishing) return
+    const guard = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', guard)
+    return () => window.removeEventListener('beforeunload', guard)
+  }, [state.dirty, isDraft, saving, publishing])
   // A draft has no path in the repository yet; it takes one from its name, and
   // an empty base SHA is how the API is told this is a create.
   const savePath = isDraft ? `${state.document.pipeline.name}.pipeline.json` : summary.path
   const baseCommitSha = isDraft ? '' : state.baseCommitSha
 
   const save = async () => {
+    if (operation.current || problems.length || (!state.dirty && !isDraft)) return
+    operation.current = 'save'
     setSaving(true)
     const outcome = await savePipeline(savePath, state.document, baseCommitSha)
+    operation.current = null
     setSaving(false)
     setSaveOutcome(outcome)
     if (outcome.kind === 'saved') {
-      // Reload at the new SHA so the next save is not itself stale.
-      dispatch({ type: 'load', document: state.document, commitSha: outcome.commitSha })
-      if (isDraft) onSaved(outcome.path)
+      // Acknowledge the sent snapshot at its new SHA; preserve newer edits.
+      dispatch({ type: 'saved', document: state.document, commitSha: outcome.commitSha })
+      onSaved(outcome.path, state.document, outcome.commitSha)
     }
   }
 
@@ -165,9 +230,12 @@ const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => 
 
   return (
     <div className="editor">
+      {offline && <div className="editor-notice" role="status"><span className="chip amber">Offline</span> Bundled examples / local drafts · edits stay in this tab. Download to keep a copy; saving requires the control plane.</div>}
       <div className="editor-bar">
         <div className="editor-bar-left">
           <select
+            aria-label="Pipeline document"
+            disabled={saving || publishing}
             value={summary.path}
             onChange={(event) => onPick(event.target.value)}
             style={{ width: 200 }}
@@ -179,9 +247,14 @@ const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => 
             ))}
           </select>
 
-          <button className="button" onClick={onNew} title="Start an empty pipeline">
+          <button className="button" disabled={saving || publishing} onClick={onNew} title="Start an empty pipeline">
             New
           </button>
+
+          <div className="history-actions" role="group" aria-label="Document history">
+            <button className="button" disabled={!canUndo} onClick={() => dispatch({ type: 'undo' })} title="Undo pipeline edit (⌘/Ctrl+Z)">Undo</button>
+            <button className="button" disabled={!canRedo} onClick={() => dispatch({ type: 'redo' })} title="Redo pipeline edit (⌘/Ctrl+Shift+Z)">Redo</button>
+          </div>
 
           <div className="split-button">
             <button
@@ -237,26 +310,31 @@ const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => 
         </div>
 
         <div className="editor-bar-right">
-          <ValidationPill problems={problems.length} />
+          <button className="validation-button" aria-expanded={showProblems} aria-controls="editor-problems" onClick={() => setShowProblems((value) => !value)}>
+            <ValidationPill problems={problems.length} />
+          </button>
           <div className="tabs inline">
             <button
               className={`tab${tab === 'canvas' ? ' active' : ''}`}
+              aria-pressed={tab === 'canvas'}
               onClick={() => setTab('canvas')}
             >
               Canvas
             </button>
             <button
               className={`tab${tab === 'json' ? ' active' : ''}`}
+              aria-pressed={tab === 'json'}
               onClick={() => setTab('json')}
             >
               JSON
             </button>
-            <LiveControl
+          </div>
+          <button className="button" aria-expanded={inspectorOpen} aria-controls="pipeline-inspector" onClick={() => setInspectorOpen((value) => !value)}>Inspector</button>
+          <details className="watch-details"><summary>Watch a run</summary><LiveControl
               state={liveState}
               onWatch={setWatching}
               editing={state.document.pipeline.name}
-            />
-          </div>
+            /></details>
           <button className="button" onClick={download}>
             <DownloadIcon /> Download
           </button>
@@ -265,13 +343,13 @@ const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => 
             // Not disabled when the API looked absent at page load: that state
             // is a snapshot, and a button that is dead because of a stale check
             // gives an author nothing to act on. Pressing it says what happened.
-            disabled={problems.length > 0 || (!state.dirty && !isDraft) || saving}
+            disabled={problems.length > 0 || (!state.dirty && !isDraft) || saving || publishing}
             title={
               problems.length > 0
                 ? 'Fix the validation problems first; the API would refuse this document'
                 : isDraft
-                  ? `Commit as ${savePath}`
-                  : 'Commit this document to the pipeline repository'
+                  ? `Save local file as ${savePath}`
+                  : `Save local pipeline file ${savePath}; does not publish to Git`
             }
             onClick={save}
           >
@@ -281,6 +359,32 @@ const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => 
       </div>
 
       {saveOutcome && <SaveBanner outcome={saveOutcome} onDismiss={() => setSaveOutcome(null)} />}
+
+      <GitPublishPanel active={active} refreshKey={gitRefreshKey} path={summary.path} commitSha={state.baseCommitSha}
+        publishing={publishing} onConfigure={onConfigureGit}
+        blockedReason={saving ? 'Wait for the local save to finish.'
+          : isDraft || !state.baseCommitSha || state.baseCommitSha === 'local' || offline ? 'Publishing requires a saved control-plane document, not a local draft or bundled example.'
+            : state.dirty ? 'Save unsaved changes before publishing.'
+              : problems.length ? 'Fix validation problems before publishing.' : ''}
+        begin={() => {
+          if (operation.current) return false
+          operation.current = 'publish'; setPublishing(true); return true
+        }}
+        end={() => { operation.current = null; setPublishing(false) }} />
+
+      {showProblems && <section id="editor-problems" className="editor-problems" aria-label="Validation problems">
+        <strong>{problems.length ? `${problems.length} validation problems` : 'Schema valid — runtime checks still happen when executed.'}</strong>
+        {problems.map((problem, index) => {
+          const node = problemNode(state.document, problem.path)
+          return <button className="problem-link" key={`${problem.path}:${index}`} onClick={() => {
+            dispatch({ type: 'select', name: node })
+            setInspectorOpen(true)
+            setTab('canvas')
+            if (node) setFocusRequest((previous) => ({ name: node, sequence: (previous?.sequence ?? 0) + 1 }))
+            requestAnimationFrame(() => document.getElementById('pipeline-inspector')?.focus())
+          }}><span>{node ?? 'Pipeline'}</span><code>{problem.path}</code><span>{problem.message}</span></button>
+        })}
+      </section>}
 
       <div className="editor-body">
         <div className="editor-main">
@@ -292,17 +396,20 @@ const Editor = ({ summary, pipelines, onPick, onNew, onSaved }: EditorProps) => 
               onMove={(name, x, y) => dispatch({ type: 'moveNode', name, x, y })}
               live={liveNodes}
               heat={heat}
+              focusRequest={focusRequest}
             />
           ) : (
             <JsonView document={state.document} />
           )}
         </div>
-        <Inspector
+        <div id="pipeline-inspector" className="inspector-region" hidden={!inspectorOpen} tabIndex={-1} aria-label="Pipeline inspector" role="region">
+          <Inspector
           document={state.document}
           selected={state.selectedNodeName}
           problems={problems}
           dispatch={dispatch}
-        />
+          />
+        </div>
       </div>
     </div>
   )
@@ -315,7 +422,7 @@ const SaveBanner = ({ outcome, onDismiss }: { outcome: SaveOutcome; onDismiss: (
   return (
     <div className={tone}>
       <span>
-        {outcome.kind === 'saved' && <>Committed as {outcome.commitSha.slice(0, 10)}.</>}
+        {outcome.kind === 'saved' && <>Saved revision {outcome.commitSha.slice(0, 10)} · {outcome.path}. Not published to Git.</>}
         {/* A conflict is not an error to retry blindly: someone else's edit is
             in the repository, and this one has to be re-based on it. */}
         {outcome.kind === 'conflict' && (

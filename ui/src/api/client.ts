@@ -7,7 +7,7 @@
  * empty screen that looks like a working system with no data.
  *
  * Nothing sensitive passes through the browser: no Spark, no git, no
- * credentials. Saving is a PUT the API turns into a commit.
+ * credentials. Saving is a local-file PUT; remote Git publishing is separate.
  */
 
 import customerDimLoad from '@examples/customer_dim_load.pipeline.json'

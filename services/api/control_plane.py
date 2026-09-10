@@ -3,6 +3,7 @@
     python3 services/api/control_plane.py --pipelines <dir> [--port 8000]
                                           [--connections <connections.json>]
                                           [--manifests <dir>] [--snook-etl <bin>]
+                                          [--git-settings <remote.json>]
 
 The editor's contract, exactly: GET /v1/pipelines lists every
 *.pipeline.json in the directory with the SHA of its bytes; GET
@@ -11,12 +12,14 @@ takes {document, expectedCommitSha} and writes the file when the SHA still
 matches (409 with the current SHA when it does not, 422 with snook-etl's
 findings when the document is not valid). /v1/connections comes from the
 connections file the pipelines run with, minus every credential;
-/v1/runs lists the manifests snook-etl wrote. In production the same
-contract is answered by a service that commits to git; here the directory
-is the truth and a save is the file changing.
+/v1/runs lists the manifests snook-etl wrote. The directory remains the
+source of saved pipeline truth; /v1/remote configures explicit publishing
+of a saved snapshot to public GitHub or Bitbucket Cloud. This unauthenticated
+loopback service is for local development, not a production public API.
 """
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import subprocess
@@ -24,6 +27,11 @@ import sys
 import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
+
+if __package__:
+    from . import remotes
+else:
+    import remotes
 
 ARGS = None
 
@@ -99,8 +107,12 @@ def runs():
 
 
 class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(15)
+
     def _send(self, code, body):
-        data = json.dumps(body).encode()
+        data = b"" if code == 204 else json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -108,9 +120,66 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def log_message(self, fmt, *args):
-        sys.stderr.write("control-plane %s %s\n" % (self.command, self.path))
+        # Never log request paths, query strings, bodies, or provider exceptions.
+        sys.stderr.write("control-plane %s\n" % self.command)
+
+    def _guard(self, mutation=False):
+        def loopback(authority, origin=False):
+            if not remotes.clean_text(authority, 512):
+                return False
+            try:
+                parsed = urlparse(authority if origin else "//" + authority)
+                if (parsed.username is not None or parsed.password is not None or parsed.path
+                        or parsed.params or parsed.query or parsed.fragment
+                        or (origin and parsed.scheme not in ("http", "https"))
+                        or (parsed.port is not None and not 1 <= parsed.port <= 65535)):
+                    return False
+                host = parsed.hostname
+                return host == "localhost" or (host is not None and ipaddress.ip_address(host).is_loopback)
+            except ValueError:
+                return False
+
+        hosts = self.headers.get_all("Host", [])
+        if len(hosts) != 1 or not loopback(hosts[0]):
+            raise remotes.RemoteError(403, "A loopback Host is required.")
+        if mutation:
+            origins = self.headers.get_all("Origin", [])
+            if (len(origins) > 1 or (origins and not loopback(origins[0], origin=True))
+                    or self.headers.get("Sec-Fetch-Site") == "cross-site"):
+                raise remotes.RemoteError(403, "Cross-site mutations are not allowed.")
+
+    def _body(self, limit=remotes.JSON_LIMIT):
+        if self.headers.get_content_type().lower() != "application/json":
+            raise remotes.RemoteError(415, "An application/json body is required.")
+        lengths = self.headers.get_all("Content-Length", [])
+        if self.headers.get_all("Transfer-Encoding") or len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
+            raise remotes.RemoteError(400, "A valid Content-Length is required.")
+        length = int(lengths[0]) if len(lengths[0]) < 12 else limit + 1
+        if length > limit:
+            raise remotes.RemoteError(413, "JSON body is too large.")
+        try:
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError("truncated body")
+            return remotes.strict_json(raw)
+        except (ValueError, OSError, RecursionError):
+            raise remotes.RemoteError(400, "Invalid JSON body.") from None
+
+    def _settings(self):
+        return remotes.Settings(getattr(ARGS, "git_settings", os.path.expanduser("~/.snooketl/remote.json")))
+
+    def _remote_error(self, error):
+        self.close_connection = True
+        return self._send(error.status, {"detail": error.detail})
 
     def do_GET(self):
+        try:
+            self._guard()
+            if urlparse(self.path).path == "/v1/remote":
+                with remotes.OPERATIONS:
+                    return self._send(200, remotes.public_config(self._settings().load()))
+        except remotes.RemoteError as error:
+            return self._remote_error(error)
         p = urlparse(self.path).path
         if p == "/v1/pipelines":
             return self._send(200, [summary(n)[0] for n in pipeline_files()])
@@ -129,27 +198,96 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, {"detail": "not found"})
 
     def do_PUT(self):
+        try:
+            self._guard(mutation=True)
+            with remotes.OPERATIONS:
+                if urlparse(self.path).path == "/v1/remote":
+                    return self._send(200, remotes.public_config(self._settings().save(self._body())))
+                return self._save_pipeline()
+        except remotes.RemoteError as error:
+            return self._remote_error(error)
+
+    def do_DELETE(self):
+        try:
+            self._guard(mutation=True)
+            if urlparse(self.path).path != "/v1/remote":
+                return self._send(404, {"detail": "not found"})
+            with remotes.OPERATIONS:
+                self._settings().delete()
+            return self._send(204, None)
+        except remotes.RemoteError as error:
+            return self._remote_error(error)
+
+    def do_POST(self):
+        try:
+            self._guard(mutation=True)
+            p = urlparse(self.path).path
+            prefix, suffix = "/v1/pipelines/", "/publish"
+            if not p.startswith(prefix) or not p.endswith(suffix):
+                return self._send(404, {"detail": "not found"})
+            body = remotes.validate_publish(self._body())
+            try:
+                name = unquote(p[len(prefix):-len(suffix)], errors="strict")
+            except UnicodeError:
+                raise remotes.RemoteError(422, "Invalid pipeline filename.") from None
+            with remotes.OPERATIONS:
+                # All later work uses only these immutable bytes and this config.
+                config = self._settings().load()
+                raw = remotes.saved_snapshot(ARGS.pipelines, name)
+                if config is None:
+                    raise remotes.RemoteError(404, "Remote is not configured.")
+                if sha_of(raw) != body["expectedCommitSha"]:
+                    raise remotes.RemoteError(409, "Saved pipeline changed; reload before publishing.")
+                if remotes.revision(config) != body["expectedRemoteRevision"]:
+                    raise remotes.RemoteError(409, "Remote settings changed; reload before publishing.")
+                try:
+                    document = remotes.strict_json(raw)
+                except (ValueError, RecursionError):
+                    raise remotes.RemoteError(422, "Saved pipeline is not valid JSON.") from None
+                problems = validate(document)
+                if problems:
+                    return self._send(422, problems)
+                result = remotes.publish(config, name, raw, body["mode"], body["message"])
+                return self._send(200, result)
+        except remotes.RemoteError as error:
+            return self._remote_error(error)
+        except (OSError, subprocess.SubprocessError):
+            return self._send(500, {"detail": "Pipeline validation could not be completed."})
+
+    def _save_pipeline(self):
         p = urlparse(self.path).path
         if not p.startswith("/v1/pipelines/"):
             return self._send(404, {"detail": "not found"})
         name = unquote(p[len("/v1/pipelines/"):])
-        if "/" in name or not name.endswith(".pipeline.json"):
+        if not remotes.valid_filename(name):
             return self._send(400, {"detail": "a pipeline is <name>.pipeline.json"})
-        length = int(self.headers.get("Content-Length", "0"))
-        body = json.loads(self.rfile.read(length) or b"{}")
+        body = self._body(limit=remotes.PIPELINE_LIMIT)
+        if not isinstance(body, dict):
+            raise remotes.RemoteError(422, "Invalid pipeline save request.")
         document = body.get("document")
         expected = body.get("expectedCommitSha", "")
         target = os.path.join(ARGS.pipelines, name)
-        current = sha_of(open(target, "rb").read()) if os.path.exists(target) else ""
+        try:
+            current = sha_of(remotes.saved_snapshot(ARGS.pipelines, name))
+        except remotes.RemoteError as error:
+            if error.status != 404:
+                raise
+            current = ""
         if current != (expected or ""):
             return self._send(409, {"detail": "the pipeline changed since it was opened", "currentCommitSha": current})
         problems = validate(document)
         if problems:
             return self._send(422, problems)
         data = (json.dumps(document, indent=2) + "\n").encode()
-        with open(target, "wb") as f:
-            f.write(data)
-        sys.stderr.write("control-plane: saved %s (%s)\n" % (name, sha_of(data)))
+        # Replace atomically so publish never reads a partially written save.
+        fd, temporary = tempfile.mkstemp(prefix=".pipeline-", dir=ARGS.pipelines)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(temporary, target)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
         return self._send(200, {"path": name, "commitSha": sha_of(data)})
 
 
@@ -161,6 +299,7 @@ def main():
     ap.add_argument("--connections")
     ap.add_argument("--manifests")
     ap.add_argument("--snook-etl", default=os.path.expanduser("~/.snook/bin/snook-etl"))
+    ap.add_argument("--git-settings", default=os.path.expanduser("~/.snooketl/remote.json"))
     ARGS = ap.parse_args()
     ARGS.pipelines = os.path.abspath(ARGS.pipelines)
     ThreadingHTTPServer(("127.0.0.1", ARGS.port), Handler).serve_forever()

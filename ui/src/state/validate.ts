@@ -34,6 +34,19 @@ export interface Problem {
   message: string
 }
 
+/** Resolve the validator's JSON pointer, not human-readable error wording.
+ * Targets are configured on their producing dataframe; pipeline-wide or
+ * dangling references deliberately fall back to the pipeline inspector. */
+export const problemNode = (document: PipelineDocument, path: string): string | null => {
+  const match = /^\/pipeline\/(blocks|joins|targets)\/(0|[1-9]\d*)(?:\/|$)/.exec(path)
+  if (!match) return null
+  const index = Number(match[2])
+  const name = match[1] === 'blocks' ? document.pipeline.blocks[index]?.name
+    : match[1] === 'joins' ? document.pipeline.joins?.[index]?.name
+      : document.pipeline.targets[index]?.block
+  return name && dataframeNames(document).includes(name) ? name : null
+}
+
 // `strict: false`: the schema uses if/then discriminators (ADR 0001) that Ajv's
 // strict mode flags as ambiguous even though they are exactly what the contract
 // specifies.
