@@ -1,0 +1,86 @@
+# Egress for the ETL engine, default-deny with what a run actually needs.
+#
+# The engine reads from and writes to catalogs and object stores; it does not
+# talk to a source database, so that port is absent below. Otherwise this is
+# the same shape as snook/qualification/k8s/network-policy.yaml deliberately —
+# two products with one deployment story is easier to review than two.
+#
+#
+# REQUIREMENTS.md already enumerates what the platform must reach — the source
+# database, the object store, every catalog the contract names, and the vault —
+# so this is mostly that list turned into a policy. It sits beside job.yaml
+# because that is the manifest operators are told to copy, and a deployment
+# shape without an egress policy is one where a compromised ingestion worker
+# can reach anything the cluster network can.
+#
+# Apply both. The first denies all egress; the second re-opens exactly what a
+# run uses. NetworkPolicies are additive, so the deny is what makes the allow
+# meaningful — without it the allow-list is decoration.
+#
+# The addresses below are placeholders. Replace them with the ones your
+# contract actually names; a policy that allows 0.0.0.0/0 because nobody knew
+# the addresses is the same as no policy, except that it looks like one.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: snooketl-default-deny-egress
+  namespace: snooketl
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: snooketl
+  policyTypes: [Egress]
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: snooketl-allowed-egress
+  namespace: snooketl
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: snooketl
+  policyTypes: [Egress]
+  egress:
+    # DNS. Everything else here is by name, so without this nothing resolves
+    # and the failures look like the addresses are wrong rather than blocked.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+
+    # In-cluster dependencies, by label rather than address so they survive a
+    # pod being rescheduled.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: qual-minio         # the object store
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: qual-catalog       # the Iceberg catalog
+
+    # Everything outside the cluster: a managed database, S3, Glue, BigLake,
+    # Unity, Vault. Narrow these to the CIDRs your deployment actually uses.
+    #
+    # The `except` blocks are the point of this rule, and they are why it is
+    # not simply "allow the internet". 169.254.169.254 is the cloud metadata
+    # endpoint: a workload that can reach it can usually obtain the node's
+    # instance role, which turns "ran code in a pod" into "holds credentials
+    # for the account". 169.254.0.0/16 covers it and the rest of link-local;
+    # the private ranges are excluded so that "outbound to the internet" does
+    # not quietly mean "and to everything else in the VPC".
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.0.0/16    # link-local, including the metadata service
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - {protocol: TCP, port: 443}
+        # No 5432: the engine reads a catalog, not a source database.
