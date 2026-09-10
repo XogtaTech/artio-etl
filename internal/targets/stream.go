@@ -112,8 +112,16 @@ func newStagingDir(opts Options, table string) (string, error) {
 	name := fmt.Sprintf("%s-%d-%d",
 		strings.ReplaceAll(table, ".", "_"),
 		time.Now().UTC().UnixNano(), atomic.AddUint64(&partSeq, 1))
+	// 0700. A staging directory holds a table that is half written: rows
+	// already flushed, the rest still coming, and no promotion yet to say the
+	// contents are the answer. A reader who finds it gets a partial table with
+	// nothing marking it partial, which is worse than not finding it.
+	//
+	// The promoted warehouse below stays 0755/0644 deliberately — see the
+	// comment on promote — because a filesystem warehouse is a shared read
+	// surface and Spark or DuckDB reading it may not be this uid.
 	dir := filepath.Join(opts.Warehouse, ".staging", name)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("WRITE_FAILED: %v", err)
 	}
 	return dir, nil
@@ -136,6 +144,17 @@ func newStagingDir(opts Options, table string) (string, error) {
 // back. If it cannot be put back, the backup is deliberately left on disk and
 // its path named in the error — a stray directory an operator can rename is a
 // far better outcome than a tidy one with no data in it.
+// The promoted warehouse is world-readable on purpose, and this is the note
+// that says so rather than leaving it to be inferred from a mode.
+//
+// A local-filesystem warehouse exists to be read by something else — Spark,
+// DuckDB, a notebook — and that reader is often not the uid that wrote it. So
+// the tables land 0755/0644 as any published dataset would. What that means
+// is that a filesystem warehouse is a shared read surface: on a host with
+// other users, protect it with the directory it sits in, or use an object
+// store, where the catalog's own credentials are the boundary.
+//
+// The staging directory is 0700 because a half-written table is not that.
 func promote(staging, final string) error {
 	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
 		return fmt.Errorf("WRITE_FAILED: %v", err)

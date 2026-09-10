@@ -30,4 +30,18 @@ COPY --from=build /out/snook-etl /snook-etl
 # Pipelines, catalogs and connections are mounted or pulled at run time;
 # credentials arrive as environment from the pod's secrets, never in the image.
 WORKDIR /work
+
+# uid 65532 (nonroot), matching keyring/deploy/Dockerfile and
+# snook-custody/deploy/Dockerfile, which are also FROM scratch. This one had
+# no USER and so ran as uid 0 — on the component that processes customer rows
+# on a cluster.
+#
+# Root in a container is not itself a breach; what it does is remove a layer.
+# Every container escape and every hostPath mistake is worse from uid 0, and
+# without it a cluster cannot enforce runAsNonRoot on this workload at all.
+#
+# /work is the working directory and the spill and warehouse paths are given
+# at run time, so anything this uid must write to has to be mounted writable
+# by it — a volume with fsGroup 65532, or an emptyDir.
+USER 65532:65532
 ENTRYPOINT ["/snook-etl"]

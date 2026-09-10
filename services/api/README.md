@@ -223,6 +223,32 @@ proxy: `snook-api` binds a directory or an identity provider itself
 (`raaga/docs/AUTHORIZATION.md`). This service is the local one, and the
 difference is deliberate rather than an omission.
 
+### Cross-site mutations
+
+Mutations require a loopback `Host` and refuse a cross-site `Sec-Fetch-Site`.
+`SNOOKETL_ALLOWED_ORIGINS` pins exact origins for a deployment that wants
+them; unset accepts any loopback origin, because Vite falls back to the next
+free port when 5173 is taken and pinning two origins by default would break
+the editor the first time another dev server was running.
+
+That default is defensible only because the origin is not what holds this up.
+Two other things do, and neither was written down before:
+
+- every mutation requires `Content-Type: application/json`, which is not a
+  simple request, so a cross-origin `fetch` is preflighted; and
+- nothing answers `OPTIONS`, so the preflight fails and the request is never
+  made.
+
+A form post needs no preflight but cannot set that content type, and `_body`
+refuses it. Both are pinned by `test_control_plane.CsrfSurface`, because
+adding an `OPTIONS` handler for some unrelated convenience would remove one of
+them and nothing else would notice.
+
+A page on another loopback port is served by a process already running as the
+operator, and such a process can reach `127.0.0.1:8000` directly without a
+browser at all. The loopback bind is the boundary; this is defence in depth
+over it.
+
 ## Offline verification
 
 From the repository root, run the stdlib suite using

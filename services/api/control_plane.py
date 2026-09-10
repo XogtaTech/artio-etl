@@ -59,6 +59,52 @@ ARGS = None
 # as the proxy.
 ADMIN_GROUP_ENV = "SNOOKETL_ADMIN_GROUP"
 
+# Browser origins allowed to make a mutation, mirroring snook-api's
+# SNOOK_API_ORIGINS. The default is the Vite dev server, because that is where
+# the editor is served from and it proxies /v1 here.
+#
+# The check this replaces accepted *any* loopback origin, so a page served by
+# any other local process — http://127.0.0.1:9999 — passed it. What has always
+# stood between that and a real browser attack is elsewhere and was never
+# written down: every mutation requires Content-Type: application/json, which
+# is not a simple request, so a cross-origin fetch is preflighted and the
+# preflight gets 501 because there is no do_OPTIONS. A form post, which needs
+# no preflight, cannot set that content type and is refused by _body.
+#
+# Those two are the load-bearing defences and they are now tested as such
+# (test_control_plane.CsrfSurface), because adding a do_OPTIONS handler for
+# some unrelated convenience would remove one of them silently. This
+# allowlist is the third, and the only one an attacker can see.
+ORIGINS_ENV = "SNOOKETL_ALLOWED_ORIGINS"
+
+
+def allowed_origins():
+    """Exact origins permitted to mutate, or None for "any loopback origin".
+
+    The default stays "any loopback", and that is a considered choice rather
+    than the old behaviour left alone. Vite serves the editor and falls back to
+    the next free port when 5173 is taken — the existing guard test allows
+    :5180 and [::1]:5173 for exactly that reason — so pinning two origins by
+    default would break the tool the first time somebody had another dev
+    server running.
+
+    What it buys, against this service's actual threat model, is also close to
+    nothing. A page on another loopback port can only be served by a process
+    already running as the operator, and such a process can talk to
+    127.0.0.1:8000 directly without a browser. The browser route is closed by
+    the two defences pinned in test_control_plane.CsrfSurface, neither of
+    which depends on the origin.
+
+    So this is here for the deployment that fronts the service with a proxy
+    and wants one exact origin, which is a real thing to want and was not
+    expressible before.
+    """
+    configured = os.environ.get(ORIGINS_ENV, "").strip()
+    if not configured:
+        return None
+
+    return tuple(o.strip().rstrip("/") for o in configured.split(",") if o.strip())
+
 # oauth2-proxy's header, rather than one invented here, because that is what
 # the proxies people actually deploy already send.
 #
@@ -190,7 +236,13 @@ class Handler(BaseHTTPRequestHandler):
             raise remotes.RemoteError(403, "A loopback Host is required.")
         if mutation:
             origins = self.headers.get_all("Origin", [])
-            if (len(origins) > 1 or (origins and not loopback(origins[0], origin=True))
+            permitted = allowed_origins()
+            if permitted is None:
+                acceptable = loopback(origins[0], origin=True) if origins else True
+            else:
+                acceptable = (origins[0].strip().rstrip("/") in permitted
+                              if origins else True)
+            if (len(origins) > 1 or not acceptable
                     or self.headers.get("Sec-Fetch-Site") == "cross-site"):
                 raise remotes.RemoteError(403, "Cross-site mutations are not allowed.")
 
@@ -247,13 +299,37 @@ class Handler(BaseHTTPRequestHandler):
         except remotes.RemoteError as error:
             return self._remote_error(error)
         p = urlparse(self.path).path
+        # A pipeline file can be unreadable between the listing and the read —
+        # deleted, replaced by a symlink O_NOFOLLOW refuses, or holding bytes
+        # that are not JSON. That used to escape do_GET as an unhandled
+        # exception, which BaseHTTPRequestHandler answers by dropping the
+        # connection: the caller sees RemoteDisconnected and a traceback goes
+        # to the log, where the editor cannot show it and an operator has to
+        # go looking. A directory of pipelines is not something this service
+        # controls, so an unreadable one is an ordinary outcome and deserves
+        # an ordinary answer.
         if p == "/v1/pipelines":
-            return self._send(200, [summary(n)[0] for n in pipeline_files()])
+            listed = []
+            for n in pipeline_files():
+                try:
+                    listed.append(summary(n)[0])
+                except (OSError, ValueError):
+                    # Named, so it is visibly there and visibly unreadable
+                    # rather than quietly missing from the list.
+                    listed.append({"path": n, "name": n, "description": None,
+                                   "commitSha": None, "unreadable": True})
+            return self._send(200, listed)
         if p.startswith("/v1/pipelines/"):
             name = unquote(p[len("/v1/pipelines/"):])
             if name not in pipeline_files():
                 return self._send(404, {"detail": "no pipeline " + name})
-            s, doc = summary(name)
+            try:
+                s, doc = summary(name)
+            except OSError as error:
+                return self._send(409, {"detail": "cannot read {}: {}".format(
+                    name, error.strerror or "unreadable")})
+            except ValueError:
+                return self._send(422, {"detail": name + " is not valid JSON"})
             return self._send(200, {**s, "document": doc})
         if p == "/v1/connections":
             return self._send(200, connections())

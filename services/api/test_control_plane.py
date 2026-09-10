@@ -503,3 +503,113 @@ class AdminGroup(HttpTests):
             self.assertEqual(status, 200)
         finally:
             os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
+
+
+class CsrfSurface(HttpTests):
+    """What actually stands between a web page and the Git settings.
+
+    The Origin check used to accept any loopback origin, so a page served by
+    any other local process passed it. That is the finding, and it is fixed
+    with an allowlist.
+
+    But the allowlist was never the thing holding this up, and the two that
+    were had not been written down or tested. Every mutation requires
+    Content-Type: application/json, which is not a simple request — so a
+    cross-origin fetch is preflighted, and the preflight gets 501 because
+    there is no do_OPTIONS. A form post needs no preflight but cannot set that
+    content type, and _body refuses it.
+
+    Both are pinned here. Adding a do_OPTIONS handler for some unrelated
+    convenience would remove one of them and nothing else would notice.
+    """
+
+    def test_any_loopback_origin_is_accepted_by_default_and_that_is_deliberate(self):
+        """Vite falls back to the next free port, so the default cannot pin one.
+
+        A page on another loopback port is served by a process already running
+        as the operator, and that process can reach 127.0.0.1:8000 directly
+        without a browser. The origin is not what is holding this up; the two
+        tests below are.
+        """
+        status, _ = self.request("PUT", "/v1/remote", config(),
+                                 headers={"Origin": "http://127.0.0.1:9999"})
+
+        self.assertEqual(status, 200)
+
+    def test_a_deployment_can_pin_exact_origins(self):
+        os.environ["SNOOKETL_ALLOWED_ORIGINS"] = "https://etl.corp.example"
+        try:
+            self.assertEqual(self.request("PUT", "/v1/remote", config(),
+                             headers={"Origin": "https://etl.corp.example"})[0], 200)
+            self.assertEqual(self.request("PUT", "/v1/remote", config(),
+                             headers={"Origin": "http://localhost:5173"})[0], 403)
+        finally:
+            os.environ.pop("SNOOKETL_ALLOWED_ORIGINS", None)
+
+    def test_a_cross_origin_preflight_does_not_succeed(self):
+        """The defence a browser actually runs into.
+
+        A PUT carrying JSON is not a simple request, so the browser asks first.
+        No do_OPTIONS means the question is refused and the request is never
+        made. If this ever starts answering 2xx, cross-origin mutations become
+        reachable and the allowlist above is all that is left.
+        """
+        # Read the status without parsing a body: the refusal is the server's
+        # default error page, which is HTML, and that is part of the point —
+        # nothing here answers a preflight.
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        try:
+            conn.request("OPTIONS", "/v1/remote", headers={
+                "Host": "127.0.0.1", "Origin": "http://127.0.0.1:9999",
+                "Access-Control-Request-Method": "PUT",
+                "Access-Control-Request-Headers": "content-type"})
+            status = conn.getresponse().status
+        finally:
+            conn.close()
+
+        self.assertNotIn(status, range(200, 300))
+
+    def test_a_simple_content_type_cannot_mutate(self):
+        """The other one: what a form post can send, this refuses.
+
+        A form needs no preflight, so it is the shape that gets past the check
+        above — and it cannot set application/json, which every mutation here
+        requires.
+        """
+        for ctype in ("text/plain", "application/x-www-form-urlencoded",
+                      "multipart/form-data"):
+            status, _ = self.request(
+                "POST", self.publish_path(), raw=b"{}",
+                headers={"Content-Type": ctype, "Origin": "http://localhost:5173"})
+            self.assertIn(status, (400, 415, 422), ctype)
+
+
+class UnreadablePipelines(HttpTests):
+    """A pipeline file that cannot be read is an answer, not a dropped socket.
+
+    summary() opens and parses a file the service does not control. It could
+    be deleted between the listing and the read, replaced with a symlink that
+    O_NOFOLLOW refuses, or hold bytes that are not JSON. Unhandled, that
+    escaped do_GET, and BaseHTTPRequestHandler answers an unhandled exception
+    by closing the connection — the caller gets RemoteDisconnected and the
+    reason goes to a log the editor cannot show.
+    """
+
+    def test_a_corrupt_pipeline_is_reported_not_dropped(self):
+        self.pipeline.write_text("{ not json")
+
+        status, body = self.request("GET", "/v1/pipelines/" + quote(NAME, safe=""))
+
+        self.assertEqual(status, 422)
+        self.assertIn("not valid JSON", json.dumps(body))
+
+    def test_the_listing_survives_one_unreadable_file(self):
+        """One bad file must not take the whole list with it."""
+        self.pipeline.write_text("{ not json")
+
+        status, body = self.request("GET", "/v1/pipelines")
+
+        self.assertEqual(status, 200)
+        self.assertTrue(any(item.get("unreadable") for item in body),
+                        "the unreadable pipeline vanished from the listing instead "
+                        "of being named")
