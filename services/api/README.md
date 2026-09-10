@@ -186,6 +186,43 @@ may omit Origin. There is no permissive CORS header. New config/publish JSON
 bodies are limited to **64 KiB**, require `application/json`, and reject ambiguous
 framing/duplicate keys. Existing connection endpoints are otherwise unchanged.
 
+## Running it for more than one person
+
+This service binds `127.0.0.1` and authenticates nobody, so on a workstation
+there is one caller — whoever started it — and they are the administrator.
+Nothing needs configuring for that, and it is the case the tool was written
+for.
+
+There is one shape in which it serves a team: something on the same host that
+signs people in and forwards to it. An oauth2-proxy or Pomerium sidecar can
+reach `127.0.0.1` and passes the signed-in identity's groups on in
+`X-Forwarded-Groups`. In that arrangement:
+
+    SNOOKETL_ADMIN_GROUP=etl-admins
+
+names the group that may change the git remote. Everybody else may still list,
+open, save and publish pipelines, and may read the remote — an author
+publishes to it, so an author has to be able to see it.
+
+**Set it in the same breath as the proxy.** Unset means the workstation rule,
+where every caller is the administrator, and that rule applied to a shared
+service means every signed-in person can repoint the repository. The variable
+being set is what declares that identities exist; there is nothing else here
+that can tell.
+
+`X-Forwarded-Groups` is comma separated, so it cannot unambiguously carry LDAP
+distinguished names — a DN contains commas, and `CN=a,OU=G` is either one
+group or two with no way to tell. Name the group by its name, which is what
+the proxies that set this header emit from an OIDC claim. A single DN does
+work, because the whole header value is compared as well as each part, but a
+list containing one cannot be represented.
+
+The rest of the estate does its own authentication rather than relying on a
+proxy: `snook-api` binds a directory or an identity provider itself
+(`snook/docs/AUTHORIZATION.md`), and Raaga verifies a signed token
+(`raaga/docs/AUTHORIZATION.md`). This service is the local one, and the
+difference is deliberate rather than an omission.
+
 ## Offline verification
 
 From the repository root, run the stdlib suite using

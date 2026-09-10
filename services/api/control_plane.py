@@ -36,6 +36,52 @@ else:
 ARGS = None
 
 
+
+# ── who may change settings ───────────────────────────────────────────────────
+#
+# This service binds 127.0.0.1 and has no authentication of its own, so on a
+# workstation there is one caller — the person who started it — and they are
+# the administrator. That is the same position snook-api takes for
+# SNOOK_AUTH=none, and for the same reason: roles divide a shared deployment,
+# and this is the un-shared one.
+#
+# It is also deployable, in one shape: something on the same host that
+# authenticates and forwards. An oauth2-proxy or Pomerium sidecar can reach
+# 127.0.0.1 and passes the signed-in identity's groups on in
+# X-Forwarded-Groups. Where that is the arrangement, SNOOKETL_ADMIN_GROUP says
+# which group may change the git remote, and everybody else authors pipelines.
+#
+# Setting the variable is what declares that arrangement exists. Unset means
+# the workstation case and everybody is the administrator, because there is no
+# identity to distinguish and the loopback bind is the boundary. A deployment
+# that puts a proxy in front and does not set it gets the workstation rule for
+# a shared service, which is why the README says to set it in the same breath
+# as the proxy.
+ADMIN_GROUP_ENV = "SNOOKETL_ADMIN_GROUP"
+
+# oauth2-proxy's header, rather than one invented here, because that is what
+# the proxies people actually deploy already send.
+#
+# It is comma separated, which means it cannot unambiguously carry LDAP
+# distinguished names: a DN contains commas, so "CN=a,OU=G" is either one
+# group or two and the header does not say which. The proxies that set this
+# emit group *names* from an OIDC claim, so name the group by its name here.
+# A single DN does work — the whole header value is compared as well as each
+# comma-separated part — but a list containing one cannot be represented, and
+# nothing here pretends otherwise.
+GROUPS_HEADER = "X-Forwarded-Groups"
+
+
+def admin_group():
+    return os.environ.get(ADMIN_GROUP_ENV, "").strip()
+
+
+def normalise_group(value):
+    """Fold case and the spacing around separators, so an LDAP DN compares the
+    way a person expects. Deliberately narrow: no DN parsing, no escaping."""
+    return ",".join(part.strip() for part in value.strip().casefold().split(","))
+
+
 def sha_of(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:40]
 
@@ -148,6 +194,26 @@ class Handler(BaseHTTPRequestHandler):
                     or self.headers.get("Sec-Fetch-Site") == "cross-site"):
                 raise remotes.RemoteError(403, "Cross-site mutations are not allowed.")
 
+    def _require_admin(self):
+        """Refuse a settings change from somebody outside the admin group.
+
+        Called only for the git remote. Saving a pipeline and publishing one
+        are an author's work; deciding which repository every publish in this
+        installation goes to is not.
+        """
+        wanted = admin_group()
+        if not wanted:
+            return
+        raw = self.headers.get(GROUPS_HEADER, "")
+        # The whole value as well as each part, so a single distinguished name
+        # — which contains the separator — still matches. See GROUPS_HEADER.
+        held = {normalise_group(part) for part in raw.split(",") if part.strip()}
+        if raw.strip():
+            held.add(normalise_group(raw))
+        if normalise_group(wanted) not in held:
+            raise remotes.RemoteError(
+                403, "Changing the git remote requires membership of {!r}.".format(wanted))
+
     def _body(self, limit=remotes.JSON_LIMIT):
         if self.headers.get_content_type().lower() != "application/json":
             raise remotes.RemoteError(415, "An application/json body is required.")
@@ -202,6 +268,7 @@ class Handler(BaseHTTPRequestHandler):
             self._guard(mutation=True)
             with remotes.OPERATIONS:
                 if urlparse(self.path).path == "/v1/remote":
+                    self._require_admin()
                     return self._send(200, remotes.public_config(self._settings().save(self._body())))
                 return self._save_pipeline()
         except remotes.RemoteError as error:
@@ -212,6 +279,7 @@ class Handler(BaseHTTPRequestHandler):
             self._guard(mutation=True)
             if urlparse(self.path).path != "/v1/remote":
                 return self._send(404, {"detail": "not found"})
+            self._require_admin()
             with remotes.OPERATIONS:
                 self._settings().delete()
             return self._send(204, None)

@@ -399,3 +399,107 @@ class HttpTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class AdminGroup(HttpTests):
+    """Changing the git remote belongs to an administrator; authoring does not.
+
+    This service binds loopback and authenticates nobody, so on a workstation
+    every caller is the one person who started it. The deployable shape is a
+    proxy on the same host that signs people in and forwards their groups in
+    X-Forwarded-Groups. SNOOKETL_ADMIN_GROUP declares that arrangement exists
+    and names the group; unset is the workstation case.
+    """
+
+    GROUP = "etl-admins"
+
+    def as_group(self, *groups):
+        return {"X-Forwarded-Groups": ",".join(groups)} if groups else {}
+
+    def test_without_the_variable_the_local_user_administers_their_own_tool(self):
+        os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
+
+        status, _ = self.request("PUT", "/v1/remote", config())
+
+        self.assertEqual(status, 200)
+
+    def test_a_member_may_change_the_remote(self):
+        os.environ["SNOOKETL_ADMIN_GROUP"] = self.GROUP
+        try:
+            status, _ = self.request("PUT", "/v1/remote", config(),
+                                     headers=self.as_group(self.GROUP))
+            self.assertEqual(status, 200)
+            status, _ = self.request("DELETE", "/v1/remote", headers=self.as_group(self.GROUP))
+            self.assertEqual(status, 204)
+        finally:
+            os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
+
+    def test_someone_outside_it_may_not(self):
+        os.environ["SNOOKETL_ADMIN_GROUP"] = self.GROUP
+        try:
+            for method, body in (("PUT", config()), ("DELETE", None)):
+                status, detail = self.request(method, "/v1/remote", body,
+                                              headers=self.as_group("CN=everyone"))
+                self.assertEqual(status, 403, method)
+                self.assertIn("etl-admins", json.dumps(detail))
+            # And no header at all is not a way past it.
+            status, _ = self.request("PUT", "/v1/remote", config())
+            self.assertEqual(status, 403)
+        finally:
+            os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
+
+    def test_an_author_may_still_save_and_publish(self):
+        """The positive half.
+
+        A gate that refused non-members everything would satisfy the test
+        above and leave the editor useless to the people it is for. Saving a
+        pipeline is the work; choosing the repository it publishes to is not.
+        """
+        self.configured()
+        os.environ["SNOOKETL_ADMIN_GROUP"] = self.GROUP
+        try:
+            document = json.loads(self.pipeline.read_text())
+            status, _ = self.request(
+                "PUT", "/v1/pipelines/" + quote(NAME, safe=""),
+                {"document": document, "expectedCommitSha": api.sha_of(self.pipeline.read_bytes())},
+                headers=self.as_group("CN=everyone"))
+            self.assertEqual(status, 200)
+        finally:
+            os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
+
+    def test_reading_the_remote_is_not_restricted(self):
+        """An author publishes to it, so an author has to be able to see it."""
+        self.configured()
+        os.environ["SNOOKETL_ADMIN_GROUP"] = self.GROUP
+        try:
+            status, body = self.request("GET", "/v1/remote", headers=self.as_group("CN=everyone"))
+            self.assertEqual(status, 200)
+            self.assertTrue(body.get("configured", True))
+        finally:
+            os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
+
+    def test_a_group_matches_regardless_of_case(self):
+        os.environ["SNOOKETL_ADMIN_GROUP"] = "ETL-Admins"
+        try:
+            status, _ = self.request("PUT", "/v1/remote", config(),
+                                     headers=self.as_group("etl-admins"))
+            self.assertEqual(status, 200)
+        finally:
+            os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
+
+    def test_a_lone_distinguished_name_still_matches(self):
+        """The header is comma separated and a DN contains commas.
+
+        Splitting on the separator alone would make a DN unmatchable — every
+        member refused, with the configuration looking entirely correct. The
+        whole header value is compared as well, so the single-DN case works.
+        A list containing a DN remains ambiguous by construction and is
+        documented as unsupported rather than guessed at.
+        """
+        dn = "CN=etl-admins,OU=Groups,DC=corp,DC=example"
+        os.environ["SNOOKETL_ADMIN_GROUP"] = "CN=etl-admins, OU=Groups, DC=corp, DC=example"
+        try:
+            status, _ = self.request("PUT", "/v1/remote", config(),
+                                     headers=self.as_group(dn))
+            self.assertEqual(status, 200)
+        finally:
+            os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
