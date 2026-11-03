@@ -1396,7 +1396,69 @@ invisible: reading the same table over 2, 4 and 8 connections returns the same
 row count and the same order-independent checksum as one.
 
 
-## 6. Reproducing it
+## 6. The history merge, sharded — and the scan, in bulk
+
+Two changes, measured together because they compound: the streamed merge now
+merges its partitions in parallel, and the Iceberg scan builds frame columns
+from Arrow columns instead of a Value per cell.
+
+### The merge
+
+The streamed merge partitions both sides by key on the way in, so a partition
+of each is all that has to be resident. Those partitions are independent — a
+key's incoming rows and its open rows hash to the same one — so they are merged
+by several workers at once rather than one after another.
+
+Measured on 5M customer profiles against a 5M-row historized dimension, on
+twelve cores, unbounded budget, with the bulk scan in both columns:
+
+| merge workers | partitions | wall | CPU | held |
+|---:|---:|---:|---:|---:|
+| 1 (serial) | 8 | 18.4 s | 28.4 s | 404 MB |
+| 12 (default) | 96 | 11.7 s | 30.1 s | 403 MB |
+
+**The held column does not move.** The first cut kept the partition count
+fixed and held 3.4 GB at eight workers against 423 MB at one, because W workers
+hold W partitions. The count is now multiplied by the workers, so finer
+partitions divide back out to what one worker held. Sharding to go faster while
+holding the whole table would have been a worse answer than the serial merge.
+
+`--merge-workers` sets the count; 1 is the serial merge, and the two land the
+same table — `TestTheShardedAndSerialMergesLandTheSameTable` runs both and
+compares. A bounded budget divides itself between the workers rather than
+exceeding itself: each holds a partition of both sides, so a ceiling that fits
+two merges with two.
+
+### The scan
+
+The scan's inner loop was one 80-byte `frame.Value` per cell — 250 million of
+them for this table — which the profile showed as a third of the run's CPU and
+most of its garbage. Arrow hands over typed arrays and the frame stores typed
+slices, so where the two line up the conversion is now a slice into a slice.
+In CPU terms it went from 2.1 s (`valueFromArrow` plus `Column.Append`) to
+0.14 s.
+
+It is taken only where it is exactly equivalent: the file's type and the
+declared type must agree, which leaves decimals, containers, declared types
+that disagree with the file's, and nanosecond timestamps on the per-cell path.
+`TestTheBulkReaderAgreesWithTheCellReader` compares the two paths cell by cell,
+type by type, nulls included, because the fast path is only safe as an
+optimisation of the slow one.
+
+### Both together
+
+| pipeline, 5M rows | before | after | |
+|---|---:|---:|---|
+| customer_dim_scd2, everything unchanged | 20.9 s | 11.7 s | 1.8x |
+| customer_dim_scd2, fresh 5M-row load | 17.7 s | 13.4 s | 1.3x |
+| customer_txn_summary (join and aggregate) | 9.7 s | 8.7 s | 1.1x |
+
+The third line is the honest one. That pipeline's time is neither in the merge
+nor in the conversion: it is allocation, spread across the join and the
+aggregate, and it is what to measure next. The aggregate is also still one hash
+table on one core, which is the next shard-shaped thing after this.
+
+## 7. Reproducing it
 
 ```sh
 # Memory, with and without a budget. Separate processes: peak RSS is a

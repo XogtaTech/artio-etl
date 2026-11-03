@@ -61,10 +61,13 @@ same pipeline documents the PySpark engine runs:
   is an error and only `try_cast` tolerates it — so the two are the same
   function here, and a document written either way runs the same.
   `docs/PARITY.md` §10.
-- **Aggregation**: `groupBy`/`aggregates`/`having` (ADR 0008) with 28
-  aggregate functions including median, mode, first/last, bit and boolean
-  families, skewness/kurtosis, approx_count_distinct, the two collectors and
-  `percentile_approx` — swept against Spark 4.2 (`docs/PARITY.md` §8).
+- **Aggregation**: `groupBy`/`aggregates`/`having` (ADR 0008) with 41
+  aggregate functions including median, mode, first/last, any_value,
+  max_by/min_by, count_if, listagg, try_sum/try_avg, corr/covar, bit and
+  boolean families, skewness/kurtosis, approx_count_distinct, the collectors
+  and `percentile_approx`, plus `DISTINCT` (`distinct: true`) — swept against
+  Spark 4.2 (`docs/PARITY.md` §8). `sum` of an integer column is an exact
+  integer and raises ARITHMETIC_OVERFLOW past int64, as Spark does in ANSI mode.
   `percentile_approx` is a port of Spark's `QuantileSummaries`, the
   Greenwald-Khanna sketch, rather than an exact quantile: at the default
   accuracy of 10000 it answers exactly for ordinary column sizes, and at low
@@ -463,6 +466,29 @@ and compute without writing anything with `--dry-run`. `docs/MEMORY.md` covers
 
 Point `--warehouse` somewhere of your own. The Go engine never writes into the
 shared lake that the e2e stack asserts against.
+
+## Against DuckDB and Polars
+
+Spark is the incumbent; DuckDB and Polars are what a single box already runs.
+`docs/RIVALS.md` measures this engine against both on the same join
+`cmd/joinbench` and the Spark scripts define, and records the gap honestly.
+It was six to twelve times on the operator at 20M rows; after the join was
+rebuilt the way theirs are (index-vector probe, one gather per column, flat
+hash table, output allocated once) it is 1.3 times DuckDB at the same memory
+and level with both at 1M rows. The grouped aggregate followed the same
+afternoon, from a hundred and sixty times slower than DuckDB to level, and a
+tuning pass that evening put the join and both aggregate shapes ahead of
+DuckDB at equal or lower memory, with Polars still ahead on two of the
+three. The streaming join a pipeline actually runs, writing Parquet, went
+from 5.3 seconds to 0.52 on 20M rows the same day with four part files
+written at once (`--target-writers 4`), which is ahead of DuckDB's COPY as a
+whole process and twice its operator time. Five daily shapes run end to
+end through the runner against DuckDB over the same files
+(`internal/runner/gaps_test.go`): copy is level, the rest within two to
+five times, down from four to thirty-five, and the harness found a
+pushdown bug on its first run. The
+single-box target the roadmap should be read against, and what remains, is
+written there.
 
 ## Checks
 
