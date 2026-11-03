@@ -83,11 +83,14 @@ func fillColumn(c *frame.Column, arr arrow.Array, f frame.Field) error {
 		if f.Elem != nil {
 			elemF = *f.Elem
 		}
+		offsets := va.Offsets()
+		if fillListBulk(c, va, elemF, offsets) {
+			return nil
+		}
 		child := frame.NewColumnFor(elemF, va.Len())
 		if err := fillColumn(child, va.ListValues(), elemF); err != nil {
 			return err
 		}
-		offsets := va.Offsets()
 		for r := 0; r < n; r++ {
 			if va.IsNull(r) {
 				c.AppendNull()
@@ -456,4 +459,47 @@ func IcebergFilter(text string, kinds map[string]frame.Kind) (iceberg.BooleanExp
 		return nil, err
 	}
 	return toIcebergExpr(root, kinds, func(c string) string { return c })
+}
+
+// fillListBulk fills a list column whose elements are strings or integers with
+// no null among them, without building a Value per element: the elements are
+// read once into a slice and each cell takes a window of it. It reports false,
+// having touched nothing, for every other shape.
+func fillListBulk(c *frame.Column, va *array.List, elemF frame.Field, offsets []int32) bool {
+	vals := va.ListValues()
+	if vals.NullN() > 0 {
+		return false
+	}
+	switch ev := vals.(type) {
+	case *array.String:
+		if elemF.Kind != frame.KindString {
+			return false
+		}
+		strs := make([]string, ev.Len())
+		for i := range strs {
+			strs[i] = ev.Value(i)
+		}
+		for r := 0; r < va.Len(); r++ {
+			if va.IsNull(r) {
+				c.AppendNull()
+				continue
+			}
+			c.AppendListText(strs[offsets[r]:offsets[r+1]])
+		}
+		return true
+	case *array.Int64:
+		if elemF.Kind != frame.KindInt {
+			return false
+		}
+		ints := ev.Int64Values()
+		for r := 0; r < va.Len(); r++ {
+			if va.IsNull(r) {
+				c.AppendNull()
+				continue
+			}
+			c.AppendListFixed(ints[offsets[r]:offsets[r+1]])
+		}
+		return true
+	}
+	return false
 }

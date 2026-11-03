@@ -16,6 +16,7 @@ package sources
 import (
 	"context"
 	"fmt"
+	"iter"
 	"math/big"
 	"strconv"
 	"strings"
@@ -106,9 +107,21 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt
 		options = append(options, icetable.WithSnapshotID(id))
 	}
 	scan := tbl.Scan(options...)
-	schema, records, err := scan.ToArrowRecords(ctx)
+	fast, err := newFastScan(tbl, scan, cols, opt)
 	if err != nil {
-		return nil, fmt.Errorf("READ_FAILED: %v", err)
+		return nil, err
+	}
+	var (
+		schema  *arrow.Schema
+		records iter.Seq2[arrow.RecordBatch, error]
+	)
+	if fast != nil {
+		schema = fast.want
+	} else {
+		schema, records, err = scan.ToArrowRecords(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("READ_FAILED: %v", err)
+		}
 	}
 
 	// The declared column type wins, exactly as it does for a JDBC read, so the
@@ -171,6 +184,24 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt
 		})
 	}
 
+	if fast != nil {
+		fast.fields = fields
+		fast.index, err = filterIndex(fields, cols, fast.exprs)
+		if err != nil {
+			return nil, err
+		}
+		fctx := opt.Ctx
+		if fctx == nil {
+			fctx = ctx
+		}
+		st := &Streamed{Fields: fields, Dataset: ds, Batches: fast.stream(fctx), Residual: residual, filtersApplied: true}
+		if src.SnapshotID != "" {
+			st.Snapshot, st.Replayable = strings.TrimSpace(src.SnapshotID), true
+		} else if cur := tbl.CurrentSnapshot(); cur != nil {
+			st.Snapshot, st.Replayable = strconv.FormatInt(cur.SnapshotID, 10), true
+		}
+		return st, nil
+	}
 	return &Streamed{Fields: fields, Dataset: ds, Batches: batches, Residual: residual}, nil
 }
 

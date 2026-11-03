@@ -288,28 +288,9 @@ func keepResidual(fields []frame.Field, batches frame.Stream, cols []contract.Co
 	if len(residual) == 0 {
 		return batches, nil
 	}
-	index := map[string]int{}
-	byLower := map[string]int{}
-	for i, f := range fields {
-		index[f.Name] = i
-		byLower[strings.ToLower(f.Name)] = i
-	}
-	for _, c := range cols {
-		if i, ok := byLower[strings.ToLower(c.Name)]; ok && c.Alias != "" {
-			byLower[strings.ToLower(c.Alias)] = i
-		}
-	}
-	for _, e := range residual {
-		for _, name := range e.Columns() {
-			if _, ok := index[name]; ok {
-				continue
-			}
-			i, ok := byLower[strings.ToLower(name)]
-			if !ok {
-				return nil, fmt.Errorf("COLUMN_NOT_FOUND: filter references unknown column %q", name)
-			}
-			index[name] = i
-		}
+	index, err := filterIndex(fields, cols, residual)
+	if err != nil {
+		return nil, err
 	}
 	return func(yield func(*frame.Frame, error) bool) {
 		for batch, err := range batches {
@@ -327,4 +308,33 @@ func keepResidual(fields []frame.Field, batches frame.Stream, cols []contract.Co
 			}
 		}
 	}, nil
+}
+
+// filterIndex maps every column name the expressions use, in whatever spelling
+// the document gave it, to the stream's field.
+func filterIndex(fields []frame.Field, cols []contract.Column, exprs []*predicate.Expr) (map[string]int, error) {
+	index := map[string]int{}
+	byLower := map[string]int{}
+	for i, f := range fields {
+		index[f.Name] = i
+		byLower[strings.ToLower(f.Name)] = i
+	}
+	for _, c := range cols {
+		if i, ok := byLower[strings.ToLower(c.Name)]; ok && c.Alias != "" {
+			byLower[strings.ToLower(c.Alias)] = i
+		}
+	}
+	for _, e := range exprs {
+		for _, name := range e.Columns() {
+			if _, ok := index[name]; ok {
+				continue
+			}
+			i, ok := byLower[strings.ToLower(name)]
+			if !ok {
+				return nil, fmt.Errorf("COLUMN_NOT_FOUND: filter references unknown column %q", name)
+			}
+			index[name] = i
+		}
+	}
+	return index, nil
 }

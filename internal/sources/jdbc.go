@@ -61,6 +61,18 @@ type Streamed struct {
 	// could not evaluate exactly as the engine does. Open has already applied
 	// them to Batches; they are listed so a caller can see what was not pushed.
 	Residual []*predicate.Expr
+	// filtersApplied says the source evaluated every declared filter itself
+	// (the pushed ones and the residual), so Open must not apply Residual again.
+	filtersApplied bool
+	// Replayable says reading the same source again, with the same columns or
+	// fewer and the same filters, yields the same rows in the same order: the
+	// table is pinned to one snapshot and delivery is ordered. A caller that
+	// can use two passes (a narrow one to decide, a wide one to read what was
+	// decided on) may rely on it; every other source reports false.
+	Replayable bool
+	// Snapshot is the snapshot id a Replayable read is of; reopening the
+	// source with it as Source.SnapshotId reads the same table state.
+	Snapshot string
 }
 
 // A batch is sized in rows by default and in bytes when the run has a budget.
@@ -160,7 +172,7 @@ func Open(
 	// What the source did not take is evaluated here, on its rows, before the
 	// cap: a row limit pushed to the database before this filter would count
 	// rows the filter then removes.
-	if len(s.Residual) > 0 {
+	if len(s.Residual) > 0 && !s.filtersApplied {
 		if s.Batches, err = keepResidual(s.Fields, s.Batches, cols, s.Residual); err != nil {
 			return nil, err
 		}

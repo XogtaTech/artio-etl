@@ -148,14 +148,20 @@ func planGenerator(b contract.Block) (*genPlan, error) {
 
 // generateStream expands every batch. Empty results are not passed on: an
 // input batch whose rows all explode to nothing has nothing to say.
-func generateStream(s frame.Stream, gp *genPlan) frame.Stream {
+func generateStream(s frame.Stream, gp *genPlan, limited bool) frame.Stream {
+	// A generator is batch-local, so batches are expanded on the pool and come
+	// out in input order; the ones that expand to nothing are dropped after.
+	// A block with a limit expands one batch at a time instead: the pool reads
+	// ahead of its consumer, and a limit is a promise to stop reading.
+	workers := projectWorkers()
+	if limited {
+		workers = 1
+	}
+	expanded := parallelMap(s, workers, func(batch *frame.Frame) (*frame.Frame, error) {
+		return batch.Generate(gp.src, gp.kind, gp.outer, gp.gen, gp.keep)
+	})
 	return func(yield func(*frame.Frame, error) bool) {
-		for batch, err := range s {
-			if err != nil {
-				yield(nil, err)
-				return
-			}
-			out, err := batch.Generate(gp.src, gp.kind, gp.outer, gp.gen, gp.keep)
+		for out, err := range expanded {
 			if err != nil {
 				yield(nil, err)
 				return
@@ -203,7 +209,7 @@ func blockStream(in []frame.Field, s frame.Stream, b contract.Block, gp *genPlan
 	if gp == nil {
 		return fields, out, nil
 	}
-	out = generateStream(out, gp)
+	out = generateStream(out, gp, b.Limit != nil)
 	if out, err = filterStream(gp.fields, out, gp.postFilters); err != nil {
 		return nil, nil, err
 	}

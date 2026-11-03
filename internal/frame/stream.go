@@ -1,6 +1,10 @@
 package frame
 
-import "iter"
+import (
+	"iter"
+	"runtime"
+	"sync"
+)
 
 // Stream is a sequence of frames, each a batch of rows, ending at the first
 // error.
@@ -77,21 +81,63 @@ func Batches(f *Frame, n int) Stream {
 // a test, or where a caller genuinely needs the whole answer at once, and the
 // wrong thing anywhere in the middle of a pipeline.
 func Collect(s Stream) (*Frame, error) {
-	var out *Frame
+	// Two passes: the batches are taken first, so the result is allocated once
+	// at its final size instead of grown by doubling (which copies every cell
+	// again at each step), and then each column is filled by its own goroutine,
+	// the columns being independent of one another.
+	var batches []*Frame
+	total := 0
 	for batch, err := range s {
 		if err != nil {
 			return nil, err
 		}
-		if out == nil {
-			out = New(batch.Fields)
-		}
-		// Column by column: a materialised block used to pay a call per cell
-		// here, on every column, before any operator saw it.
-		out.AppendFrame(batch)
+		batches = append(batches, batch)
+		total += batch.NumRows()
 	}
-	if out == nil {
+	if len(batches) == 0 {
 		return nil, nil
 	}
+	if len(batches) == 1 {
+		// One batch is the result, appended to an empty frame as before so the
+		// caller owns storage nothing else shares.
+		out := NewSized(batches[0].Fields, total)
+		out.AppendFrame(batches[0])
+		return out, nil
+	}
+	out := NewSized(batches[0].Fields, total)
+	if len(out.cols) == 0 {
+		for _, b := range batches {
+			out.AppendFrame(b)
+		}
+		return out, nil
+	}
+	fill := func(c int) {
+		for _, b := range batches {
+			out.cols[c].AppendColumn(b.cols[c])
+		}
+	}
+	if total < 1<<16 || len(out.cols) == 1 {
+		for c := range out.cols {
+			fill(c)
+		}
+		return out, nil
+	}
+	var wg sync.WaitGroup
+	next := make(chan int)
+	for w := 0; w < min(runtime.GOMAXPROCS(0), len(out.cols)); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for c := range next {
+				fill(c)
+			}
+		}()
+	}
+	for c := range out.cols {
+		next <- c
+	}
+	close(next)
+	wg.Wait()
 	return out, nil
 }
 

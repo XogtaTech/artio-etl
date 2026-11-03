@@ -1,0 +1,765 @@
+package sources
+
+// The Iceberg scan, read the way the engine wants it read.
+//
+// iceberg-go plans the files (manifests, partitions and file statistics are
+// pruned there) and can read them, but its reader is shaped for a general
+// Arrow consumer: one goroutine per data file, the row filter run through a
+// compute kernel that gathers every projected column, and a schema-conversion
+// pass over every batch. A table that is one big file, which is what a single
+// writer makes, is then read, filtered and converted on one core.
+//
+// This reader takes the planned tasks and does the rest itself, for the files
+// whose Parquet schema matches the table's (same field ids, same Arrow types,
+// no delete files):
+//
+//   - the unit of work is a row group, and row groups of all files are decoded
+//     concurrently, a bounded number at a time, delivered in file order;
+//   - only the projected columns are decoded;
+//   - row groups whose column statistics prove no row can satisfy a declared
+//     filter are skipped before any byte of them is read;
+//   - the filters are evaluated by the engine's own predicates, on the worker
+//     that decoded the batch, so what survives is exactly what the engine
+//     means (the same predicates that already ran on whatever Iceberg could
+//     not state), and only survivors reach the consumer;
+//   - an Arrow batch becomes frame columns on the same worker.
+//
+// A file that does not qualify (schema evolution, delete files, a Parquet file
+// without field ids, a non-Parquet format) is read by iceberg-go for that task
+// alone, in its place in the order, and filtered by the same predicates.
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/memory"
+	"github.com/apache/arrow-go/v18/parquet/file"
+	"github.com/apache/arrow-go/v18/parquet/metadata"
+	"github.com/apache/arrow-go/v18/parquet/pqarrow"
+	"github.com/apache/iceberg-go"
+	iceio "github.com/apache/iceberg-go/io"
+	icetable "github.com/apache/iceberg-go/table"
+
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/predicate"
+)
+
+// rowGroupsSkipped counts the row groups pruned by their statistics, for the
+// tests that prove pruning happens.
+var rowGroupsSkipped atomic.Int64
+
+const (
+	// fastBatchRows is the rows per decoded batch. Larger batches measured
+	// faster (fewer hand-offs, less per-batch overhead) and cost memory in
+	// proportion; 131072 is iceberg-go's own default.
+	fastBatchRows = 1 << 17
+	// fastAhead is how many decoded batches of one row group may be waiting
+	// for conversion and delivery; fastChan how many converted ones a unit
+	// buffers for the consumer. Together they are the scan's read-ahead.
+	fastAhead = 4
+	fastChan  = 3
+	// fastInitialUnits is how many row groups decode at first, and
+	// fastStarveEvery how many times the consumer must find its batch not
+	// ready before one more is admitted; see stream.
+	fastInitialUnits = 1
+	fastStarveEvery  = 4
+)
+
+// fastScan is the state shared by every unit of one read.
+type fastScan struct {
+	scan    *icetable.Scan
+	tasks   []icetable.FileScanTask
+	proj    *iceberg.Schema
+	want    *arrow.Schema // the projected schema, as Arrow types
+	fields  []frame.Field
+	exprs   []*predicate.Expr // every declared conjunct, evaluated by the engine
+	index   map[string]int
+	prune   []predicate.FilterNode // conjuncts whose int comparisons can rule out a row group
+	ids     map[string]int         // lower-cased declared name or alias -> table field id
+	intIDs  map[int]bool           // field ids of int and long columns
+	fs      iceio.IO
+	workers int
+	sem     chan struct{} // bounds the batches being converted at once, across all units
+}
+
+// openFile is one data file shared by the units that read its row groups.
+type openFile struct {
+	fr   *pqarrow.FileReader
+	rdr  *file.Reader
+	refs int
+	mu   sync.Mutex
+}
+
+func (o *openFile) release() {
+	o.mu.Lock()
+	o.refs--
+	closing := o.refs == 0
+	o.mu.Unlock()
+	if closing {
+		o.rdr.Close()
+	}
+}
+
+type unitMsg struct {
+	f   *frame.Frame
+	err error
+}
+
+// fastStream returns the batches of the planned tasks.
+func (s *fastScan) stream(ctx context.Context) frame.Stream {
+	return func(yield func(*frame.Frame, error) bool) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		order := make(chan chan unitMsg, s.workers)
+		var wg sync.WaitGroup
+
+		// Admission: how many units may decode at once starts small and grows
+		// each time the consumer finds the batch it wants not yet ready. A
+		// consumer that keeps up (a writer, say, which is the slow stage of a
+		// copy) is never kept waiting, so the scan stays out of its way; a
+		// consumer that is starved by the scan gets more units until it is not.
+		var (
+			gate    sync.Mutex
+			wake    = sync.NewCond(&gate)
+			limit   = min(fastInitialUnits, s.workers)
+			running int
+		)
+		stopWake := context.AfterFunc(ctx, func() { gate.Lock(); wake.Broadcast(); gate.Unlock() })
+		defer stopWake()
+		admit := func() bool {
+			gate.Lock()
+			defer gate.Unlock()
+			for running >= limit && ctx.Err() == nil {
+				wake.Wait()
+			}
+			if ctx.Err() != nil {
+				return false
+			}
+			running++
+			return true
+		}
+		finished := func() { gate.Lock(); running--; wake.Broadcast(); gate.Unlock() }
+		starvations := 0
+		starved := func() {
+			gate.Lock()
+			starvations++
+			if limit < s.workers && starvations%fastStarveEvery == 0 {
+				limit++
+				wake.Broadcast()
+			}
+			gate.Unlock()
+		}
+
+		// spawn registers a unit in delivery order, then runs it. The order
+		// channel is the bound: at most workers+1 units are alive, and a unit
+		// that is ahead of the one being delivered stalls on its own small
+		// buffer instead of holding its rows.
+		spawn := func(run func(emit func(*frame.Frame) bool) error, done func()) bool {
+			ch := make(chan unitMsg, fastChan)
+			select {
+			case order <- ch:
+			case <-ctx.Done():
+				if done != nil {
+					done()
+				}
+				return false
+			}
+			if !admit() {
+				close(ch)
+				if done != nil {
+					done()
+				}
+				return false
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer close(ch)
+				defer finished()
+				if done != nil {
+					defer done()
+				}
+				err := run(func(f *frame.Frame) bool {
+					select {
+					case ch <- unitMsg{f: f}:
+						return true
+					case <-ctx.Done():
+						return false
+					}
+				})
+				if err != nil {
+					select {
+					case ch <- unitMsg{err: err}:
+					case <-ctx.Done():
+					}
+				}
+			}()
+			return true
+		}
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer close(order)
+			for _, t := range s.tasks {
+				if ctx.Err() != nil {
+					return
+				}
+				units, ok, err := s.plan(ctx, t)
+				if err != nil {
+					spawn(func(func(*frame.Frame) bool) error { return err }, nil)
+					return
+				}
+				if !ok {
+					if !spawn(func(emit func(*frame.Frame) bool) error { return s.fallback(ctx, t, emit) }, nil) {
+						return
+					}
+					continue
+				}
+				for i, u := range units.runs {
+					if !spawn(u, units.file.release) {
+						for j := i + 1; j < len(units.runs); j++ {
+							units.file.release()
+						}
+						units.file.release()
+						return
+					}
+				}
+				units.file.release() // the planner's own reference
+			}
+		}()
+
+		stopped := false
+		for ch := range order {
+			for {
+				var m unitMsg
+				var ok bool
+				select {
+				case m, ok = <-ch:
+				default:
+					starved()
+					m, ok = <-ch
+				}
+				if !ok {
+					break
+				}
+				if stopped {
+					continue
+				}
+				if m.err != nil {
+					stopped = true
+					cancel()
+					yield(nil, m.err)
+					continue
+				}
+				if !yield(m.f, nil) {
+					stopped = true
+					cancel()
+				}
+			}
+		}
+		cancel()
+		wg.Wait()
+	}
+}
+
+type taskUnits struct {
+	file *openFile
+	runs []func(emit func(*frame.Frame) bool) error
+}
+
+// plan opens a task's file and cuts it into row-group units, or says the file
+// must be read by iceberg-go.
+func (s *fastScan) plan(ctx context.Context, t icetable.FileScanTask) (*taskUnits, bool, error) {
+	if t.File.FileFormat() != iceberg.ParquetFile || len(t.DeleteFiles) > 0 || len(t.EqualityDeleteFiles) > 0 ||
+		len(t.DeletionVectorFiles) > 0 || t.Start != 0 {
+		return nil, false, nil
+	}
+	f, err := s.fs.Open(t.File.FilePath())
+	if err != nil {
+		return nil, false, nil
+	}
+	rdr, err := file.NewParquetReader(f)
+	if err != nil {
+		f.Close()
+		return nil, false, nil
+	}
+	fr, err := pqarrow.NewFileReader(rdr, pqarrow.ArrowReadProperties{Parallel: true, BatchSize: fastBatchRows}, memory.DefaultAllocator)
+	if err != nil {
+		rdr.Close()
+		return nil, false, nil
+	}
+	cols, ok := s.leafColumns(fr)
+	if !ok {
+		rdr.Close()
+		return nil, false, nil
+	}
+	meta := rdr.MetaData()
+	of := &openFile{fr: fr, rdr: rdr, refs: 1}
+	u := &taskUnits{file: of}
+	prune := s.pruner(fr, cols)
+	for rg := 0; rg < rdr.NumRowGroups(); rg++ {
+		if prune != nil && !prune(meta.RowGroup(rg)) {
+			rowGroupsSkipped.Add(1)
+			continue
+		}
+		if meta.RowGroup(rg).NumRows() == 0 {
+			continue
+		}
+		rg := rg
+		of.mu.Lock()
+		of.refs++
+		of.mu.Unlock()
+		u.runs = append(u.runs, func(emit func(*frame.Frame) bool) error {
+			return s.readRowGroup(ctx, fr, cols.leaves, rg, emit)
+		})
+	}
+	return u, true, nil
+}
+
+// fileColumns is how a data file's columns line up with the projection.
+type fileColumns struct {
+	leaves []int // parquet leaf indices to decode
+	byID   map[int]int
+}
+
+// leafColumns matches the projected fields to the file's own columns by field
+// id and checks the Arrow types agree with the table's, so what is decoded is
+// what iceberg-go would have produced.
+func (s *fastScan) leafColumns(fr *pqarrow.FileReader) (fileColumns, bool) {
+	out := fileColumns{byID: map[int]int{}}
+	byID := map[int]*pqarrow.SchemaField{}
+	for i := range fr.Manifest.Fields {
+		sf := &fr.Manifest.Fields[i]
+		if id, ok := parquetFieldID(sf.Field); ok {
+			byID[id] = sf
+		}
+	}
+	for i, pf := range s.proj.Fields() {
+		sf, ok := byID[pf.ID]
+		if !ok {
+			return out, false
+		}
+		leaf := sf
+		want := s.want.Field(i).Type
+		if lt, isList := want.(*arrow.ListType); isList {
+			got, ok := sf.Field.Type.(*arrow.ListType)
+			if !ok || len(sf.Children) != 1 || sf.Children[0].ColIndex < 0 || !arrow.TypeEqual(got.Elem(), lt.Elem()) {
+				return out, false
+			}
+			leaf = &sf.Children[0]
+		} else if !arrow.TypeEqual(sf.Field.Type, want) || sf.ColIndex < 0 {
+			return out, false
+		}
+		out.leaves = append(out.leaves, leaf.ColIndex)
+		out.byID[pf.ID] = leaf.ColIndex
+	}
+	return out, true
+}
+
+func parquetFieldID(f *arrow.Field) (int, bool) {
+	if f == nil || !f.HasMetadata() {
+		return 0, false
+	}
+	v, ok := f.Metadata.GetValue("PARQUET:field_id")
+	if !ok {
+		return 0, false
+	}
+	var id int
+	if _, err := fmt.Sscanf(v, "%d", &id); err != nil {
+		return 0, false
+	}
+	return id, true
+}
+
+// readRowGroup decodes one row group and hands on its filtered batches.
+//
+// Decoding is one goroutine's loop; turning a decoded batch into frame
+// columns and filtering it is handed to the scan's shared pool, a few batches
+// ahead, so a file with few row groups still keeps every core busy. An emitter
+// goroutine hands each batch on, in decode order, as soon as it is ready, so
+// the consumer starts on the first batch while the rest are still decoding.
+func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, leaves []int, rg int, emit func(*frame.Frame) bool) error {
+	rr, err := fr.GetRecordReader(ctx, leaves, []int{rg})
+	if err != nil {
+		return fmt.Errorf("READ_FAILED: %v", err)
+	}
+	defer rr.Release()
+
+	type result struct {
+		f   *frame.Frame
+		err error
+	}
+	slots := make(chan chan result, fastAhead)
+	stopped := make(chan struct{}) // closed once the emitter will deliver no more
+	emitted := make(chan error, 1)
+	go func() {
+		var failed error
+		live := true
+		for slot := range slots {
+			r := <-slot
+			if !live {
+				continue // the batch is consumed so its conversion can finish
+			}
+			switch {
+			case r.err != nil:
+				failed, live = r.err, false
+				close(stopped)
+			case r.f == nil || r.f.NumRows() == 0:
+			case !emit(r.f):
+				live = false
+				close(stopped)
+			}
+		}
+		emitted <- failed
+	}()
+
+	var wg sync.WaitGroup
+	var order []int
+	var decodeErr error
+decoding:
+	for rr.Next() && ctx.Err() == nil {
+		select {
+		case <-stopped:
+			break decoding
+		default:
+		}
+		rec := rr.RecordBatch()
+		if order == nil {
+			if order, decodeErr = s.recordOrder(rec); decodeErr != nil {
+				break
+			}
+		}
+		s.sem <- struct{}{}
+		rec.Retain()
+		slot := make(chan result, 1)
+		slots <- slot
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-s.sem }()
+			defer rec.Release()
+			b, err := frameFromRecordOrdered(rec, order, s.fields)
+			if err == nil {
+				b, err = s.keep(b)
+			}
+			slot <- result{b, err}
+		}()
+	}
+	close(slots)
+	failed := <-emitted
+	wg.Wait()
+	if decodeErr != nil {
+		return decodeErr
+	}
+	if failed != nil {
+		return failed
+	}
+	if err := rr.Err(); err != nil && ctx.Err() == nil {
+		return fmt.Errorf("READ_FAILED: %v", err)
+	}
+	return nil
+}
+
+// recordOrder maps projected position to record column, by field id.
+func (s *fastScan) recordOrder(rec arrow.RecordBatch) ([]int, error) {
+	pos := map[int]int{}
+	for i, f := range rec.Schema().Fields() {
+		if id, ok := parquetFieldID(&f); ok {
+			pos[id] = i
+		}
+	}
+	order := make([]int, len(s.fields))
+	for i, pf := range s.proj.Fields() {
+		p, ok := pos[pf.ID]
+		if !ok {
+			return nil, fmt.Errorf("READ_FAILED: column %q is missing from a decoded batch", pf.Name)
+		}
+		order[i] = p
+	}
+	return order, nil
+}
+
+func (s *fastScan) keep(b *frame.Frame) (*frame.Frame, error) {
+	if len(s.exprs) == 0 {
+		return b, nil
+	}
+	return predicate.KeepRows(b, s.exprs, s.index)
+}
+
+// fallback reads one task through iceberg-go.
+func (s *fastScan) fallback(ctx context.Context, t icetable.FileScanTask, emit func(*frame.Frame) bool) error {
+	_, recs, err := s.scan.ReadTasks(ctx, []icetable.FileScanTask{t})
+	if err != nil {
+		return fmt.Errorf("READ_FAILED: %v", err)
+	}
+	identity := make([]int, len(s.fields))
+	for i := range identity {
+		identity[i] = i
+	}
+	var ferr error
+	recs(func(rec arrow.RecordBatch, err error) bool {
+		if err != nil {
+			ferr = fmt.Errorf("READ_FAILED: %v", err)
+			return false
+		}
+		b, err := frameFromRecord(rec, s.fields)
+		if err == nil {
+			b, err = s.keep(b)
+		}
+		if err != nil {
+			ferr = err
+			return false
+		}
+		if b.NumRows() == 0 {
+			return true
+		}
+		return emit(b)
+	})
+	return ferr
+}
+
+// frameFromRecordOrdered is frameFromRecord for a record whose columns are in
+// the file's order: order[i] is the record column of field i.
+func frameFromRecordOrdered(rec arrow.RecordBatch, order []int, fields []frame.Field) (*frame.Frame, error) {
+	n := int(rec.NumRows())
+	b := frame.NewSized(fields, n)
+	for c := range fields {
+		col := rec.Column(order[c])
+		if isContainerArrow(col.DataType()) {
+			if err := fillColumn(b.Col(c), col, fields[c]); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if bulkFromArrow(b.Col(c), col, fields[c]) {
+			continue
+		}
+		for r := 0; r < n; r++ {
+			b.Col(c).Append(valueFromArrow(col, r, fields[c]))
+		}
+	}
+	return b, nil
+}
+
+// ---- row-group pruning ------------------------------------------------------
+
+// pruner returns a test that is false only for a row group whose column
+// statistics prove that no row satisfies the declared filters. Only integer
+// columns are tested: their order is the engine's order and Parquet's, and
+// their statistics carry no NaN, truncation or legacy sort-order ambiguity.
+// Anything else, and any missing statistic, keeps the row group.
+func (s *fastScan) pruner(fr *pqarrow.FileReader, cols fileColumns) func(*metadata.RowGroupMetaData) bool {
+	if len(s.prune) == 0 {
+		return nil
+	}
+	return func(rg *metadata.RowGroupMetaData) bool {
+		for _, n := range s.prune {
+			if !s.mayMatch(n, rg, cols) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+type intStats struct {
+	min, max int64
+	nulls    int64
+	rows     int64
+	hasNulls bool
+	valid    bool
+}
+
+func (s *fastScan) statsFor(column string, rg *metadata.RowGroupMetaData, cols fileColumns) intStats {
+	id, ok := s.ids[strings.ToLower(column)]
+	if !ok || !s.intIDs[id] {
+		return intStats{}
+	}
+	idx, ok := cols.byID[id]
+	if !ok {
+		return intStats{}
+	}
+	cc, err := rg.ColumnChunk(idx)
+	if err != nil {
+		return intStats{}
+	}
+	st, err := cc.Statistics()
+	if err != nil || st == nil {
+		return intStats{}
+	}
+	out := intStats{rows: rg.NumRows()}
+	if st.HasNullCount() {
+		out.nulls, out.hasNulls = st.NullCount(), true
+	}
+	if !st.HasMinMax() {
+		return out
+	}
+	switch t := st.(type) {
+	case *metadata.Int64Statistics:
+		out.min, out.max, out.valid = t.Min(), t.Max(), true
+	case *metadata.Int32Statistics:
+		out.min, out.max, out.valid = int64(t.Min()), int64(t.Max()), true
+	}
+	return out
+}
+
+func intLit(text string, k predicate.LitKind) (int64, bool) {
+	if k != predicate.LitInt {
+		return 0, false
+	}
+	var v int64
+	if _, err := fmt.Sscanf(text, "%d", &v); err != nil {
+		return 0, false
+	}
+	return v, true
+}
+
+// mayMatch is false only when the statistics rule the node out for every row.
+func (s *fastScan) mayMatch(n predicate.FilterNode, rg *metadata.RowGroupMetaData, cols fileColumns) bool {
+	switch t := n.(type) {
+	case *predicate.AndNode:
+		return s.mayMatch(t.Left, rg, cols) && s.mayMatch(t.Right, rg, cols)
+	case *predicate.OrNode:
+		return s.mayMatch(t.Left, rg, cols) || s.mayMatch(t.Right, rg, cols)
+	case *predicate.NullNode:
+		st := s.statsFor(t.Column, rg, cols)
+		if !st.hasNulls {
+			return true
+		}
+		if t.Negated {
+			return st.nulls < st.rows
+		}
+		return st.nulls > 0
+	case *predicate.CompareNode:
+		st := s.statsFor(t.Column, rg, cols)
+		lit, ok := intLit(t.Lit, t.LitKind)
+		if !st.valid || !ok {
+			return true
+		}
+		switch t.Op {
+		case "=":
+			return lit >= st.min && lit <= st.max
+		case "!=", "<>":
+			return !(st.min == st.max && st.min == lit && (!st.hasNulls || st.nulls == 0))
+		case ">":
+			return st.max > lit
+		case ">=":
+			return st.max >= lit
+		case "<":
+			return st.min < lit
+		case "<=":
+			return st.min <= lit
+		}
+		return true
+	case *predicate.BetweenNode:
+		st := s.statsFor(t.Column, rg, cols)
+		lo, ok1 := intLit(t.Low, t.LowKind)
+		hi, ok2 := intLit(t.High, t.HighKind)
+		if !st.valid || !ok1 || !ok2 || t.Negated {
+			return true
+		}
+		return st.max >= lo && st.min <= hi
+	case *predicate.InNode:
+		st := s.statsFor(t.Column, rg, cols)
+		if !st.valid || t.Negated {
+			return true
+		}
+		for i, v := range t.Values {
+			lit, ok := intLit(v, t.Kinds[i])
+			if !ok || (lit >= st.min && lit <= st.max) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+// ---- construction -----------------------------------------------------------
+
+// newFastScan plans the scan and returns the reader for it, or nil when the
+// read should go through iceberg-go entirely: the reader is switched off, or
+// the projection holds a type this reader does not decode.
+func newFastScan(tbl *icetable.Table, scan *icetable.Scan, cols []contract.Column, opt ReadOptions) (*fastScan, error) {
+	if os.Getenv("SNOOK_ICEBERG_FASTSCAN") == "0" {
+		return nil, nil
+	}
+	proj, err := scan.Projection()
+	if err != nil {
+		return nil, nil
+	}
+	intIDs := map[int]bool{}
+	byName := map[string]int{}
+	for _, f := range proj.Fields() {
+		switch t := f.Type.(type) {
+		case iceberg.Int32Type, iceberg.Int64Type:
+			intIDs[f.ID] = true
+		case *iceberg.ListType:
+			if _, ok := t.Element.(iceberg.PrimitiveType); !ok {
+				return nil, nil
+			}
+		case iceberg.PrimitiveType:
+		default:
+			return nil, nil
+		}
+		byName[strings.ToLower(f.Name)] = f.ID
+	}
+	ids := map[string]int{}
+	for _, c := range cols {
+		if id, ok := byName[strings.ToLower(c.Name)]; ok {
+			ids[strings.ToLower(c.Name)] = id
+			if c.Alias != "" {
+				ids[strings.ToLower(c.Alias)] = id
+			}
+		}
+	}
+	want, err := icetable.SchemaToArrowSchema(proj, nil, false, false)
+	if err != nil {
+		return nil, nil
+	}
+	ctx := opt.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	fs, err := tbl.FS(ctx)
+	if err != nil {
+		return nil, nil
+	}
+	tasks, err := scan.PlanFiles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("READ_FAILED: %v", err)
+	}
+	// The plan lists files in the order its manifests happened to be read,
+	// which is not the same twice. A fixed order is what makes a second read
+	// of a snapshot the same rows in the same order.
+	sort.SliceStable(tasks, func(i, j int) bool { return tasks[i].File.FilePath() < tasks[j].File.FilePath() })
+	s := &fastScan{
+		scan: scan, tasks: tasks, proj: proj, want: want, fs: fs,
+		ids: ids, intIDs: intIDs, workers: max(runtime.GOMAXPROCS(0), 1),
+	}
+	s.sem = make(chan struct{}, s.workers)
+	for i, text := range opt.Filters {
+		e, err := predicate.Compile(text)
+		if err != nil {
+			return nil, fmt.Errorf("READ_FAILED: filter %d (%q): %v", i+1, text, err)
+		}
+		for _, part := range e.ConjunctExprs() {
+			s.exprs = append(s.exprs, part)
+			if root, err := part.Root(); err == nil {
+				if simplified, tri := predicate.Simplify(root); tri == predicate.Unknown {
+					s.prune = append(s.prune, simplified)
+				}
+			}
+		}
+	}
+	return s, nil
+}

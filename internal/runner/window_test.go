@@ -8,9 +8,13 @@ import (
 	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
-// A block declaring a window function is planned whole-frame: the projection
-// cannot answer a positional question from a stream of batches.
-func TestAWindowedBlockIsMaterialisedByThePlan(t *testing.T) {
+// A block declaring a window function reads whole-frame: the window cannot
+// answer a positional question from a stream of batches. Only the read is
+// whole; the block's output is a stream like any other block's (the windows are
+// computed once over the collected rows and the remaining columns follow a
+// morsel at a time), so the plan does not materialise it unless something else
+// asks for that.
+func TestAWindowedBlockIsReadWholeButItsOutputStreams(t *testing.T) {
 	doc := doc(func(d *contract.Document) {
 		d.Pipeline.Blocks[0].Columns = append(d.Pipeline.Blocks[0].Columns, contract.Column{
 			Name: "order_id", Type: "bigint", Alias: "order_seq", Keep: true,
@@ -31,8 +35,8 @@ func TestAWindowedBlockIsMaterialisedByThePlan(t *testing.T) {
 	if !pl.window[name] {
 		t.Error("the plan did not mark the windowed block")
 	}
-	if !pl.materialise[name] {
-		t.Error("a windowed block must be materialised; no batch can answer position alone")
+	if pl.materialise[name] {
+		t.Error("a windowed block's output should stream; only its read is whole-frame")
 	}
 }
 
