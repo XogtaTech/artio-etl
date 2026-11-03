@@ -51,7 +51,7 @@ def main() -> None:
             f"upper(region) AS region, lower(email) AS email FROM events) TO '{out}/transforms.parquet' (FORMAT PARQUET)"
         ),
         "window": (
-            "COPY (SELECT * FROM (SELECT *, rank() OVER (PARTITION BY cust_id ORDER BY updated_at DESC) AS recency_rank "
+            "COPY (SELECT * FROM (SELECT *, rank() OVER (PARTITION BY cust_id ORDER BY updated_at DESC NULLS LAST) AS recency_rank "
             f"FROM events) WHERE recency_rank = 1) TO '{out}/window.parquet' (FORMAT PARQUET)"
         ),
         "quality": [
