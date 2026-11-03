@@ -27,17 +27,43 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // contextSensitive matches the constructs whose meaning depends on what comes
 // before the position being tried.
 var contextSensitive = regexp.MustCompile(`\^|\\[bBAG]|\(\?[a-zA-Z]*m`)
 
+// patternTraits are the two facts about a pattern javaMatches asks of it for
+// every string, both functions of the pattern alone: whether its meaning
+// depends on the surrounding text, and whether it can match the empty string.
+// Asking per cell ran a regular expression over the pattern and another over
+// the empty string a million times for one answer.
+type patternTraits struct{ contextual, matchesEmpty bool }
+
+var patternTraitCache sync.Map // pattern -> patternTraits
+
+func traitsOf(re *regexp.Regexp, pattern string) patternTraits {
+	if v, ok := patternTraitCache.Load(pattern); ok {
+		return v.(patternTraits)
+	}
+	tr := patternTraits{contextual: contextSensitive.MatchString(pattern), matchesEmpty: re.MatchString("")}
+	patternTraitCache.Store(pattern, tr)
+	return tr
+}
+
 // javaMatches returns the submatch indexes of every match, the way Java's
 // Matcher.find loop sees them.
 func javaMatches(re *regexp.Regexp, pattern, s string) [][]int {
 	ms := re.FindAllStringSubmatchIndex(s, -1)
-	if contextSensitive.MatchString(pattern) {
+	tr := traitsOf(re, pattern)
+	if tr.contextual {
+		return ms
+	}
+	if !tr.matchesEmpty {
+		// A pattern with no assertions that does not match the empty string
+		// matches nothing empty anywhere, so Go's and Java's match lists are
+		// the same list.
 		return ms
 	}
 	out := make([][]int, 0, len(ms))
@@ -75,6 +101,15 @@ func javaMatches(re *regexp.Regexp, pattern, s string) [][]int {
 		}
 	}
 	return out
+}
+
+// javaMatchCount is len(javaMatches(...)) without the submatch slices when the
+// pattern cannot match the empty string and so has no Java-only matches.
+func javaMatchCount(re *regexp.Regexp, pattern, s string) int {
+	if tr := traitsOf(re, pattern); !tr.contextual && !tr.matchesEmpty {
+		return len(re.FindAllStringIndex(s, -1))
+	}
+	return len(javaMatches(re, pattern, s))
 }
 
 // expandJavaReplacement renders a Java replacement string for one match.
@@ -140,6 +175,11 @@ func expandJavaReplacement(re *regexp.Regexp, src, rep string, m []int) (string,
 
 // javaReplaceAll is Matcher.replaceAll.
 func javaReplaceAll(re *regexp.Regexp, pattern, s, rep string) (string, error) {
+	if !strings.ContainsAny(rep, `\$`) {
+		if tr := traitsOf(re, pattern); !tr.contextual && !tr.matchesEmpty {
+			return re.ReplaceAllLiteralString(s, rep), nil
+		}
+	}
 	ms := javaMatches(re, pattern, s)
 	if len(ms) == 0 {
 		return s, nil

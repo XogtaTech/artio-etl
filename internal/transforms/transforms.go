@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/xogtatech/snook-etl/internal/decimal"
 	"github.com/xogtatech/snook-etl/internal/frame"
@@ -89,6 +90,24 @@ type resolved struct {
 	// name is the column an argument was read from, for the functions that
 	// name a field after it. Empty for a literal.
 	name string
+	// The conversions of a literal are the same for every row, so a column
+	// evaluation computes them once (see literalResolved) instead of running
+	// fmt.Sprint and Sscanf per cell.
+	prepared bool
+	s        string
+	f        float64
+	fOK      bool
+	v        frame.Value
+}
+
+// literalResolved is a literal argument with its conversions done.
+func literalResolved(raw any) resolved {
+	r := resolved{raw: raw, lit: true}
+	r.s = r.asString()
+	r.f, r.fOK = r.asFloat()
+	r.v = r.asValue()
+	r.prepared = true
+	return r
 }
 
 // value is the argument as a typed frame value, so a function that returns one
@@ -117,6 +136,9 @@ func (r resolved) value() frame.Value {
 }
 
 func (r resolved) asString() string {
+	if r.prepared {
+		return r.s
+	}
 	if r.lit {
 		if v, ok := r.raw.(frame.Value); ok {
 			return v.String()
@@ -127,6 +149,9 @@ func (r resolved) asString() string {
 }
 
 func (r resolved) asFloat() (float64, bool) {
+	if r.prepared {
+		return r.f, r.fOK
+	}
 	if r.lit {
 		switch v := r.raw.(type) {
 		case frame.Value:
@@ -176,6 +201,9 @@ func (r resolved) isNull() bool {
 func (r resolved) asValue() frame.Value {
 	if !r.lit {
 		return r.val
+	}
+	if r.prepared {
+		return r.v
 	}
 	switch v := r.raw.(type) {
 	case nil:
@@ -386,7 +414,7 @@ func callKind(call Call, e entry) frame.Kind {
 func init() {
 	register("length", "string", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
 		// Character length, not bytes: `Éve Ådams` is 9 characters.
-		return frame.Int(int64(len([]rune(o.String())))), nil
+		return frame.Int(int64(utf8.RuneCountInString(o.String()))), nil
 	})
 	register("concat", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
 		var b strings.Builder

@@ -29,7 +29,7 @@ func init() {
 
 	// str_to_map(s, pairDelim, kvDelim): every pair becomes one dictionary
 	// entry; pairs without the key-value delimiter carry no entry.
-	register("str_to_map", "map", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+	register("str_to_map", "map", frame.KindMap, false, func(o frame.Value, args []resolved) (frame.Value, error) {
 		if len(args) < 2 {
 			return frame.Value{}, errNeeds("str_to_map", "a pair delimiter and a key-value delimiter")
 		}
@@ -96,6 +96,9 @@ func init() {
 		if !ok {
 			return frame.NullOf(frame.KindString), nil
 		}
+		if o.ContainerKind() != frame.KindList {
+			return frame.NullOf(frame.KindString), nil
+		}
 		n := o.ListLen()
 		if pos < 0 || pos >= n {
 			return frame.NullOf(frame.KindString), nil
@@ -105,7 +108,7 @@ func init() {
 
 	// map_from_entries(list<struct<key,value>>): the decode direction of the
 	// dictionary — entries land in one map cell.
-	register("map_from_entries", "map", frame.KindList, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+	register("map_from_entries", "map", frame.KindMap, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
 		elems, ok := listElems(o)
 		if !ok || o.Null {
 			return frame.NullOf(frame.KindMap), nil
@@ -125,7 +128,7 @@ func init() {
 
 	// map_concat(m1, m2): later arguments win on duplicate keys — each key
 	// keeps exactly one entry, the last one written.
-	register("map_concat", "map", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+	register("map_concat", "map", frame.KindMap, false, func(o frame.Value, args []resolved) (frame.Value, error) {
 		if len(args) < 1 {
 			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: map_concat needs a second map")
 		}

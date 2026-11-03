@@ -51,16 +51,31 @@ func argInt(a resolved) (int64, bool) {
 // sparkSubstring is UTF8String.substringSQL: positions are 1-based, zero counts
 // as one, a negative start counts from the end, and a negative length is empty.
 func sparkSubstring(s string, pos, length int64) string {
+	if isASCII(s) {
+		start, end, ok := substringRange(int64(len(s)), pos, length)
+		if !ok {
+			return ""
+		}
+		return s[start:end]
+	}
 	r := []rune(s)
-	n := int64(len(r))
-	var start int64
+	start, end, ok := substringRange(int64(len(r)), pos, length)
+	if !ok {
+		return ""
+	}
+	return string(r[start:end])
+}
+
+// substringRange is the half-open character range substringSQL selects from a
+// string of n characters.
+func substringRange(n, pos, length int64) (start, end int64, ok bool) {
 	switch {
 	case pos > 0:
 		start = pos - 1
 	case pos < 0:
 		start = n + pos
 	}
-	end := n
+	end = n
 	if length != math.MaxInt32 {
 		end = start + length
 		if length > 0 && end < start { // saturate rather than wrap
@@ -71,12 +86,12 @@ func sparkSubstring(s string, pos, length int64) string {
 		start = 0
 	}
 	if start >= n || start >= end {
-		return ""
+		return 0, 0, false
 	}
 	if end > n {
 		end = n
 	}
-	return string(r[start:end])
+	return start, end, true
 }
 
 // upperSpecial are the characters Java's toUpperCase expands to more than one
@@ -88,7 +103,22 @@ var upperSpecial = map[rune]string{
 	'ﬀ': "FF", 'ﬁ': "FI", 'ﬂ': "FL", 'ﬃ': "FFI", 'ﬄ': "FFL", 'ﬅ': "ST", 'ﬆ': "ST",
 }
 
+// isASCII reports whether s is all single-byte characters, the case where
+// Java's and Go's case mappings agree and byte positions are character
+// positions.
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
 func sparkUpper(s string) string {
+	if isASCII(s) {
+		return strings.ToUpper(s)
+	}
 	var b strings.Builder
 	for _, r := range s {
 		if x, ok := upperSpecial[r]; ok {
@@ -105,6 +135,9 @@ func isCased(r rune) bool { return unicode.IsUpper(r) || unicode.IsLower(r) || u
 // sparkLower is Java's toLowerCase(Locale.ROOT): the dotted capital I becomes
 // two characters, and a capital sigma at the end of a word is the final form.
 func sparkLower(s string) string {
+	if isASCII(s) {
+		return strings.ToLower(s)
+	}
 	rs := []rune(s)
 	var b strings.Builder
 	for i, r := range rs {
@@ -130,6 +163,17 @@ func sparkLower(s string) string {
 // each word, where a word is whatever follows a space character. Tabs, hyphens
 // and underscores do not start one, and runs of spaces are kept.
 func sparkInitcap(s string) string {
+	if isASCII(s) {
+		b := []byte(strings.ToLower(s))
+		atStart := true
+		for i, c := range b {
+			if atStart && c >= 'a' && c <= 'z' {
+				b[i] = c - 32
+			}
+			atStart = c == ' '
+		}
+		return string(b)
+	}
 	rs := []rune(sparkLower(s))
 	atStart := true
 	for i, r := range rs {
@@ -143,6 +187,19 @@ func sparkInitcap(s string) string {
 
 // trimChars removes any of the characters in set from the chosen ends.
 func trimChars(s, set string, left, right bool) string {
+	if set == " " {
+		if left {
+			for len(s) > 0 && s[0] == ' ' {
+				s = s[1:]
+			}
+		}
+		if right {
+			for len(s) > 0 && s[len(s)-1] == ' ' {
+				s = s[:len(s)-1]
+			}
+		}
+		return s
+	}
 	in := func(r rune) bool { return strings.ContainsRune(set, r) }
 	if left {
 		s = strings.TrimLeftFunc(s, in)
@@ -635,7 +692,7 @@ func init() {
 	extract("regexp_extract", false)
 	extract("regexp_substr", true)
 
-	register("regexp_extract_all", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+	register("regexp_extract_all", "string", frame.KindList, false, func(o frame.Value, args []resolved) (frame.Value, error) {
 		if len(args) < 1 {
 			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: regexp_extract_all needs a pattern")
 		}
@@ -672,7 +729,7 @@ func init() {
 		if err != nil {
 			return frame.Value{}, err
 		}
-		return frame.Int(int64(len(javaMatches(re, pattern, o.String())))), nil
+		return frame.Int(int64(javaMatchCount(re, pattern, o.String()))), nil
 	})
 	register("regexp_instr", "string", frame.KindInt, false, func(o frame.Value, args []resolved) (frame.Value, error) {
 		if len(args) < 1 {
@@ -698,7 +755,7 @@ func init() {
 
 	// split(str, regex[, limit]) answers a list. The pattern is a regular
 	// expression, not a delimiter: split('a1b2', '[0-9]') is [a, b, ''].
-	register("split", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+	register("split", "string", frame.KindList, false, func(o frame.Value, args []resolved) (frame.Value, error) {
 		if len(args) < 1 {
 			return frame.Value{}, errNeeds("split", "a pattern")
 		}

@@ -273,6 +273,18 @@ func roundFloat(x float64, scale int, mode decimal.Rounding) float64 {
 	if math.IsNaN(x) || math.IsInf(x, 0) {
 		return x
 	}
+	if f, ok := roundFloatFast(x, scale, mode); ok {
+		return f
+	}
+	return roundFloatExact(x, scale, mode)
+}
+
+// roundFloatExact is roundFloat through exact rationals: the definition the
+// fast path is held to.
+func roundFloatExact(x float64, scale int, mode decimal.Rounding) float64 {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return x
+	}
 	r, ok := new(big.Rat).SetString(strconv.FormatFloat(x, 'f', -1, 64))
 	if !ok {
 		return x

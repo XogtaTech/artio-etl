@@ -262,6 +262,38 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		// once over everything.
 		var n *node
 		if pl.window[b.Name] {
+			p, err := newProjection(src.Fields, b.Columns)
+			if err != nil {
+				return fail(res, started, "PROJECTION_FAILED", "", err)
+			}
+			// What the node downstream will certainly discard is not computed:
+			// its conjuncts on the window columns run first. A block that is
+			// held whole (a gate, a row-count guard, a second reader) keeps
+			// every row, as it always did.
+			var wanted []*predicate.Expr
+			if !pl.materialise[b.Name] && b.Quality == nil {
+				wanted = pl.early[b.Name]
+			}
+			// A source that can be read again is read twice: the columns the
+			// windows need first, everything for the surviving rows second.
+			readFilters := append(append([]string{}, readFilters...), pl.pushed[b.Name]...)
+			bs := b
+			two, ok, err := twoPassWindow(b, p, src, wanted, readFilters,
+				func(cols []contract.Column, snapshot string) (*sources.Streamed, error) {
+					s := bs.Source
+					s.SnapshotID = snapshot
+					return sources.Open(s, cols, opts.Connections, opts.Catalogs, sources.ReadOptions{
+						Bounded: opts.Budget.Allocated > 0, Readers: opts.SourceReaders, Ctx: opts.Ctx,
+						Filters: readFilters, Limit: readLimit,
+					})
+				})
+			if err != nil {
+				return fail(res, started, "READ_FAILED", "", err)
+			}
+			if ok {
+				n = two
+				goto built
+			}
 			raw, err := frame.Collect(src.Batches)
 			if err != nil {
 				return fail(res, started, "READ_FAILED", "", err)
@@ -269,15 +301,28 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			if raw == nil {
 				raw = frame.New(src.Fields)
 			}
-			p, err := newProjection(src.Fields, b.Columns)
+			// The windows are answered once, over the whole frame; everything
+			// else in the block is a function of one row, so it runs a morsel
+			// at a time on every core and streams on to whatever reads the
+			// block, rather than being materialised for all rows at once.
+			ext, winAt, err := p.windowColumns(raw)
 			if err != nil {
 				return fail(res, started, "PROJECTION_FAILED", "", err)
 			}
-			out, err := p.apply(raw)
-			if err != nil {
-				return fail(res, started, "PROJECTION_FAILED", "", err)
-			}
-			n = materialised(out)
+			early, earlyIndex := p.earlyFilters(wanted, winAt)
+			n = streaming(p.fields, parallelMap(sliceBatches(ext, 1<<17), projectWorkers(),
+				func(batch *frame.Frame) (*frame.Frame, error) {
+					if len(early) > 0 {
+						var err error
+						if batch, err = predicate.KeepRows(batch, early, earlyIndex); err != nil {
+							return nil, err
+						}
+						if batch.NumRows() == 0 {
+							return frame.NewSized(p.fields, 0), nil
+						}
+					}
+					return p.applyWindowed(batch, winAt, 1)
+				}))
 		} else {
 			fields, batches, err := blockStream(src.Fields, src.Batches, b, gp)
 			if err != nil {
@@ -286,6 +331,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			n = streaming(fields, batches)
 		}
 
+	built:
 		if n == nil {
 			return fail(res, started, "INTERNAL", "", fmt.Errorf("block %q produced no node", b.Name))
 		}

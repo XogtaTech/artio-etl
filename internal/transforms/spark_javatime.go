@@ -23,7 +23,10 @@ package transforms
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,7 +38,35 @@ type ptok struct {
 
 var supportedLetters = "GyMLdDEaHhKkmsSQqVzZOXx"
 
+// tokenizePattern memoises tokenizeUncached: a pattern is a literal of the
+// document, so a column of a million cells reads one pattern a million times,
+// and re-tokenising it per cell was a tenth of a wide scalar block. The token
+// slice is shared and must be treated as read-only; a failure is cached too.
+// The cache is bounded so a pattern read from a column cannot grow it forever.
+var (
+	tokenCache  sync.Map // string -> tokenized
+	tokenCached atomic.Int64
+)
+
+type tokenized struct {
+	toks []ptok
+	err  error
+}
+
 func tokenizePattern(p string) ([]ptok, error) {
+	if v, ok := tokenCache.Load(p); ok {
+		r := v.(tokenized)
+		return r.toks, r.err
+	}
+	toks, err := tokenizeUncached(p)
+	if tokenCached.Load() < 4096 {
+		tokenCached.Add(1)
+		tokenCache.Store(p, tokenized{toks, err})
+	}
+	return toks, err
+}
+
+func tokenizeUncached(p string) ([]ptok, error) {
 	var toks []ptok
 	for i := 0; i < len(p); {
 		c := p[i]
@@ -95,12 +126,14 @@ func tokenizePattern(p string) ([]ptok, error) {
 	return toks, nil
 }
 
+var maxLetterCount = map[byte]int{
+	'G': 5, 'y': 19, 'M': 5, 'L': 5, 'd': 2, 'D': 3, 'E': 5, 'a': 1,
+	'H': 2, 'h': 2, 'K': 2, 'k': 2, 'm': 2, 's': 2, 'S': 9,
+	'Q': 4, 'q': 4, 'V': 2, 'z': 4, 'Z': 5, 'O': 4, 'X': 5, 'x': 5,
+}
+
 func validateCount(t ptok) error {
-	max := map[byte]int{
-		'G': 5, 'y': 19, 'M': 5, 'L': 5, 'd': 2, 'D': 3, 'E': 5, 'a': 1,
-		'H': 2, 'h': 2, 'K': 2, 'k': 2, 'm': 2, 's': 2, 'S': 9,
-		'Q': 4, 'q': 4, 'V': 2, 'z': 4, 'Z': 5, 'O': 4, 'X': 5, 'x': 5,
-	}[t.letter]
+	max := maxLetterCount[t.letter]
 	if t.count > max {
 		return fmt.Errorf("too many %q letters", string(t.letter))
 	}
@@ -118,7 +151,7 @@ var (
 )
 
 func pad0(n int64, width int) string {
-	s := fmt.Sprintf("%d", n)
+	s := strconv.FormatInt(n, 10)
 	neg := strings.HasPrefix(s, "-")
 	s = strings.TrimPrefix(s, "-")
 	for len(s) < width {

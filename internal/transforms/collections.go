@@ -233,7 +233,8 @@ func init() {
 		for i := range out {
 			out[i] = o
 		}
-		return listValueTyped(out, &frame.Field{Kind: o.Kind}), nil
+		elem := fieldOfValue("", o)
+		return listValueTyped(out, &elem), nil
 	})
 
 	register("array_sort", "array", frame.KindList, false, func(o frame.Value, _ []resolved) (frame.Value, error) {

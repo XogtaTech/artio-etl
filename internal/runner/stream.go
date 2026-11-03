@@ -5,6 +5,7 @@ import (
 
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/xogtatech/snook-etl/internal/aggregate"
 	"github.com/xogtatech/snook-etl/internal/contract"
@@ -204,66 +205,101 @@ func newProjection(in []frame.Field, cols []contract.Column) (*projection, error
 // hands this path whole frames when a window is present; per-batch calls see
 // batches small enough to make the position question meaningless.
 func (p *projection) apply(in *frame.Frame) (*frame.Frame, error) {
-	// Column by column, not row by row. The first version materialised every
-	// row as values and appended it again, transformed or not, so a block
-	// that only renamed its columns paid a cell-at-a-time copy of all of them;
-	// profiled through the runner it was a third of a plain copy and more of
-	// everything else, because every block passes through here. Now a column
-	// with no transform is the source's column, shared without a copy, and a
-	// transformed column is one loop over its own cells. The row a transform
-	// may need for a column argument is built only for calls that have one.
+	return p.applyWith(in, 1)
+}
+
+// applyWith projects one batch, evaluating its transformed columns on up to
+// workers goroutines. The columns of a block are independent of one another —
+// a transform reads the block's source columns, never a column produced by
+// another transform of the same block — so they can run in any order and the
+// result is assembled by position.
+//
+// Column by column, not row by row. A column with no transform is the source's
+// column, shared without a copy; a transformed column is one call that
+// evaluates its function over the whole column into storage allocated once
+// (transforms.EvalColumn). No row is built.
+func (p *projection) applyWith(in *frame.Frame, workers int) (*frame.Frame, error) {
+	return p.applyWindowed(in, nil, workers)
+}
+
+// applyWindowed is applyWith for a frame that already carries the answers of
+// the block's window columns: winAt maps a kept column's position to the
+// column of in that holds its value, and such a column is taken from there
+// instead of being computed. This is what lets a block with a window function
+// compute the windows once over the whole frame and then run everything else a
+// morsel at a time.
+func (p *projection) applyWindowed(in *frame.Frame, winAt map[int]int, workers int) (*frame.Frame, error) {
 	cols := make([]*frame.Column, len(p.kept))
-	var row []frame.Value // built lazily, once per batch row, for calls that read other columns
-	rowAt := -1
+	errs := make([]error, len(p.kept))
+	var todo, windows []int
 	for i, c := range p.kept {
-		src := in.Col(p.src[i])
 		switch {
 		case c.Transform == nil:
-			cols[i] = src.View()
+			cols[i] = in.Col(p.src[i]).View()
 		case c.Transform.Window != nil:
-			vals, err := transforms.ComputeWindow(transforms.Call{
+			if at, ok := winAt[i]; ok {
+				cols[i] = in.Col(at).View()
+				continue
+			}
+			windows = append(windows, i)
+		default:
+			todo = append(todo, i)
+		}
+	}
+	one := func(i int) {
+		c := p.kept[i]
+		src := in.Col(p.src[i])
+		if c.Transform.Window != nil {
+			out, err := transforms.ComputeWindowColumn(transforms.Call{
 				Fn:   c.Transform.Fn,
 				Args: literalArgs(c.Transform.Args),
-			}, windowOf(c.Transform.Window), p.src[i], in, p.index)
+			}, windowOf(c.Transform.Window), p.src[i], in, p.index, p.fields[i])
 			if err != nil {
-				return nil, err
-			}
-			out := frame.NewColumnFor(p.fields[i], in.NumRows())
-			for _, v := range vals {
-				out.Append(v)
+				errs[i] = err
+				return
 			}
 			cols[i] = out
-		default:
-			call := transforms.Call{Fn: c.Transform.Fn, OwnerName: c.Name}
-			needsRow := false
-			for _, a := range c.Transform.Args {
-				call.Args = append(call.Args, transforms.Arg{
-					Kind:  transforms.ArgKind(a.Kind),
-					Value: a.Value,
-				})
-				if transforms.ArgKind(a.Kind) == transforms.ArgColumn {
-					needsRow = true
-				}
+			return
+		}
+		call := transforms.Call{Fn: c.Transform.Fn, OwnerName: c.Name, Args: literalArgs(c.Transform.Args)}
+		cols[i], errs[i] = transforms.EvalColumn(call, src, in, p.index, p.fields[i])
+	}
+	// A window column is computed over the whole frame by its own code, which
+	// may use every core itself, so it is not run alongside the scalar columns.
+	for _, i := range windows {
+		one(i)
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+	}
+	if workers <= 1 || len(todo) <= 1 {
+		for _, i := range todo {
+			one(i)
+			if errs[i] != nil {
+				return nil, errs[i]
 			}
-			if !needsRow {
-				if col, ok := transforms.ApplyColumn(call, src, p.fields[i]); ok {
-					cols[i] = col
-					continue
+		}
+	} else {
+		var wg sync.WaitGroup
+		next := make(chan int)
+		for w := 0; w < min(workers, len(todo)); w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range next {
+					one(i)
 				}
+			}()
+		}
+		for _, i := range todo {
+			next <- i
+		}
+		close(next)
+		wg.Wait()
+		for _, i := range todo {
+			if errs[i] != nil {
+				return nil, errs[i]
 			}
-			out := frame.NewColumnFor(p.fields[i], in.NumRows())
-			for r := 0; r < in.NumRows(); r++ {
-				if needsRow && rowAt != r {
-					row = in.RowInto(r, row)
-					rowAt = r
-				}
-				tv, err := transforms.Apply(call, src.At(r), row, p.index)
-				if err != nil {
-					return nil, err
-				}
-				out.Append(tv)
-			}
-			cols[i] = out
 		}
 	}
 	return frame.NewFromColumns(p.fields, cols), nil
@@ -286,32 +322,49 @@ func projectedFields(cols []contract.Column) ([]frame.Field, error) {
 		kept = cols
 	}
 	fields := make([]frame.Field, len(kept))
+	declared := map[string]frame.Field{}
+	for _, c := range cols {
+		if _, ok := declared[c.Name]; !ok {
+			declared[c.Name] = frame.FieldFromContract(c.Name, c.Type)
+		}
+	}
+	schema := func(name string) (frame.Field, bool) {
+		f, ok := declared[name]
+		return f, ok
+	}
 	for i, c := range kept {
 		input := frame.FieldFromContract(c.Output(), c.Type)
-		kind := input.Kind
-		if c.Transform != nil {
-			k, ok := transforms.KindFor(c.Transform.Fn, kind, literalArgs(c.Transform.Args)...)
-			if !ok {
-				return nil, fmt.Errorf("TRANSFORM_NOT_FOUND: %q", c.Transform.Fn)
+		if c.Transform == nil {
+			if input.Kind == frame.KindDecimal {
+				fields[i] = frame.DecimalField(c.Output(), input.Precision(), input.Scale())
+				continue
 			}
-			kind = k
-		}
-		input.Kind = kind
-		// A decimal is built through its constructor, which is the only way to
-		// make one: the precision and scale are part of the type, and dropping
-		// them builds the column downstream at scale zero, where it renders
-		// the unscaled integer — a total of 1000.00 reading as 100000.
-		if kind == frame.KindDecimal {
-			fields[i] = frame.DecimalField(c.Output(), input.Precision(), input.Scale())
-
+			fields[i] = frame.Field{Name: c.Output(), Kind: input.Kind, Elem: input.Elem, Child: input.Child}
 			continue
 		}
-		fields[i] = frame.Field{Name: c.Output(), Kind: kind, Elem: input.Elem, Child: input.Child}
+		// The declared shape of a transformed column comes from the function
+		// and its arguments, not from the column it reads: a cast to
+		// decimal(12,2) of a double has the target's precision, split of a
+		// string is a list, coalesce of a bigint is a bigint.
+		out, err := transforms.FieldForOwner(c.Transform.Fn, c.Name, input, literalArgs(c.Transform.Args), schema)
+		if err != nil {
+			return nil, err
+		}
+		out.Name = c.Output()
+		if out.Kind == frame.KindDecimal {
+			out = frame.DecimalField(c.Output(), out.Precision(), out.Scale())
+		}
+		fields[i] = out
 	}
 	return fields, nil
 }
 
 // projectStream applies a block's columns to every batch.
+//
+// A block that computes something runs on a pool: batches are grouped into
+// morsels, each morsel is projected by one worker, and the results come out in
+// input order. A block that only renames and drops columns shares the source's
+// storage and costs nothing worth parallelising, so it stays on one goroutine.
 func projectStream(
 	in []frame.Field, s frame.Stream, cols []contract.Column,
 ) ([]frame.Field, frame.Stream, error) {
@@ -319,23 +372,14 @@ func projectStream(
 	if err != nil {
 		return nil, nil, err
 	}
-	out := func(yield func(*frame.Frame, error) bool) {
-		for batch, err := range s {
-			if err != nil {
-				yield(nil, err)
-				return
-			}
-			projected, err := p.apply(batch)
-			if err != nil {
-				yield(nil, err)
-				return
-			}
-			if !yield(projected, nil) {
-				return
-			}
+	workers := 1
+	for _, c := range p.kept {
+		if c.Transform != nil && c.Transform.Window == nil {
+			workers = projectWorkers()
+			break
 		}
 	}
-	return p.fields, out, nil
+	return p.fields, parallelMap(s, workers, p.apply), nil
 }
 
 // filterStream applies a node's filters to every batch.
@@ -365,22 +409,11 @@ func filterStream(fields []frame.Field, s frame.Stream, filters []string) (frame
 		exprs[i] = e
 	}
 
-	return func(yield func(*frame.Frame, error) bool) {
-		for batch, err := range s {
-			if err != nil {
-				yield(nil, err)
-				return
-			}
-			out, err := selectRows(batch, exprs, index)
-			if err != nil {
-				yield(nil, err)
-				return
-			}
-			if !yield(out, nil) {
-				return
-			}
-		}
-	}, nil
+	// Each morsel is filtered by one worker of the pool, the same grain the
+	// projection ahead of it runs at, and the survivors come out in input order.
+	return parallelMap(s, projectWorkers(), func(batch *frame.Frame) (*frame.Frame, error) {
+		return selectRows(batch, exprs, index)
+	}), nil
 }
 
 // selectRows keeps the rows of f that satisfy every expression: over whole
@@ -432,6 +465,12 @@ type plan struct {
 	// that reference only one source block's columns — pushed into that
 	// block's read so unread rows cost nothing. Keyed by block name.
 	pushed map[string][]string
+	// early holds, for a window block read only by one passthrough node, the
+	// conjuncts of that node's filters. The ones that name only the block's
+	// window columns and its columns passed through untouched can be asked
+	// before the block computes its other columns, on rows that will not
+	// survive anyway; the node still applies them all.
+	early  map[string][]*predicate.Expr
 	schema map[string][]frame.Field
 	// streaming is how many joins will run as streams. A chain of streaming
 	// joins is already a concurrent pipeline — every stage runs at the same
@@ -517,6 +556,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 	p := plan{
 		materialise: map[string]bool{}, window: map[string]bool{}, gen: map[string]*genPlan{},
 		pushed: map[string][]string{}, schema: map[string][]frame.Field{},
+		early: map[string][]*predicate.Expr{},
 	}
 	uses := map[string]int{}
 
@@ -578,7 +618,6 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			// A window function needs the whole partition in hand before its
 			// first answer exists, so its block reads whole-frame.
 			p.window[b.Name] = true
-			p.materialise[b.Name] = true
 		}
 		fields, err := projectedFields(b.Columns)
 		if err != nil {
@@ -848,6 +887,16 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		}
 	}
 	for _, j := range doc.Pipeline.Joins {
+		if j.Type != "passthrough" || j.Grouping() || !p.window[j.Left] || uses[j.Left] != 1 || p.materialise[j.Left] {
+			continue
+		}
+		for _, text := range j.Filters {
+			if e, err := predicate.Compile(text); err == nil {
+				p.early[j.Left] = append(p.early[j.Left], e.ConjunctExprs()...)
+			}
+		}
+	}
+	for _, j := range doc.Pipeline.Joins {
 		if uses[j.Name] == 0 {
 			p.materialise[j.Name] = true
 		}
@@ -1016,4 +1065,85 @@ func observed(s frame.Stream, report func(rows int, bytes int64)) frame.Stream {
 			}
 		}
 	}
+}
+
+// windowColumns computes the block's window columns over the whole frame and
+// returns frame in with those columns appended, plus the position of each in
+// the result, ready for applyWindowed. A frame with no window column comes
+// back as it was.
+func (p *projection) windowColumns(in *frame.Frame) (*frame.Frame, map[int]int, error) {
+	fields := append([]frame.Field{}, in.Fields...)
+	cols := make([]*frame.Column, 0, len(fields))
+	for i := range in.Fields {
+		cols = append(cols, in.Col(i))
+	}
+	at := map[int]int{}
+	for i, c := range p.kept {
+		if c.Transform == nil || c.Transform.Window == nil {
+			continue
+		}
+		out, err := transforms.ComputeWindowColumn(transforms.Call{
+			Fn:   c.Transform.Fn,
+			Args: literalArgs(c.Transform.Args),
+		}, windowOf(c.Transform.Window), p.src[i], in, p.index, p.fields[i])
+		if err != nil {
+			return nil, nil, err
+		}
+		at[i] = len(cols)
+		f := p.fields[i]
+		f.Name = fmt.Sprintf("\x00window:%d", i)
+		fields = append(fields, f)
+		cols = append(cols, out)
+	}
+	if len(at) == 0 {
+		return in, at, nil
+	}
+	return frame.NewFromColumns(fields, cols), at, nil
+}
+
+// sliceBatches walks a frame in windows of n rows that share its columns, so
+// nothing is copied to hand it on a piece at a time.
+func sliceBatches(f *frame.Frame, n int) frame.Stream {
+	return func(yield func(*frame.Frame, error) bool) {
+		total := f.NumRows()
+		for lo := 0; lo < total; lo += n {
+			if !yield(f.Slice(lo, min(lo+n, total)), nil) {
+				return
+			}
+		}
+	}
+}
+
+// earlyFilters is the part of a window block's downstream filter that can be
+// answered from the window columns and the untouched source columns alone,
+// with the index to evaluate it against a frame that carries both (see
+// windowColumns). A conjunct that names a computed column is left to the
+// node that declared it.
+func (p *projection) earlyFilters(conjuncts []*predicate.Expr, winAt map[int]int) ([]*predicate.Expr, map[string]int) {
+	index := map[string]int{}
+	for i, c := range p.kept {
+		name := p.fields[i].Name
+		switch {
+		case c.Transform == nil:
+			index[name] = p.src[i]
+		case c.Transform.Window != nil:
+			if at, ok := winAt[i]; ok {
+				index[name] = at
+			}
+		}
+	}
+	var keep []*predicate.Expr
+	for _, e := range conjuncts {
+		ok := true
+		for _, name := range e.Columns() {
+			if _, found := index[name]; !found {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			keep = append(keep, e)
+		}
+	}
+	return keep, index
 }

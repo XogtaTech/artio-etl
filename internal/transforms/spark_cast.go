@@ -681,6 +681,21 @@ func init() {
 	named("double", "double", frame.KindFloat)
 	named("float", "double", frame.KindFloat)
 	named("decimal", "decimal", frame.KindDecimal)
+	// decimal(x, p, s) is cast(x as decimal(p,s)): the declared output field
+	// (FieldFor) carries p and s, and so must the conversion.
+	register("decimal", "conversion", frame.KindDecimal, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		t, _ := parseCastTarget("decimal")
+		if len(args) == 2 {
+			p, pok := args[0].asInt()
+			s, sok := args[1].asInt()
+			if pok && sok {
+				if tt, ok := parseCastTarget(fmt.Sprintf("decimal(%d,%d)", p, s)); ok {
+					t = tt
+				}
+			}
+		}
+		return castValue(o, t)
+	})
 	named("string", "string", frame.KindString)
 	named("binary", "binary", frame.KindString)
 	named("boolean", "boolean", frame.KindBool)
