@@ -132,8 +132,8 @@ func TestANullGroupKeyFormsItsOwnGroup(t *testing.T) {
 		t.Fatalf("got %d groups, want 2 (US and the null key)", out.NumRows())
 	}
 	for _, row := range out.Rows() {
-		if row[0].Null && row[1].F != 5 {
-			t.Errorf("the null-key group summed to %v, want 5", row[1].F)
+		if row[0].Null && row[1].I != 5 {
+			t.Errorf("the null-key group summed to %v, want 5", row[1].I)
 		}
 	}
 }
@@ -713,12 +713,12 @@ func TestPercentileApproxRefusesBadArgumentsAtPlanTime(t *testing.T) {
 		args []Arg
 		want string
 	}{
-		{"no percentage", nil, "MISSING_ARGUMENT"},
-		{"percentage above one", []Arg{{Kind: ArgLiteral, Value: 2.0}}, "INVALID_ARGUMENT"},
-		{"percentage below zero", []Arg{{Kind: ArgLiteral, Value: -0.5}}, "INVALID_ARGUMENT"},
-		{"non-numeric percentage", []Arg{{Kind: ArgLiteral, Value: "half"}}, "INVALID_ARGUMENT"},
-		{"accuracy below one", []Arg{{Kind: ArgLiteral, Value: 0.5}, {Kind: ArgLiteral, Value: 0.0}}, "INVALID_ARGUMENT"},
-		{"too many", []Arg{{Kind: ArgLiteral, Value: 0.5}, {Kind: ArgLiteral, Value: 100.0}, {Kind: ArgLiteral, Value: 1.0}}, "TOO_MANY_ARGUMENTS"},
+		{"no percentage", nil, "WRONG_NUM_ARGS"},
+		{"percentage above one", []Arg{{Kind: ArgLiteral, Value: 2.0}}, "DATATYPE_MISMATCH"},
+		{"percentage below zero", []Arg{{Kind: ArgLiteral, Value: -0.5}}, "DATATYPE_MISMATCH"},
+		{"non-numeric percentage", []Arg{{Kind: ArgLiteral, Value: "half"}}, "DATATYPE_MISMATCH"},
+		{"accuracy below one", []Arg{{Kind: ArgLiteral, Value: 0.5}, {Kind: ArgLiteral, Value: 0.0}}, "DATATYPE_MISMATCH"},
+		{"too many", []Arg{{Kind: ArgLiteral, Value: 0.5}, {Kind: ArgLiteral, Value: 100.0}, {Kind: ArgLiteral, Value: 1.0}}, "WRONG_NUM_ARGS"},
 	} {
 		_, err := OutputFields(in, []string{"g"},
 			[]Spec{{Column: "v", Fn: "percentile_approx", Alias: "p", Args: c.args}})
@@ -738,7 +738,7 @@ func TestArgumentsOnAnArglessAggregateAreRefused(t *testing.T) {
 	in := []frame.Field{{Name: "g", Kind: frame.KindString}, {Name: "v", Kind: frame.KindFloat}}
 	_, err := OutputFields(in, []string{"g"},
 		[]Spec{{Column: "v", Fn: "sum", Args: []Arg{{Kind: ArgLiteral, Value: 0.5}}}})
-	if err == nil || !strings.Contains(err.Error(), "UNEXPECTED_ARGUMENTS") {
-		t.Errorf("sum with an argument: %v, want UNEXPECTED_ARGUMENTS", err)
+	if err == nil || !strings.Contains(err.Error(), "WRONG_NUM_ARGS") {
+		t.Errorf("sum with an argument: %v, want WRONG_NUM_ARGS", err)
 	}
 }

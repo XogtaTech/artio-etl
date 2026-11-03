@@ -16,8 +16,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"sort"
 
@@ -34,12 +36,28 @@ type column struct {
 type aggSpec struct {
 	Column string `json:"column"`
 	Fn     string `json:"fn"`
-	Args   []any  `json:"args,omitempty"`
-	Alias  string `json:"alias,omitempty"`
+	// Args are literals, or {"column": name} for an argument that names a
+	// column (the ordering of max_by, the second side of corr, a further
+	// column of count(DISTINCT a, b)).
+	Args        []any    `json:"args,omitempty"`
+	Alias       string   `json:"alias,omitempty"`
+	Distinct    bool     `json:"distinct,omitempty"`
+	WithinGroup []string `json:"withinGroup,omitempty"`
+	// Unordered marks a result whose element order Spark leaves unspecified;
+	// only the harness reads it.
+	Unordered bool `json:"unordered,omitempty"`
 }
 
 type aggCase struct {
-	Name     string    `json:"name"`
+	Name string `json:"name"`
+	// Expect and GoRefuses are for the Spark side's reading of the case:
+	// "error" means Spark rejects the query, so this engine must too, and
+	// goRefuses names the typed error this engine gives where Spark accepts.
+	Expect    string `json:"expect,omitempty"`
+	GoRefuses string `json:"goRefuses,omitempty"`
+	// NotNull drops the rows whose named column is null before grouping, the
+	// harness's WHERE x IS NOT NULL, so an input can be emptied by a filter.
+	NotNull  string    `json:"notNull,omitempty"`
 	Columns  []column  `json:"columns"`
 	Rows     [][]any   `json:"rows"`
 	GroupBy  []string  `json:"groupBy"`
@@ -56,6 +74,10 @@ func caseArgs(args []any) []aggregate.Arg {
 	}
 	out := make([]aggregate.Arg, len(args))
 	for i, v := range args {
+		if m, ok := v.(map[string]any); ok {
+			out[i] = aggregate.Arg{Kind: aggregate.ArgColumn, Value: m["column"]}
+			continue
+		}
 		out[i] = aggregate.Arg{Kind: aggregate.ArgLiteral, Value: v}
 	}
 	return out
@@ -78,7 +100,11 @@ func main() {
 		os.Exit(1)
 	}
 	var cases []aggCase
-	if err := json.Unmarshal(raw, &cases); err != nil {
+	// Numbers stay json.Number: a bigint at the top of int64 does not survive a
+	// round trip through float64, and the overflow cases live exactly there.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&cases); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -105,7 +131,16 @@ func runCase(c aggCase) ([][]string, error) {
 		fields = append(fields, frame.FieldFromContract(col.Name, col.Type))
 	}
 	f := frame.New(fields)
+	notNull := -1
+	for ci, col := range c.Columns {
+		if col.Name == c.NotNull && c.NotNull != "" {
+			notNull = ci
+		}
+	}
 	for ri, row := range c.Rows {
+		if notNull >= 0 && row[notNull] == nil {
+			continue
+		}
 		vals := make([]frame.Value, len(row))
 		for ci, raw := range row {
 			v, err := coerceCell(raw, fields[ci].Kind, c.Name, ri, ci)
@@ -121,7 +156,10 @@ func runCase(c aggCase) ([][]string, error) {
 
 	specs := make([]aggregate.Spec, len(c.Aggs))
 	for i, a := range c.Aggs {
-		specs[i] = aggregate.Spec{Column: a.Column, Fn: a.Fn, Alias: a.Alias, Args: caseArgs(a.Args)}
+		specs[i] = aggregate.Spec{
+			Column: a.Column, Fn: a.Fn, Alias: a.Alias, Args: caseArgs(a.Args),
+			Distinct: a.Distinct, WithinGroup: a.WithinGroup,
+		}
 	}
 	out, err := aggregate.Apply(f, c.GroupBy, specs)
 	if err != nil {
@@ -141,12 +179,12 @@ func runCase(c aggCase) ([][]string, error) {
 		keyCells := make([]string, nKeys)
 		sortKey := ""
 		for k := 0; k < nKeys; k++ {
-			keyCells[k] = conform.Canonical(out.At(r, k))
+			keyCells[k] = cell(out.At(r, k))
 			sortKey += keyCells[k] + "\x00"
 		}
 		cells := make([]string, 0, len(c.Aggs))
 		for i := range c.Aggs {
-			cells = append(cells, conform.Canonical(out.At(r, nKeys+i)))
+			cells = append(cells, cell(out.At(r, nKeys+i)))
 		}
 		rowsOut = append(rowsOut, keyed{sortKey, append(keyCells, cells...)})
 	}
@@ -159,6 +197,17 @@ func runCase(c aggCase) ([][]string, error) {
 	return res, nil
 }
 
+// nullMark renders a null apart from an empty string, which both render as
+// nothing under the scalar canonicaliser; spark_agg_eval.py uses the same mark.
+const nullMark = "<NULL>"
+
+func cell(v frame.Value) string {
+	if v.Null {
+		return nullMark
+	}
+	return conform.Canonical(v)
+}
+
 func coerceCell(raw any, k frame.Kind, caseName string, r, c int) (frame.Value, error) {
 	if raw == nil {
 		return frame.NullOf(k), nil
@@ -166,6 +215,10 @@ func coerceCell(raw any, k frame.Kind, caseName string, r, c int) (frame.Value, 
 	switch k {
 	case frame.KindInt:
 		switch t := raw.(type) {
+		case json.Number:
+			if i, err := t.Int64(); err == nil {
+				return frame.Int(i), nil
+			}
 		case float64:
 			return frame.Int(int64(t)), nil
 		case string:
@@ -175,8 +228,16 @@ func coerceCell(raw any, k frame.Kind, caseName string, r, c int) (frame.Value, 
 			}
 		}
 	case frame.KindFloat:
+		if n, ok := raw.(json.Number); ok {
+			if f, err := n.Float64(); err == nil {
+				return frame.Float(f), nil
+			}
+		}
 		if f, ok := raw.(float64); ok {
 			return frame.Float(f), nil
+		}
+		if s, ok := raw.(string); ok && s == "NaN" {
+			return frame.Float(math.NaN()), nil
 		}
 	case frame.KindBool:
 		if b, ok := raw.(bool); ok {

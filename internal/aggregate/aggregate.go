@@ -35,12 +35,21 @@ type Spec struct {
 	Column string
 	Fn     string
 	Alias  string
-	// Args are the aggregate's declared arguments beyond the column it owns.
-	// percentile_approx needs a percentage and optionally an accuracy; nothing
-	// else reads them yet. Kept as tagged values rather than parsed fields so
-	// the two-column aggregates — the regression and covariance family — can
-	// name a second column here without another change to this shape.
+	// Args are the aggregate's declared arguments beyond the column it owns:
+	// percentile_approx's percentage and accuracy, first/last/any_value's
+	// ignoreNulls, listagg's delimiter (literals), and the second column of
+	// max_by, min_by, corr, covar_* and a multi-column count (ArgColumn).
+	// Kept as tagged values rather than parsed fields so a column-valued
+	// argument needs no change to this shape.
 	Args []Arg
+	// Distinct is Spark's `fn(DISTINCT col)`: each distinct non-null input
+	// (the tuple of inputs, for a multi-column count) is fed to the aggregate
+	// once. Refused for the aggregates whose answer depends on which row of a
+	// repeated value is seen; see distinctRefused.
+	Distinct bool
+	// WithinGroup is Spark's `WITHIN GROUP (ORDER BY ...)`. This engine cannot
+	// order a group's input yet, so any value here is a typed refusal.
+	WithinGroup []string
 }
 
 // ArgKind distinguishes a literal argument from one naming a column, exactly
@@ -92,12 +101,13 @@ func (s Spec) OutputName() string {
 // Supported lists the registered aggregate names, matching the `aggregates`
 // array in transform-registry.json.
 //
-// The set is the scalar-compatible slice of Spark's aggregate list, plus the
-// two collectors, which return a list of the column they read. The ones still
-// missing — the regression and covariance family (they read two columns where
-// a Spec names one) and the histogram family — need more plumbed through the
-// contract before they can be declared at all; declaring one is a typed
-// refusal, not an approximation.
+// The set is the scalar-compatible slice of Spark's aggregate list, the
+// collectors, and the two-column aggregates that name their second column in
+// Args (max_by, min_by, corr, covar_pop, covar_samp). Spark's alternative names
+// (array_agg, string_agg, approx_percentile) are listed here and resolved to
+// their implementation by canonicalSpecs. The regression family beyond corr and
+// covariance, and the histogram family, are declared as typed refusals, not
+// approximations.
 var Supported = map[string]bool{
 	"any": true, "approx_count_distinct": true, "avg": true,
 	"bit_and": true, "bit_or": true, "bit_xor": true,
@@ -107,6 +117,10 @@ var Supported = map[string]bool{
 	"last": true, "max": true, "median": true, "min": true, "mode": true,
 	"skewness": true, "stddev": true, "stddev_pop": true, "stddev_samp": true, "sum": true,
 	"variance": true, "var_pop": true, "var_samp": true,
+	"any_value": true, "max_by": true, "min_by": true, "count_if": true,
+	"array_agg": true, "listagg": true, "string_agg": true,
+	"approx_percentile": true, "try_sum": true, "try_avg": true,
+	"corr": true, "covar_pop": true, "covar_samp": true,
 }
 
 // defaultAccuracy is Spark's, and it is high enough that a moderate column
@@ -123,30 +137,30 @@ const defaultAccuracy = 10000
 func percentileArgs(s Spec) (percentage float64, accuracy float64, err error) {
 	if len(s.Args) == 0 {
 		return 0, 0, fmt.Errorf(
-			"MISSING_ARGUMENT: %s needs a percentage argument in [0,1]", s.Fn)
+			"WRONG_NUM_ARGS: %s needs a percentage argument in [0,1]", s.Fn)
 	}
 	p, ok := s.Args[0].Float()
 	if !ok || math.IsNaN(p) {
 		return 0, 0, fmt.Errorf(
-			"INVALID_ARGUMENT: %s percentage must be a number, got %v", s.Fn, s.Args[0].Value)
+			"DATATYPE_MISMATCH: %s percentage must be a number, got %v", s.Fn, s.Args[0].Value)
 	}
 	if p < 0 || p > 1 {
 		return 0, 0, fmt.Errorf(
-			"INVALID_ARGUMENT: %s percentage must be in [0,1], got %v", s.Fn, p)
+			"DATATYPE_MISMATCH: %s percentage must be in [0,1], got %v", s.Fn, p)
 	}
 	acc := float64(defaultAccuracy)
 	if len(s.Args) > 1 {
 		a, ok := s.Args[1].Float()
 		if !ok || a < 1 {
 			return 0, 0, fmt.Errorf(
-				"INVALID_ARGUMENT: %s accuracy must be a number of at least 1, got %v",
+				"DATATYPE_MISMATCH: %s accuracy must be a number of at least 1, got %v",
 				s.Fn, s.Args[1].Value)
 		}
 		acc = a
 	}
 	if len(s.Args) > 2 {
 		return 0, 0, fmt.Errorf(
-			"TOO_MANY_ARGUMENTS: %s takes a percentage and an optional accuracy, got %d",
+			"WRONG_NUM_ARGS: %s takes a percentage and an optional accuracy, got %d",
 			s.Fn, len(s.Args))
 	}
 	return p, acc, nil
@@ -155,19 +169,27 @@ func percentileArgs(s Spec) (percentage float64, accuracy float64, err error) {
 // resultKind is the type an aggregate produces.
 func resultKind(fn string, input frame.Kind) frame.Kind {
 	switch fn {
-	case "count", "approx_count_distinct", "bit_and", "bit_or", "bit_xor":
+	case "count", "count_if", "approx_count_distinct", "bit_and", "bit_or", "bit_xor":
 		return frame.KindInt
-	case "sum", "avg":
+	case "sum", "avg", "try_sum", "try_avg":
 		// An exact column stays exact through its total and its mean. The
-		// other moments genuinely need floats and say so below.
+		// other moments genuinely need floats and say so below. An integer
+		// column's total is an integer, as Spark's bigint is: summed through
+		// a float it lost the low bits past 2^53 and could not overflow.
 		if input == frame.KindDecimal {
 			return frame.KindDecimal
+		}
+		if input == frame.KindInt && (fn == "sum" || fn == "try_sum") {
+			return frame.KindInt
 		}
 
 		return frame.KindFloat
 	case "stddev", "variance",
-		"stddev_pop", "stddev_samp", "var_pop", "var_samp", "skewness", "kurtosis":
+		"stddev_pop", "stddev_samp", "var_pop", "var_samp", "skewness", "kurtosis",
+		"corr", "covar_pop", "covar_samp":
 		return frame.KindFloat
+	case "listagg":
+		return frame.KindString
 	case "bool_and", "bool_or", "every", "any":
 		return frame.KindBool
 	default: // min, max, median, mode, first, last keep the column's type
@@ -195,7 +217,7 @@ func aggField(name, fn string, in frame.Field) frame.Field {
 		// of 1000.00 rendered as 100000, which is not a rounding error but a
 		// hundredfold one.
 		precision, scale := in.Precision(), in.Scale()
-		if fn == "avg" {
+		if fn == "avg" || fn == "try_avg" {
 			// avg divides to four more places; see decimalResult.
 			if scale+4 <= decimal.MaxPrecision {
 				scale += 4
@@ -221,7 +243,7 @@ func aggField(name, fn string, in frame.Field) frame.Field {
 // column that does not exist is a refusal before anything is read rather than a
 // failure after the join has already run.
 func OutputFields(in []frame.Field, groupBy []string, specs []Spec) ([]frame.Field, error) {
-	fields, _, _, err := resolve(in, groupBy, specs)
+	fields, _, _, err := resolve(in, groupBy, canonicalSpecs(specs))
 	return fields, err
 }
 
@@ -261,13 +283,8 @@ func resolve(
 		}
 		// Arguments are checked here so a percentage of 2 is refused before a
 		// row is read, like every other thing this function settles.
-		if s.Fn == "percentile_approx" {
-			if _, _, err := percentileArgs(s); err != nil {
-				return nil, nil, nil, err
-			}
-		} else if len(s.Args) > 0 {
-			return nil, nil, nil, fmt.Errorf(
-				"UNEXPECTED_ARGUMENTS: %s takes no arguments", s.Fn)
+		if err := checkSpec(s, in, j); err != nil {
+			return nil, nil, nil, err
 		}
 		specIdx[i] = j
 	}
@@ -293,11 +310,32 @@ func resolve(
 
 // Apply groups the frame and computes the aggregates.
 func Apply(f *frame.Frame, groupBy []string, specs []Spec) (*frame.Frame, error) {
+	return ApplyWith(f, groupBy, specs, 0)
+}
+
+// ApplyWith is Apply with an explicit worker count for the vector path; 0
+// means every core and 1 runs on the calling goroutine. The answer does not
+// depend on it.
+func ApplyWith(f *frame.Frame, groupBy []string, specs []Spec, workers int) (*frame.Frame, error) {
+	specs = canonicalSpecs(specs)
 	fields, keyIdx, specIdx, err := resolve(f.Fields, groupBy, specs)
 	if err != nil {
 		return nil, err
 	}
+	// A spec that carries DISTINCT or names a second column is never handed to
+	// the vector path (vectorSpec refuses it), so the flag cannot be ignored.
+	if vectorisable(f, keyIdx, specIdx, specs) {
+		return applyVector(f, fields, keyIdx, specIdx, specs, workers)
+	}
+	return applyRows(f, fields, keyIdx, specIdx, extraIndexes(f.Fields, specs), groupBy, specs)
+}
 
+// applyRows is the general path: a materialised row at a time, a rendered key
+// per row, an accumulator per group and aggregate. It handles every key kind
+// and every aggregate; vector.go handles the common subset without rows.
+func applyRows(
+	f *frame.Frame, fields []frame.Field, keyIdx, specIdx []int, extra [][]int, groupBy []string, specs []Spec,
+) (*frame.Frame, error) {
 	type group struct {
 		key   []frame.Value
 		accum []*accumulator
@@ -341,7 +379,7 @@ func Apply(f *frame.Frame, groupBy []string, specs []Spec) (*frame.Frame, error)
 			ordered = append(ordered, g)
 		}
 		for i, si := range specIdx {
-			g.accum[i].add(row[si])
+			g.accum[i].addRow(row, si, extra[i])
 		}
 	}
 
@@ -364,6 +402,9 @@ func Apply(f *frame.Frame, groupBy []string, specs []Spec) (*frame.Frame, error)
 			if a := g.accum[i]; a.collect {
 				out.Col(c).AppendList(a.collected)
 				continue
+			}
+			if err := g.accum[i].failure(s); err != nil {
+				return nil, err
 			}
 			out.AppendValueAt(c, g.accum[i].result(s, fields[c].Kind))
 		}
@@ -409,10 +450,8 @@ type accumulator struct {
 	bestV  frame.Value
 	bestN  int
 
-	wantFirst bool // set by newAccumulator for `first`
 	firstV    frame.Value
 	seenFirst bool
-	wantLast  bool // set for `last`
 	lastV     frame.Value
 	seenLast  bool
 
@@ -437,6 +476,34 @@ type accumulator struct {
 	collected   []frame.Value
 	collectSeen map[string]struct{}
 
+	// seenArgs dedupes the inputs of a DISTINCT aggregate; nil otherwise.
+	seenArgs map[string]struct{}
+
+	// count_if's tally of true values.
+	cif int64
+
+	// An integer column's exact total. sum and try_sum of bigint raise (or
+	// answer NULL) when this passes int64, where the float total above would
+	// carry on approximately.
+	isum  int64
+	iover bool
+
+	// first, last and any_value: whether nulls are skipped (ignoreNulls).
+	ignoreNulls bool
+
+	// max_by / min_by: the best ordering value so far and the value that
+	// travelled with it. Ties go to the later row, which is what Spark does.
+	byV, byO frame.Value
+	byHave   bool
+
+	// listagg: the delimiter and the pieces, in input order.
+	delim string
+	lagg  []string
+
+	// corr and covariance: Spark's streaming co-moment update.
+	cn                          float64
+	cxAvg, cyAvg, cck, cxm, cym float64
+
 	// qs is percentile_approx's sketch, allocated only when a spec names it.
 	// Its memory is bounded where median's is not, but not from the first row:
 	// values accumulate raw until the head buffer fills at 50,000, and only
@@ -448,6 +515,9 @@ type accumulator struct {
 func newAccumulator(s Spec) *accumulator {
 	fn := s.Fn
 	a := &accumulator{fn: fn}
+	if s.Distinct {
+		a.seenArgs = map[string]struct{}{}
+	}
 	switch fn {
 	case "percentile_approx":
 		// resolve has already checked these, so the error cannot fire here.
@@ -455,6 +525,14 @@ func newAccumulator(s Spec) *accumulator {
 		a.qs = newQuantileSummaries(1 / accuracy)
 	case "median":
 		a.vals = make([]float64, 0, 16)
+	case "listagg":
+		if len(s.Args) > 0 {
+			a.delim, _ = s.Args[0].Value.(string)
+		}
+	case "first", "last", "any_value":
+		if len(s.Args) > 0 {
+			a.ignoreNulls, _ = s.Args[0].Value.(bool)
+		}
 	case "collect_list", "collect_set":
 		// Non-nil and empty: a group whose every value was null collects an
 		// empty list, not a null one. Measured against Spark 4.2.
@@ -467,10 +545,6 @@ func newAccumulator(s Spec) *accumulator {
 		a.counts = map[string]int{}
 	case "approx_count_distinct":
 		a.distinct = map[string]struct{}{}
-	case "first":
-		a.wantFirst = true
-	case "last":
-		a.wantLast = true
 	case "bit_and", "bit_or", "bit_xor":
 		a.bitAcc = -1 // AND's identity is all ones; OR/XOR overwrite on first sight
 	case "bool_and", "every", "bool_or", "any":
@@ -496,6 +570,21 @@ func (a *accumulator) add(v frame.Value) {
 	}
 	if v.Kind == frame.KindDecimal {
 		a.addDecimal(v)
+	}
+	switch a.fn {
+	case "count_if":
+		if v.Kind == frame.KindBool && v.B {
+			a.cif++
+		}
+	case "listagg":
+		a.lagg = append(a.lagg, v.String())
+	}
+	if v.Kind == frame.KindInt && !a.iover {
+		if s := a.isum + v.I; (s > a.isum) == (v.I > 0) {
+			a.isum = s
+		} else {
+			a.iover = true
+		}
 	}
 	if f, ok := v.AsFloat(); ok {
 		a.num = true
@@ -543,14 +632,6 @@ func (a *accumulator) add(v frame.Value) {
 			a.bestN = c
 			a.bestV = v
 		}
-	}
-	if a.wantFirst && !a.seenFirst {
-		a.firstV = v
-		a.seenFirst = true
-	}
-	if a.wantLast {
-		a.lastV = v
-		a.seenLast = true
 	}
 	if a.fn == "bit_and" || a.fn == "bit_or" || a.fn == "bit_xor" {
 		x, _ := v.AsFloat()
@@ -662,16 +743,30 @@ func (a *accumulator) result(s Spec, kind frame.Kind) frame.Value {
 			return frame.NullOf(kind)
 		}
 		return a.bestV
-	case "first":
-		if !a.seenFirst {
+	case "first", "any_value":
+		if !a.seenFirst || a.firstV.Null {
 			return frame.NullOf(kind)
 		}
 		return a.firstV
 	case "last":
-		if !a.seenLast {
+		if !a.seenLast || a.lastV.Null {
 			return frame.NullOf(kind)
 		}
 		return a.lastV
+	case "count_if":
+		return frame.Int(a.cif)
+	case "max_by", "min_by":
+		if !a.byHave || a.byV.Null {
+			return frame.NullOf(kind)
+		}
+		return a.byV
+	case "listagg":
+		if len(a.lagg) == 0 {
+			return frame.NullOf(frame.KindString)
+		}
+		return frame.Str(strings.Join(a.lagg, a.delim))
+	case "corr", "covar_pop", "covar_samp":
+		return a.covResult(fn)
 	case "bit_and", "bit_or", "bit_xor":
 		if !a.haveBit {
 			return frame.NullOf(frame.KindInt)
@@ -692,14 +787,15 @@ func (a *accumulator) result(s Spec, kind frame.Kind) frame.Value {
 		// central moments — verified against Spark 4.2 by the aggregate
 		// sweep. m2 and m3 are un-normalized deviation sums, so the ratio
 		// (m3/n)/(m2/n)^1.5 simplifies to m3*sqrt(n)/m2^1.5.
-		if a.nf < 3 || a.m2 == 0 {
+		if a.nf == 0 || a.m2 == 0 {
 			return frame.NullOf(frame.KindFloat)
 		}
 		return frame.Float(a.m3 * math.Sqrt(float64(a.nf)) / math.Pow(a.m2, 1.5))
 	case "kurtosis":
-		// Excess kurtosis over the same biased moments; null below four
-		// observations or without any spread.
-		if a.nf < 4 || a.m2 == 0 {
+		// Excess kurtosis over the same biased moments; null for an empty
+		// group or one without any spread. Spark answers for two values
+		// (distinct x of {4,5} has kurtosis -2), so no minimum count here.
+		if a.nf == 0 || a.m2 == 0 {
 			return frame.NullOf(frame.KindFloat)
 		}
 		return frame.Float(float64(a.nf)*a.m4/(a.m2*a.m2) - 3)
@@ -713,8 +809,16 @@ func (a *accumulator) result(s Spec, kind frame.Kind) frame.Value {
 
 	// A decimal column answers sum and avg exactly, before the float path
 	// below gets a chance to approximate them.
-	if a.dec && (fn == "sum" || fn == "avg") {
+	if a.dec && (fn == "sum" || fn == "avg" || fn == "try_sum" || fn == "try_avg") {
 		return a.decimalResult(fn)
+	}
+	if kind == frame.KindInt && (fn == "sum" || fn == "try_sum") {
+		// Exact integer total. An overflow of plain sum never gets here (the
+		// caller raises first); try_sum answers NULL.
+		if a.n == 0 || a.iover {
+			return frame.NullOf(kind)
+		}
+		return frame.Int(a.isum)
 	}
 
 	// The remaining functions are numeric. A group with no non-null numeric
@@ -723,9 +827,9 @@ func (a *accumulator) result(s Spec, kind frame.Kind) frame.Value {
 		return frame.NullOf(frame.KindFloat)
 	}
 	switch fn {
-	case "sum":
+	case "sum", "try_sum":
 		return frame.Float(a.sum)
-	case "avg":
+	case "avg", "try_avg":
 		return frame.Float(a.sum / float64(a.nf))
 	case "variance", "var_samp", "stddev", "stddev_samp":
 		if a.nf < 2 {
@@ -757,6 +861,18 @@ func finishVariance(v float64, sqrt bool) frame.Value {
 
 // less orders two non-null values of the same column.
 func less(a, b frame.Value) bool {
+	if a.Kind == frame.KindDecimal && b.Kind == frame.KindDecimal {
+		// Exactly, by value. These used to fall through to the string
+		// comparison below, because AsFloat refuses a decimal by design, and
+		// "9.50" sorts after "10.00" as text — so min and max of a money
+		// column were wrong whenever the digit counts differed. Two decimals
+		// that cannot be brought to one scale without overflow are compared
+		// approximately, which is the only answer left.
+		if c, err := decimal.Compare(a.I, a.Scale, b.I, b.Scale); err == nil {
+			return c < 0
+		}
+		return decimal.Float(a.I, a.Scale) < decimal.Float(b.I, b.Scale)
+	}
 	if af, ok := a.AsFloat(); ok {
 		if bf, ok2 := b.AsFloat(); ok2 {
 			return af < bf
@@ -828,7 +944,7 @@ func (a *accumulator) decimalResult(fn string) frame.Value {
 	if a.decLost || a.n == 0 {
 		return frame.NullOf(frame.KindDecimal)
 	}
-	if fn == "sum" {
+	if fn == "sum" || fn == "try_sum" {
 		return frame.Decimal(a.decSum, a.decScale)
 	}
 	target := a.decScale + 4
