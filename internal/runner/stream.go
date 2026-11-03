@@ -159,12 +159,9 @@ type projection struct {
 	src    []int
 }
 
-func newProjection(in []frame.Field, cols []contract.Column) (*projection, error) {
-	index := map[string]int{}
-	for i, fl := range in {
-		index[fl.Name] = i
-	}
-
+// keptColumns is the columns a block exposes, in order: the ones marked keep,
+// or all of them when none is.
+func keptColumns(cols []contract.Column) []contract.Column {
 	kept := make([]contract.Column, 0, len(cols))
 	for _, c := range cols {
 		if c.Keep {
@@ -174,6 +171,15 @@ func newProjection(in []frame.Field, cols []contract.Column) (*projection, error
 	if len(kept) == 0 {
 		kept = cols
 	}
+	return kept
+}
+
+func newProjection(in []frame.Field, cols []contract.Column) (*projection, error) {
+	index := map[string]int{}
+	for i, fl := range in {
+		index[fl.Name] = i
+	}
+	kept := keptColumns(cols)
 
 	fields, err := projectedFields(cols)
 	if err != nil {
@@ -198,48 +204,69 @@ func newProjection(in []frame.Field, cols []contract.Column) (*projection, error
 // hands this path whole frames when a window is present; per-batch calls see
 // batches small enough to make the position question meaningless.
 func (p *projection) apply(in *frame.Frame) (*frame.Frame, error) {
-	out := frame.NewSized(p.fields, in.NumRows())
-	windowVals := make([][]frame.Value, len(p.kept))
+	// Column by column, not row by row. The first version materialised every
+	// row as values and appended it again, transformed or not, so a block
+	// that only renamed its columns paid a cell-at-a-time copy of all of them;
+	// profiled through the runner it was a third of a plain copy and more of
+	// everything else, because every block passes through here. Now a column
+	// with no transform is the source's column, shared without a copy, and a
+	// transformed column is one loop over its own cells. The row a transform
+	// may need for a column argument is built only for calls that have one.
+	cols := make([]*frame.Column, len(p.kept))
+	var row []frame.Value // built lazily, once per batch row, for calls that read other columns
+	rowAt := -1
 	for i, c := range p.kept {
-		if c.Transform == nil || c.Transform.Window == nil {
-			continue
-		}
-		vals, err := transforms.ComputeWindow(transforms.Call{
-			Fn:   c.Transform.Fn,
-			Args: literalArgs(c.Transform.Args),
-		}, windowOf(c.Transform.Window), p.src[i], in, p.index)
-		if err != nil {
-			return nil, err
-		}
-		windowVals[i] = vals
-	}
-	row := make([]frame.Value, len(p.kept))
-	for r, src := range in.Rows() {
-		for i, c := range p.kept {
-			v := src[p.src[i]]
-			if windowVals[i] != nil {
-				v = windowVals[i][r]
-			} else if c.Transform != nil {
-				call := transforms.Call{Fn: c.Transform.Fn}
-				for _, a := range c.Transform.Args {
-					call.Args = append(call.Args, transforms.Arg{
-						Kind:  transforms.ArgKind(a.Kind),
-						Value: a.Value,
-					})
+		src := in.Col(p.src[i])
+		switch {
+		case c.Transform == nil:
+			cols[i] = src.View()
+		case c.Transform.Window != nil:
+			vals, err := transforms.ComputeWindow(transforms.Call{
+				Fn:   c.Transform.Fn,
+				Args: literalArgs(c.Transform.Args),
+			}, windowOf(c.Transform.Window), p.src[i], in, p.index)
+			if err != nil {
+				return nil, err
+			}
+			out := frame.NewColumnFor(p.fields[i], in.NumRows())
+			for _, v := range vals {
+				out.Append(v)
+			}
+			cols[i] = out
+		default:
+			call := transforms.Call{Fn: c.Transform.Fn, OwnerName: c.Name}
+			needsRow := false
+			for _, a := range c.Transform.Args {
+				call.Args = append(call.Args, transforms.Arg{
+					Kind:  transforms.ArgKind(a.Kind),
+					Value: a.Value,
+				})
+				if transforms.ArgKind(a.Kind) == transforms.ArgColumn {
+					needsRow = true
 				}
-				tv, err := transforms.Apply(call, v, src, p.index)
+			}
+			if !needsRow {
+				if col, ok := transforms.ApplyColumn(call, src, p.fields[i]); ok {
+					cols[i] = col
+					continue
+				}
+			}
+			out := frame.NewColumnFor(p.fields[i], in.NumRows())
+			for r := 0; r < in.NumRows(); r++ {
+				if needsRow && rowAt != r {
+					row = in.RowInto(r, row)
+					rowAt = r
+				}
+				tv, err := transforms.Apply(call, src.At(r), row, p.index)
 				if err != nil {
 					return nil, err
 				}
-				v = tv
+				out.Append(tv)
 			}
-			row[i] = v
-		}
-		if err := out.Append(row); err != nil {
-			return nil, err
+			cols[i] = out
 		}
 	}
-	return out, nil
+	return frame.NewFromColumns(p.fields, cols), nil
 }
 
 // projectedFields is a block's output schema, from its declared columns alone.
@@ -344,29 +371,24 @@ func filterStream(fields []frame.Field, s frame.Stream, filters []string) (frame
 				yield(nil, err)
 				return
 			}
-			out := frame.NewSized(fields, batch.NumRows())
-			for i, row := range batch.Rows() {
-				keep := true
-				for _, e := range exprs {
-					ok, err := e.Eval(row, index)
-					if err != nil {
-						yield(nil, err)
-						return
-					}
-					if !ok {
-						keep = false
-						break
-					}
-				}
-				if keep {
-					out.AppendCells(0, batch, i, nil)
-				}
+			out, err := selectRows(batch, exprs, index)
+			if err != nil {
+				yield(nil, err)
+				return
 			}
 			if !yield(out, nil) {
 				return
 			}
 		}
 	}, nil
+}
+
+// selectRows keeps the rows of f that satisfy every expression: over whole
+// columns and a gather when the expressions have that shape, which the daily
+// filters do, and row by row otherwise. Both give the same rows in the same
+// order; predicate's own tests hold the two to that.
+func selectRows(f *frame.Frame, exprs []*predicate.Expr, index map[string]int) (*frame.Frame, error) {
+	return predicate.KeepRows(f, exprs, index)
 }
 
 // plan decides, before a row is read, which nodes have to be materialised.
@@ -404,6 +426,8 @@ type plan struct {
 	// window names the blocks whose projection carries a window function;
 	// they read whole-frame, after their source is fully collected.
 	window map[string]bool
+	// gen holds the resolved generator of every block that declares one.
+	gen map[string]*genPlan
 	// pushed holds filters collected from downstream joins and passthroughs
 	// that reference only one source block's columns — pushed into that
 	// block's read so unread rows cost nothing. Keyed by block name.
@@ -424,6 +448,12 @@ type fieldOrigin struct {
 	block      string
 	sourceName string
 	side       string // this column's side within the join it last passed through
+	// derived marks a column whose value is computed in the block — a
+	// transform or a window over the source column — so a predicate on it
+	// cannot be pushed to the source under the source column's name. A
+	// filter `recency_rank = 1` on a rank over updated_at reached an Iceberg
+	// scan as `updated_at = 1` and read nothing, silently.
+	derived bool
 }
 
 // pushSides names the sides of a join whose rows are preserved. A predicate
@@ -485,7 +515,7 @@ func pushSides(t string) map[string]bool {
 
 func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 	p := plan{
-		materialise: map[string]bool{}, window: map[string]bool{},
+		materialise: map[string]bool{}, window: map[string]bool{}, gen: map[string]*genPlan{},
 		pushed: map[string][]string{}, schema: map[string][]frame.Field{},
 	}
 	uses := map[string]int{}
@@ -505,6 +535,16 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		if b.Quality != nil {
 			p.materialise[b.Name] = true
 		}
+		// A generator is resolved first, because it decides which of the
+		// block's filters are the source's and which run after the expansion,
+		// and what the block's output schema is.
+		gp, err := planGenerator(b)
+		if err != nil {
+			return p, err
+		}
+		if gp != nil {
+			p.gen[b.Name] = gp
+		}
 		// A block filter references the source's columns by declared name;
 		// a typo is a refusal before anything opens.
 		for fi, filterText := range b.Filters {
@@ -515,6 +555,13 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			declared := map[string]bool{}
 			for _, c := range b.Columns {
 				declared[strings.ToLower(c.Name)] = true
+			}
+			if gp != nil {
+				// A filter naming a generated column was validated by the
+				// generator's plan, against the columns that survive.
+				for _, g := range gp.gen {
+					declared[strings.ToLower(g.Name)] = true
+				}
 			}
 			for _, name := range e.Columns() {
 				if !declared[strings.ToLower(name)] {
@@ -538,10 +585,28 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			return p, fmt.Errorf("%s: %w", b.Name, err)
 		}
 		var origins []fieldOrigin
+		kept := keptColumns(b.Columns)
 		for i := range fields {
 			origins = append(origins, fieldOrigin{
 				exposed: fields[i].Name, block: b.Name, sourceName: fields[i].Name,
+				derived: i < len(kept) && kept[i].Transform != nil,
 			})
+		}
+		if gp != nil {
+			// The generated columns have no column at the source, so a
+			// predicate on one stays in the engine; the columns that repeat
+			// are the source's own and a predicate on them commutes with the
+			// expansion, so those can still be pushed.
+			var out []fieldOrigin
+			for _, i := range gp.keep {
+				out = append(out, origins[i])
+			}
+			for _, g := range gp.gen {
+				out = append(out, fieldOrigin{
+					exposed: g.Name, block: b.Name, sourceName: g.Name, derived: true,
+				})
+			}
+			origins, fields = out, gp.fields
 		}
 		nodeOrigin[b.Name] = origins
 		p.schema[b.Name] = fields
@@ -592,7 +657,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		if j.Grouping() {
 			specs := make([]aggregate.Spec, len(j.Aggregates))
 			for i, a := range j.Aggregates {
-				specs[i] = aggregate.Spec{Column: a.Column, Fn: a.Fn, Alias: a.Alias, Args: aggregateArgs(a.Args)}
+				specs[i] = aggregateSpec(a)
 			}
 			// The node's filters run between the join and the grouping, and
 			// HAVING runs after it. Neither changes the shape, so neither
@@ -614,11 +679,11 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		combined := make([]fieldOrigin, 0, len(leftChain)+len(rightChain))
 		for _, o := range leftChain {
 			combined = append(combined, fieldOrigin{exposed: o.exposed, block: o.block,
-				sourceName: o.sourceName, side: "left"})
+				sourceName: o.sourceName, side: "left", derived: o.derived})
 		}
 		for _, o := range rightChain {
 			combined = append(combined, fieldOrigin{exposed: o.exposed, block: o.block,
-				sourceName: o.sourceName, side: "right"})
+				sourceName: o.sourceName, side: "right", derived: o.derived})
 		}
 		for i := range combined {
 			if as, renamed := aliases[combined[i].exposed]; renamed {
@@ -643,7 +708,9 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 					if o.sourceName != k && o.exposed != k {
 						continue
 					}
-					if !prunable[o.side] {
+					if !prunable[o.side] || o.derived {
+						// A derived key may be non-null where its source is
+						// null (coalesce), so the source cannot be pruned.
 						continue
 					}
 					clause := o.sourceName + " IS NOT NULL"
@@ -695,7 +762,9 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 					sidesSeen := map[string]bool{}
 					for _, cn := range cols {
 						o, found := byExposed[cn]
-						if !found {
+						if !found || o.derived {
+							// A computed column has no source column to
+							// filter on; the predicate runs in the engine.
 							resolvable = false
 							break
 						}
@@ -874,6 +943,16 @@ func windowOf(w *contract.Window) transforms.Window {
 // aggregateArgs carries a declared aggregate argument through to the grouping,
 // mirroring literalArgs below. The two packages keep their own argument types
 // so neither depends on the document schema.
+// aggregateSpec carries a declared aggregate across to the package that
+// executes it, every field of it: a field dropped here would be a flag the
+// document set and the engine never saw.
+func aggregateSpec(a contract.Aggregate) aggregate.Spec {
+	return aggregate.Spec{
+		Column: a.Column, Fn: a.Fn, Alias: a.Alias, Args: aggregateArgs(a.Args),
+		Distinct: a.Distinct, WithinGroup: a.WithinGroup,
+	}
+}
+
 func aggregateArgs(args []contract.Arg) []aggregate.Arg {
 	if len(args) == 0 {
 		return nil

@@ -12,6 +12,7 @@ package contract
 
 import (
 	"context"
+	"errors"
 
 	"encoding/json"
 	"fmt"
@@ -80,10 +81,79 @@ type Block struct {
 	// where the dialect can express it, and enforced over the batch stream
 	// regardless, so the cap holds for every source kind rather than only the
 	// ones that can say LIMIT.
-	Limit   *int          `json:"limit,omitempty"`
-	When    *guards.Guard `json:"when,omitempty"`
-	Quality *quality.Spec `json:"quality,omitempty"`
+	Limit *int `json:"limit,omitempty"`
+	// Generator expands rows: Spark's explode, posexplode and inline (and
+	// their _outer forms) over one projected column. Declaring it needs
+	// version 1.7. See Generator for where it runs relative to the rest of
+	// the block.
+	Generator *Generator    `json:"generator,omitempty"`
+	When      *guards.Guard `json:"when,omitempty"`
+	Quality   *quality.Spec `json:"quality,omitempty"`
 }
+
+// Generator is one row-expanding function over one of the block's projected
+// columns, as Spark's `LATERAL VIEW explode(col) ...` or a SELECT-list
+// `explode(col)`.
+//
+// A block takes exactly one. Order of evaluation within a block:
+//
+//	source read (and the filters that name only source columns, pushed)
+//	-> projection (transforms)
+//	-> generator
+//	-> filters that name a generated column
+//	-> limit
+//	-> quality gate
+//
+// The generated columns follow the block's own columns, as they do after a
+// LATERAL VIEW. A limit counts generated rows, as Spark's LIMIT does, so it is
+// not pushed to the source. Every other column repeats once per generated row.
+type Generator struct {
+	// Fn is explode, explode_outer, posexplode, posexplode_outer, inline or
+	// inline_outer. The _outer forms emit one row of nulls for a null or
+	// empty input; the others emit none.
+	Fn string `json:"fn"`
+	// Column is the output name of a projected column holding an array (a map
+	// for explode and posexplode; an array of structs for inline).
+	Column string `json:"column"`
+	// As names the generated columns. Absent, they are Spark's defaults: col;
+	// key and value; pos and col; pos, key and value; or the struct's field
+	// names. Present, there is one name per generated column, and any other
+	// count is UDTF_ALIAS_NUMBER_MISMATCH.
+	As []string `json:"as,omitempty"`
+	// DropInput leaves the exploded column out of the output, which is what
+	// `SELECT id, explode(arr)` does. Absent, the column repeats beside its
+	// elements, as it does after a LATERAL VIEW.
+	DropInput bool `json:"dropInput,omitempty"`
+}
+
+// generatorFns are the generators and whether each is the outer form.
+var generatorFns = map[string]bool{
+	"explode": false, "explode_outer": true,
+	"posexplode": false, "posexplode_outer": true,
+	"inline": false, "inline_outer": true,
+}
+
+// UnmarshalJSON refuses a list of generators by name. Spark's SELECT list takes
+// several and crosses them; this contract takes one, and a document that
+// declares more should be told that rather than that it was malformed.
+func (g *Generator) UnmarshalJSON(raw []byte) error {
+	if t := strings.TrimSpace(string(raw)); strings.HasPrefix(t, "[") {
+		return errAt("MULTIPLE_GENERATORS", "/generator",
+			"a block takes exactly one generator; Spark crosses several in one SELECT and this engine does not")
+	}
+	type plain Generator
+	var p plain
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return errAt("MALFORMED_DOCUMENT", "/generator", "%v", err)
+	}
+	*g = Generator(p)
+	return nil
+}
+
+// Outer reports whether this is an _outer form.
+func (g Generator) Outer() bool { return generatorFns[g.Fn] }
 
 // Source names a connection and how to read it. Credentials never appear here —
 // the block names a connection, and the connections file holds the URL.
@@ -188,6 +258,15 @@ type Aggregate struct {
 	// transform's are. percentile_approx takes a percentage and optionally an
 	// accuracy; the aggregates that take none refuse any.
 	Args []Arg `json:"args,omitempty"`
+	// Distinct is Spark's `fn(DISTINCT col)`: each distinct non-null input is
+	// aggregated once. Declaring it needs version 1.7, because an engine that
+	// predates the field would ignore it and answer a different number.
+	Distinct bool `json:"distinct,omitempty"`
+	// WithinGroup is Spark's `WITHIN GROUP (ORDER BY ...)` for listagg. The
+	// engine cannot order a group's input yet, so declaring it is a typed
+	// refusal (WITHIN_GROUP_UNSUPPORTED) rather than an unknown-field error
+	// that hides why.
+	WithinGroup []string `json:"withinGroup,omitempty"`
 }
 
 // Grouping reports whether this join aggregates. The contract keeps groupBy and
@@ -285,6 +364,10 @@ func Parse(raw []byte) (*Document, error) {
 	var doc Document
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	if err := dec.Decode(&doc); err != nil {
+		var typed *Error
+		if errors.As(err, &typed) {
+			return nil, typed
+		}
 		return nil, errAt("MALFORMED_DOCUMENT", "", "%v", err)
 	}
 	if err := doc.Validate(); err != nil {
@@ -299,7 +382,7 @@ func Parse(raw []byte) (*Document, error) {
 // The ladder, which the shared schema states: 1.1 quality, 1.2 when, 1.3 a
 // passthrough join, 1.4 groupBy/aggregates on a join, 1.5 Iceberg or Delta
 // sources, 1.6 an scd2 load declaring how deletes arrive, 1.7 aggregate
-// arguments and a block limit, 1.8 target guarantees.
+// arguments, DISTINCT, a block limit and a block generator, 1.8 target guarantees.
 //
 // Every one of them is READ. A version this engine could not read at all would
 // refuse an Iceberg pipeline outright — Iceberg sources need 1.5, and this
@@ -424,6 +507,10 @@ func (d *Document) Validate() error {
 			}
 		}
 
+		if err := b.validateGenerator(ptr, d.Version); err != nil {
+			return err
+		}
+
 		if err := b.Quality.Validate(); err != nil {
 			return errAt("QUALITY_INVALID", ptr+"/quality", "%v", err)
 		}
@@ -486,6 +573,10 @@ func (d *Document) Validate() error {
 				return errAt("UNDECLARED_FEATURE", aptr+"/args",
 					"aggregate arguments need version 1.7; this document declares %s", d.Version)
 			}
+			if (a.Distinct || len(a.WithinGroup) > 0) && d.Version < "1.7" {
+				return errAt("UNDECLARED_FEATURE", aptr+"/distinct",
+					"DISTINCT and WITHIN GROUP on an aggregate need version 1.7; this document declares %s", d.Version)
+			}
 		}
 		names[j.Name] = "join"
 	}
@@ -509,6 +600,65 @@ func (d *Document) Validate() error {
 		if err := validateGuarantees(ptr+"/guarantees", t.Guarantees); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// validateGenerator checks what the document alone can say about a block's
+// generator. What needs types — that the column is an array, how many columns
+// a function generates, whether an alias collides — is the planner's, which
+// has the schema.
+func (b Block) validateGenerator(ptr, version string) error {
+	g := b.Generator
+	if g == nil {
+		return nil
+	}
+	gptr := ptr + "/generator"
+	// An engine that predates the field would ignore it and return the
+	// unexpanded rows, which is the failure a version gate exists to prevent.
+	if version < "1.7" {
+		return errAt("UNDECLARED_FEATURE", gptr,
+			"a generator needs version 1.7; this document declares %s", version)
+	}
+	if _, ok := generatorFns[g.Fn]; !ok {
+		return errAt("UNKNOWN_GENERATOR", gptr+"/fn",
+			"%q is not a generator; explode, explode_outer, posexplode, posexplode_outer, inline and inline_outer are", g.Fn)
+	}
+	if g.Column == "" {
+		return errAt("MISSING_COLUMN", gptr+"/column", "a generator needs the column it expands")
+	}
+	found := false
+	kept := false
+	for _, c := range b.Columns {
+		kept = kept || c.Keep
+	}
+	for _, c := range b.Columns {
+		if (c.Keep || !kept) && c.Output() == g.Column {
+			found = true
+		}
+		// Spark evaluates a window in the same SELECT over the expanded rows.
+		// Computing it there needs the window to run after the expansion, which
+		// this engine does not do; running it before would be a different
+		// answer, so the pair is refused.
+		if c.Transform != nil && c.Transform.Window != nil {
+			return errAt("GENERATOR_WITH_WINDOW", gptr,
+				"%q is a window function in the same block as a generator; Spark computes it over the expanded rows and this engine cannot yet", c.Output())
+		}
+	}
+	if !found {
+		return errAt("COLUMN_NOT_FOUND", gptr+"/column",
+			"%q is not a projected column of this block", g.Column)
+	}
+	seen := map[string]bool{}
+	for i, name := range g.As {
+		if strings.TrimSpace(name) == "" {
+			return errAt("MISSING_NAME", fmt.Sprintf("%s/as/%d", gptr, i), "a generated column needs a name")
+		}
+		if seen[name] {
+			return errAt("DUPLICATE_COLUMN", fmt.Sprintf("%s/as/%d", gptr, i),
+				"%q names two generated columns", name)
+		}
+		seen[name] = true
 	}
 	return nil
 }

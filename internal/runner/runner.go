@@ -33,6 +33,7 @@ import (
 	"github.com/xogtatech/snook-etl/internal/quality"
 	"github.com/xogtatech/snook-etl/internal/sources"
 	"github.com/xogtatech/snook-etl/internal/targets"
+	"github.com/xogtatech/snook-etl/internal/transforms"
 )
 
 // Result is everything a run produced.
@@ -102,6 +103,10 @@ type Options struct {
 	// one keeps the single connection, which is the default because splitting
 	// a read gives up the order its rows arrive in.
 	SourceReaders int
+	// MergeWorkers is how many key partitions a streamed history merge merges
+	// at once. Zero divides the machine, bounded by Budget: each worker holds
+	// one partition's two halves. One is the serial merge.
+	MergeWorkers int
 	// TargetWriters is how many part files a streaming target writes at once.
 	// Zero or one keeps the single file, which is the default because writing
 	// several trades the output's global row order for the parallelism.
@@ -118,6 +123,9 @@ type Options struct {
 // Run executes the document.
 func Run(doc *contract.Document, opts Options) (*Result, error) {
 	started := time.Now().UTC()
+	// current_timestamp, now and current_date answer the instant this run began,
+	// as Spark's answer the instant the query did: one value for the whole run.
+	transforms.SetRunStart(started)
 	res := &Result{
 		Pipeline: doc.Pipeline.Name,
 		RowsRead: map[string]int64{},
@@ -215,13 +223,22 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		}
 		// A source's batches are bounded in bytes only when the run declared a
 		// budget; otherwise a row count is left to give the throughput.
+		// A generator changes what the block's filters and limit mean to the
+		// source. The filters that name a generated column are not the
+		// source's, and a limit counts the rows after the expansion, so the
+		// rows read cannot be capped: both are applied downstream of it.
+		gp := pl.gen[b.Name]
+		readFilters, readLimit := b.Filters, rowLimit(b.Limit)
+		if gp != nil {
+			readFilters, readLimit = gp.sourceFilters, 0
+		}
 		src, err := sources.Open(b.Source, b.Columns, opts.Connections, opts.Catalogs,
 			sources.ReadOptions{
 				Bounded: opts.Budget.Allocated > 0,
 				Readers: opts.SourceReaders,
 				Ctx:     opts.Ctx,
-				Filters: append(b.Filters, pl.pushed[b.Name]...),
-				Limit:   rowLimit(b.Limit),
+				Filters: append(append([]string{}, readFilters...), pl.pushed[b.Name]...),
+				Limit:   readLimit,
 			})
 		if err != nil {
 			return fail(res, started, "READ_FAILED", "", err)
@@ -262,7 +279,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			}
 			n = materialised(out)
 		} else {
-			fields, batches, err := projectStream(src.Fields, src.Batches, b.Columns)
+			fields, batches, err := blockStream(src.Fields, src.Batches, b, gp)
 			if err != nil {
 				return fail(res, started, "PROJECTION_FAILED", "", err)
 			}
@@ -423,7 +440,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		if j.Grouping() {
 			specs := make([]aggregate.Spec, len(j.Aggregates))
 			for i, a := range j.Aggregates {
-				specs[i] = aggregate.Spec{Column: a.Column, Fn: a.Fn, Alias: a.Alias, Args: aggregateArgs(a.Args)}
+				specs[i] = aggregateSpec(a)
 			}
 			result, err = aggregate.Apply(result, j.GroupBy, specs)
 			if err != nil {
@@ -512,13 +529,15 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			var w *targets.IcebergWrite
 			if gated == nil && n.streams() {
 				// Ungated rows reach the table a batch at a time; a history
-				// merge partitions them by key onto disk and merges one
-				// partition at a time, so no day is ever whole in memory.
+				// merge partitions them by key onto disk and merges those
+				// partitions several at a time, so no day is ever whole in
+				// memory however many workers are on it.
 				batches, err := n.take()
 				if err != nil {
 					return fail(res, started, "READ_FAILED", "", err)
 				}
-				w, err = targets.WriteIcebergStream(opts.Ctx, cat, t, batches, n.fields, map[string]string(params), opts.Budget)
+				w, err = targets.WriteIcebergStream(
+					opts.Ctx, cat, t, batches, n.fields, map[string]string(params), opts.Budget, opts.MergeWorkers)
 				if err != nil {
 					return fail(res, started, "WRITE_FAILED", "", err)
 				}
@@ -716,25 +735,11 @@ func applyFilters(f *frame.Frame, filters []string) (*frame.Frame, error) {
 		exprs[i] = e
 	}
 
-	out := frame.New(append([]frame.Field{}, f.Fields...))
-	for _, row := range f.Rows() {
-		keep := true
-		for _, e := range exprs {
-			ok, err := e.Eval(row, index)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				keep = false
-				break
-			}
-		}
-		if keep {
-			if err := out.Append(append([]frame.Value{}, row...)); err != nil {
-				return nil, err
-			}
-		}
+	out, err := selectRows(f, exprs, index)
+	if err != nil {
+		return nil, err
 	}
+	out.Fields = append([]frame.Field{}, f.Fields...)
 	return out, nil
 }
 

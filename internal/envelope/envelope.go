@@ -101,10 +101,55 @@ func Boundaries() []Boundary {
 		{
 			Dimension: DimOperations,
 			Name:      "aggregates",
-			Inside: fmt.Sprintf("%d aggregates, the scalar-compatible slice of Spark's list plus "+
-				"the two collectors", len(aggregate.Supported)),
-			Outside: "the regression, covariance and histogram families are refused rather than " +
-				"approximated: they read two columns where a Spec names one",
+			Inside: fmt.Sprintf("%d aggregates (with their Spark aliases), the scalar-compatible "+
+				"slice of Spark's list plus the collectors, DISTINCT, max_by/min_by, listagg, "+
+				"try_sum/try_avg and corr/covar", len(aggregate.Supported)),
+			Outside: "the regression family beyond corr and covariance, the histogram family and " +
+				"WITHIN GROUP ordering are refused rather than approximated",
+			How: Refused,
+		},
+		{
+			Dimension: DimOperations,
+			Name:      "generators",
+			Inside: "explode, explode_outer, posexplode, posexplode_outer, inline and inline_outer " +
+				"over one projected array or map column of a block (contract 1.7), with Spark's default " +
+				"column names, aliases of Spark's arity, null and empty inputs producing no row (or one " +
+				"row of nulls for the _outer forms), and the expansion streamed a batch at a time. " +
+				"Filters on a generated column and the block limit apply after the expansion",
+			Outside: "a generator over anything but an array or map (an array of structs for inline) is " +
+				"DATATYPE_MISMATCH, an alias list of the wrong length is UDTF_ALIAS_NUMBER_MISMATCH, a " +
+				"second generator in a block is MULTIPLE_GENERATORS, a generated name that is already " +
+				"a column is DUPLICATE_COLUMN, and a window function in the same block is " +
+				"GENERATOR_WITH_WINDOW (Spark computes it over the expanded rows; this engine does not yet)",
+			How: Refused,
+		},
+		{
+			Dimension: DimOperations,
+			Name:      "filter expressions",
+			Inside: "a strict subset of Spark SQL (ANSI mode): comparisons, arithmetic, AND/OR/NOT, IN, BETWEEN, " +
+				"[NOT] LIKE with ESCAPE (a literal or a per-row pattern), [NOT] RLIKE/REGEXP, IS [NOT] DISTINCT FROM and <=> " +
+				"(grouped as Spark groups them: `i = a IS DISTINCT FROM b` is `(i = a) IS DISTINCT FROM b`), " +
+				"null tests, CASE, CAST to Spark's type names (VARCHAR(n) and CHAR(n) read as STRING, as in Spark), " +
+				"string literals decoded as Spark's lexer decodes them (`'x\\y%'` is `'xy%'`), and registered scalar " +
+				"functions. A document that runs here runs on Spark. RLIKE runs Java regular expressions " +
+				"(pure-Go backtracking engine, with a translation that pins Java's meaning for `.`, `$`, `\\d \\w \\s`, " +
+				"(?i), nested classes such as [[:alpha:]], \\p{Alpha}, lookahead and lookbehind, atomic groups, " +
+				"possessive quantifiers and backreferences); a pattern outside that set is a typed error, never a " +
+				"different answer",
+			Outside: "anything Spark rejects is rejected with a typed error rather than answered: a bare NULL or " +
+				"non-boolean filter, an IN list mixing literal types, a CAST to bare VARCHAR or another name Spark does not " +
+				"accept, a boolean compared with a number (DATATYPE_MISMATCH), a LIKE escape before an ordinary character " +
+				"(INVALID_FORMAT), division by zero (DIVIDE_BY_ZERO) and integer overflow (ARITHMETIC_OVERFLOW) at run time. " +
+				"A filter subquery (IN (SELECT ...), EXISTS, ANY) is refused at compile time: in this contract it is " +
+				"expressed as a semi join (keep rows with a match) or an anti join (keep rows without one) on the block. " +
+				"Aggregates and window functions are refused at compile time. Java regular expressions the engine does not " +
+				"spell are refused as UNSUPPORTED_FILTER: the inline flags (?m) (?d) (?u) (?U) (?x), the class intersection " +
+				"&& and a negated class nested in a class, \\h \\v \\R \\X \\G \\cX, octal escapes, " +
+				"\\p{Is...}/\\p{In...}/\\p{java...} names, a numbered backreference in a pattern that has named groups, " +
+				"a backreference under (?i) or inside a lookbehind, and a quantifier on an anchor or lookaround. " +
+				"RLIKE still differs from Spark in three ways: \\b and \\B treat non-ASCII letters as word characters " +
+				"(JDK 17; JDK 19 and later treat only ASCII so), \\p{L}-style categories follow Go's Unicode tables rather " +
+				"than the JDK's, and a pattern that backtracks without bound stops after 3 seconds with a typed REGEX_TIMEOUT",
 			How: Refused,
 		},
 		{

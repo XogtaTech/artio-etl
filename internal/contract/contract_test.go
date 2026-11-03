@@ -1,6 +1,8 @@
 package contract
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -144,5 +146,130 @@ func TestAggregateArgumentsNeedTheVersionToo(t *testing.T) {
 	}
 	if err := build("1.7").Validate(); err != nil {
 		t.Errorf("a 1.7 document carrying aggregate arguments was refused: %v", err)
+	}
+}
+
+// DISTINCT and WITHIN GROUP change what an aggregate means, so an engine that
+// predates them would answer a different number. They need 1.7, like the
+// aggregate arguments, and round-trip through the document.
+func TestDistinctAndWithinGroupNeedTheVersionAndRoundTrip(t *testing.T) {
+	build := func(version string, a Aggregate) *Document {
+		return &Document{
+			Version: version,
+			Pipeline: Pipeline{
+				Name: "p",
+				Blocks: []Block{{
+					Name:    "b",
+					Source:  Source{Kind: "jdbc", Connection: "pg", Mode: "table", Table: "t"},
+					Columns: []Column{{Name: "amt", Type: "int"}},
+				}},
+				Joins: []Join{{
+					Name: "j", Type: "passthrough", Left: "b",
+					Filters: []string{"amt > 0"},
+					GroupBy: []string{"amt"}, Aggregates: []Aggregate{a},
+				}},
+				Targets: []Target{{Block: "j", Load: Load{Mode: "append"}}},
+			},
+		}
+	}
+	for _, a := range []Aggregate{
+		{Column: "amt", Fn: "count", Distinct: true},
+		{Column: "amt", Fn: "listagg", WithinGroup: []string{"amt"}},
+	} {
+		if err := build("1.4", a).Validate(); err == nil || !strings.Contains(err.Error(), "UNDECLARED_FEATURE") {
+			t.Errorf("a 1.4 document carrying %+v: %v, want UNDECLARED_FEATURE", a, err)
+		}
+		if err := build("1.7", a).Validate(); err != nil {
+			t.Errorf("a 1.7 document carrying %+v was refused: %v", a, err)
+		}
+	}
+	raw, err := json.Marshal(Aggregate{Column: "amt", Fn: "count", Distinct: true})
+	if err != nil || !strings.Contains(string(raw), `"distinct":true`) {
+		t.Errorf("marshalled %s (%v), want a distinct flag", raw, err)
+	}
+	var back Aggregate
+	if err := json.Unmarshal(raw, &back); err != nil || !back.Distinct {
+		t.Errorf("round trip lost the flag: %+v %v", back, err)
+	}
+	if raw, _ := json.Marshal(Aggregate{Column: "amt", Fn: "count"}); strings.Contains(string(raw), "distinct") {
+		t.Errorf("an unset flag was written out: %s", raw)
+	}
+}
+
+// A generator block: one explode over a projected array column.
+func generatorDoc(version, generator string) string {
+	return `{
+	"version": "` + version + `",
+	"pipeline": {
+		"name": "p",
+		"blocks": [{
+			"name": "b",
+			"source": {"kind": "iceberg", "catalog": "c", "table": "t"},
+			"columns": [{"name": "id", "type": "bigint", "keep": true},
+			            {"name": "tags", "type": "array<string>", "keep": true, "alias": "t"}],
+			"generator": ` + generator + `
+		}],
+		"targets": [{"block": "b", "load": {"mode": "append"}}]
+	}
+}`
+}
+
+func TestAGeneratorParsesAndRoundTrips(t *testing.T) {
+	doc, err := Parse([]byte(generatorDoc("1.7",
+		`{"fn": "posexplode_outer", "column": "t", "as": ["i", "tag"], "dropInput": true}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := doc.Pipeline.Blocks[0].Generator
+	if g == nil || g.Fn != "posexplode_outer" || g.Column != "t" || !g.DropInput || !g.Outer() ||
+		len(g.As) != 2 || g.As[1] != "tag" {
+		t.Fatalf("parsed %+v", g)
+	}
+	out, _ := json.Marshal(doc)
+	if _, err := Parse(out); err != nil {
+		t.Errorf("a parsed generator did not survive a round trip: %v", err)
+	}
+	for _, fn := range []string{"explode", "posexplode", "inline"} {
+		d, err := Parse([]byte(generatorDoc("1.7", `{"fn": "`+fn+`", "column": "t"}`)))
+		if err != nil || d.Pipeline.Blocks[0].Generator.Outer() {
+			t.Errorf("%s: %v", fn, err)
+		}
+	}
+}
+
+func TestAGeneratorIsRefusedWhereTheContractCannotHonourIt(t *testing.T) {
+	cases := []struct{ name, version, generator, want string }{
+		{"an older version", "1.6", `{"fn": "explode", "column": "t"}`, "UNDECLARED_FEATURE"},
+		{"an unknown function", "1.7", `{"fn": "explode_all", "column": "t"}`, "UNKNOWN_GENERATOR"},
+		{"no column", "1.7", `{"fn": "explode"}`, "MISSING_COLUMN"},
+		{"a column the block does not project", "1.7", `{"fn": "explode", "column": "nope"}`, "COLUMN_NOT_FOUND"},
+		{"the source name of an aliased column", "1.7", `{"fn": "explode", "column": "tags"}`, "COLUMN_NOT_FOUND"},
+		{"several generators", "1.7", `[{"fn": "explode", "column": "t"}, {"fn": "explode", "column": "t"}]`, "MULTIPLE_GENERATORS"},
+		{"an unknown field", "1.7", `{"fn": "explode", "column": "t", "outer": true}`, "MALFORMED_DOCUMENT"},
+		{"a blank alias", "1.7", `{"fn": "explode", "column": "t", "as": [" "]}`, "MISSING_NAME"},
+		{"a repeated alias", "1.7", `{"fn": "posexplode", "column": "t", "as": ["x", "x"]}`, "DUPLICATE_COLUMN"},
+	}
+	for _, c := range cases {
+		err := parse(t, generatorDoc(c.version, c.generator))
+		var typed *Error
+		if !errors.As(err, &typed) || typed.Code != c.want {
+			t.Errorf("%s: got %v, want %s", c.name, err, c.want)
+		}
+	}
+}
+
+// Spark computes a window in the same SELECT over the expanded rows. This
+// engine computes it before, so the pair is refused rather than answered
+// differently.
+func TestAGeneratorAndAWindowInOneBlockAreRefused(t *testing.T) {
+	raw := strings.Replace(generatorDoc("1.7", `{"fn": "explode", "column": "t"}`),
+		`{"name": "id", "type": "bigint", "keep": true},`,
+		`{"name": "id", "type": "bigint", "keep": true},
+		 {"name": "id", "type": "bigint", "keep": true, "alias": "rn",
+		  "transform": {"fn": "row_number", "window": {"orderBy": [{"column": "id"}]}}},`, 1)
+	err := parse(t, raw)
+	var typed *Error
+	if !errors.As(err, &typed) || typed.Code != "GENERATOR_WITH_WINDOW" {
+		t.Fatalf("got %v", err)
 	}
 }

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"reflect"
+	"strings"
 
 	"runtime"
 	"testing"
@@ -330,5 +331,50 @@ func TestTheJoinWorkerFloorHolds(t *testing.T) {
 	// And nothing is ever provisioned more workers than the machine has cores.
 	if got := workersPerJoin(1); got > cores {
 		t.Errorf("one stage gave %d workers on a %d-core machine", got, cores)
+	}
+}
+
+// A filter on a column the block computes — a window rank or a transformed
+// value — must stay in the engine. Pushed to the source under the source
+// column's name it filters the wrong thing: `recency_rank = 1` over a rank on
+// updated_at reached an Iceberg scan as `updated_at = 1` and read nothing,
+// and the run reported success with zero rows.
+func TestAFilterOnADerivedColumnIsNotPushedToTheSource(t *testing.T) {
+	d := doc(func(d *contract.Document) {
+		b := &d.Pipeline.Blocks[0]
+		b.Columns = append(b.Columns,
+			contract.Column{Name: "order_id", Type: "bigint", Alias: "recency_rank", Keep: true,
+				Transform: &contract.Transform{Fn: "rank", Window: &contract.Window{
+					PartitionBy: []string{"cust_id"},
+					OrderBy:     []contract.WindowOrder{{Column: "order_id", Desc: true}},
+				}}},
+			contract.Column{Name: "cust_id", Type: "bigint", Alias: "cust_abs", Keep: true,
+				Transform: &contract.Transform{Fn: "abs"}},
+		)
+		d.Pipeline.Joins = append(d.Pipeline.Joins, contract.Join{
+			Name: "latest", Left: b.Name, Type: "passthrough",
+			Filters: []string{"recency_rank = 1", "cust_abs > 0", "cust_id > 0"},
+		})
+		d.Pipeline.Targets = []contract.Target{{Block: "latest", Table: "out.latest", Load: contract.Load{Mode: "overwrite"}}}
+	})
+	pl, err := planRun(d, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushed := pl.pushed[d.Pipeline.Blocks[0].Name]
+	for _, clause := range pushed {
+		if strings.Contains(clause, "recency_rank") || strings.Contains(clause, "cust_abs") ||
+			strings.Contains(clause, "order_id") {
+			t.Errorf("a predicate on a derived column was pushed to the source: %q", clause)
+		}
+	}
+	found := false
+	for _, clause := range pushed {
+		if strings.Contains(clause, "cust_id") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the predicate on the plain column was not pushed; pushed = %v", pushed)
 	}
 }
