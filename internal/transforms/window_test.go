@@ -136,10 +136,12 @@ func TestNthValueReadsTheOrderedPosition(t *testing.T) {
 		OrderBy:     []WindowOrder{{Column: "salary"}},
 	}
 	got := compute(t, f, idx, "nth_value", "salary", w, lit(2))
-	// eng ordered: bob 90, alice 100, carol 100 → second is 100 everywhere;
-	// ops: erin 70, dave 80 → second is 80.
-	if got[0].I != 100 || got[1].I != 100 || got[3].I != 80 {
-		t.Errorf("nth_value(2) = %v %v %v, want 100,100,80", got[0].I, got[1].I, got[3].I)
+	// Spark's default frame ends at the last peer of the current row. eng
+	// ordered: bob 90, alice 100, carol 100 → bob's frame holds one row (null),
+	// alice and carol are peers and see both (100); ops: erin 70 sees one row
+	// (null), dave 80 sees two (80).
+	if got[0].I != 100 || got[2].I != 100 || got[3].I != 80 || !got[1].Null || !got[4].Null {
+		t.Errorf("nth_value(2) = %v %v %v %v %v, want 100,NULL,100,80,NULL", got[0], got[1], got[2], got[3], got[4])
 	}
 }
 
@@ -204,19 +206,21 @@ func orderedByO() Window {
 	return Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o"}}}
 }
 
-// Both answer over the whole partition, so every row of a partition carries the
-// same value. This is the deliberate divergence: under Spark's default frame
-// last_value would answer the current row, handing back the column unchanged.
-func TestFirstAndLastValueAnswerOverTheWholePartition(t *testing.T) {
+// Spark's default frame for an ordered window is RANGE BETWEEN UNBOUNDED
+// PRECEDING AND CURRENT ROW: first_value is the partition's first everywhere,
+// and last_value is the last peer of the current row — the column back
+// unchanged when nothing ties. Verified against Spark (scripts/spark_window_eval.py).
+func TestFirstAndLastValueAnswerOverSparksDefaultFrame(t *testing.T) {
 	f, idx := nullableFixture(t)
 	first := compute(t, f, idx, "first_value", "v", orderedByO())
 	last := compute(t, f, idx, "last_value", "v", orderedByO())
+	wantLast := []string{"a", "", "c", "d"} // the current row; row 1 is the null
 	for i := 0; i < 4; i++ {
 		if first[i].S != "a" {
 			t.Errorf("first_value row %d = %q, want \"a\"", i, first[i].S)
 		}
-		if last[i].S != "d" {
-			t.Errorf("last_value row %d = %q, want \"d\"", i, last[i].S)
+		if last[i].S != wantLast[i] || last[i].Null != (i == 1) {
+			t.Errorf("last_value row %d = %q (null=%v), want %q", i, last[i].S, last[i].Null, wantLast[i])
 		}
 	}
 }
@@ -246,8 +250,9 @@ func TestIgnoreNullsSkipsRatherThanCounts(t *testing.T) {
 		t.Errorf("nth_value(2) = %q, want NULL", got[0].S)
 	}
 	got := compute(t, f, idx, "nth_value", "v", orderedByO(), lit(2), Arg{Kind: ArgLiteral, Value: true})
-	if got[0].S != "c" {
-		t.Errorf("nth_value(2, ignoreNulls) = %q, want \"c\"", got[0].S)
+	// Frames grow with the row: a and the null see one non-null, c and d two.
+	if !got[0].Null || !got[1].Null || got[2].S != "c" || got[3].S != "c" {
+		t.Errorf("nth_value(2, ignoreNulls) = %v %v %v %v, want NULL NULL c c", got[0], got[1], got[2], got[3])
 	}
 	// A partition with nothing but nulls has no non-null to answer with.
 	if !got[4].Null {
@@ -278,7 +283,7 @@ func TestIgnoreNullsMustBeABoolean(t *testing.T) {
 
 // With a null at each end, ignoreNulls is the whole difference between the
 // answer being the null it landed on and the nearest value that is not one.
-// Measured against Spark 4.2 over an explicit whole-partition frame.
+// Measured against Spark over its default frame (scripts/spark_window_eval.py).
 func TestIgnoreNullsChangesFirstAndLastAtTheEdges(t *testing.T) {
 	f := frame.New([]frame.Field{
 		{Name: "g", Kind: frame.KindString},
@@ -302,14 +307,15 @@ func TestIgnoreNullsChangesFirstAndLastAtTheEdges(t *testing.T) {
 	if got := compute(t, f, idx, "first_value", "v", orderedByO()); !got[0].Null {
 		t.Errorf("first_value = %q, want NULL", got[0].S)
 	}
-	if got := compute(t, f, idx, "first_value", "v", orderedByO(), yes); got[0].S != "b" {
-		t.Errorf("first_value(ignoreNulls) = %q, want \"b\"", got[0].S)
+	// The first row's frame holds only the null, so it has no non-null to answer.
+	if got := compute(t, f, idx, "first_value", "v", orderedByO(), yes); !got[0].Null || got[1].S != "b" || got[3].S != "b" {
+		t.Errorf("first_value(ignoreNulls) = %v %v %v, want NULL b b", got[0], got[1], got[3])
 	}
 	if got := compute(t, f, idx, "last_value", "v", orderedByO()); !got[0].Null {
 		t.Errorf("last_value = %q, want NULL", got[0].S)
 	}
-	if got := compute(t, f, idx, "last_value", "v", orderedByO(), yes); got[0].S != "c" {
-		t.Errorf("last_value(ignoreNulls) = %q, want \"c\"", got[0].S)
+	if got := compute(t, f, idx, "last_value", "v", orderedByO(), yes); !got[0].Null || got[1].S != "b" || got[3].S != "c" {
+		t.Errorf("last_value(ignoreNulls) = %v %v %v, want NULL b c", got[0], got[1], got[3])
 	}
 }
 
