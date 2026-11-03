@@ -858,7 +858,7 @@
             },
             "window": {
               "type": "object",
-              "description": "OVER clause for a window function (row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, nth_value). Ordering is required; partitioning is optional.",
+              "description": "OVER clause for a window function (row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, nth_value, first_value, last_value, and the aggregates sum, avg, count, min, max). Ordering is required except for the aggregates, which answer over the whole partition without it; partitioning is optional.",
               "required": [
                 "orderBy"
               ],

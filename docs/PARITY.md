@@ -382,35 +382,51 @@ optional `ignoreNulls`. They are one operation with three entry points — first
 from the front, first from the back, k-th from the front — and share a single
 walk so they cannot drift apart.
 
-### The frame, which is where the divergence is
+### The frame
 
 Spark's default window frame depends on whether the window is ordered. Ordered,
 it is `range between unbounded preceding and current row`; unordered, the whole
 partition. Measured on `v = [a, NULL, c, d]` ordered by `o`:
 
-| | Spark, default frame | Spark, explicit whole partition | this engine |
-|---|---|---|---|
-| `first_value(v)` | `a a a a` | `a a a a` | `a a a a` |
-| `last_value(v)` | `a NULL c d` | `d d d d` | `d d d d` |
-| `nth_value(v,2)` | `NULL NULL NULL NULL` | `NULL NULL NULL NULL` | `NULL NULL NULL NULL` |
+| | Spark, default frame | this engine |
+|---|---|---|
+| `first_value(v)` | `a a a a` | `a a a a` |
+| `last_value(v)` | `a NULL c d` | `a NULL c d` |
+| `nth_value(v,2)` | `NULL NULL NULL NULL` | `NULL NULL NULL NULL` |
 
-`first_value` is unambiguous: it answers the same under every frame, so there is
-nothing to choose. `last_value` is the one that differs, and under Spark's
-default it hands back the column unchanged — the behaviour Spark users hit and
-then fix by writing an explicit frame.
+**Updated 2026-11-03: the engine now answers over Spark's default frame.** It
+answered over the whole partition before (`last_value` was `d d d d`), the one
+place the engine answered differently from Spark; that rule was a choice made
+because the contract cannot declare a frame, and the subset rule (never answer
+differently from Spark) outranks the "useful reading". `last_value` is the last
+*peer's* value, so tied rows share an answer; `nth_value(k)` is null until the
+frame reaches position k. A user who wants the whole partition's last value
+orders descending and takes `first_value`. Verified over twelve seeded datasets
+by `scripts/spark_window_eval.py` and `TestWindowMatchesSparkOracle`.
 
-This contract has no way to declare a frame. So the engine answers over the
-whole partition, which is the useful reading, and says so here rather than
-implying parity. **This is not a new divergence:** `nth_value` shipped with the
-whole-partition frame already and it was undocumented until now. Spark also
-rejects `nth_value` without an `ORDER BY`; this engine requires one for every
-window function, which is stricter, not different.
+`sum`, `avg`, `count`, `min` and `max` are window-capable on the same terms:
+with an `orderBy` they are running values over that frame (every peer of the
+current row is in it, so ties share one value), without one they are the
+partition's value. `sum` of an integer is an integer (wrapping on overflow),
+of a double a double; `avg` is a double; sums over strings and decimals are
+refused (Spark casts a string to double and widens a decimal's precision).
+Spark rejects `nth_value` without an `ORDER BY`; this engine requires one for
+every window function except these five, which is stricter, not different.
+
+**Null ordering** follows Spark's default: nulls are smaller than any value,
+so they come first under ASC and last under DESC (changed 2026-11-03; the engine
+had sorted them as larger, last under ASC, which differed from Spark). The
+contract's `WindowOrder` has no NULLS FIRST/LAST option, so only the default is
+available. `scripts/spark_window_eval.py` writes no NULLS clause, so the default
+itself is what the oracle verifies. DuckDB defaults to NULLS LAST for both
+directions, so the DuckDB benchmark queries state `ASC NULLS FIRST` / `DESC NULLS
+LAST` explicitly.
 
 ### ignoreNulls
 
 It does not mean "return null-safely". It means the nulls are not counted at
 all, so the walk skips past them rather than landing on one. On
-`v = [NULL, b, c, NULL]` over the whole partition:
+`v = [NULL, b, c, NULL]`, read at the partition's last row (where the frame has reached everything):
 
 | | plain | `ignoreNulls` |
 |---|---|---|

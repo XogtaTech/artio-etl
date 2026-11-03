@@ -79,7 +79,14 @@ const WINDOW_ONLY = new Set(
     .map((entry) => entry.name),
 )
 
-/** True for the nine functions that require an OVER clause. */
+// The aggregates that run over a window (sum, avg, count, min, max) may omit
+// the orderBy: the frame is then the whole partition.
+const ORDER_OPTIONAL = new Set(
+  FUNCTIONS.filter((entry) => (entry as { orderOptional?: boolean }).orderOptional === true)
+    .map((entry) => entry.name),
+)
+
+/** True for the functions that require an OVER clause. */
 export const isWindowFunction = (name: string): boolean => WINDOW_ONLY.has(name)
 
 export const isCurated = (entry: TransformFunction): boolean => entry.curated !== false
@@ -273,7 +280,7 @@ export const transformProblems = (transform: Transform): TransformProblem[] => {
       },
     ]
   }
-  if (windowFn && (transform.window?.orderBy ?? []).length === 0) {
+  if (windowFn && !ORDER_OPTIONAL.has(transform.fn) && (transform.window?.orderBy ?? []).length === 0) {
     return [
       {
         code: 'WINDOW_ORDER_REQUIRED',

@@ -85,16 +85,17 @@ same pipeline documents the PySpark engine runs:
   conformance harness compares that column as the set it is.
 - **Window functions**: `row_number`, `rank`, `dense_rank`, `percent_rank`,
   `cume_dist`, `ntile`, `lag`, `lead`, `nth_value`, `first_value`, `last_value`
-  over declared partition/order clauses. `first_value`, `last_value` and
-  `nth_value` take an optional `ignoreNulls`.
-  **The value family answers over the whole partition, which is a deliberate
-  divergence.** Given an order and no explicit frame, Spark reads `range between
-  unbounded preceding and current row`, under which `last_value` returns the
-  current row — the column back unchanged. This contract cannot declare a frame,
-  so the choice is between that and the whole partition, and the whole partition
-  is both the useful reading and the one `nth_value` already took. An `orderBy`
-  is required where Spark would allow its absence, because without one "first"
-  means whatever order the rows happened to arrive in. `docs/PARITY.md` §9.
+  over declared partition/order clauses, and the aggregates `sum`, `avg`,
+  `count`, `min`, `max`. `first_value`, `last_value` and `nth_value` take an
+  optional `ignoreNulls`.
+  **The value family and the aggregates answer over Spark's default frame**:
+  with an `orderBy`, `range between unbounded preceding and current row` (so
+  `last_value` is the last peer's value, and a running `sum` gives tied rows
+  one shared total); the aggregates with no `orderBy` answer over the whole
+  partition. The contract cannot declare another frame. The other window
+  functions require an `orderBy`, because without one "first" means whatever
+  order the rows happened to arrive in. `docs/PARITY.md` §9. Checked against
+  Spark by `scripts/spark_window_eval.py` (2,160 case-answers).
 - **Plan rewriting**, following Catalyst where it is provable: conjunct
   splitting routes each part of a compound filter to the scan that owns its
   columns; a filter on a join key infers its twin on the far side; and a null
@@ -487,6 +488,12 @@ end through the runner against DuckDB over the same files
 (`internal/runner/gaps_test.go`): copy is level, the rest within two to
 five times, down from four to thirty-five, and the harness found a
 pushdown bug on its first run. The
+eight function-heavy shapes at 5M rows then went from 6 to 44 times DuckDB
+to 0.97 to 2.2 times by the third measurement (a column kernel per function, a
+parallel projection, compiled LIKE, a vectorised window and aggregates, a
+parallel row-group Iceberg scan), with filter_heavy and explode_agg at 2.0 to
+2.2 times the remaining cost and peak memory above DuckDB's on the small-output
+shapes. The
 single-box target the roadmap should be read against, and what remains, is
 written there.
 

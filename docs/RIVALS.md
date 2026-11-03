@@ -532,6 +532,564 @@ What this settles: the single-writer floor is arrow-go's encoder and it is
 not worth replacing with the other Go library; the way past it is the
 parallel writer, which is already there, made the default under a budget.
 
+## Fourth round: function-heavy shapes
+
+The gaps round ran five simple shapes. This round runs eight that spend their
+time in the function library, through `runner.Run` against DuckDB and Polars
+over the same Parquet files, 3 November 2026. `internal/runner/gaps_functions_test.go`
+builds the tables (`bench.events` keeps its first six columns value for value
+and adds a JSON string, an `array<string>`, more numerics and timestamps, a
+date string, a free-text note, a boolean, a numeric-looking code and a constant
+separator; 5,000,000 events, 250,000 customers) and runs the shapes;
+`scripts/duckdb_fnbench.py` and `scripts/polars_fnbench.py` are the other two
+halves, `scripts/fnbench_compare.py` is the correctness gate and
+`scripts/fnbench_run.sh` the measurement. Evidence is
+`docs/rivals-functions-20261103.tsv`. Method: 12 threads for DuckDB and
+Polars, Go with `TargetWriters` 4 and 1, four runs of each shape in a process
+of its own, the first discarded as warm-up, the median of the other three,
+peak RSS from `/usr/bin/time -l` over the whole process.
+
+The shapes:
+
+1. **scalar_wide**: 46 transformed columns in one block: strings (upper, lower,
+   trim, substring, concat_ws, lpad, replace, split_part, regexp_replace,
+   regexp_extract, initcap, length, md5, sha2), datetime (date_format,
+   date_trunc, datediff, add_months, unix_timestamp, year, month, dayofweek,
+   to_date of a string, timestampadd, last_day), math (round, bround, abs,
+   pmod, greatest, least, ln, sqrt), conditional (coalesce, nullif, nvl2, if),
+   JSON (get_json_object twice), nested (array_contains, array_size,
+   try_element_at, array_join, array_sort), casts (try_cast, cast).
+2. **scalar_extra**: 76 more single-function columns over the families the first
+   leaves out (reverse, repeat, translate, left, right, rpad, ltrim, rtrim,
+   startswith, endswith, contains, instr, ascii, substring_index, hex,
+   levenshtein, concat, base64, regexp_count, regexp_like, sha1, date_add,
+   date_sub, quarter, weekofyear, dayofyear, hour, minute, second, weekday,
+   to_timestamp, ceil, floor, exp, log10, log2, cbrt, power, signum, negative,
+   atan2, degrees, cos, tanh, factorial, shiftleft, shiftright, bit_count, bin,
+   div, mod, try_divide, ifnull, isnull, isnotnull, nullifzero, zeroifnull,
+   array_distinct, array_max, array_min, array_position, array_remove,
+   array_append, size, cardinality, try_element_at, slice, array_compact,
+   casts to double, bigint, string, date).
+3. **filter_heavy**: ten filters the Iceberg scan takes (ranges, `<>`, IN,
+   BETWEEN on key, timestamp bounds) and seven it cannot (LIKE, RLIKE, IN,
+   BETWEEN on a double, CASE, IS DISTINCT FROM, arithmetic), then three
+   transforms.
+4. **window_wide**: row_number, rank, dense_rank, percent_rank, cume_dist,
+   ntile, lag, lead, first_value, last_value, nth_value over `cust_id` by
+   `updated_at`, then `w_row_number = 1 OR (w_ntile = 4 AND amount_cents -
+   w_lag > 49000)`.
+5. **aggregate_wide**: 22 aggregates by region and day (count, count DISTINCT,
+   sum, avg, min, max, stddev_samp, var_pop, median, percentile_approx,
+   collect_set, any_value, max_by, min_by, count_if, listagg, corr, bool_and,
+   bool_or, approx_count_distinct, covar_pop) with a HAVING that keeps about
+   half the 2,920 groups.
+6. **explode_agg**: explode the tag array, count, count DISTINCT and sum per tag.
+7. **join_window_agg**: row_number per customer, keep three, join to customers,
+   eight aggregates by home region.
+8. **everything**: a block of 22 columns with a row_number, four pushed filters,
+   three engine filters, a join to a customers block with its own transform,
+   and a 22-aggregate roll-up by region and month into Parquet. Every computed
+   column is consumed by an aggregate, so no engine can skip computing one.
+
+**The gate.** Every Go output was compared to DuckDB's: same columns, same row
+count, and after a full outer join on the shape's key every column equal (floats
+to 1e-9 relative; listagg and collect_set sorted; approx_count_distinct below).
+Go 4w, Go 1w and Polars match DuckDB on every shape they ran:
+
+| shape | rows | columns compared | Go 4w | Go 1w | Polars |
+|---|---:|---:|---|---|---|
+| scalar_wide | 5,000,000 | 51 | match | match | match (49; md5, sha2 excluded) |
+| scalar_extra | 5,000,000 | 84 | match | match | not run |
+| filter_heavy | 106,210 | 10 | match | match | match |
+| window_wide | 803,141 | 14 | match | match | match |
+| aggregate_wide | 1,391 | 22 | match | match | match |
+| explode_agg | 16 | 3 | match | match | match |
+| join_window_agg | 8 | 8 | match | match | match |
+| everything | 56 | 20 | match | match | not run |
+
+`approx_count_distinct` is exact in the Go engine (the registry says so). It is
+gated against DuckDB's exact `count(DISTINCT)` within 2%, and it equals it. The
+estimators are the other way round: DuckDB's HyperLogLog is off the exact count
+by 2.1% on average and 8.7% at worst, 606 of 1,391 groups over 2%, so a 2%
+tolerance against DuckDB's own estimate would have failed DuckDB; Polars'
+`approx_n_unique` is over 2% on a handful of groups. Neither estimator's
+timing is penalised for it. `percentile_approx(price, 0.5)` equals DuckDB's
+exact `quantile_disc` on every group.
+
+**Go, 4 writers**
+
+| shape | rows out | ms | rows/s | peak RSS |
+|---|---:|---:|---:|---:|
+| scalar_wide | 5,000,000 | 72,550 | 68,918 | 1,812 MB |
+| scalar_extra | 5,000,000 | 74,378 | 67,224 | 1,484 MB |
+| filter_heavy | 106,210 | 2,033 | 2,459,420 | 367 MB |
+| window_wide | 803,141 | 6,332 | 789,640 | 2,551 MB |
+| aggregate_wide | 1,391 | 12,367 | 404,302 | 3,768 MB |
+| explode_agg | 16 | 5,338 | 936,680 | 2,636 MB |
+| join_window_agg | 8 | 875 | 5,714,286 | 1,790 MB |
+| everything | 56 | 23,101 | 216,441 | 7,471 MB |
+
+**Go, 1 writer**
+
+| shape | rows out | ms | rows/s | peak RSS |
+|---|---:|---:|---:|---:|
+| scalar_wide | 5,000,000 | 75,358 | 66,350 | 1,728 MB |
+| scalar_extra | 5,000,000 | 73,046 | 68,450 | 1,346 MB |
+| filter_heavy | 106,210 | 1,945 | 2,570,694 | 354 MB |
+| window_wide | 803,141 | 6,280 | 796,178 | 2,533 MB |
+| aggregate_wide | 1,391 | 12,376 | 404,008 | 3,395 MB |
+| explode_agg | 16 | 5,513 | 906,947 | 2,660 MB |
+| join_window_agg | 8 | 874 | 5,720,824 | 1,738 MB |
+| everything | 56 | 23,170 | 215,796 | 7,429 MB |
+
+**DuckDB**
+
+| shape | rows out | ms | rows/s | peak RSS |
+|---|---:|---:|---:|---:|
+| scalar_wide | 5,000,000 | 6,479 | 771,724 | 9,745 MB |
+| scalar_extra | 5,000,000 | 11,510 | 434,405 | 10,544 MB |
+| filter_heavy | 106,210 | 92 | 54,347,826 | 261 MB |
+| window_wide | 803,141 | 182 | 27,472,527 | 670 MB |
+| aggregate_wide | 1,391 | 331 | 15,105,740 | 1,008 MB |
+| explode_agg | 16 | 140 | 35,714,286 | 661 MB |
+| join_window_agg | 8 | 88 | 56,818,182 | 846 MB |
+| everything | 56 | 524 | 9,541,985 | 2,002 MB |
+
+**Polars** (`collect(engine="streaming")` then `write_parquet`)
+
+| shape | rows out | ms | rows/s | peak RSS |
+|---|---:|---:|---:|---:|
+| scalar_wide | 5,000,000 | 3,322 | 1,505,117 | 6,655 MB |
+| filter_heavy | 106,210 | 87 | 57,471,264 | 880 MB |
+| window_wide | 803,141 | 270 | 18,518,519 | 1,733 MB |
+| aggregate_wide | 1,391 | 176 | 28,409,091 | 1,548 MB |
+| explode_agg | 16 | 104 | 48,076,923 | 784 MB |
+| join_window_agg | 8 | 54 | 92,592,593 | 638 MB |
+
+Rows in are 5,000,000 on every line. Against DuckDB, Go at four writers is
+11.2 times behind on scalar_wide, 6.5 on scalar_extra, 22 on filter_heavy, 35
+on window_wide, 37 on aggregate_wide, 38 on explode_agg, 9.9 on
+join_window_agg and 44 on everything. One writer is within 4% of four on every
+shape: none of these shapes is write-bound, so the writer count does nothing
+here, which is itself the finding. Go's peak memory is lower than DuckDB's and
+Polars' on the two scalar shapes (they buffer the output) and higher than
+DuckDB's on every other one, and than Polars' on all but filter_heavy.
+
+**Excluded, and why.**
+
+- `xxhash64`, `hash`, `crc32`: Spark's seeded variants have no DuckDB or Polars
+  counterpart. Go's values are `xxhash64(null) = 42` and `hash(null) = 42`, as
+  Spark's, but nothing here proves the other values. Not in any shape.
+- `md5`, `sha2` in Polars: it has no function for either; the Polars
+  scalar_wide leaves the two columns out, so it does 49 columns of work to the
+  others' 51, and its figure is a floor on a like-for-like one.
+- `from_json`, `json_tuple`: a struct or several columns, with no single-column
+  DuckDB equivalent to compare. `json_tuple` with one field also fails to write
+  (below).
+- `element_at` on the tag array: Spark's ANSI `element_at` raises on an empty
+  array, and a fifth of the arrays are empty. `try_element_at` stands in; both
+  engines answer null past the end.
+- `date_format` patterns are written as strftime for DuckDB and Polars; the
+  three patterns used (`yyyy-MM-dd HH:mm`, and `yyyy-MM-dd` for to_date and
+  to_timestamp) are the common ones and the gate compares the strings.
+- `initcap`: DuckDB has no `initcap`, so it is the equivalent (lower-case, then
+  upper-case the first letter of each space-delimited word); Polars' own
+  `to_titlecase` capitalises after punctuation and is not Spark's, so Polars
+  uses the same expression.
+- `percentile_approx` and `approx_count_distinct` are gated as above, not for
+  equality with an estimator.
+- `max_by` and `min_by` order by `event_id` and `updated_at`, which are unique,
+  because the engines break ties differently (Go: the later row). Likewise
+  every window orders by `updated_at`, which is unique per row, so no tie is
+  left to a tie-break; `first` and `last` and `mode` were left out for the same
+  reason.
+- `last_value` and `nth_value` run over the whole partition in the Go engine
+  (`docs/PARITY.md` section 9: the contract has no frame), where Spark's and
+  DuckDB's default frame stops at the current row. DuckDB's query declares
+  `ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING` for those two so
+  the answers are the same question; with its default frame 9,750 of 10,000
+  rows differ at 200,000 events. Polars expresses the whole-partition form
+  directly.
+- Aggregate over a window (`sum(x) OVER (...)`, `avg`, `count`): absent. The
+  engine refuses it by name ("cannot honour transform sum"); the window shape
+  has the eleven window functions the engine has and DuckDB's query has the same
+  eleven.
+- `date_trunc` takes the timestamp as the owning column and the unit as its
+  argument, the reverse of Spark's argument order; the document and DuckDB's
+  query say the same thing.
+- Rounding: `round` is HALF_UP and DuckDB's is half away from zero, which are
+  the same; `bround` is `round_even`. The prices are multiples of an eighth, so
+  every hundredth-place tie occurs, and 5,000,000 rows agree.
+- Ordering of `listagg`, `collect_set`, `array_distinct`: compared sorted.
+
+**Fairness.** DuckDB and Polars read the Parquet data files directly. The Go
+runner resolves the table through the hadoop catalog and the manifest first,
+reads the same single data file through the Iceberg reader, and writes through
+its own Parquet path; that is a fixed cost this round did not isolate, which
+could matter only to the shortest lines (filter_heavy, join_window_agg). Go's
+tables are Iceberg, DuckDB's and Polars' are the files under them. DuckDB and
+Polars were run with 12 threads; Go has no thread setting and used the machine.
+Polars ran its streaming engine and collected before writing. Peak RSS is the
+whole process, which for the two Python engines includes the interpreter and for
+every engine includes all four runs. The tables are not tuned for any engine,
+and every figure is the median of three runs.
+
+**Profiles of every shape Go loses by more than 1.5 times** (all eight; CPU
+profile of one 4-writer run, `SNOOK_GAPS_CPUPROFILE`; nothing was optimised):
+
+| shape | top 3 frames by flat time | reading |
+|---|---|---|
+| scalar_wide | `runtime.madvise` 9.1%, `runtime.pthread_cond_signal` 8.1%, `runtime.usleep` 6.4% | One goroutine runs the projection (119% CPU over a 73 s run) and evaluates a cell at a time: `transforms.Apply` is 57% cumulative, allocation 17%, and the rest of the top is the runtime waking and parking threads around it. Inside it, `date_format`, `to_date` and `to_timestamp` tokenise their pattern per cell, and `validateCount` builds a map literal per token: 11.5% of the run is `tokenizePattern`. |
+| scalar_extra | `runtime.pthread_cond_signal` 9.8%, `runtime.madvise` 9.5%, `runtime.usleep` 6.0% | The same: `projection.apply` 61%, `transforms.Apply` 51%, regexp-backed functions (`regexp_like`, `regexp_count`) 6%. |
+| filter_heavy | `regexp.(*Regexp).tryBacktrack` 17.2%, `runtime.pthread_cond_signal` 17.2%, `regexp.(*inputString).step` 9.8% | The residual filter runs LIKE and RLIKE per row through Go's backtracking regexp: 34% of the run, and the 22x is mostly the 1.4 s `predicate.KeepRows`. |
+| window_wide | `transforms.orderLess.func2` 12.9%, `transforms.evalPartition` 9.1%, `transforms.packedPartitions` 8.7% | The window sorts each partition with a comparator over stored values and then evaluates eleven functions per row; `ComputeWindow` is 61%, of which `partitionRows` 39%. |
+| aggregate_wide | `runtime.madvise` 17.7%, `frame.(*Column).fixedAt` 15.5%, `aggregate.(*accumulator).addRow` 8.0% | DISTINCT, arguments and the other new aggregates are on the row path (`PARITY.md` section 8): `applyRows` is 63%, reading each cell through `RowInto` and `Column.At`. |
+| explode_agg | `runtime.mapaccess2_faststr` 16.9%, `runtime.scanObject` 9.6%, `runtime.madvise` 7.1% | `count(DISTINCT)` keeps a string-keyed map per group on the row path; the explode makes about 10 million rows through it. |
+| join_window_agg | `transforms.evalPartition` 9.5%, `runtime.pthread_cond_signal` 7.8%, `runtime.scanObject` 7.8% | Short (1.1 s): window 28%, aggregate 25%, the 5,000,000-row read and projection the rest. |
+| everything | `runtime.memmove` 9.2%, `runtime.memclrNoHeapPointers` 5.9%, `runtime.scanObject` 5.2% | The scalar block again (`projection.apply` 44%, `transforms.Apply` 38%, of which the date parsers 11%, JSON decode 7% and `round` 6%), then GC scanning the cell values it allocates. |
+
+**What the round says.** The earlier rounds said the operators were level or
+ahead and the pipeline was a small multiple behind; for plain columns that
+still holds. For functions it does not: the engine evaluates the function
+library cell by cell, on one goroutine, allocating as it goes, and that costs
+between 6 and 44 times DuckDB, with Polars ahead of DuckDB on five of the six
+shapes it ran (1.06 to 1.95 times) and behind it on window_wide (270 ms to 182). The correctness is the other half of
+the news: 51 + 84 columns of functions and 22 aggregates agree with DuckDB on
+5,000,000 rows, so the library is right where it runs, and what is left is
+speed. The first things the profiles name are the per-cell pattern
+tokenisation in the date functions (11% of scalar_wide for a one-line fix), a
+column form for the common string and math functions, the row path for
+DISTINCT and the new aggregates, and running the projection on more than one
+goroutine.
+
+**Engine findings.** Expressions that errored, panicked or answered wrongly.
+None was worked around in the shapes except by leaving the expression out;
+`TestGapsFunctionFindings` reruns them.
+
+- `cast(price, 'decimal(12,2)')`, `try_cast(price, 'decimal(12,2)')` and
+  `decimal(price, 12, 2)` on a double column panic the planner:
+  `frame: decimal(0,0) is not a type`. `projectedFields` builds the output
+  field from the input column's precision and scale, which a double has none
+  of (`internal/runner/stream.go`, the `KindDecimal` branch).
+- `json_object_keys(payload)` panics: `frame: a list column needs Field.Elem`.
+- `json_tuple(payload, 'k')` with one field fails the write: `WRITE_FAILED:
+  cannot write struct type ... with no children field to parquet`.
+- `split(email, '@')` runs and returns an empty string in a string column; the
+  array is lost. (`array_sort`, `array_distinct` and the other array functions
+  that take an array keep their element type and are right.)
+- `coalesce(amount_cents, 0)`, `nvl`, `ifnull` and `nullif` over a bigint column
+  answer a string column (text such as `'-15433'`), and `coalesce(price, 0.5)`
+  over a double answers `'5'` for 5.0. The values are right and the type is
+  wrong, which a downstream numeric aggregate refuses: `sum` of such a column
+  fails `DATATYPE_MISMATCH: sum needs a numeric column, "amount_c" is a
+  string`. The comparison here casts DuckDB's side to text.
+- `if(1, 2)` with a numeric owning column fails with a typed
+  `DATATYPE_MISMATCH`, as Spark's would; not a bug, listed because the family
+  needs a boolean column.
+- `last_value` and `nth_value` answer over the whole partition (documented in
+  `PARITY.md`), not Spark's default frame.
+- Aggregate-over-window is a typed refusal, not a wrong answer.
+
+### Fourth round, second measurement
+
+The same eight shapes, the same data, the same harness, rerun sequentially on
+3 November 2026 after four fixes landed (below). Evidence:
+`docs/rivals-functions-20261103-r2.tsv`; the first measurement stays in
+`docs/rivals-functions-20261103.tsv`. Method as above: 12 threads for DuckDB
+and Polars, Go at `TargetWriters` 4 and 1, four runs per shape in a process of
+its own, the first discarded, the median of the other three, peak RSS from
+`/usr/bin/time -l`. Where this section and the first measurement disagree
+(window frame, null order, the type of `coalesce`, decimal casts, the
+refusal of aggregate over a window), this section is current.
+
+| shape | Go 4w before ms | Go 4w after ms | DuckDB ms | Polars ms | before / DuckDB | after / DuckDB | speed-up |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| scalar_wide | 72,550 | 5,850 | 6,313 | 3,957 | 11.2 | 0.93 | 12.4 |
+| scalar_extra | 74,378 | 7,396 | 9,167 | not run | 6.5 | 0.81 | 10.1 |
+| filter_heavy | 2,033 | 615 | 91 | 86 | 22 | 6.8 | 3.3 |
+| window_wide | 6,332 | 264 | 180 | 543 | 35 | 1.5 | 24.0 |
+| aggregate_wide | 12,367 | 460 | 335 | 181 | 37 | 1.4 | 26.9 |
+| explode_agg | 5,338 | 788 | 142 | 109 | 38 | 5.5 | 6.8 |
+| join_window_agg | 875 | 145 | 89 | 57 | 9.9 | 1.6 | 6.0 |
+| everything | 23,101 | 5,920 | 532 | not run | 44 | 11.1 | 3.9 |
+
+"Before / DuckDB" uses DuckDB's time from the first measurement, "after /
+DuckDB" the second. DuckDB's own time moved by 3% or less except scalar_extra
+(11,510 ms then, 9,167 now), so the comparison is not the rival's noise.
+Polars' window_wide went from 270 ms to 543 because its expression now
+computes the peer-frame `last_value` and `nth_value` (two more window
+evaluations over `cust_id, updated_at`) instead of the cheaper whole-partition
+form.
+
+**Correctness.** Every Go output was compared to DuckDB's by
+`scripts/fnbench_compare.py`, same tolerances as the first measurement. Go 4w,
+Go 1w and Polars match on every shape they ran:
+
+| shape | rows | columns compared | Go 4w | Go 1w | Polars |
+|---|---:|---:|---|---|---|
+| scalar_wide | 5,000,000 | 51 | match | match | match (49; md5, sha2 excluded) |
+| scalar_extra | 5,000,000 | 84 | match | match | not run |
+| filter_heavy | 106,210 | 10 | match | match | match |
+| window_wide | 803,141 | 14 | match | match | match |
+| aggregate_wide | 1,391 | 22 | match | match | match |
+| explode_agg | 16 | 3 | match | match | match |
+| join_window_agg | 8 | 8 | match | match | match |
+| everything | 56 | 20 | match | match | not run |
+
+Polars matched window_wide only after its expression was changed with the
+other two: `last_value` is the last row of the current `(cust_id, updated_at)`
+peer group and `nth_value(2)` is null until the frame, which ends at the last
+peer, holds two rows (`scripts/polars_fnbench.py`).
+
+**Go, 4 writers**
+
+| shape | rows out | ms | rows/s | peak RSS |
+|---|---:|---:|---:|---:|
+| scalar_wide | 5,000,000 | 5,850 | 854,701 | 3,617 MB |
+| scalar_extra | 5,000,000 | 7,396 | 676,041 | 3,704 MB |
+| filter_heavy | 106,210 | 615 | 8,130,081 | 329 MB |
+| window_wide | 803,141 | 264 | 18,939,394 | 1,627 MB |
+| aggregate_wide | 1,391 | 460 | 10,869,565 | 3,778 MB |
+| explode_agg | 16 | 788 | 6,345,178 | 2,631 MB |
+| join_window_agg | 8 | 145 | 34,482,759 | 661 MB |
+| everything | 56 | 5,920 | 844,595 | 5,234 MB |
+
+**Go, 1 writer**
+
+| shape | rows out | ms | rows/s | peak RSS |
+|---|---:|---:|---:|---:|
+| scalar_wide | 5,000,000 | 11,491 | 435,123 | 2,235 MB |
+| scalar_extra | 5,000,000 | 14,039 | 356,151 | 2,195 MB |
+| filter_heavy | 106,210 | 604 | 8,278,146 | 298 MB |
+| window_wide | 803,141 | 248 | 20,161,290 | 1,620 MB |
+| aggregate_wide | 1,391 | 450 | 11,111,111 | 3,791 MB |
+| explode_agg | 16 | 822 | 6,082,725 | 3,005 MB |
+| join_window_agg | 8 | 145 | 34,482,759 | 614 MB |
+| everything | 56 | 5,922 | 844,309 | 5,120 MB |
+
+**DuckDB**
+
+| shape | rows out | ms | rows/s | peak RSS |
+|---|---:|---:|---:|---:|
+| scalar_wide | 5,000,000 | 6,313 | 792,016 | 12,056 MB |
+| scalar_extra | 5,000,000 | 9,167 | 545,435 | 12,270 MB |
+| filter_heavy | 106,210 | 91 | 54,945,055 | 291 MB |
+| window_wide | 803,141 | 180 | 27,777,778 | 608 MB |
+| aggregate_wide | 1,391 | 335 | 14,925,373 | 878 MB |
+| explode_agg | 16 | 142 | 35,211,268 | 722 MB |
+| join_window_agg | 8 | 89 | 56,179,775 | 874 MB |
+| everything | 56 | 532 | 9,398,496 | 1,682 MB |
+
+**Polars** (`collect(engine="streaming")` then `write_parquet`)
+
+| shape | rows out | ms | rows/s | peak RSS |
+|---|---:|---:|---:|---:|
+| scalar_wide | 5,000,000 | 3,957 | 1,263,584 | 6,510 MB |
+| filter_heavy | 106,210 | 86 | 58,139,535 | 893 MB |
+| window_wide | 803,141 | 543 | 9,208,103 | 1,683 MB |
+| aggregate_wide | 1,391 | 181 | 27,624,309 | 1,561 MB |
+| explode_agg | 16 | 109 | 45,871,560 | 817 MB |
+| join_window_agg | 8 | 57 | 87,719,298 | 664 MB |
+
+Rows in are 5,000,000 on every line. Go at four writers is now ahead of DuckDB
+on scalar_wide (0.93) and scalar_extra (0.81), within 1.7 times on window_wide,
+aggregate_wide and join_window_agg, and ahead of Polars on window_wide (264 ms
+to 543); it is behind Polars by 1.5 times on scalar_wide, 2.5 on aggregate_wide
+and join_window_agg and 7.2 on explode_agg. Peak memory on the two scalar
+shapes rose (from 1.5 to 1.8 GB to 3.6 to 3.7 GB) and is still a third of
+DuckDB's; elsewhere it is as before, above DuckDB's. The writer count now
+matters on the two scalar shapes (one writer takes twice as long, 11.5 s
+against 5.9 s and 14.0 s against 7.4 s) because the projection is fast enough
+for the write to set the pace; on the other six it still does nothing.
+
+**What changed, by area.**
+
+- *Projection* (`internal/transforms/colapply.go`, `internal/runner/parallel.go`).
+  The column, not the cell, is the unit of evaluation. `EvalColumn` does once
+  per call everything that does not depend on the row: the registry lookup,
+  the resolution of column arguments, the conversion of literal arguments (a
+  pattern, a width, a date format, which is where the per-cell tokenising
+  went), whether nulls can poison the result, and the output storage (one
+  `[]int64` or `[]string` and a null bitmap). Functions with a hand-written
+  column kernel run on it; the rest go through a generic path that still calls
+  the per-cell implementation without allocating an argument list, a row or an
+  output value per cell. `Apply` stays the definition and the conformance suite
+  pins both to it. The projection stage then runs on a pool of workers across
+  all cores: batches are grouped into morsels, a batch bigger than a morsel is
+  cut into pieces by the worker that takes it, the feeder holds a bounded token
+  per morsel in flight, and results come out in arrival order (an error
+  delivers the batches before it and nothing after, the prefix a serial run
+  gives).
+- *Predicate* (`internal/predicate/like.go`). LIKE and ILIKE are compiled once
+  per pattern and classified into no-wildcard, prefix, suffix and infix (plain
+  string operations) and a glob matcher that backtracks only on `%`; no regular
+  expression engine is involved, and the answers are those of the `(?s)^...$`
+  regexp it replaced (`_` is one character, not one byte; the escape may
+  precede only `%`, `_` or itself, anything else is an error, as Spark's).
+  RLIKE and the other predicates run column-wise.
+- *Window* (`internal/transforms/window_plan.go`, `window_sort.go`). One plan
+  per OVER clause: a permutation of the frame's rows grouped by partition and
+  ordered inside each, the partition boundaries and the peer-group starts, so
+  the sort is paid once however many functions the block declares, and runs of
+  whole partitions are evaluated in parallel. The order is a typed sort: the
+  order column is lowered to an unsigned 64-bit key whose numeric order is the
+  column's and `(key, row)` pairs are sorted, small groups by comparison and
+  large ones by an LSD radix sort that skips the byte positions on which all
+  keys agree; ties keep input order in both directions. Aggregates over a
+  window run on the same plan as running values over the default frame.
+- *Aggregate* (`internal/aggregate/vector_ext.go`). The aggregates beyond the
+  fused five (variance and the statistics, `corr`, `any_value`, `max_by`,
+  median, the sketch, the collectors, and DISTINCT) move from the row path to
+  the vector path. They cannot merge per-worker partials (a streaming variance
+  is a function of arrival order), so a plan holding any of them takes the
+  hash-partitioned division, in which a group's rows reach one worker in row
+  order; each is computed once in the row path's order, so the answer does not
+  depend on the worker count. State is one slice per aggregate indexed by group
+  id, grown by append, not an object per group.
+
+**Semantic changes that came with it** (`docs/PARITY.md` sections 8 and 9):
+
+- Window null order is Spark's default: nulls are the smallest values, first
+  under ASC and last under DESC. The engine had sorted them as larger.
+- `last_value` and `nth_value` answer over Spark's default frame (RANGE
+  UNBOUNDED PRECEDING to CURRENT ROW, peers included): `last_value` is the last
+  peer's value and `nth_value(k)` is null until the frame holds k rows. They
+  answered over the whole partition before, so the first measurement's
+  `ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING` in the DuckDB
+  query and its "whole partition" note no longer apply.
+- Aggregates over a window (`sum`, `avg`, `count`, `min`, `max`) are supported
+  over the same frame; the first measurement listed them as a typed refusal.
+- The `coalesce` family returns the common type of its arguments, not a string
+  (the finding above); `sum` over its result works.
+- Decimal casts honour the target precision and scale (the planner panic on
+  `cast(price, 'decimal(12,2)')` above).
+
+**Explicit null order in the DuckDB queries.** DuckDB defaults to NULLS LAST in
+both directions; Spark and the Go engine put nulls first under ASC and last
+under DESC. The DuckDB window query now says `ORDER BY updated_at ASC NULLS
+FIRST` and its `last_value` and `nth_value` use that default frame, so both
+engines compute the same thing. `updated_at` is unique and has no nulls in
+this data, so the clause does not change the answers here; it makes the query
+state what the engine does.
+
+**What is left.** Superseded by the third measurement below, which lists what remains after the scan and pipeline change.
+
+**Fairness.** As in the first measurement: DuckDB and Polars read the Parquet
+data files directly, while the Go runner resolves the Iceberg table through the
+hadoop catalog and the manifest first, reads the same data file through the
+Iceberg reader and writes through its own Parquet path. That fixed cost matters
+most to the shortest lines (filter_heavy, window_wide, join_window_agg). The
+tables are not tuned for any engine and every figure is the median of three
+runs.
+
+### Fourth round, third measurement
+
+The same eight shapes, the same data and harness, rerun in full and
+sequentially on a quiet machine on 3 November 2026 after a scan and pipeline
+change landed (below). Evidence: `docs/rivals-functions-20261103-r3.tsv`, which
+now carries a `matches_duckdb` column; the earlier two stay in
+`docs/rivals-functions-20261103.tsv` and `docs/rivals-functions-20261103-r2.tsv`.
+Method as before: 12 threads for DuckDB and Polars, Go at `TargetWriters` 4
+and 1, four runs per shape in a process of its own, the first discarded, the
+median of the other three, peak RSS from `/usr/bin/time -l`. Polars was not run
+on scalar_extra and everything.
+
+| shape | Go 4w first ms | Go 4w second ms | Go 4w third ms | DuckDB ms | Polars ms | third / DuckDB | output vs DuckDB |
+|---|---:|---:|---:|---:|---:|---:|---|
+| scalar_wide | 72,550 | 5,850 | 5,778 | 5,063 | 3,548 | 1.14 | MATCH |
+| scalar_extra | 74,378 | 7,396 | 7,446 | 7,677 | not run | 0.97 | MATCH |
+| filter_heavy | 2,033 | 615 | 200 | 90 | 81 | 2.2 | MATCH |
+| window_wide | 6,332 | 264 | 267 | 178 | 539 | 1.5 | MATCH |
+| aggregate_wide | 12,367 | 460 | 365 | 335 | 174 | 1.1 | MATCH |
+| explode_agg | 5,338 | 788 | 291 | 143 | 107 | 2.0 | MATCH |
+| join_window_agg | 875 | 145 | 107 | 89 | 54 | 1.2 | MATCH |
+| everything | 23,101 | 5,920 | 733 | 548 | not run | 1.3 | MATCH |
+
+All 16 Go comparisons (4 writers and 1 writer, eight shapes) match DuckDB's
+output; Polars matches on the six shapes it ran.
+
+**Read scalar_wide plainly.** Go's time did not move (5,850 ms, now 5,778).
+DuckDB's did: 5,063 ms in this run against 6,313 in the second. So the
+Go/DuckDB ratio on that shape went from 0.93 to 1.14 with Go unchanged; the
+earlier "ahead of DuckDB" on scalar_wide was in part a slow DuckDB run, and
+this run says Go is 14% behind. scalar_extra (0.97) is level within noise.
+
+**Go, 4 writers vs DuckDB, peak RSS (MB)**
+
+| shape | Go 4w | DuckDB |
+|---|---:|---:|
+| scalar_wide | 4,148 | 12,748 |
+| filter_heavy | 1,086 | 268 |
+| aggregate_wide | 3,896 | 864 |
+| explode_agg | 3,404 | 670 |
+| everything | 4,031 | 1,692 |
+
+**What changed, by area.** The scan agent diagnosed the three slow shapes
+before changing anything; its per-stage figures at the second measurement:
+filter_heavy 615 ms was 552 ms of scan; explode_agg 788 ms was 445 ms scan, about
+190 ms of serial explode and 111 ms of aggregate; everything 5,920 ms was
+2,440 ms of scan collecting raw columns, 1,400 ms of whole-frame projection and
+1,900 ms of aggregate, which had fallen off the vector path because `max` over a
+string was not vectorised.
+
+- *Parallel row-group Parquet reader for Iceberg*
+  (`internal/sources/iceberg_fast.go`). iceberg-go still plans the files, but the
+  data is read by row group, with row groups of all files decoded concurrently
+  a bounded number at a time and delivered in file order. Only the projected
+  columns are decoded, and row groups whose int and long column statistics
+  prove no row can satisfy a declared filter are skipped unread. Each task whose
+  Parquet schema does not match the table's (schema evolution, delete files, no
+  field ids, a non-Parquet format, struct projections) falls back to iceberg-go
+  for that file alone, in its place in the order. Kill switch:
+  `SNOOK_ICEBERG_FASTSCAN=0`.
+- *Window blocks computed once, the rest streamed*
+  (`internal/runner/window_twopass.go`). The window is computed once over the
+  columns it needs, and everything else in the block runs per morsel instead of
+  over a whole held frame. When a downstream filter names only window columns
+  and the source can replay, a first pass reads just the window's columns,
+  computes the windows and the filter and keeps which rows survive; a second
+  pass reads everything and runs the other columns over the survivors only.
+  Kill switch: `SNOOK_NO_TWOPASS=1`.
+- *Generator on the worker pool.* The explode no longer runs serially; it uses
+  the same pool as the projection.
+- *`frame.Collect` fills once at final size* instead of growing and copying
+  while it collects.
+- *Vectorised min/max over string, date and timestamp* in the aggregate, so a
+  plan with `max` over a string stays on the vector path.
+
+**Behaviour notes.**
+
+- Filters the scan can be given are now evaluated by the engine's own
+  predicates on the worker that decoded the batch, so what survives is what the
+  engine means (the same predicates that already ran on what Iceberg could not
+  state).
+- When a downstream filter names only window columns, scalar columns are no
+  longer evaluated for the rows it drops. An error that a dropped row would
+  have raised (a cast of a bad value, say) is therefore no longer raised. Spark
+  behaves the same way under predicate pushdown.
+- Two kill switches restore the earlier paths: `SNOOK_ICEBERG_FASTSCAN=0` and
+  `SNOOK_NO_TWOPASS=1`.
+
+**Memory.** The parallel row-group read-ahead raised peak RSS on several
+shapes. On the scalar shapes Go is still about a third of DuckDB's (4,148 MB to
+12,748 on scalar_wide); on the small-output shapes it is 1.5 to 5 times
+DuckDB's (filter_heavy 4.1x, aggregate_wide 4.5x, explode_agg 5.1x, everything
+2.4x).
+
+**Daily shapes, rechecked** (median ms, second to third): copy 293 to 299,
+transforms 409 to 429, window 332 to 253, quality 1,015 to 940, join_agg 139 to
+119. copy and transforms are writer-bound and the differences are within noise,
+but they are not strictly "no slower"; the other three are faster.
+
+**What is left.**
+
+- filter_heavy (2.2x) and explode_agg (2.0x) are bound by arrow-go's byte-array
+  decode, which is outside this repository, and, for explode_agg, by the
+  exploded frame being collected and then copied again by the aggregate's hash
+  partitioning. A streaming aggregate with partial states would remove that
+  copy.
+- Peak RSS: reduce the read-ahead's and the collected frames' footprint.
+
 ## What it means for the engine
 
 The single-box claim now has a number to beat, and it is not Spark's. The
@@ -565,9 +1123,16 @@ on a 10k-row job, which is the batch size much of the platform moves.
 
 Measured so far: the join, the aggregate at two cardinalities, width at 18
 and 100 columns, the materialised join under a cap, the streaming join
-writing Parquet, and the five daily shapes end to end through the runner.
+writing Parquet, the five daily shapes end to end through the runner, and eight
+function-heavy shapes (fourth round).
 Still to do, in order:
 
+0. From the fourth round's third measurement: filter_heavy (2.2x) and
+   explode_agg (2.0x) are the only shapes over 2 times DuckDB, bound by
+   arrow-go's byte-array decode and by the exploded frame being collected then
+   copied by the aggregate (a streaming aggregate with partial states would
+   remove that); then reduce peak RSS, and add Polars versions of scalar_extra
+   and everything.
 1. The second pass over the runner gaps: the quality gate's per-row
    failure rendering and serial gather, the window's per-row evaluation,
    column forms for the rest of the common transforms.

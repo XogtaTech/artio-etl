@@ -29,7 +29,7 @@ already happened; it has not kept a promise about the next one.
 
 ### window functions
 
-- **Supported:** 11: the ranking family, the navigational three, and ntile
+- **Supported:** 16: the ranking family, the navigational three, ntile, and sum, avg, count, min, max over a window
 - **Outside:** a window function outside that set is refused at plan time
 - **Held by:** refused
 

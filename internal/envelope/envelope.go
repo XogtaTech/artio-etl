@@ -93,7 +93,7 @@ func Boundaries() []Boundary {
 		{
 			Dimension: DimOperations,
 			Name:      "window functions",
-			Inside: fmt.Sprintf("%d: the ranking family, the navigational three, and ntile",
+			Inside: fmt.Sprintf("%d: the ranking family, the navigational three, ntile, and sum, avg, count, min, max over a window",
 				len(transforms.WindowNames())),
 			Outside: "a window function outside that set is refused at plan time",
 			How:     Refused,

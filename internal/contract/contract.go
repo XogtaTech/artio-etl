@@ -198,8 +198,8 @@ type Transform struct {
 	Args []Arg  `json:"args,omitempty"`
 	// Window is the OVER clause a window function runs under. Present only on
 	// the window functions — row_number, rank, dense_rank, percent_rank,
-	// cume_dist, ntile, lag, lead, nth_value, first_value, last_value — and
-	// refused on anything else,
+	// cume_dist, ntile, lag, lead, nth_value, first_value, last_value, and the
+	// aggregates sum, avg, count, min, max — and refused on anything else,
 	// because a window on a scalar function does not mean anything.
 	Window *Window `json:"window,omitempty"`
 }
@@ -207,7 +207,9 @@ type Transform struct {
 // Window declares how a window function partitions and orders the rows it
 // sees. Partitioning is optional — absent, every row is one partition;
 // ordering is required, because every window function this engine implements
-// answers a question about position among peers.
+// answers a question about position among peers — except sum, avg, count, min
+// and max, which with no ordering answer over the whole partition and with one
+// over Spark's default frame (range between unbounded preceding and current row).
 type Window struct {
 	PartitionBy []string      `json:"partitionBy,omitempty"`
 	OrderBy     []WindowOrder `json:"orderBy,omitempty"`
