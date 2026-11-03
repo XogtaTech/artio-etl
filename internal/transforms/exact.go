@@ -1,6 +1,7 @@
 package transforms
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/xogtatech/snook-etl/internal/decimal"
@@ -32,6 +33,9 @@ var preservesKind = map[string]bool{
 	"nullifzero": true, "zeroifnull": true,
 	"greatest": true, "least": true, "pmod": true,
 	"round": true, "bround": true,
+	"mod": true, "try_mod": true,
+	"try_add": true, "try_subtract": true, "try_multiply": true,
+	"floor": true, "ceil": true, "ceiling": true,
 }
 
 // PreservesInputKind reports whether fn answers in the kind it was given.
@@ -53,10 +57,20 @@ func exactUnary(name, group string, i func(int64) int64, f func(float64) float64
 		}
 		switch o.Kind {
 		case frame.KindInt:
+			// abs and negation of the most negative integer have no answer.
+			// Spark raises under ANSI; wrapping around to the same negative
+			// number, as the machine does, is a wrong answer that looks like
+			// a right one.
+			if o.I == math.MinInt64 && (name == "abs" || name == "negative") {
+				return frame.Value{}, fmt.Errorf("ARITHMETIC_OVERFLOW: %s of %d overflows", name, o.I)
+			}
 			return frame.Int(i(o.I)), nil
 		case frame.KindDecimal:
 			// The unscaled integer carries the digits; the scale is untouched
 			// by a sign change, so the same integer operation applies.
+			if o.I == math.MinInt64 && (name == "abs" || name == "negative") {
+				return frame.Value{}, fmt.Errorf("ARITHMETIC_OVERFLOW: %s overflows", name)
+			}
 			return frame.Decimal(i(o.I), o.Scale), nil
 		}
 		x, ok := o.AsApproximate()
@@ -91,9 +105,12 @@ func roundTo(name string, mode decimal.Rounding) {
 			}
 			unscaled, err := decimal.Round(o.I, 0, int32(scale), mode)
 			if err != nil {
-				return frame.NullOf(frame.KindInt), nil
+				return frame.Value{}, fmt.Errorf("ARITHMETIC_OVERFLOW: %s overflows", name)
 			}
 			for i := 0; i < -scale; i++ {
+				if unscaled > math.MaxInt64/10 || unscaled < math.MinInt64/10 {
+					return frame.Value{}, fmt.Errorf("ARITHMETIC_OVERFLOW: %s overflows", name)
+				}
 				unscaled *= 10
 			}
 
@@ -121,12 +138,10 @@ func roundTo(name string, mode decimal.Rounding) {
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}
-		p := math.Pow(10, float64(scale))
-		if mode == decimal.HalfEven {
-			return frame.Float(math.RoundToEven(x*p) / p), nil
-		}
-
-		return frame.Float(math.Round(x*p) / p), nil
+		// Rounded from the double's shortest decimal form, as Spark does:
+		// round(2.675, 2) is 2.68, where scaling the binary value and rounding
+		// it gives 2.67.
+		return frame.Float(roundFloat(x, scale, mode)), nil
 	})
 }
 

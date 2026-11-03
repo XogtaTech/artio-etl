@@ -7,7 +7,6 @@ package transforms
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
@@ -16,25 +15,18 @@ import (
 func init() {
 	// ---- aliases: one name, one existing implementation -------------------
 	alias := func(name, of string) {
-		register(name, registry[of].group, registry[of].kind, registry[of].nullSafe,
-			func(o frame.Value, args []resolved) (frame.Value, error) {
-				return registry[of].fn(o, args)
-			})
+		// Resolved in zz_aliases.go, after every file has registered. Go runs a
+		// package's init functions in file-name order and this file sorts
+		// before transforms.go, so an alias made here read an empty entry for
+		// anything that file registers: day, dateadd, date_diff and try_to_date
+		// were planned as strings with no group.
+		pendingAliases = append(pendingAliases, [2]string{name, of})
 	}
 	// Spark's day is dayofmonth; dateadd is date_add.
 	alias("day", "dayofmonth")
 	alias("dateadd", "date_add")
 	// date_diff(end, start) is datediff under a newer name.
 	alias("date_diff", "datediff")
-	// curdate is MySQL spelling that Spark carries for it.
-	alias("curdate", "current_date")
-	// try_to_date answers null on an unparseable value, which to_date here
-	// already does — null propagation is the whole contract.
-	alias("try_to_date", "to_date")
-	// try_mod answers null where mod would raise. This engine's mod already
-	// answers null for a zero divisor, so the two are the same function here;
-	// registering both keeps documents portable either way.
-	alias("try_mod", "mod")
 	// printf is format_string with a familiar name: the owning column is the
 	// format, the declared arguments are what it renders.
 	alias("printf", "format_string")
@@ -64,56 +56,18 @@ func init() {
 		"Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 	}
 	register("dayname", "datetime", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		t, ok := asTime(o)
-		if !ok {
-			return frame.NullOf(frame.KindString), nil
+		t, err := timeArg(o)
+		if err != nil {
+			return frame.Value{}, err
 		}
 		return frame.Str(dayNames[int(t.UTC().Weekday())]), nil
 	})
 	register("monthname", "datetime", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		t, ok := asTime(o)
-		if !ok {
-			return frame.NullOf(frame.KindString), nil
+		t, err := timeArg(o)
+		if err != nil {
+			return frame.Value{}, err
 		}
 		return frame.Str(monthNames[int(t.UTC().Month())-1]), nil
-	})
-
-	// ---- date_trunc ---------------------------------------------------------
-	register("date_trunc", "datetime", frame.KindTimestamp, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		t, ok := asTime(o)
-		if !ok || len(args) == 0 {
-			return frame.NullOf(frame.KindTimestamp), nil
-		}
-		u := t.UTC()
-		switch strings.ToUpper(strings.TrimSpace(args[0].asString())) {
-		case "YEAR", "YYYY", "YY":
-			u = time.Date(u.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
-		case "QUARTER":
-			q := (int(u.Month())-1)/3*3 + 1
-			u = time.Date(u.Year(), time.Month(q), 1, 0, 0, 0, 0, time.UTC)
-		case "MONTH", "MM", "MON":
-			u = time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC)
-		case "WEEK":
-			// Spark truncates to the ISO week's Monday.
-			u = u.AddDate(0, 0, -((int(u.Weekday()) + 6) % 7))
-			u = time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
-		case "DAY", "DD":
-			u = time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
-		case "HOUR":
-			u = time.Date(u.Year(), u.Month(), u.Day(), u.Hour(), 0, 0, 0, time.UTC)
-		case "MINUTE":
-			u = time.Date(u.Year(), u.Month(), u.Day(), u.Hour(), u.Minute(), 0, 0, time.UTC)
-		case "SECOND":
-			u = time.Date(u.Year(), u.Month(), u.Day(), u.Hour(), u.Minute(), u.Second(), 0, time.UTC)
-		default:
-			return frame.NullOf(frame.KindTimestamp), nil
-		}
-		return frame.Time(u), nil
-	})
-
-	// ---- to_unix_timestamp: unix_timestamp under its explicit name ----------
-	register("to_unix_timestamp", "datetime", frame.KindInt, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		return registry["unix_timestamp"].fn(o, args)
 	})
 
 	// ---- convert_timezone: convert_tz with Spark's argument orders ----------
@@ -131,17 +85,17 @@ func init() {
 			sourceZone = args[0].asString()
 			targetArg = 1
 		}
-		from, err := time.LoadLocation(strings.TrimSpace(sourceZone))
+		from, err := loadZone(sourceZone)
 		if err != nil {
-			return frame.NullOf(frame.KindTimestamp), nil
+			return frame.Value{}, err
 		}
-		to, err := time.LoadLocation(strings.TrimSpace(args[targetArg].asString()))
+		to, err := loadZone(args[targetArg].asString())
 		if err != nil {
-			return frame.NullOf(frame.KindTimestamp), nil
+			return frame.Value{}, err
 		}
-		t, ok := asTime(o)
-		if !ok {
-			return frame.NullOf(frame.KindTimestamp), nil
+		t, err := timeArg(o)
+		if err != nil {
+			return frame.Value{}, err
 		}
 		// The wall clock the source zone shows for this instant, carried as a
 		// timestamp in the engine's pinned UTC session.
@@ -151,36 +105,6 @@ func init() {
 		return frame.Time(time.Date(shown.Year(), shown.Month(), shown.Day(),
 			shown.Hour(), shown.Minute(), shown.Second(), shown.Nanosecond(), time.UTC)), nil
 	})
-
-	// ---- cast(expr, 'type') -------------------------------------------------
-	// The declared type name routes to the same conversion the named cast
-	// uses, so cast(x, 'bigint') and bigint(x) cannot drift apart.
-	//
-	// An explicit table rather than the group check this used to do. A group is
-	// how the registry is organised for the catalog, not a statement about what
-	// is a type, and the group check got exactly that wrong: to_date lives in
-	// datetime, so cast(x, 'date') was refused as an unknown type while every
-	// numeric spelling was accepted.
-	register("cast", "conversion", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		if len(args) < 1 {
-			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: cast needs a type name")
-		}
-		typeName := strings.ToLower(strings.TrimSpace(args[0].asString()))
-		target, ok := castTargets[typeName]
-		if !ok {
-			return frame.Value{}, fmt.Errorf(
-				"UNKNOWN_TYPE: %q is not a type this engine casts to", args[0].asString())
-		}
-		return registry[target].fn(o, nil)
-	})
-
-	// try_cast answers null where an ANSI cast would raise. This engine's cast
-	// already answers null on malformed input — it has no raising mode — so the
-	// two are the same function here, exactly as try_to_date and try_mod above
-	// are the same as what they alias. Registering both keeps documents
-	// portable either way. Registered after cast, since alias reads the
-	// registry as it stands.
-	alias("try_cast", "cast")
 
 	// ---- assert_true / raise_error ------------------------------------------
 	// Control-flow pair: assert_true raises when the condition is false and

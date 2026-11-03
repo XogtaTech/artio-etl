@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/transforms"
 )
 
 // The values that separate an exact comparison from an approximate one.
@@ -117,10 +118,19 @@ func TestTheTwoCanonicalisersAgree(t *testing.T) {
 		{"float('-inf')", frame.Float(inf(-1))},
 		{"0.1", frame.Float(0.1)},
 		{"'plain'", frame.Str("plain")},
+		{"datetime.datetime(2026, 8, 31, 10, 11, 12)",
+			frame.Time(time.Date(2026, 8, 31, 10, 11, 12, 0, time.UTC))},
+		{"datetime.datetime(2026, 8, 31, 10, 11, 12, 500000)",
+			frame.Time(time.Date(2026, 8, 31, 10, 11, 12, 500_000_000, time.UTC))},
+		{"{'b': 2, 'a': None}", nestedMap([]frame.Value{frame.Str("b"), frame.Str("a")}, []frame.Value{frame.Int(2), frame.NullOf(frame.KindInt)})},
+		{"R((1, 'x'), ('n', 'm'))", nestedStruct([]string{"n", "m"}, []frame.Value{frame.Int(1), frame.Str("x")})},
+		{"datetime.datetime(2026, 8, 31, 10, 11, 12, 120034)",
+			frame.Time(time.Date(2026, 8, 31, 10, 11, 12, 120_034_000, time.UTC))},
 	}
 
 	var script strings.Builder
-	script.WriteString("import sys\nfrom decimal import Decimal\n" +
+	script.WriteString("import sys, datetime\nfrom decimal import Decimal\n" +
+		"class R(tuple):\n    def __new__(cls, vals, fields):\n        o = tuple.__new__(cls, vals)\n        o.__fields__ = list(fields)\n        return o\n" +
 		"sys.path.insert(0, " + quote(filepath.Join("..", "..", "scripts")) + ")\n" +
 		"from conform_canonical import canonical\n")
 	for _, c := range cases {
@@ -147,3 +157,14 @@ func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "\\'") + "
 
 func nan() float64      { return math.NaN() }
 func inf(s int) float64 { return math.Inf(s) }
+
+func nestedMap(k, v []frame.Value) frame.Value { return transforms.MapOf(k, v) }
+
+func nestedStruct(names []string, vals []frame.Value) frame.Value {
+	sv, err := transforms.StructOf(names, vals)
+	if err != nil {
+		panic(err)
+	}
+
+	return sv
+}

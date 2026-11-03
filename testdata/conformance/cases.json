@@ -5,6 +5,32 @@
   "args": []
  },
  {
+  "fn": "abs",
+  "owner": -5.25,
+  "args": []
+ },
+ {
+  "fn": "abs",
+  "owner": {
+   "cast": "double",
+   "value": -0.0
+  },
+  "args": []
+ },
+ {
+  "fn": "abs",
+  "owner": {
+   "cast": "bigint",
+   "value": -9223372036854775808
+  },
+  "args": []
+ },
+ {
+  "fn": "abs",
+  "owner": null,
+  "args": []
+ },
+ {
   "fn": "acos",
   "owner": 0.5,
   "args": []
@@ -23,6 +49,1742 @@
   "fn": "acosh",
   "owner": 0.5,
   "args": []
+ },
+ {
+  "fn": "add_months",
+  "owner": "2026-01-31",
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "add_months",
+  "owner": "2026-03-31",
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "add_months",
+  "owner": "2024-01-31",
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "add_months",
+  "owner": "2026-02-28",
+  "args": [
+   12
+  ]
+ },
+ {
+  "fn": "add_months",
+  "owner": "2026-01-31",
+  "args": [
+   -2
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    "a"
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": []
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   1.5
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    1.5
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   {
+    "cast": "double",
+    "value": "1.5"
+   }
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    {
+     "cast": "double",
+     "value": "1.5"
+    }
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    null
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    null
+   ]
+  },
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    {
+     "array": [
+      1
+     ]
+    }
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     2
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    {
+     "array": [
+      1
+     ]
+    }
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "a"
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    {
+     "map": [
+      [
+       "a",
+       1
+      ]
+     ]
+    }
+   ]
+  },
+  "args": [
+   {
+    "map": [
+     [
+      "b",
+      2
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": 1,
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "map": [
+    [
+     "a",
+     1
+    ]
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "null": "array<int>"
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    {
+     "cast": "date",
+     "value": "2026-01-01"
+    }
+   ]
+  },
+  "args": [
+   {
+    "cast": "timestamp",
+    "value": "2026-01-01 10:00:00"
+   }
+  ]
+ },
+ {
+  "fn": "array_append",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "cast": "bigint",
+    "value": "3"
+   }
+  ]
+ },
+ {
+  "fn": "array_compact",
+  "owner": {
+   "array": [
+    1,
+    null,
+    2,
+    null
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "array_compact",
+  "owner": {
+   "null": "array<int>"
+  },
+  "args": []
+ },
+ {
+  "fn": "array_compact",
+  "owner": {
+   "array": []
+  },
+  "args": []
+ },
+ {
+  "fn": "array_compact",
+  "owner": {
+   "array": [
+    null
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "array_compact",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "array_compact",
+  "owner": {
+   "array": [
+    {
+     "array": [
+      1
+     ]
+    },
+    null
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "array_compact",
+  "owner": {
+   "array": [
+    "a",
+    null,
+    "b"
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "array_compact",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "array_compact",
+  "owner": {
+   "array": [
+    {
+     "cast": "decimal(5,2)",
+     "value": "1.50"
+    },
+    null
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   2,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   -1,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   -2,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   4,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   6,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   0,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   -4,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   -5,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   -3,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   1,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   2,
+   null
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   {
+    "null": "int"
+   },
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": []
+  },
+  "args": [
+   1,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": []
+  },
+  "args": [
+   -1,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   2.0,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   "2",
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   2147483647,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   -2147483648,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   3000000000,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   2,
+   "x"
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   3,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    "a",
+    "b"
+   ]
+  },
+  "args": [
+   3,
+   "c"
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    null,
+    1
+   ]
+  },
+  "args": [
+   2,
+   5
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "null": "array<int>"
+  },
+  "args": [
+   1,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": 1,
+  "args": [
+   1,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   2,
+   {
+    "cast": "double",
+    "value": "1.5"
+   }
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    {
+     "array": [
+      1
+     ]
+    }
+   ]
+  },
+  "args": [
+   1,
+   {
+    "array": [
+     2
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   10,
+   9
+  ]
+ },
+ {
+  "fn": "array_insert",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   -10,
+   9
+  ]
+ },
+ {
+  "fn": "array_prepend",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "array_prepend",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "array_prepend",
+  "owner": {
+   "array": [
+    "a"
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "array_prepend",
+  "owner": {
+   "array": []
+  },
+  "args": [
+   "x"
+  ]
+ },
+ {
+  "fn": "array_prepend",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   {
+    "cast": "double",
+    "value": "1.5"
+   }
+  ]
+ },
+ {
+  "fn": "array_prepend",
+  "owner": {
+   "array": [
+    {
+     "array": [
+      1
+     ]
+    }
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     2,
+     3
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "array_prepend",
+  "owner": 1,
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "array_prepend",
+  "owner": {
+   "null": "array<int>"
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "array_size",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "array_size",
+  "owner": {
+   "null": "array<int>"
+  },
+  "args": []
+ },
+ {
+  "fn": "array_size",
+  "owner": {
+   "array": []
+  },
+  "args": []
+ },
+ {
+  "fn": "array_size",
+  "owner": {
+   "array": [
+    null,
+    null
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "array_size",
+  "owner": {
+   "map": [
+    [
+     "a",
+     1
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "array_size",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "array_size",
+  "owner": {
+   "array": [
+    {
+     "array": [
+      1
+     ]
+    },
+    {
+     "array": [
+      2,
+      3
+     ]
+    }
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     2,
+     3
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     3
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1,
+    null
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     3
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1,
+    null
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     1
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    null
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     null
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": []
+  },
+  "args": [
+   {
+    "array": [
+     null
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": []
+  },
+  "args": [
+   {
+    "array": [
+     1
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   {
+    "array": []
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "null": "array<int>"
+  },
+  "args": [
+   {
+    "array": [
+     1
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   {
+    "null": "array<int>"
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "a"
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "1"
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     2.0
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     {
+      "cast": "bigint",
+      "value": "1"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     {
+      "cast": "double",
+      "value": "1"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1.5
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     1.5
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1.5
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     1.55
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     3,
+     null
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    null,
+    1
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     null,
+     2
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     null,
+     2
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     null,
+     2
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    {
+     "array": [
+      1
+     ]
+    }
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     {
+      "array": [
+       1
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    "a",
+    "b"
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "b"
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": []
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    null,
+    null
+   ]
+  },
+  "args": [
+   {
+    "array": []
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": 1,
+  "args": [
+   {
+    "array": [
+     1
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    {
+     "cast": "double",
+     "value": "NaN"
+    }
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     {
+      "cast": "double",
+      "value": "NaN"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_overlap",
+  "owner": {
+   "array": [
+    {
+     "cast": "date",
+     "value": "2026-01-01"
+    }
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     {
+      "cast": "date",
+      "value": "2026-01-01"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "x"
+    ]
+   }
+  ],
+  "sql": "(select arrays_zip(a, b) from (select {0} as a, {1} as b))",
+  "ownerName": "a",
+  "argNames": [
+   "b"
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     1
+    ]
+   }
+  ],
+  "sql": "(select arrays_zip(a, array(1)) from (select {0} as a))",
+  "ownerName": "a"
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     1,
+     2
+    ]
+   }
+  ],
+  "sql": "(select arrays_zip(a, a) from (select {0} as a))",
+  "ownerName": "a",
+  "argNames": [
+   "a"
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     3
+    ]
+   }
+  ],
+  "sql": "(select arrays_zip(array(1,2), b) from (select {1} as b))",
+  "argNames": [
+   "b"
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "null": "array<int>"
+   }
+  ],
+  "sql": "(select arrays_zip(a, b) from (select {0} as a, {1} as b))",
+  "ownerName": "a",
+  "argNames": [
+   "b"
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "a",
+     "b"
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "a"
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "a",
+     "b"
+    ]
+   },
+   {
+    "array": [
+     true,
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    1,
+    null
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "a",
+     null
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": []
+  },
+  "args": [
+   {
+    "array": [
+     1
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": []
+  },
+  "args": [
+   {
+    "array": []
+   }
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "null": "array<int>"
+   }
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "null": "array<int>"
+  },
+  "args": [
+   {
+    "array": [
+     1
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": 1,
+  "args": [
+   {
+    "array": [
+     1
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     {
+      "array": [
+       1
+      ]
+     },
+     {
+      "array": [
+       2
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     1
+    ]
+   },
+   {
+    "array": [
+     2
+    ]
+   },
+   {
+    "array": [
+     3
+    ]
+   },
+   {
+    "array": [
+     4
+    ]
+   },
+   {
+    "array": [
+     5
+    ]
+   },
+   {
+    "array": [
+     6
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "arrays_zip",
+  "owner": {
+   "array": [
+    {
+     "cast": "decimal(5,2)",
+     "value": "1.50"
+    }
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     {
+      "cast": "date",
+      "value": "2026-01-02"
+     }
+    ]
+   }
+  ]
  },
  {
   "fn": "ascii",
@@ -32,6 +1794,16 @@
  {
   "fn": "ascii",
   "owner": "",
+  "args": []
+ },
+ {
+  "fn": "ascii",
+  "owner": "\u00e9",
+  "args": []
+ },
+ {
+  "fn": "ascii",
+  "owner": "\u65e5",
   "args": []
  },
  {
@@ -77,13 +1849,145 @@
   "args": []
  },
  {
+  "fn": "base64",
+  "owner": "h\u00e9llo",
+  "args": []
+ },
+ {
+  "fn": "base64",
+  "owner": "",
+  "args": []
+ },
+ {
   "fn": "bigint",
   "owner": "42",
   "args": []
  },
  {
+  "fn": "bigint",
+  "owner": " 42 ",
+  "args": []
+ },
+ {
+  "fn": "bigint",
+  "owner": "4.5",
+  "args": []
+ },
+ {
+  "fn": "bigint",
+  "owner": "9223372036854775808",
+  "args": []
+ },
+ {
+  "fn": "bigint",
+  "owner": {
+   "cast": "double",
+   "value": 3.99
+  },
+  "args": []
+ },
+ {
+  "fn": "bigint",
+  "owner": {
+   "cast": "double",
+   "value": -3.99
+  },
+  "args": []
+ },
+ {
+  "fn": "bigint",
+  "owner": true,
+  "args": []
+ },
+ {
   "fn": "bin",
   "owner": 5,
+  "args": []
+ },
+ {
+  "fn": "bin",
+  "owner": -1,
+  "args": []
+ },
+ {
+  "fn": "bin",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "bin",
+  "owner": 10,
+  "args": []
+ },
+ {
+  "fn": "binary",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "binary",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "binary",
+  "owner": {
+   "cast": "string",
+   "value": null
+  },
+  "args": []
+ },
+ {
+  "fn": "binary",
+  "owner": 123,
+  "args": []
+ },
+ {
+  "fn": "binary",
+  "owner": {
+   "cast": "bigint",
+   "value": "123"
+  },
+  "args": []
+ },
+ {
+  "fn": "binary",
+  "owner": 1.5,
+  "args": []
+ },
+ {
+  "fn": "binary",
+  "owner": true,
+  "args": []
+ },
+ {
+  "fn": "binary",
+  "owner": {
+   "cast": "date",
+   "value": "2026-01-01"
+  },
+  "args": []
+ },
+ {
+  "fn": "binary",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-01-01 00:00:00"
+  },
+  "args": []
+ },
+ {
+  "fn": "binary",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "binary",
+  "owner": "\u00e9",
   "args": []
  },
  {
@@ -111,6 +2015,11 @@
   "args": []
  },
  {
+  "fn": "bit_length",
+  "owner": "\u00e9",
+  "args": []
+ },
+ {
   "fn": "boolean",
   "owner": "true",
   "args": []
@@ -118,6 +2027,49 @@
  {
   "fn": "boolean",
   "owner": "false",
+  "args": []
+ },
+ {
+  "fn": "boolean",
+  "owner": "T",
+  "args": []
+ },
+ {
+  "fn": "boolean",
+  "owner": "yes",
+  "args": []
+ },
+ {
+  "fn": "boolean",
+  "owner": "0",
+  "args": []
+ },
+ {
+  "fn": "boolean",
+  "owner": "  false ",
+  "args": []
+ },
+ {
+  "fn": "boolean",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "boolean",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "boolean",
+  "owner": 2,
+  "args": []
+ },
+ {
+  "fn": "boolean",
+  "owner": {
+   "cast": "double",
+   "value": 0.0
+  },
   "args": []
  },
  {
@@ -138,11 +2090,223 @@
   ]
  },
  {
+  "fn": "bround",
+  "owner": 2.5,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "bround",
+  "owner": -2.5,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "bround",
+  "owner": 25,
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "bround",
+  "owner": 35,
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "bround",
+  "owner": 2.345,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "bround",
+  "owner": {
+   "cast": "double",
+   "value": 2.5
+  },
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "bround",
+  "owner": {
+   "cast": "double",
+   "value": 0.125
+  },
+  "args": [
+   2
+  ]
+ },
+ {
   "fn": "btrim",
   "owner": "xxabcxx",
   "args": [
    "x"
   ]
+ },
+ {
+  "fn": "btrim",
+  "owner": "abcxxabc",
+  "args": [
+   "abc"
+  ]
+ },
+ {
+  "fn": "btrim",
+  "owner": "  a  ",
+  "args": []
+ },
+ {
+  "fn": "cast",
+  "owner": "42",
+  "args": [
+   "int"
+  ],
+  "sql": "CAST({0} AS INT)"
+ },
+ {
+  "fn": "cast",
+  "owner": "abc",
+  "args": [
+   "int"
+  ],
+  "sql": "CAST({0} AS INT)"
+ },
+ {
+  "fn": "cast",
+  "owner": "42.7",
+  "args": [
+   "int"
+  ],
+  "sql": "CAST({0} AS INT)"
+ },
+ {
+  "fn": "cast",
+  "owner": "2026-08-31",
+  "args": [
+   "date"
+  ],
+  "sql": "CAST({0} AS DATE)"
+ },
+ {
+  "fn": "cast",
+  "owner": "garbage",
+  "args": [
+   "date"
+  ],
+  "sql": "CAST({0} AS DATE)"
+ },
+ {
+  "fn": "cast",
+  "owner": "true",
+  "args": [
+   "boolean"
+  ],
+  "sql": "CAST({0} AS BOOLEAN)"
+ },
+ {
+  "fn": "cast",
+  "owner": "maybe",
+  "args": [
+   "boolean"
+  ],
+  "sql": "CAST({0} AS BOOLEAN)"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "double",
+   "value": 1.5
+  },
+  "args": [
+   "string"
+  ],
+  "sql": "CAST({0} AS STRING)"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "double",
+   "value": 2.9
+  },
+  "args": [
+   "bigint"
+  ],
+  "sql": "CAST({0} AS BIGINT)"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "double",
+   "value": -2.9
+  },
+  "args": [
+   "bigint"
+  ],
+  "sql": "CAST({0} AS BIGINT)"
+ },
+ {
+  "fn": "cast",
+  "owner": "99999999999",
+  "args": [
+   "int"
+  ],
+  "sql": "CAST({0} AS INT)"
+ },
+ {
+  "fn": "cast",
+  "owner": " 42 ",
+  "args": [
+   "int"
+  ],
+  "sql": "CAST({0} AS INT)"
+ },
+ {
+  "fn": "cast",
+  "owner": "4.5",
+  "args": [
+   "double"
+  ],
+  "sql": "CAST({0} AS DOUBLE)"
+ },
+ {
+  "fn": "cast",
+  "owner": "2026-08-31 10:11:12",
+  "args": [
+   "timestamp"
+  ],
+  "sql": "CAST({0} AS TIMESTAMP)"
+ },
+ {
+  "fn": "cast",
+  "owner": null,
+  "args": [
+   "int"
+  ],
+  "sql": "CAST({0} AS INT)"
+ },
+ {
+  "fn": "cast",
+  "owner": 12345,
+  "args": [
+   "string"
+  ],
+  "sql": "CAST({0} AS STRING)"
+ },
+ {
+  "fn": "cast",
+  "owner": true,
+  "args": [
+   "string"
+  ],
+  "sql": "CAST({0} AS STRING)"
  },
  {
   "fn": "cbrt",
@@ -160,6 +2324,38 @@
   "args": []
  },
  {
+  "fn": "ceil",
+  "owner": -2.5,
+  "args": []
+ },
+ {
+  "fn": "ceil",
+  "owner": {
+   "cast": "double",
+   "value": -2.5
+  },
+  "args": []
+ },
+ {
+  "fn": "ceil",
+  "owner": 2.561,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "ceil",
+  "owner": 1234.5,
+  "args": [
+   -2
+  ]
+ },
+ {
+  "fn": "ceil",
+  "owner": 5,
+  "args": []
+ },
+ {
   "fn": "ceiling",
   "owner": 2.1,
   "args": []
@@ -168,6 +2364,13 @@
   "fn": "ceiling",
   "owner": -2.1,
   "args": []
+ },
+ {
+  "fn": "ceiling",
+  "owner": 2.561,
+  "args": [
+   2
+  ]
  },
  {
   "fn": "char",
@@ -180,6 +2383,11 @@
   "args": []
  },
  {
+  "fn": "char_length",
+  "owner": "\u65e5\u672c\u8a9e",
+  "args": []
+ },
+ {
   "fn": "character_length",
   "owner": "\u00c9ve",
   "args": []
@@ -187,6 +2395,21 @@
  {
   "fn": "chr",
   "owner": 65,
+  "args": []
+ },
+ {
+  "fn": "chr",
+  "owner": 321,
+  "args": []
+ },
+ {
+  "fn": "chr",
+  "owner": -1,
+  "args": []
+ },
+ {
+  "fn": "chr",
+  "owner": 0,
   "args": []
  },
  {
@@ -204,8 +2427,76 @@
   ]
  },
  {
+  "fn": "coalesce",
+  "owner": null,
+  "args": [
+   null,
+   "c"
+  ]
+ },
+ {
+  "fn": "coalesce",
+  "owner": null,
+  "args": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "fn": "coalesce",
+  "owner": 7,
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "concat",
+  "owner": null,
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "concat",
+  "owner": "a",
+  "args": [
+   null
+  ]
+ },
+ {
   "fn": "concat_ws",
   "owner": "-",
+  "args": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "fn": "concat_ws",
+  "owner": "-",
+  "args": [
+   "a",
+   null,
+   "b"
+  ]
+ },
+ {
+  "fn": "concat_ws",
+  "owner": ",",
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "concat_ws",
+  "owner": null,
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "concat_ws",
+  "owner": "",
   "args": [
    "a",
    "b"
@@ -216,6 +2507,20 @@
   "owner": "hello",
   "args": [
    "ell"
+  ]
+ },
+ {
+  "fn": "contains",
+  "owner": "abc",
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "contains",
+  "owner": "abc",
+  "args": [
+   ""
   ]
  },
  {
@@ -232,6 +2537,54 @@
   "args": [
    10,
    16
+  ]
+ },
+ {
+  "fn": "conv",
+  "owner": "-ff",
+  "args": [
+   16,
+   10
+  ]
+ },
+ {
+  "fn": "conv",
+  "owner": "zz",
+  "args": [
+   36,
+   10
+  ]
+ },
+ {
+  "fn": "conv",
+  "owner": "",
+  "args": [
+   10,
+   2
+  ]
+ },
+ {
+  "fn": "conv",
+  "owner": "12",
+  "args": [
+   3,
+   10
+  ]
+ },
+ {
+  "fn": "conv",
+  "owner": "100",
+  "args": [
+   2,
+   16
+  ]
+ },
+ {
+  "fn": "conv",
+  "owner": "ff",
+  "args": [
+   16,
+   -10
   ]
  },
  {
@@ -260,8 +2613,71 @@
   "args": []
  },
  {
+  "fn": "crc32",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "crc32",
+  "owner": "h\u00e9llo",
+  "args": []
+ },
+ {
   "fn": "csc",
   "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "date",
+  "owner": "2026-8-3",
+  "args": []
+ },
+ {
+  "fn": "date",
+  "owner": "2026-08-31 23:59:59",
+  "args": []
+ },
+ {
+  "fn": "date",
+  "owner": "2026",
+  "args": []
+ },
+ {
+  "fn": "date",
+  "owner": "2026-08",
+  "args": []
+ },
+ {
+  "fn": "date",
+  "owner": "  2026-08-31  ",
+  "args": []
+ },
+ {
+  "fn": "date",
+  "owner": "2026-08-31T10:11:12Z",
+  "args": []
+ },
+ {
+  "fn": "date",
+  "owner": "20260831",
+  "args": []
+ },
+ {
+  "fn": "date",
+  "owner": "2026-13-01",
+  "args": []
+ },
+ {
+  "fn": "date",
+  "owner": "2026-08-31x",
+  "args": []
+ },
+ {
+  "fn": "date",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-08-31 23:59:59"
+  },
   "args": []
  },
  {
@@ -272,10 +2688,746 @@
   ]
  },
  {
+  "fn": "date_add",
+  "owner": "2026-01-31",
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "date_add",
+  "owner": "2026-12-31",
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "date_add",
+  "owner": "2026-02-28",
+  "args": [
+   366
+  ]
+ },
+ {
+  "fn": "date_add",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MONTH",
+   1
+  ],
+  "sql": "date_add({u1}, {2}, {0})"
+ },
+ {
+  "fn": "date_add",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "DAY",
+   -1
+  ],
+  "sql": "date_add({u1}, {2}, {0})"
+ },
+ {
+  "fn": "date_add",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "HOUR",
+   36
+  ],
+  "sql": "date_add({u1}, {2}, {0})"
+ },
+ {
+  "fn": "date_add",
+  "owner": {
+   "cast": "date",
+   "value": "2026-01-31"
+  },
+  "args": [
+   "QUARTER",
+   1
+  ],
+  "sql": "date_add({u1}, {2}, {0})"
+ },
+ {
+  "fn": "date_add",
+  "owner": null,
+  "args": [
+   "DAY",
+   1
+  ],
+  "sql": "date_add({u1}, {2}, {0})"
+ },
+ {
+  "fn": "date_add",
+  "owner": "2026-01-31",
+  "args": [
+   1.5
+  ]
+ },
+ {
+  "fn": "date_add",
+  "owner": "2026-01-31",
+  "args": [
+   2147483647
+  ]
+ },
+ {
+  "fn": "date_add",
+  "owner": "9999-12-31",
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "date_diff",
+  "owner": "2026-08-31",
+  "args": [
+   "2026-08-01"
+  ]
+ },
+ {
+  "fn": "date_diff",
+  "owner": "2026-03-01 10:00:00",
+  "args": [
+   "MONTH",
+   "2026-05-31 10:00:00"
+  ],
+  "sql": "date_diff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "date_diff",
+  "owner": "2026-03-01 10:00:00",
+  "args": [
+   "DAY",
+   "2026-02-01 10:00:00"
+  ],
+  "sql": "date_diff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "date_diff",
+  "owner": "2026-03-01 10:00:00",
+  "args": [
+   "HOUR",
+   "2026-03-01 09:00:00"
+  ],
+  "sql": "date_diff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "date_diff",
+  "owner": {
+   "cast": "date",
+   "value": "2026-03-01"
+  },
+  "args": [
+   "DAY",
+   {
+    "cast": "date",
+    "value": "2026-03-05"
+   }
+  ],
+  "sql": "date_diff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "date_diff",
+  "owner": null,
+  "args": [
+   "DAY",
+   "2026-03-05 10:00:00"
+  ],
+  "sql": "date_diff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "date_diff",
+  "owner": {
+   "cast": "date",
+   "value": "2026-03-05"
+  },
+  "args": [
+   "2026-03-01"
+  ]
+ },
+ {
+  "fn": "date_format",
+  "owner": "2026-08-31 14:05:09",
+  "args": [
+   "yyyy/MM/dd HH:mm"
+  ]
+ },
+ {
+  "fn": "date_format",
+  "owner": "2026-08-31 14:05:09",
+  "args": [
+   "EEEE, MMM d"
+  ]
+ },
+ {
+  "fn": "date_format",
+  "owner": "2026-08-31 14:05:09",
+  "args": [
+   "yyyy-MM-dd'T'HH:mm:ss"
+  ]
+ },
+ {
+  "fn": "date_format",
+  "owner": "2026-08-31 14:05:09.123",
+  "args": [
+   "HH:mm:ss.SSS"
+  ]
+ },
+ {
+  "fn": "date_format",
+  "owner": "2026-08-31 14:05:09",
+  "args": [
+   "hh:mm a"
+  ]
+ },
+ {
+  "fn": "date_format",
+  "owner": "2026-08-03",
+  "args": [
+   "d/M/yy"
+  ]
+ },
+ {
+  "fn": "date_format",
+  "owner": "2026-08-31",
+  "args": [
+   "D"
+  ]
+ },
+ {
+  "fn": "date_format",
+  "owner": "2026-08-31",
+  "args": [
+   "E"
+  ]
+ },
+ {
+  "fn": "date_format",
+  "owner": "2026-08-31",
+  "args": [
+   "MMMM"
+  ]
+ },
+ {
+  "fn": "date_format",
+  "owner": "2026-01-05",
+  "args": [
+   "u"
+  ]
+ },
+ {
+  "fn": "date_from_unix_date",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "date_from_unix_date",
+  "owner": 19000,
+  "args": []
+ },
+ {
+  "fn": "date_part",
+  "owner": "2026-08-31",
+  "args": [
+   "year"
+  ],
+  "sql": "date_part({1}, {0})"
+ },
+ {
+  "fn": "date_part",
+  "owner": "2026-08-31 14:05:09",
+  "args": [
+   "hour"
+  ],
+  "sql": "date_part({1}, {0})"
+ },
+ {
+  "fn": "date_part",
+  "owner": "2026-08-31",
+  "args": [
+   "doy"
+  ],
+  "sql": "date_part({1}, {0})"
+ },
+ {
+  "fn": "date_part",
+  "owner": "2026-08-31",
+  "args": [
+   "dow"
+  ],
+  "sql": "date_part({1}, {0})"
+ },
+ {
+  "fn": "date_part",
+  "owner": "2026-08-31",
+  "args": [
+   "dayofweek"
+  ],
+  "sql": "date_part({1}, {0})"
+ },
+ {
+  "fn": "date_part",
+  "owner": "2026-08-31",
+  "args": [
+   "quarter"
+  ],
+  "sql": "date_part({1}, {0})"
+ },
+ {
+  "fn": "date_part",
+  "owner": "2026-08-31",
+  "args": [
+   "week"
+  ],
+  "sql": "date_part({1}, {0})"
+ },
+ {
+  "fn": "date_part",
+  "owner": "2026-08-31",
+  "args": [
+   "bogus"
+  ],
+  "sql": "date_part({1}, {0})"
+ },
+ {
   "fn": "date_sub",
   "owner": "2026-08-02",
   "args": [
    3
+  ]
+ },
+ {
+  "fn": "date_sub",
+  "owner": "2026-03-01",
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "date_sub",
+  "owner": "2026-01-01",
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "date_sub",
+  "owner": "2026-01-31",
+  "args": [
+   "MONTH",
+   1
+  ],
+  "sql": "date_sub({u1}, {2}, {0})"
+ },
+ {
+  "fn": "date_sub",
+  "owner": "2026-01-31",
+  "args": [
+   1,
+   2
+  ]
+ },
+ {
+  "fn": "date_trunc",
+  "owner": "2026-08-31 14:05:09",
+  "args": [
+   "HOUR"
+  ],
+  "sql": "date_trunc({1}, {0})"
+ },
+ {
+  "fn": "date_trunc",
+  "owner": "2026-08-31 14:05:09",
+  "args": [
+   "month"
+  ],
+  "sql": "date_trunc({1}, {0})"
+ },
+ {
+  "fn": "date_trunc",
+  "owner": "2026-08-26 14:05:09",
+  "args": [
+   "WEEK"
+  ],
+  "sql": "date_trunc({1}, {0})"
+ },
+ {
+  "fn": "date_trunc",
+  "owner": "2026-08-31 14:05:09",
+  "args": [
+   "QUARTER"
+  ],
+  "sql": "date_trunc({1}, {0})"
+ },
+ {
+  "fn": "date_trunc",
+  "owner": "2026-08-31 14:05:09.678",
+  "args": [
+   "SECOND"
+  ],
+  "sql": "date_trunc({1}, {0})"
+ },
+ {
+  "fn": "date_trunc",
+  "owner": "2026-08-31 14:05:09.678",
+  "args": [
+   "MILLISECOND"
+  ],
+  "sql": "date_trunc({1}, {0})"
+ },
+ {
+  "fn": "date_trunc",
+  "owner": "2026-08-31 14:05:09",
+  "args": [
+   "bogus"
+  ],
+  "sql": "date_trunc({1}, {0})"
+ },
+ {
+  "fn": "date_trunc",
+  "owner": "2026-08-31 14:05:09",
+  "args": [
+   "DAY"
+  ],
+  "sql": "date_trunc({1}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "YEAR",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2024-02-29 10:00:00",
+  "args": [
+   "YEAR",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "QUARTER",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MONTH",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MONTH",
+   -13
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "WEEK",
+   2
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "DAY",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "DAY",
+   -31
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "DAYOFYEAR",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "HOUR",
+   -11
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MINUTE",
+   90
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "SECOND",
+   59
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MILLISECOND",
+   1500
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MICROSECOND",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00.000001",
+  "args": [
+   "MICROSECOND",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "day",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "DAYS",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "YEARS",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "FORTNIGHT",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "DAY",
+   2147483648
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "DAY",
+   1.5
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "SECOND",
+   1.5
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "YEAR",
+   100000
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "YEAR",
+   -3000
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "HOUR",
+   3000000
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MICROSECOND",
+   9223372036854775807
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "DAY",
+   null
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": null,
+  "args": [
+   "DAY",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "abc",
+  "args": [
+   "DAY",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": {
+   "cast": "date",
+   "value": "2026-01-31"
+  },
+  "args": [
+   "DAY",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": {
+   "cast": "date",
+   "value": "2026-01-31"
+  },
+  "args": [
+   "HOUR",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31",
+  "args": [
+   "WEEK",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": {
+   "cast": "timestamp",
+   "value": "9999-12-31 23:59:59"
+  },
+  "args": [
+   "SECOND",
+   1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": {
+   "cast": "timestamp",
+   "value": "0001-01-01 00:00:00"
+  },
+  "args": [
+   "SECOND",
+   -1
+  ],
+  "sql": "dateadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31",
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31",
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "dateadd",
+  "owner": "2026-01-31",
+  "args": [
+   null
   ]
  },
  {
@@ -286,9 +3438,469 @@
   ]
  },
  {
+  "fn": "datediff",
+  "owner": "2026-01-01",
+  "args": [
+   "2026-12-31"
+  ]
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-08-31 23:59:59",
+  "args": [
+   "2026-08-31 00:00:00"
+  ]
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "DAY",
+   "2026-03-01 09:00:00"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MONTH",
+   "2026-02-28 10:00:00"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MONTH",
+   "2026-03-31 09:59:59"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-03-01 10:00:00",
+  "args": [
+   "HOUR",
+   "2026-01-31 10:00:00"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-01-01 00:00:00",
+  "args": [
+   "YEAR",
+   "2028-12-31 23:59:59"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-03-01 10:00:00",
+  "args": [
+   "YEAR",
+   "2024-03-01 10:00:01"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-01-01 00:00:00",
+  "args": [
+   "QUARTER",
+   "2026-12-31 23:59:59"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-01-01 00:00:00",
+  "args": [
+   "WEEK",
+   "2026-01-30 00:00:00"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-01-01 00:00:00",
+  "args": [
+   "MINUTE",
+   "2026-01-01 01:30:59"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-01-01 00:00:00",
+  "args": [
+   "SECOND",
+   "2025-12-31 23:59:00"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-01-01 00:00:00",
+  "args": [
+   "MILLISECOND",
+   "2026-01-01 00:00:01.5"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-03-01 10:00:00",
+  "args": [
+   "MICROSECOND",
+   "2026-03-01 10:00:00.5"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-03-01 10:00:00.9",
+  "args": [
+   "MILLISECOND",
+   "2026-03-01 10:00:00"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-03-01 10:00:00",
+  "args": [
+   "DAYOFYEAR",
+   "2026-03-05 10:00:00"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-03-01 10:00:00",
+  "args": [
+   "DAYS",
+   "2026-03-05 10:00:00"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-03-01 10:00:00",
+  "args": [
+   "day",
+   "2026-03-05 10:00:00"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-03-01 10:00:00",
+  "args": [
+   "DAY",
+   "2026-03-05"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": {
+   "cast": "date",
+   "value": "2026-03-01"
+  },
+  "args": [
+   "DAY",
+   {
+    "cast": "date",
+    "value": "2026-03-05"
+   }
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-01-31 00:00:00"
+  },
+  "args": [
+   "MONTH",
+   {
+    "cast": "date",
+    "value": "2026-03-01"
+   }
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": {
+   "cast": "timestamp",
+   "value": "0001-01-01 00:00:00"
+  },
+  "args": [
+   "MICROSECOND",
+   {
+    "cast": "timestamp",
+    "value": "9999-12-31 23:59:59"
+   }
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": {
+   "cast": "timestamp",
+   "value": "0001-01-01 00:00:00"
+  },
+  "args": [
+   "SECOND",
+   {
+    "cast": "timestamp",
+    "value": "9999-12-31 23:59:59"
+   }
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": null,
+  "args": [
+   "DAY",
+   "2026-03-05 10:00:00"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-03-05 10:00:00",
+  "args": [
+   "DAY",
+   null
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "abc",
+  "args": [
+   "DAY",
+   "2026-03-05 10:00:00"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-03-05",
+  "args": [
+   "FORTNIGHT",
+   "2026-03-06"
+  ],
+  "sql": "datediff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "datediff",
+  "owner": {
+   "cast": "date",
+   "value": "2026-03-05"
+  },
+  "args": [
+   "2026-03-01"
+  ]
+ },
+ {
+  "fn": "datediff",
+  "owner": {
+   "cast": "date",
+   "value": "2026-03-05"
+  },
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "datediff",
+  "owner": "2026-03-05 23:59:59",
+  "args": [
+   "2026-03-01"
+  ]
+ },
+ {
+  "fn": "day",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "dayname",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "dayname",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-09-06 10:00:00"
+  },
+  "args": []
+ },
+ {
   "fn": "dayofmonth",
   "owner": "2026-08-31",
   "args": []
+ },
+ {
+  "fn": "dayofmonth",
+  "owner": {
+   "cast": "date",
+   "value": "2026-02-28"
+  },
+  "args": []
+ },
+ {
+  "fn": "dayofweek",
+  "owner": "2026-08-24",
+  "args": []
+ },
+ {
+  "fn": "dayofweek",
+  "owner": "2026-08-28",
+  "args": []
+ },
+ {
+  "fn": "dayofweek",
+  "owner": {
+   "cast": "date",
+   "value": "2026-08-30"
+  },
+  "args": []
+ },
+ {
+  "fn": "dayofweek",
+  "owner": "2026-08-31 23:00:00",
+  "args": []
+ },
+ {
+  "fn": "dayofyear",
+  "owner": "2026-02-01",
+  "args": []
+ },
+ {
+  "fn": "dayofyear",
+  "owner": "2026-12-31",
+  "args": []
+ },
+ {
+  "fn": "decimal",
+  "owner": "1.555",
+  "args": []
+ },
+ {
+  "fn": "decimal",
+  "owner": 12345,
+  "args": []
+ },
+ {
+  "fn": "decimal",
+  "owner": {
+   "cast": "double",
+   "value": 2.5
+  },
+  "args": []
+ },
+ {
+  "fn": "decimal",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "decimal",
+  "owner": "1e2",
+  "args": []
+ },
+ {
+  "fn": "decode",
+  "owner": "hello",
+  "args": [
+   "utf-8"
+  ]
+ },
+ {
+  "fn": "decode",
+  "owner": "hello",
+  "args": [
+   "BOGUS"
+  ]
+ },
+ {
+  "fn": "decode",
+  "owner": {
+   "cast": "binary",
+   "value": "\u00e9"
+  },
+  "args": [
+   "UTF-8"
+  ]
+ },
+ {
+  "fn": "decode",
+  "owner": {
+   "cast": "binary",
+   "value": "abc"
+  },
+  "args": [
+   "US-ASCII"
+  ]
+ },
+ {
+  "fn": "decode",
+  "owner": 2,
+  "args": [
+   1,
+   "a",
+   2,
+   "b",
+   "c"
+  ]
+ },
+ {
+  "fn": "decode",
+  "owner": 3,
+  "args": [
+   1,
+   "a",
+   2,
+   "b",
+   "c"
+  ]
+ },
+ {
+  "fn": "decode",
+  "owner": 3,
+  "args": [
+   1,
+   "a",
+   2,
+   "b"
+  ]
+ },
+ {
+  "fn": "decode",
+  "owner": null,
+  "args": [
+   null,
+   "n",
+   "x"
+  ]
+ },
+ {
+  "fn": "decode",
+  "owner": "x",
+  "args": [
+   "x",
+   "hit"
+  ]
  },
  {
   "fn": "degrees",
@@ -296,9 +3908,385 @@
   "args": []
  },
  {
+  "fn": "div",
+  "owner": 7,
+  "args": [
+   2
+  ],
+  "sql": "{0} div {1}"
+ },
+ {
+  "fn": "div",
+  "owner": -7,
+  "args": [
+   2
+  ],
+  "sql": "{0} div {1}"
+ },
+ {
+  "fn": "div",
+  "owner": 7,
+  "args": [
+   0
+  ],
+  "sql": "{0} div {1}"
+ },
+ {
   "fn": "double",
   "owner": "4.5",
   "args": []
+ },
+ {
+  "fn": "double",
+  "owner": "1e3",
+  "args": []
+ },
+ {
+  "fn": "double",
+  "owner": " 2.5 ",
+  "args": []
+ },
+ {
+  "fn": "double",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "double",
+  "owner": "NaN",
+  "args": []
+ },
+ {
+  "fn": "double",
+  "owner": "-Infinity",
+  "args": []
+ },
+ {
+  "fn": "double",
+  "owner": "1.5d",
+  "args": []
+ },
+ {
+  "fn": "double",
+  "owner": 5,
+  "args": []
+ },
+ {
+  "fn": "double",
+  "owner": 1.25,
+  "args": []
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   -3
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   4
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   -4
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "array": []
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "null": "array<int>"
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   {
+    "null": "int"
+   }
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   "1"
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   1.0
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   3000000000
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "array": [
+    null,
+    1
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "map": [
+    [
+     "a",
+     1
+    ]
+   ]
+  },
+  "args": [
+   "b"
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "map": [
+    [
+     "a",
+     1
+    ]
+   ]
+  },
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   "1"
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   1.0
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   {
+    "null": "int"
+   }
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "null": "map<int,string>"
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": {
+   "map": [
+    [
+     1,
+     null
+    ]
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": 1,
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "element_at",
+  "owner": "abc",
+  "args": [
+   1
+  ]
  },
  {
   "fn": "elt",
@@ -310,10 +4298,98 @@
   ]
  },
  {
+  "fn": "elt",
+  "owner": 1,
+  "args": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "fn": "elt",
+  "owner": 0,
+  "args": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "fn": "elt",
+  "owner": 3,
+  "args": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "fn": "elt",
+  "owner": 2,
+  "args": [
+   "a",
+   null
+  ]
+ },
+ {
+  "fn": "encode",
+  "owner": "hello",
+  "args": [
+   "UTF-8"
+  ]
+ },
+ {
+  "fn": "encode",
+  "owner": "hello",
+  "args": [
+   "BOGUS"
+  ]
+ },
+ {
+  "fn": "encode",
+  "owner": "\u00e9",
+  "args": [
+   "UTF-8"
+  ]
+ },
+ {
+  "fn": "encode",
+  "owner": "\u00e9",
+  "args": [
+   "ISO-8859-1"
+  ]
+ },
+ {
+  "fn": "encode",
+  "owner": "\u00e9",
+  "args": [
+   "US-ASCII"
+  ]
+ },
+ {
+  "fn": "encode",
+  "owner": "\u00e9",
+  "args": [
+   "UTF-16LE"
+  ]
+ },
+ {
   "fn": "endswith",
   "owner": "hello",
   "args": [
    "lo"
+  ]
+ },
+ {
+  "fn": "endswith",
+  "owner": null,
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "endswith",
+  "owner": "abc",
+  "args": [
+   ""
   ]
  },
  {
@@ -338,14 +4414,305 @@
   ]
  },
  {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    "abc",
+    "xyz"
+   ]
+  },
+  "args": [
+   "contains",
+   "b"
+  ],
+  "sql": "exists({0}, x -> contains(x, {2}))"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    "abc",
+    "xyz"
+   ]
+  },
+  "args": [
+   "contains",
+   "q"
+  ],
+  "sql": "exists({0}, x -> contains(x, {2}))"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    "abc",
+    null
+   ]
+  },
+  "args": [
+   "contains",
+   "q"
+  ],
+  "sql": "exists({0}, x -> contains(x, {2}))"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    "abc",
+    null
+   ]
+  },
+  "args": [
+   "contains",
+   "b"
+  ],
+  "sql": "exists({0}, x -> contains(x, {2}))"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    1,
+    null,
+    3
+   ]
+  },
+  "args": [
+   "isnull"
+  ],
+  "sql": "exists({0}, x -> x IS NULL)"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    1,
+    3
+   ]
+  },
+  "args": [
+   "isnull"
+  ],
+  "sql": "exists({0}, x -> x IS NULL)"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": []
+  },
+  "args": [
+   "isnull"
+  ],
+  "sql": "exists({0}, x -> x IS NULL)"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "null": "array<int>"
+  },
+  "args": [
+   "isnull"
+  ],
+  "sql": "exists({0}, x -> x IS NULL)"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    true,
+    null
+   ]
+  },
+  "args": [
+   "boolean"
+  ],
+  "sql": "exists({0}, x -> x)"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    false,
+    null
+   ]
+  },
+  "args": [
+   "boolean"
+  ],
+  "sql": "exists({0}, x -> x)"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    false,
+    true
+   ]
+  },
+  "args": [
+   "boolean"
+  ],
+  "sql": "exists({0}, x -> x)"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   "abs"
+  ],
+  "sql": "exists({0}, x -> abs(x))"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   "equal_null",
+   2
+  ],
+  "sql": "exists({0}, x -> x <=> {2})"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    1,
+    null
+   ]
+  },
+  "args": [
+   "equal_null",
+   null
+  ],
+  "sql": "exists({0}, x -> x <=> {2})"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   "isnotnull"
+  ],
+  "sql": "exists({0}, x -> x IS NOT NULL)"
+ },
+ {
+  "fn": "exists",
+  "owner": 1,
+  "args": [
+   "isnull"
+  ],
+  "sql": "exists({0}, x -> x IS NULL)"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   "bogus"
+  ],
+  "sql": "exists({0}, x -> bogus(x))"
+ },
+ {
+  "fn": "exists",
+  "owner": {
+   "array": [
+    {
+     "cast": "double",
+     "value": "NaN"
+    }
+   ]
+  },
+  "args": [
+   "isnan"
+  ],
+  "sql": "exists({0}, x -> isnan(x))"
+ },
+ {
   "fn": "exp",
   "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "exp",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "exp",
+  "owner": 710,
   "args": []
  },
  {
   "fn": "expm1",
   "owner": 1,
   "args": []
+ },
+ {
+  "fn": "extract",
+  "owner": "2026-08-31",
+  "args": [
+   "year"
+  ],
+  "sql": "extract(YEAR FROM {0})"
+ },
+ {
+  "fn": "extract",
+  "owner": "2026-08-31",
+  "args": [
+   "month"
+  ],
+  "sql": "extract(MONTH FROM {0})"
+ },
+ {
+  "fn": "extract",
+  "owner": "2026-08-31 14:05:09",
+  "args": [
+   "second"
+  ],
+  "sql": "extract(SECOND FROM {0})"
+ },
+ {
+  "fn": "extract",
+  "owner": "2026-08-31",
+  "args": [
+   "quarter"
+  ],
+  "sql": "extract(QUARTER FROM {0})"
+ },
+ {
+  "fn": "extract",
+  "owner": "2026-08-31",
+  "args": [
+   "dayofweek"
+  ],
+  "sql": "extract(DAYOFWEEK FROM {0})"
+ },
+ {
+  "fn": "extract",
+  "owner": "2026-08-31",
+  "args": [
+   "doy"
+  ],
+  "sql": "extract(DOY FROM {0})"
  },
  {
   "fn": "factorial",
@@ -382,15 +4749,1249 @@
   ]
  },
  {
+  "fn": "find_in_set",
+  "owner": "b,c",
+  "args": [
+   "a,b,c"
+  ]
+ },
+ {
+  "fn": "find_in_set",
+  "owner": "",
+  "args": [
+   "a,,c"
+  ]
+ },
+ {
+  "fn": "find_in_set",
+  "owner": "b",
+  "args": [
+   ""
+  ]
+ },
+ {
   "fn": "floor",
   "owner": 2.9,
   "args": []
+ },
+ {
+  "fn": "floor",
+  "owner": -2.5,
+  "args": []
+ },
+ {
+  "fn": "floor",
+  "owner": {
+   "cast": "double",
+   "value": -2.5
+  },
+  "args": []
+ },
+ {
+  "fn": "floor",
+  "owner": {
+   "cast": "double",
+   "value": 2.9
+  },
+  "args": []
+ },
+ {
+  "fn": "floor",
+  "owner": -2.567,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "floor",
+  "owner": 2.567,
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "floor",
+  "owner": 1234.5,
+  "args": [
+   -2
+  ]
+ },
+ {
+  "fn": "floor",
+  "owner": 5,
+  "args": []
+ },
+ {
+  "fn": "forall",
+  "owner": {
+   "array": [
+    "abc",
+    "xyz"
+   ]
+  },
+  "args": [
+   "contains",
+   "b"
+  ],
+  "sql": "forall({0}, x -> contains(x, {2}))"
+ },
+ {
+  "fn": "forall",
+  "owner": {
+   "array": [
+    "abc",
+    "bz"
+   ]
+  },
+  "args": [
+   "contains",
+   "b"
+  ],
+  "sql": "forall({0}, x -> contains(x, {2}))"
+ },
+ {
+  "fn": "forall",
+  "owner": {
+   "array": [
+    "abc",
+    null
+   ]
+  },
+  "args": [
+   "contains",
+   "b"
+  ],
+  "sql": "forall({0}, x -> contains(x, {2}))"
+ },
+ {
+  "fn": "forall",
+  "owner": {
+   "array": [
+    "abc",
+    null,
+    "q"
+   ]
+  },
+  "args": [
+   "contains",
+   "b"
+  ],
+  "sql": "forall({0}, x -> contains(x, {2}))"
+ },
+ {
+  "fn": "forall",
+  "owner": {
+   "array": [
+    1,
+    null,
+    3
+   ]
+  },
+  "args": [
+   "isnotnull"
+  ],
+  "sql": "forall({0}, x -> x IS NOT NULL)"
+ },
+ {
+  "fn": "forall",
+  "owner": {
+   "array": [
+    1,
+    3
+   ]
+  },
+  "args": [
+   "isnotnull"
+  ],
+  "sql": "forall({0}, x -> x IS NOT NULL)"
+ },
+ {
+  "fn": "forall",
+  "owner": {
+   "array": []
+  },
+  "args": [
+   "isnotnull"
+  ],
+  "sql": "forall({0}, x -> x IS NOT NULL)"
+ },
+ {
+  "fn": "forall",
+  "owner": {
+   "null": "array<int>"
+  },
+  "args": [
+   "isnotnull"
+  ],
+  "sql": "forall({0}, x -> x IS NOT NULL)"
+ },
+ {
+  "fn": "forall",
+  "owner": {
+   "array": [
+    true,
+    null
+   ]
+  },
+  "args": [
+   "boolean"
+  ],
+  "sql": "forall({0}, x -> x)"
+ },
+ {
+  "fn": "forall",
+  "owner": {
+   "array": [
+    true,
+    false,
+    null
+   ]
+  },
+  "args": [
+   "boolean"
+  ],
+  "sql": "forall({0}, x -> x)"
+ },
+ {
+  "fn": "forall",
+  "owner": {
+   "array": [
+    true,
+    true
+   ]
+  },
+  "args": [
+   "boolean"
+  ],
+  "sql": "forall({0}, x -> x)"
+ },
+ {
+  "fn": "forall",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   "abs"
+  ],
+  "sql": "forall({0}, x -> abs(x))"
+ },
+ {
+  "fn": "forall",
+  "owner": {
+   "array": [
+    1,
+    1
+   ]
+  },
+  "args": [
+   "equal_null",
+   1
+  ],
+  "sql": "forall({0}, x -> x <=> {2})"
+ },
+ {
+  "fn": "forall",
+  "owner": 1,
+  "args": [
+   "isnull"
+  ],
+  "sql": "forall({0}, x -> x IS NULL)"
  },
  {
   "fn": "format_number",
   "owner": 1234567.891,
   "args": [
    2
+  ]
+ },
+ {
+  "fn": "format_number",
+  "owner": 1234.5,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "format_number",
+  "owner": -1234567.891,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "format_number",
+  "owner": 0.5,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "format_number",
+  "owner": 1234.5678,
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "format_number",
+  "owner": 0,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "format_number",
+  "owner": 12,
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "format_string",
+  "owner": "%d items",
+  "args": [
+   5
+  ]
+ },
+ {
+  "fn": "format_string",
+  "owner": "%s-%s",
+  "args": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "fn": "format_string",
+  "owner": "%05.1f",
+  "args": [
+   {
+    "cast": "double",
+    "value": 3.14159
+   }
+  ]
+ },
+ {
+  "fn": "format_string",
+  "owner": "%5s|%-5s|",
+  "args": [
+   "ab",
+   "cd"
+  ]
+ },
+ {
+  "fn": "format_string",
+  "owner": "%x",
+  "args": [
+   255
+  ]
+ },
+ {
+  "fn": "format_string",
+  "owner": "100%%",
+  "args": []
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1",
+  "args": [
+   "a INT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc,3",
+  "args": [
+   "a INT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "x,abc",
+  "args": [
+   "a INT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "",
+  "args": [
+   "a INT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": {
+   "cast": "string",
+   "value": null
+  },
+  "args": [
+   "a INT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,\"a,b\"",
+  "args": [
+   "a INT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,",
+  "args": [
+   "a INT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": ",",
+  "args": [
+   "a INT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1.5,2026-01-02,true",
+  "args": [
+   "a DOUBLE, b DATE, c BOOLEAN"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1.5,2026-01-02 10:00:00,true",
+  "args": [
+   "a DECIMAL(5,2), b TIMESTAMP, c BOOLEAN"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1.5,2026-01-02T10:00:00Z,true",
+  "args": [
+   "a DECIMAL(5,2), b TIMESTAMP, c BOOLEAN"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1.5,2026-01-02T10:00:00.123Z,true",
+  "args": [
+   "a DECIMAL(5,2), b TIMESTAMP, c BOOLEAN"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1.5,2026-01-02T10:00:00,true",
+  "args": [
+   "a DECIMAL(5,2), b TIMESTAMP, c BOOLEAN"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1.555,x,true",
+  "args": [
+   "a DECIMAL(5,2), b STRING, c BOOLEAN"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1234.5,x,true",
+  "args": [
+   "a DECIMAL(5,2), b STRING, c BOOLEAN"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "INT"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "not a schema"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a ARRAY<INT>"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, a STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b MAP<INT,INT>"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b STRUCT<c:INT>"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "  1 , abc ",
+  "args": [
+   "a INT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "99999999999,abc",
+  "args": [
+   "a INT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a BIGINT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "300,abc",
+  "args": [
+   "a TINYINT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "`a b` INT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "NULL,abc",
+  "args": [
+   "a INT, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,\"\",x",
+  "args": [
+   "a INT, b STRING, c STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   123
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": 1,
+  "args": [
+   "a INT"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "sep",
+      "|"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1|abc",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "sep",
+      "|"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1||abc",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "sep",
+      "||"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "nullValue",
+      "abc"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "nullValue",
+      "1"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "emptyValue",
+      "E"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,\"\"",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "emptyValue",
+      "E"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "emptyValue",
+      "E"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,\"\"",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "nullValue",
+      "NA"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "nullValue",
+      "NA"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "mode",
+      "PERMISSIVE"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "x,abc",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "mode",
+      "DROPMALFORMED"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "x,abc",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "mode",
+      "FAILFAST"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1;abc",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "delimiter",
+      ";"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1;abc",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "SEP",
+      ";"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "sep",
+      1
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b STRING",
+   "x"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b STRING",
+   null
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "true,False,TRUE,1",
+  "args": [
+   "a BOOLEAN, b BOOLEAN, c BOOLEAN, d BOOLEAN"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1e3,NaN,inf,-Infinity",
+  "args": [
+   "a DOUBLE, b DOUBLE, c DOUBLE, d DOUBLE"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "Inf,-Inf,Infinity,x",
+  "args": [
+   "a DOUBLE, b DOUBLE, c DOUBLE, d DOUBLE"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1.5,2",
+  "args": [
+   "a DOUBLE, b DOUBLE"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": ".5,5.,-1.5e2",
+  "args": [
+   "a DOUBLE, b DOUBLE, c DOUBLE"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1.5f,2d",
+  "args": [
+   "a DOUBLE, b DOUBLE"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "0x1,07,+5,-3",
+  "args": [
+   "a INT, b INT, c INT, d INT"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1.0,2",
+  "args": [
+   "a INT, b INT"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "2026-1-2,20260102",
+  "args": [
+   "a DATE, b DATE"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "2026-01-02",
+  "args": [
+   "a TIMESTAMP"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "2026-01-02 10:11:12",
+  "args": [
+   "a TIMESTAMP"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "abc",
+  "args": [
+   "a DATE"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,2",
+  "args": [
+   "a INT, b INT"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,2,3,4",
+  "args": [
+   "a INT, b INT"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "a,b",
+  "args": [
+   "a STRING, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": " ,x",
+  "args": [
+   "a STRING, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "\u00e9,\u65e5\u672c",
+  "args": [
+   "a STRING, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,2",
+  "args": [
+   "a INT, b STRING,"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a int, b string"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a Int, b String"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a integer, b varchar(5)"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a: INT, b: STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT NOT NULL, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b BINARY"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b VOID"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b TIMESTAMP_NTZ"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a STRUCT<x:INT>"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,abc",
+  "args": [
+   "a INT, b STRING",
+   {
+    "map": [
+     [
+      "sep",
+      ""
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "  ",
+  "args": [
+   "a STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "a,",
+  "args": [
+   "a STRING, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,2.5",
+  "args": [
+   "a FLOAT, b FLOAT"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "0.1",
+  "args": [
+   "a FLOAT"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "\"x\",\"y\"",
+  "args": [
+   "a STRING, b STRING"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "\"1\",2",
+  "args": [
+   "a INT, b INT"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "x;\"y;z\"",
+  "args": [
+   "a STRING, b STRING",
+   {
+    "map": [
+     [
+      "sep",
+      ";"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "1,2",
+  "args": [
+   "a SMALLINT, b TINYINT"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "40000,2",
+  "args": [
+   "a SMALLINT, b TINYINT"
+  ]
+ },
+ {
+  "fn": "from_csv",
+  "owner": "true",
+  "args": [
+   "a BOOLEAN",
+   {
+    "map": [
+     [
+      "nullValue",
+      "true"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "from_unixtime",
+  "owner": 86400,
+  "args": []
+ },
+ {
+  "fn": "from_unixtime",
+  "owner": 0,
+  "args": [
+   "yyyy-MM-dd"
+  ]
+ },
+ {
+  "fn": "from_unixtime",
+  "owner": 1788171072,
+  "args": [
+   "yyyy/MM/dd HH:mm"
+  ]
+ },
+ {
+  "fn": "from_unixtime",
+  "owner": -1,
+  "args": []
+ },
+ {
+  "fn": "from_unixtime",
+  "owner": null,
+  "args": []
+ },
+ {
+  "fn": "from_utc_timestamp",
+  "owner": "2026-06-01 12:00:00",
+  "args": [
+   "America/New_York"
+  ]
+ },
+ {
+  "fn": "from_utc_timestamp",
+  "owner": "2026-01-01 00:30:00",
+  "args": [
+   "Asia/Tokyo"
+  ]
+ },
+ {
+  "fn": "get_json_object",
+  "owner": "{\"name\":\"Acme\",\"open\":true}",
+  "args": [
+   "$.name"
+  ]
+ },
+ {
+  "fn": "get_json_object",
+  "owner": "{\"name\":\"Acme\"}",
+  "args": [
+   "$['name']"
+  ]
+ },
+ {
+  "fn": "get_json_object",
+  "owner": "{\"n\": 5}",
+  "args": [
+   "$.n"
+  ]
+ },
+ {
+  "fn": "get_json_object",
+  "owner": "{\"flag\": true}",
+  "args": [
+   "$.flag"
+  ]
+ },
+ {
+  "fn": "get_json_object",
+  "owner": "{\"a\":{\"b\":{\"c\":\"deep\"}}}",
+  "args": [
+   "$.a.b.c"
+  ]
+ },
+ {
+  "fn": "get_json_object",
+  "owner": "{\"list\":[1,2,3]}",
+  "args": [
+   "$.list[1]"
+  ]
+ },
+ {
+  "fn": "get_json_object",
+  "owner": "{\"list\":[1,2,3]}",
+  "args": [
+   "$.list[*]"
+  ]
+ },
+ {
+  "fn": "get_json_object",
+  "owner": "{\"missing\":\"no\"}",
+  "args": [
+   "$.absent"
+  ]
+ },
+ {
+  "fn": "get_json_object",
+  "owner": "{\"a\":null}",
+  "args": [
+   "$.a"
+  ]
+ },
+ {
+  "fn": "get_json_object",
+  "owner": "{not json",
+  "args": [
+   "$.a"
+  ]
+ },
+ {
+  "fn": "get_json_object",
+  "owner": "{\"x\":\"y\"}",
+  "args": [
+   "$"
   ]
  },
  {
@@ -408,8 +6009,198 @@
   ]
  },
  {
+  "fn": "greatest",
+  "owner": 1,
+  "args": [
+   null,
+   3
+  ]
+ },
+ {
+  "fn": "greatest",
+  "owner": 1,
+  "args": [
+   2.5
+  ]
+ },
+ {
+  "fn": "greatest",
+  "owner": {
+   "cast": "double",
+   "value": 1.5
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "greatest",
+  "owner": "a",
+  "args": [
+   "b"
+  ]
+ },
+ {
+  "fn": "greatest",
+  "owner": {
+   "cast": "bigint",
+   "value": 5
+  },
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "greatest",
+  "owner": null,
+  "args": [
+   4
+  ]
+ },
+ {
+  "fn": "hash",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": "hello world",
+  "args": [
+   ""
+  ]
+ },
+ {
+  "fn": "hash",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": 446744073709551616,
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": -9223372036854775807,
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": "abc",
+  "args": [
+   123456789012
+  ]
+ },
+ {
+  "fn": "hash",
+  "owner": null,
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": "a",
+  "args": [
+   "b"
+  ]
+ },
+ {
+  "fn": "hash",
+  "owner": {
+   "cast": "double",
+   "value": 1.5
+  },
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": 1.5,
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": {
+   "cast": "date",
+   "value": "2026-08-31"
+  },
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-08-31 10:11:12.5"
+  },
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": true,
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": {
+   "cast": "double",
+   "value": -0.0
+  },
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": "abcd",
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": "abcdefgh",
+  "args": []
+ },
+ {
   "fn": "hex",
   "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "hex",
+  "owner": 255,
+  "args": []
+ },
+ {
+  "fn": "hex",
+  "owner": "AB",
+  "args": []
+ },
+ {
+  "fn": "hex",
+  "owner": -1,
+  "args": []
+ },
+ {
+  "fn": "hex",
+  "owner": "\u00e9",
+  "args": []
+ },
+ {
+  "fn": "hex",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "hour",
+  "owner": "2026-08-24 13:14:15",
+  "args": []
+ },
+ {
+  "fn": "hour",
+  "owner": "2026-08-24 00:30:00",
+  "args": []
+ },
+ {
+  "fn": "hour",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-08-31 23:59:59"
+  },
   "args": []
  },
  {
@@ -417,6 +6208,54 @@
   "owner": 3,
   "args": [
    4
+  ]
+ },
+ {
+  "fn": "if",
+  "owner": true,
+  "args": [
+   "yes",
+   "no"
+  ]
+ },
+ {
+  "fn": "if",
+  "owner": false,
+  "args": [
+   "yes",
+   "no"
+  ]
+ },
+ {
+  "fn": "if",
+  "owner": 5,
+  "args": [
+   1,
+   2
+  ]
+ },
+ {
+  "fn": "if",
+  "owner": null,
+  "args": [
+   1,
+   2
+  ]
+ },
+ {
+  "fn": "if",
+  "owner": true,
+  "args": [
+   null,
+   2
+  ]
+ },
+ {
+  "fn": "if",
+  "owner": null,
+  "args": [
+   1,
+   null
   ]
  },
  {
@@ -434,8 +6273,44 @@
   ]
  },
  {
+  "fn": "ilike",
+  "owner": "ABC",
+  "args": [
+   "a%"
+  ]
+ },
+ {
+  "fn": "ilike",
+  "owner": "abc",
+  "args": [
+   "B%"
+  ]
+ },
+ {
+  "fn": "ilike",
+  "owner": "abc",
+  "args": [
+   "x%"
+  ]
+ },
+ {
   "fn": "initcap",
   "owner": "ada lovelace",
+  "args": []
+ },
+ {
+  "fn": "initcap",
+  "owner": "a  b",
+  "args": []
+ },
+ {
+  "fn": "initcap",
+  "owner": "hello-world foo_bar",
+  "args": []
+ },
+ {
+  "fn": "initcap",
+  "owner": "\u00c9COLE \u00e9l\u00e8ve",
   "args": []
  },
  {
@@ -453,8 +6328,48 @@
   ]
  },
  {
+  "fn": "instr",
+  "owner": "h\u00e9llo",
+  "args": [
+   "l"
+  ]
+ },
+ {
+  "fn": "instr",
+  "owner": "hello",
+  "args": [
+   ""
+  ]
+ },
+ {
   "fn": "int",
   "owner": "42",
+  "args": []
+ },
+ {
+  "fn": "int",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "int",
+  "owner": {
+   "cast": "double",
+   "value": 3.5
+  },
+  "args": []
+ },
+ {
+  "fn": "int",
+  "owner": {
+   "cast": "double",
+   "value": 1e+20
+  },
+  "args": []
+ },
+ {
+  "fn": "int",
+  "owner": "2147483648",
   "args": []
  },
  {
@@ -483,8 +6398,448 @@
   "args": []
  },
  {
+  "fn": "json_array_length",
+  "owner": "[10,20]",
+  "args": []
+ },
+ {
+  "fn": "json_array_length",
+  "owner": "[]",
+  "args": []
+ },
+ {
+  "fn": "json_array_length",
+  "owner": "\"text\"",
+  "args": []
+ },
+ {
+  "fn": "json_array_length",
+  "owner": "{\"list\":[1,2,3]}",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{\"a\":1,\"b\":{\"c\":2}}",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{}",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "[1]",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "not json",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": {
+   "cast": "string",
+   "value": null
+  },
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{\"a\":1,\"a\":2}",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{\"a\":1} x",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "1",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "null",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{\"\":1}",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{\"\u00e9\":1}",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{\"a\":NaN}",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{\"a\":1,}",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{\"a\":1",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{\"a\":1,\"b\"",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{a:1}",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{\"a\":{\"b\":1,\"c\":[1,{\"d\":2}]},\"e\":2}",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "  {\"a\":1}",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{\"a\":1}{\"b\":2}",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{\"a\\u0041\":1}",
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": 5,
+  "args": []
+ },
+ {
+  "fn": "json_object_keys",
+  "owner": "{\"a\":\"x\ty\"}",
+  "args": []
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":1,\"b\":\"x\"}",
+  "args": [
+   "a",
+   "b"
+  ],
+  "sql": "(select named_struct('c0', c0, 'c1', c1) from (select json_tuple({0}, {1}, {2})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":1,\"b\":\"x\"}",
+  "args": [
+   "a",
+   "c"
+  ],
+  "sql": "(select named_struct('c0', c0, 'c1', c1) from (select json_tuple({0}, {1}, {2})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":{\"x\":1},\"b\":[1,2]}",
+  "args": [
+   "a",
+   "b"
+  ],
+  "sql": "(select named_struct('c0', c0, 'c1', c1) from (select json_tuple({0}, {1}, {2})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":null}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":true,\"b\":1.50,\"c\":1e3}",
+  "args": [
+   "a",
+   "b",
+   "c"
+  ],
+  "sql": "(select named_struct('c0', c0, 'c1', c1, 'c2', c2) from (select json_tuple({0}, {1}, {2}, {3})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "not json",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": {
+   "cast": "string",
+   "value": null
+  },
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":1}",
+  "args": [
+   {
+    "cast": "string",
+    "value": null
+   }
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":1}",
+  "args": [
+   1
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":1,\"A\":2}",
+  "args": [
+   "A",
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0, 'c1', c1) from (select json_tuple({0}, {1}, {2})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":1,\"a\":2}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "[1,2]",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":\"\u00e9\\n\"}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a b\":1}",
+  "args": [
+   "a b"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":1}",
+  "args": [
+   "a",
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0, 'c1', c1) from (select json_tuple({0}, {1}, {2})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a.b\":1}",
+  "args": [
+   "a.b"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":\"x\"} trailing",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":[1, 2 , {\"b\" : 1}]}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":1.0E2}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":12345678901234567890123}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":\"\\u0041\"}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":{\"b\":\"x\"}}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":1,}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":01}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":1",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":false}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":-0}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":\"\",\"b\":1}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "  {\"a\":1}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":[]}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":{\"b\":\"x\\ty\",\"c\":\"q\\\"r\"}}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":\"x\ty\"}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":0.5,\"b\":-1.0e-5}",
+  "args": [
+   "a",
+   "b"
+  ],
+  "sql": "(select named_struct('c0', c0, 'c1', c1) from (select json_tuple({0}, {1}, {2})))"
+ },
+ {
+  "fn": "json_tuple",
+  "owner": "{\"a\":[1.50,2e2,-0]}",
+  "args": [
+   "a"
+  ],
+  "sql": "(select named_struct('c0', c0) from (select json_tuple({0}, {1})))"
+ },
+ {
   "fn": "last_day",
   "owner": "2026-08-01",
+  "args": []
+ },
+ {
+  "fn": "last_day",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-02-10 10:00:00"
+  },
   "args": []
  },
  {
@@ -497,6 +6852,28 @@
   "owner": 1250,
   "args": [
    100
+  ]
+ },
+ {
+  "fn": "least",
+  "owner": 1,
+  "args": [
+   null,
+   3
+  ]
+ },
+ {
+  "fn": "least",
+  "owner": "b",
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "least",
+  "owner": 2,
+  "args": [
+   1.5
   ]
  },
  {
@@ -514,6 +6891,20 @@
   ]
  },
  {
+  "fn": "left",
+  "owner": "abc",
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "left",
+  "owner": "h\u00e9llo",
+  "args": [
+   2
+  ]
+ },
+ {
   "fn": "len",
   "owner": "\u00c9ve",
   "args": []
@@ -524,10 +6915,108 @@
   "args": []
  },
  {
+  "fn": "length",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "length",
+  "owner": "\u65e5\u672c\u8a9e",
+  "args": []
+ },
+ {
   "fn": "levenshtein",
   "owner": "kitten",
   "args": [
    "sitting"
+  ]
+ },
+ {
+  "fn": "levenshtein",
+  "owner": "kitten",
+  "args": [
+   "sitting",
+   2
+  ]
+ },
+ {
+  "fn": "levenshtein",
+  "owner": "kitten",
+  "args": [
+   "sitting",
+   3
+  ]
+ },
+ {
+  "fn": "levenshtein",
+  "owner": "",
+  "args": [
+   "abc"
+  ]
+ },
+ {
+  "fn": "levenshtein",
+  "owner": "abc",
+  "args": [
+   "abc"
+  ]
+ },
+ {
+  "fn": "levenshtein",
+  "owner": "h\u00e9llo",
+  "args": [
+   "hello"
+  ]
+ },
+ {
+  "fn": "like",
+  "owner": "abc",
+  "args": [
+   "a%"
+  ]
+ },
+ {
+  "fn": "like",
+  "owner": "abc",
+  "args": [
+   "a_c"
+  ]
+ },
+ {
+  "fn": "like",
+  "owner": "abc",
+  "args": [
+   "b%"
+  ]
+ },
+ {
+  "fn": "like",
+  "owner": "a%c",
+  "args": [
+   "a\\%c"
+  ]
+ },
+ {
+  "fn": "like",
+  "owner": "abc",
+  "args": [
+   "A%"
+  ]
+ },
+ {
+  "fn": "like",
+  "owner": "abc",
+  "args": [
+   "a%",
+   null
+  ]
+ },
+ {
+  "fn": "like",
+  "owner": "a_c",
+  "args": [
+   "a#_c",
+   "#"
   ]
  },
  {
@@ -546,6 +7035,49 @@
   "args": []
  },
  {
+  "fn": "ln",
+  "owner": {
+   "cast": "double",
+   "value": 2.718281828459045
+  },
+  "args": []
+ },
+ {
+  "fn": "locate",
+  "owner": "hello",
+  "args": [
+   "ll"
+  ],
+  "sql": "locate({1}, {0})"
+ },
+ {
+  "fn": "locate",
+  "owner": "hello",
+  "args": [
+   "l",
+   4
+  ],
+  "sql": "locate({1}, {0}, {2})"
+ },
+ {
+  "fn": "locate",
+  "owner": "hello",
+  "args": [
+   "l",
+   0
+  ],
+  "sql": "locate({1}, {0}, {2})"
+ },
+ {
+  "fn": "locate",
+  "owner": "hello",
+  "args": [
+   "",
+   1
+  ],
+  "sql": "locate({1}, {0}, {2})"
+ },
+ {
   "fn": "log",
   "owner": 100,
   "args": [
@@ -555,6 +7087,34 @@
  {
   "fn": "log",
   "owner": 0,
+  "args": [
+   10
+  ]
+ },
+ {
+  "fn": "log",
+  "owner": 2,
+  "args": [
+   8
+  ]
+ },
+ {
+  "fn": "log",
+  "owner": 10,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "log",
+  "owner": 1,
+  "args": [
+   10
+  ]
+ },
+ {
+  "fn": "log",
+  "owner": -1,
   "args": [
    10
   ]
@@ -567,6 +7127,16 @@
  {
   "fn": "log10",
   "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "log10",
+  "owner": 1000,
+  "args": []
+ },
+ {
+  "fn": "log10",
+  "owner": -1,
   "args": []
  },
  {
@@ -590,8 +7160,23 @@
   "args": []
  },
  {
+  "fn": "log2",
+  "owner": 1024,
+  "args": []
+ },
+ {
+  "fn": "log2",
+  "owner": -1,
+  "args": []
+ },
+ {
   "fn": "lower",
   "owner": "ABC",
+  "args": []
+ },
+ {
+  "fn": "lower",
+  "owner": "\u00c9A",
   "args": []
  },
  {
@@ -603,8 +7188,57 @@
   ]
  },
  {
+  "fn": "lpad",
+  "owner": "ab",
+  "args": [
+   5,
+   "xy"
+  ]
+ },
+ {
+  "fn": "lpad",
+  "owner": "abcdef",
+  "args": [
+   3,
+   "x"
+  ]
+ },
+ {
+  "fn": "lpad",
+  "owner": "ab",
+  "args": [
+   5
+  ]
+ },
+ {
+  "fn": "lpad",
+  "owner": "ab",
+  "args": [
+   0,
+   "x"
+  ]
+ },
+ {
+  "fn": "lpad",
+  "owner": "ab",
+  "args": [
+   4,
+   ""
+  ]
+ },
+ {
   "fn": "ltrim",
   "owner": "  a",
+  "args": []
+ },
+ {
+  "fn": "ltrim",
+  "owner": "\t a",
+  "args": []
+ },
+ {
+  "fn": "ltrim",
+  "owner": "   ",
   "args": []
  },
  {
@@ -618,14 +7252,1228 @@
   "args": []
  },
  {
+  "fn": "luhn_check",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "luhn_check",
+  "owner": "4111-1111",
+  "args": []
+ },
+ {
+  "fn": "make_date",
+  "owner": 2026,
+  "args": [
+   2,
+   28
+  ]
+ },
+ {
+  "fn": "make_date",
+  "owner": 2026,
+  "args": [
+   2,
+   30
+  ]
+ },
+ {
+  "fn": "make_date",
+  "owner": 2024,
+  "args": [
+   2,
+   29
+  ]
+ },
+ {
+  "fn": "make_date",
+  "owner": 2026,
+  "args": [
+   13,
+   1
+  ]
+ },
+ {
+  "fn": "make_date",
+  "owner": 2026,
+  "args": [
+   0,
+   1
+  ]
+ },
+ {
+  "fn": "make_date",
+  "owner": 2026,
+  "args": [
+   1,
+   32
+  ]
+ },
+ {
+  "fn": "make_date",
+  "owner": 0,
+  "args": [
+   1,
+   1
+  ]
+ },
+ {
+  "fn": "make_timestamp",
+  "owner": 2026,
+  "args": [
+   8,
+   31,
+   10,
+   11,
+   12
+  ]
+ },
+ {
+  "fn": "make_timestamp",
+  "owner": 2026,
+  "args": [
+   8,
+   31,
+   10,
+   11,
+   12.5
+  ]
+ },
+ {
+  "fn": "make_timestamp",
+  "owner": 2026,
+  "args": [
+   8,
+   31,
+   10,
+   11,
+   60
+  ]
+ },
+ {
+  "fn": "make_timestamp",
+  "owner": 2026,
+  "args": [
+   2,
+   30,
+   0,
+   0,
+   0
+  ]
+ },
+ {
+  "fn": "make_timestamp",
+  "owner": 2026,
+  "args": [
+   8,
+   31,
+   24,
+   0,
+   0
+  ]
+ },
+ {
+  "fn": "make_timestamp",
+  "owner": 2026,
+  "args": [
+   8,
+   31,
+   10,
+   11,
+   12,
+   "America/New_York"
+  ]
+ },
+ {
+  "fn": "make_timestamp_ltz",
+  "owner": 2026,
+  "args": [
+   8,
+   31,
+   10,
+   11,
+   12
+  ]
+ },
+ {
+  "fn": "make_timestamp_ntz",
+  "owner": 2026,
+  "args": [
+   8,
+   31,
+   10,
+   11,
+   12.25
+  ]
+ },
+ {
+  "fn": "map",
+  "owner": 1,
+  "args": [
+   "a",
+   2,
+   "b"
+  ]
+ },
+ {
+  "fn": "map",
+  "owner": 1,
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "map",
+  "owner": 1,
+  "args": [
+   "a",
+   1,
+   "b"
+  ]
+ },
+ {
+  "fn": "map",
+  "owner": null,
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "map",
+  "owner": 1,
+  "args": [
+   "a",
+   "x",
+   "b"
+  ]
+ },
+ {
+  "fn": "map",
+  "owner": 1,
+  "args": [
+   2,
+   3,
+   4.5
+  ]
+ },
+ {
+  "fn": "map",
+  "owner": 1,
+  "args": [
+   2,
+   3,
+   {
+    "cast": "double",
+    "value": "4"
+   }
+  ]
+ },
+ {
+  "fn": "map",
+  "owner": 1.5,
+  "args": [
+   "a",
+   2,
+   "b"
+  ]
+ },
+ {
+  "fn": "map",
+  "owner": 1,
+  "args": [
+   {
+    "array": [
+     1
+    ]
+   },
+   2,
+   {
+    "array": [
+     2,
+     3
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "map",
+  "owner": 1,
+  "args": [
+   null,
+   2,
+   3
+  ]
+ },
+ {
+  "fn": "map",
+  "owner": 1,
+  "args": [
+   {
+    "array": [
+     1
+    ]
+   },
+   2,
+   {
+    "array": [
+     "x"
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "map",
+  "owner": "a",
+  "args": [
+   1,
+   "b",
+   2
+  ]
+ },
+ {
+  "fn": "map",
+  "owner": {
+   "cast": "date",
+   "value": "2026-01-02"
+  },
+  "args": [
+   "x"
+  ]
+ },
+ {
+  "fn": "map",
+  "owner": 1,
+  "args": [
+   "a",
+   2,
+   null
+  ]
+ },
+ {
+  "fn": "map_contains_key",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "map_contains_key",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "map_contains_key",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   {
+    "null": "int"
+   }
+  ]
+ },
+ {
+  "fn": "map_contains_key",
+  "owner": {
+   "null": "map<int,string>"
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "map_contains_key",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   "1"
+  ]
+ },
+ {
+  "fn": "map_contains_key",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   1.0
+  ]
+ },
+ {
+  "fn": "map_contains_key",
+  "owner": {
+   "map": [
+    [
+     "a",
+     1
+    ]
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "map_contains_key",
+  "owner": {
+   "map": [
+    [
+     "a",
+     1
+    ]
+   ]
+  },
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "map_contains_key",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "map_contains_key",
+  "owner": 1,
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "map_contains_key",
+  "owner": {
+   "map": [
+    [
+     1,
+     null
+    ]
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "map_contains_key",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ],
+    [
+     2,
+     "b"
+    ]
+   ]
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "map_contains_key",
+  "owner": {
+   "map": [
+    [
+     {
+      "cast": "date",
+      "value": "2026-01-01"
+     },
+     1
+    ]
+   ]
+  },
+  "args": [
+   {
+    "cast": "date",
+    "value": "2026-01-01"
+   }
+  ]
+ },
+ {
+  "fn": "map_contains_key",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   {
+    "cast": "double",
+    "value": "1"
+   }
+  ]
+ },
+ {
+  "fn": "map_entries",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ],
+    [
+     2,
+     "b"
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "map_entries",
+  "owner": {
+   "null": "map<int,string>"
+  },
+  "args": []
+ },
+ {
+  "fn": "map_entries",
+  "owner": {
+   "map": [
+    [
+     1,
+     null
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "map_entries",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "map_entries",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "map_entries",
+  "owner": {
+   "map": [
+    [
+     "k",
+     {
+      "array": [
+       1,
+       2
+      ]
+     }
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "map_entries",
+  "owner": {
+   "map": [
+    [
+     {
+      "cast": "date",
+      "value": "2026-01-01"
+     },
+     {
+      "cast": "decimal(5,2)",
+      "value": "1.50"
+     }
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "map_filter",
+  "owner": {
+   "map": [
+    [
+     "abc",
+     "b"
+    ],
+    [
+     "xyz",
+     "q"
+    ]
+   ]
+  },
+  "args": [
+   "contains"
+  ],
+  "sql": "map_filter({0}, (k, v) -> contains(k, v))"
+ },
+ {
+  "fn": "map_filter",
+  "owner": {
+   "map": [
+    [
+     "abc",
+     "z"
+    ]
+   ]
+  },
+  "args": [
+   "contains"
+  ],
+  "sql": "map_filter({0}, (k, v) -> contains(k, v))"
+ },
+ {
+  "fn": "map_filter",
+  "owner": {
+   "map": [
+    [
+     "abc",
+     null
+    ],
+    [
+     "xyz",
+     "x"
+    ]
+   ]
+  },
+  "args": [
+   "contains"
+  ],
+  "sql": "map_filter({0}, (k, v) -> contains(k, v))"
+ },
+ {
+  "fn": "map_filter",
+  "owner": {
+   "map": [
+    [
+     1,
+     1
+    ],
+    [
+     2,
+     3
+    ]
+   ]
+  },
+  "args": [
+   "equal_null"
+  ],
+  "sql": "map_filter({0}, (k, v) -> k <=> v)"
+ },
+ {
+  "fn": "map_filter",
+  "owner": {
+   "map": [
+    [
+     1,
+     null
+    ]
+   ]
+  },
+  "args": [
+   "equal_null"
+  ],
+  "sql": "map_filter({0}, (k, v) -> k <=> v)"
+ },
+ {
+  "fn": "map_filter",
+  "owner": {
+   "null": "map<int,int>"
+  },
+  "args": [
+   "equal_null"
+  ],
+  "sql": "map_filter({0}, (k, v) -> k <=> v)"
+ },
+ {
+  "fn": "map_filter",
+  "owner": {
+   "map": [
+    [
+     1,
+     1
+    ]
+   ]
+  },
+  "args": [
+   "abs"
+  ],
+  "sql": "map_filter({0}, (k, v) -> abs(k))"
+ },
+ {
+  "fn": "map_filter",
+  "owner": {
+   "map": [
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "args": [
+   "bogus"
+  ],
+  "sql": "map_filter({0}, (k, v) -> bogus(k, v))"
+ },
+ {
+  "fn": "map_filter",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   "equal_null"
+  ],
+  "sql": "map_filter({0}, (k, v) -> k <=> v)"
+ },
+ {
+  "fn": "map_filter",
+  "owner": {
+   "map": [
+    [
+     "abc",
+     "a"
+    ],
+    [
+     "abd",
+     "z"
+    ]
+   ]
+  },
+  "args": [
+   "startswith"
+  ],
+  "sql": "map_filter({0}, (k, v) -> startswith(k, v))"
+ },
+ {
+  "fn": "map_from_arrays",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "a",
+     "b"
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "map_from_arrays",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "a"
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "map_from_arrays",
+  "owner": {
+   "array": [
+    1,
+    1
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "a",
+     "b"
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "map_from_arrays",
+  "owner": {
+   "array": [
+    1,
+    null
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "a",
+     "b"
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "map_from_arrays",
+  "owner": {
+   "null": "array<int>"
+  },
+  "args": [
+   {
+    "array": [
+     "a"
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "map_from_arrays",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   {
+    "null": "array<string>"
+   }
+  ]
+ },
+ {
+  "fn": "map_from_arrays",
+  "owner": {
+   "array": []
+  },
+  "args": [
+   {
+    "array": []
+   }
+  ]
+ },
+ {
+  "fn": "map_from_arrays",
+  "owner": 1,
+  "args": [
+   {
+    "array": [
+     1
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "map_from_arrays",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "map_from_arrays",
+  "owner": {
+   "array": [
+    "a",
+    "b"
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     {
+      "array": [
+       1
+      ]
+     },
+     {
+      "array": [
+       2,
+       3
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "map_from_arrays",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     null,
+     null
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "mask",
+  "owner": "Ada-42",
+  "args": []
+ },
+ {
+  "fn": "mask",
+  "owner": "a1",
+  "args": [
+   "#",
+   "#",
+   "#"
+  ]
+ },
+ {
+  "fn": "mask",
+  "owner": "AbCd-1234",
+  "args": []
+ },
+ {
+  "fn": "mask",
+  "owner": "AbCd-1234",
+  "args": [
+   "*",
+   "_",
+   "9"
+  ]
+ },
+ {
+  "fn": "mask",
+  "owner": "\u00e91",
+  "args": []
+ },
+ {
   "fn": "md5",
   "owner": "abc",
   "args": []
  },
  {
+  "fn": "md5",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "md5",
+  "owner": "h\u00e9llo",
+  "args": []
+ },
+ {
+  "fn": "minute",
+  "owner": "2026-08-24 13:14:15",
+  "args": []
+ },
+ {
+  "fn": "mod",
+  "owner": -7,
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "mod",
+  "owner": 7,
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "mod",
+  "owner": 7,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "mod",
+  "owner": 7.5,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "mod",
+  "owner": -7.5,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "mod",
+  "owner": 10.25,
+  "args": [
+   0.5
+  ]
+ },
+ {
+  "fn": "mod",
+  "owner": {
+   "cast": "double",
+   "value": 7.5
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "mod",
+  "owner": {
+   "cast": "bigint",
+   "value": -7
+  },
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "mod",
+  "owner": {
+   "cast": "bigint",
+   "value": 7
+  },
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "mod",
+  "owner": 7.5,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "mod",
+  "owner": {
+   "cast": "double",
+   "value": 7.5
+  },
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "mod",
+  "owner": -7,
+  "args": [
+   -3
+  ]
+ },
+ {
+  "fn": "mod",
+  "owner": {
+   "cast": "bigint",
+   "value": -9223372036854775808
+  },
+  "args": [
+   -1
+  ]
+ },
+ {
   "fn": "month",
   "owner": "2026-08-31",
   "args": []
+ },
+ {
+  "fn": "month",
+  "owner": {
+   "cast": "date",
+   "value": "2026-08-31"
+  },
+  "args": []
+ },
+ {
+  "fn": "monthname",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "months_between",
+  "owner": "2026-03-15",
+  "args": [
+   "2026-01-15"
+  ]
+ },
+ {
+  "fn": "months_between",
+  "owner": "2026-03-16 12:00:00",
+  "args": [
+   "2026-01-15"
+  ]
+ },
+ {
+  "fn": "months_between",
+  "owner": "2026-03-31",
+  "args": [
+   "2026-02-28"
+  ]
+ },
+ {
+  "fn": "months_between",
+  "owner": "2026-03-15",
+  "args": [
+   "2026-01-15",
+   false
+  ]
+ },
+ {
+  "fn": "months_between",
+  "owner": "2026-03-16",
+  "args": [
+   "2026-01-15",
+   false
+  ]
+ },
+ {
+  "fn": "months_between",
+  "owner": "2026-03-16 12:00:00",
+  "args": [
+   "2026-01-15",
+   true
+  ]
+ },
+ {
+  "fn": "named_struct",
+  "owner": 1,
+  "args": [
+   "a"
+  ],
+  "sql": "named_struct({1}, {0})"
+ },
+ {
+  "fn": "named_struct",
+  "owner": 1,
+  "args": [
+   "a",
+   "b",
+   "x"
+  ],
+  "sql": "named_struct({1}, {0}, {2}, {3})"
+ },
+ {
+  "fn": "named_struct",
+  "owner": 1,
+  "args": [
+   "a",
+   "a",
+   2
+  ],
+  "sql": "named_struct({1}, {0}, {2}, {3})"
+ },
+ {
+  "fn": "named_struct",
+  "owner": null,
+  "args": [
+   "a",
+   "b",
+   null
+  ],
+  "sql": "named_struct({1}, {0}, {2}, {3})"
+ },
+ {
+  "fn": "named_struct",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   "a",
+   "b",
+   {
+    "map": [
+     [
+      "k",
+      2
+     ]
+    ]
+   }
+  ],
+  "sql": "named_struct({1}, {0}, {2}, {3})"
+ },
+ {
+  "fn": "named_struct",
+  "owner": 1,
+  "args": [
+   "a",
+   "b",
+   {
+    "cast": "decimal(5,2)",
+    "value": "1.50"
+   }
+  ],
+  "sql": "named_struct({1}, {0}, {2}, {3})"
+ },
+ {
+  "fn": "named_struct",
+  "owner": 1,
+  "args": [
+   null
+  ],
+  "sql": "named_struct({1}, {0})"
+ },
+ {
+  "fn": "named_struct",
+  "owner": 1,
+  "args": [
+   5
+  ],
+  "sql": "named_struct({1}, {0})"
+ },
+ {
+  "fn": "named_struct",
+  "owner": 1,
+  "args": [
+   "a",
+   "b"
+  ],
+  "sql": "named_struct({1}, {0}, {2})"
  },
  {
   "fn": "nanvl",
@@ -640,6 +8488,41 @@
   "args": []
  },
  {
+  "fn": "next_day",
+  "owner": "2026-08-24",
+  "args": [
+   "FRIDAY"
+  ]
+ },
+ {
+  "fn": "next_day",
+  "owner": "2026-08-24",
+  "args": [
+   "Monday"
+  ]
+ },
+ {
+  "fn": "next_day",
+  "owner": "2026-08-24",
+  "args": [
+   "Mo"
+  ]
+ },
+ {
+  "fn": "next_day",
+  "owner": "2026-08-24",
+  "args": [
+   "Mon"
+  ]
+ },
+ {
+  "fn": "next_day",
+  "owner": "2026-08-24",
+  "args": [
+   "xyz"
+  ]
+ },
+ {
   "fn": "nullif",
   "owner": "EU",
   "args": [
@@ -651,6 +8534,20 @@
   "owner": "US",
   "args": [
    "EU"
+  ]
+ },
+ {
+  "fn": "nullif",
+  "owner": 5,
+  "args": [
+   5
+  ]
+ },
+ {
+  "fn": "nullif",
+  "owner": 5,
+  "args": [
+   6
   ]
  },
  {
@@ -675,6 +8572,20 @@
   "owner": "x",
   "args": [
    "fallback"
+  ]
+ },
+ {
+  "fn": "nvl",
+  "owner": null,
+  "args": [
+   5
+  ]
+ },
+ {
+  "fn": "nvl",
+  "owner": 3,
+  "args": [
+   5
   ]
  },
  {
@@ -699,6 +8610,149 @@
   "args": []
  },
  {
+  "fn": "octet_length",
+  "owner": "h\u00e9llo",
+  "args": []
+ },
+ {
+  "fn": "octet_length",
+  "owner": "\u65e5\u672c",
+  "args": []
+ },
+ {
+  "fn": "overlay",
+  "owner": "abcdef",
+  "args": [
+   "XY",
+   2,
+   3
+  ],
+  "sql": "overlay({0} placing {1} from {2} for {3})"
+ },
+ {
+  "fn": "overlay",
+  "owner": "abcdef",
+  "args": [
+   "XY",
+   2
+  ],
+  "sql": "overlay({0} placing {1} from {2})"
+ },
+ {
+  "fn": "parse_url",
+  "owner": "https://user@example.com:8080/path/page?q=hello#frag",
+  "args": [
+   "HOST"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "https://example.com/path",
+  "args": [
+   "PATH"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "https://example.com/p?q=hello",
+  "args": [
+   "QUERY"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "https://example.com/p?q=hello",
+  "args": [
+   "QUERY",
+   "q"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "https://example.com/p?q=hello",
+  "args": [
+   "QUERY",
+   "zz"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "https://example.com/p",
+  "args": [
+   "QUERY"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "https://example.com",
+  "args": [
+   "PATH"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "https://example.com/p",
+  "args": [
+   "host"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "not a url",
+  "args": [
+   "HOST"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "mailto:ada@example.com",
+  "args": [
+   "PATH"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "https://example.com:8080/x",
+  "args": [
+   "PORT"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "ftp://example.com/file",
+  "args": [
+   "PROTOCOL"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "https://example.com/p#frag",
+  "args": [
+   "REF"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "https://user:pw@example.com",
+  "args": [
+   "USERINFO"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "https://example.com:8080/p?x=1",
+  "args": [
+   "AUTHORITY"
+  ]
+ },
+ {
+  "fn": "parse_url",
+  "owner": "https://example.com/p?x=1",
+  "args": [
+   "FILE"
+  ]
+ },
+ {
   "fn": "pmod",
   "owner": -7,
   "args": [
@@ -713,6 +8767,65 @@
   ]
  },
  {
+  "fn": "pmod",
+  "owner": -7.5,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "pmod",
+  "owner": 7,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "pmod",
+  "owner": {
+   "cast": "bigint",
+   "value": -7
+  },
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "pmod",
+  "owner": {
+   "cast": "double",
+   "value": -7.5
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "pmod",
+  "owner": {
+   "cast": "double",
+   "value": 7.5
+  },
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "pmod",
+  "owner": 7,
+  "args": [
+   -3
+  ]
+ },
+ {
+  "fn": "position",
+  "owner": "hello",
+  "args": [
+   "lo"
+  ],
+  "sql": "position({1}, {0})"
+ },
+ {
   "fn": "positive",
   "owner": -5,
   "args": []
@@ -725,6 +8838,37 @@
   ]
  },
  {
+  "fn": "pow",
+  "owner": 2,
+  "args": [
+   0.5
+  ]
+ },
+ {
+  "fn": "pow",
+  "owner": 0,
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "pow",
+  "owner": {
+   "cast": "double",
+   "value": 2.0
+  },
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "pow",
+  "owner": -8,
+  "args": [
+   0.333
+  ]
+ },
+ {
   "fn": "power",
   "owner": 2,
   "args": [
@@ -732,8 +8876,41 @@
   ]
  },
  {
+  "fn": "printf",
+  "owner": "%s=%d",
+  "args": [
+   "a",
+   1
+  ]
+ },
+ {
+  "fn": "quarter",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "quarter",
+  "owner": "2026-01-15",
+  "args": []
+ },
+ {
+  "fn": "quarter",
+  "owner": "2026-04-01",
+  "args": []
+ },
+ {
+  "fn": "quarter",
+  "owner": "2026-12-31",
+  "args": []
+ },
+ {
   "fn": "quote",
   "owner": "it's",
+  "args": []
+ },
+ {
+  "fn": "quote",
+  "owner": "a'b\\c",
   "args": []
  },
  {
@@ -742,11 +8919,378 @@
   "args": []
  },
  {
+  "fn": "rand",
+  "owner": null,
+  "args": [
+   42
+  ],
+  "sql": "rand({1})"
+ },
+ {
+  "fn": "rand",
+  "owner": null,
+  "args": [
+   0
+  ],
+  "sql": "rand({1})"
+ },
+ {
+  "fn": "rand",
+  "owner": null,
+  "args": [
+   -7
+  ],
+  "sql": "rand({1})"
+ },
+ {
+  "fn": "randn",
+  "owner": null,
+  "args": [
+   42
+  ],
+  "sql": "randn({1})"
+ },
+ {
+  "fn": "random",
+  "owner": null,
+  "args": [
+   42
+  ],
+  "sql": "random({1})"
+ },
+ {
+  "fn": "randstr",
+  "owner": 10,
+  "args": [
+   42
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 10,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 10,
+  "args": [
+   -7
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 0,
+  "args": [
+   42
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 1,
+  "args": [
+   42
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 62,
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 100,
+  "args": [
+   123456789
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 16,
+  "args": [
+   9223372036854775807
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 16,
+  "args": [
+   -9223372036854775808
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": -1,
+  "args": [
+   42
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": null,
+  "args": [
+   42
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 10,
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": "10",
+  "args": [
+   42
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": {
+   "cast": "bigint",
+   "value": 10
+  },
+  "args": [
+   42
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 10,
+  "args": [
+   42.5
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 10,
+  "args": [
+   "42"
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 2147483648,
+  "args": [
+   42
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 5,
+  "args": [
+   2147483647
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 5,
+  "args": [
+   -2147483648
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 3,
+  "args": [
+   100
+  ]
+ },
+ {
+  "fn": "randstr",
+  "owner": 3,
+  "args": [
+   101
+  ]
+ },
+ {
+  "fn": "regexp_count",
+  "owner": "a1b22c333",
+  "args": [
+   "[0-9]+"
+  ]
+ },
+ {
+  "fn": "regexp_count",
+  "owner": "abc",
+  "args": [
+   "[0-9]+"
+  ]
+ },
+ {
+  "fn": "regexp_extract",
+  "owner": "order 12345 shipped",
+  "args": [
+   "([0-9]+)"
+  ]
+ },
+ {
+  "fn": "regexp_extract",
+  "owner": "ab",
+  "args": [
+   "(a)(b)",
+   2
+  ]
+ },
+ {
+  "fn": "regexp_extract",
+  "owner": "no digits here",
+  "args": [
+   "([0-9]+)"
+  ]
+ },
+ {
+  "fn": "regexp_extract",
+  "owner": "100-200",
+  "args": [
+   "(\\d+)-(\\d+)",
+   2
+  ]
+ },
+ {
+  "fn": "regexp_extract",
+  "owner": "100-200",
+  "args": [
+   "(\\d+)-(\\d+)",
+   0
+  ]
+ },
+ {
+  "fn": "regexp_extract",
+  "owner": "100-200",
+  "args": [
+   "(\\d+)-(\\d+)",
+   3
+  ]
+ },
+ {
+  "fn": "regexp_extract",
+  "owner": "foo",
+  "args": [
+   "bar",
+   0
+  ]
+ },
+ {
+  "fn": "regexp_extract",
+  "owner": "a",
+  "args": [
+   "(x)?a",
+   1
+  ]
+ },
+ {
+  "fn": "regexp_extract_all",
+  "owner": "a1b22c333",
+  "args": [
+   "([0-9]+)",
+   1
+  ]
+ },
+ {
+  "fn": "regexp_extract_all",
+  "owner": "a1b22c333",
+  "args": [
+   "[0-9]+",
+   0
+  ]
+ },
+ {
+  "fn": "regexp_extract_all",
+  "owner": "none",
+  "args": [
+   "([0-9]+)",
+   1
+  ]
+ },
+ {
+  "fn": "regexp_instr",
+  "owner": "order 12345",
+  "args": [
+   "[0-9]+"
+  ]
+ },
+ {
+  "fn": "regexp_instr",
+  "owner": "no match",
+  "args": [
+   "[0-9]+"
+  ]
+ },
+ {
   "fn": "regexp_replace",
   "owner": "ada@x.com",
   "args": [
    "^[a-z]+@",
    "redacted@"
+  ]
+ },
+ {
+  "fn": "regexp_replace",
+  "owner": "a1b22",
+  "args": [
+   "[0-9]+",
+   "#"
+  ]
+ },
+ {
+  "fn": "regexp_replace",
+  "owner": "ab",
+  "args": [
+   "(a)(b)",
+   "$2$1"
+  ]
+ },
+ {
+  "fn": "regexp_replace",
+  "owner": "ab",
+  "args": [
+   "(a)",
+   "$1x"
+  ]
+ },
+ {
+  "fn": "regexp_replace",
+  "owner": "a.b",
+  "args": [
+   "\\.",
+   "-"
+  ]
+ },
+ {
+  "fn": "regexp_replace",
+  "owner": "abc",
+  "args": [
+   "",
+   "-"
+  ]
+ },
+ {
+  "fn": "regexp_replace",
+  "owner": "hello",
+  "args": [
+   "l+",
+   ""
+  ]
+ },
+ {
+  "fn": "regexp_replace",
+  "owner": "a1",
+  "args": [
+   "\\d",
+   "\\$"
+  ]
+ },
+ {
+  "fn": "regexp_substr",
+  "owner": "order 12345 shipped",
+  "args": [
+   "([0-9]+)"
   ]
  },
  {
@@ -761,6 +9305,13 @@
   "owner": "ab",
   "args": [
    -1
+  ]
+ },
+ {
+  "fn": "repeat",
+  "owner": "\u00e9",
+  "args": [
+   3
   ]
  },
  {
@@ -779,8 +9330,44 @@
   ]
  },
  {
+  "fn": "replace",
+  "owner": "abc",
+  "args": [
+   ""
+  ]
+ },
+ {
+  "fn": "replace",
+  "owner": "aaa",
+  "args": [
+   "a",
+   "bb"
+  ]
+ },
+ {
+  "fn": "replace",
+  "owner": "abc",
+  "args": [
+   "x",
+   "y"
+  ]
+ },
+ {
+  "fn": "replace",
+  "owner": "abc",
+  "args": [
+   null,
+   "y"
+  ]
+ },
+ {
   "fn": "reverse",
   "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "reverse",
+  "owner": "",
   "args": []
  },
  {
@@ -795,6 +9382,13 @@
   "owner": "abc",
   "args": [
    -1
+  ]
+ },
+ {
+  "fn": "right",
+  "owner": "h\u00e9llo",
+  "args": [
+   3
   ]
  },
  {
@@ -820,6 +9414,124 @@
   ]
  },
  {
+  "fn": "round",
+  "owner": 2.567,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": 1234.5678,
+  "args": [
+   -2
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": -2.5,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": 15,
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": {
+   "cast": "double",
+   "value": 2.5
+  },
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": {
+   "cast": "double",
+   "value": -1.5
+  },
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": {
+   "cast": "double",
+   "value": 2.675
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": 0.285,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": 125,
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": 1234567.891,
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": 99.995,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": {
+   "cast": "bigint",
+   "value": 9223372036854775807
+  },
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": {
+   "cast": "double",
+   "value": 1234.5678
+  },
+  "args": [
+   -2
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": null,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": 5,
+  "args": []
+ },
+ {
   "fn": "rpad",
   "owner": "ab",
   "args": [
@@ -828,13 +9540,785 @@
   ]
  },
  {
+  "fn": "rpad",
+  "owner": "ab",
+  "args": [
+   5,
+   "xy"
+  ]
+ },
+ {
+  "fn": "rpad",
+  "owner": "abcdef",
+  "args": [
+   3,
+   "x"
+  ]
+ },
+ {
+  "fn": "rpad",
+  "owner": "ab",
+  "args": [
+   5
+  ]
+ },
+ {
   "fn": "rtrim",
   "owner": "a  ",
   "args": []
  },
  {
+  "fn": "rtrim",
+  "owner": "a \n",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":1,\"b\":\"x\"}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[1,2]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":[{\"b\":1.5}],\"c\":null}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "1",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "\"x\"",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "null",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "not json",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": {
+   "cast": "string",
+   "value": null
+  },
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":1,\"a\":\"x\"}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":12345678901234567890}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":1.5e3}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":true}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[1,\"a\"]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":{\"b\":{}}}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":3000000000}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":1.0}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":0.5,\"b\":-1}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"B\":1,\"a\":2}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":[]}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":[null]}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":[1,null]}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":[1,2.5]}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[{\"a\":1},{\"b\":2}]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":\"2026-01-01\"}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a b\":1}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"b\":1,\"a\":2}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"b\":1,\"B\":2,\"a\":3}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[1,true]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[1,[1]]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[{\"a\":1},[1]]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[[1],[2.5]]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[1.5, 12345678901234567890]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[12345678901234567890, 1]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":123456789012345678901234567890123456789}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":1e400}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":-0}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":0.0000001}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":[{\"b\":1},{\"b\":\"x\"}]}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":[[]]}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":[{}]}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[{},{\"a\":1}]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":{}}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":{},\"b\":1}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[true,null]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[null]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":null,\"b\":[null]}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[1,2.5,\"x\"]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":\"x\",\"a\":\"y\"}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"\":1}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a.b\":1,\"c-d\":2,\"1x\":3,\"\u00e9\":4}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"`\":1}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":9223372036854775807}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":9223372036854775808}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":-9223372036854775809}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":1.5e-3}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":[1,\"a\",true]}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "true",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "1.5",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":1} trailing",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"_x\":1,\"a1\":2,\"1\":3,\"A_b\":4}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "[{}]",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":[1,[2]]}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":[[1],{\"b\":2}]}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":{\"b\":1},\"c\":[{\"d\":[1.5]}]}",
+  "args": []
+ },
+ {
+  "fn": "schema_of_json",
+  "owner": "{\"a\":\"x\ty\"}",
+  "args": []
+ },
+ {
   "fn": "sec",
   "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "second",
+  "owner": "2026-08-24 13:14:15",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hi there! Good morning.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello, world. How are you? Fine!",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Dr. Smith went to Washington. He arrived at 5 p.m. yesterday.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Mr. Jones paid $3.50 for it. Really!",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "multiple    spaces   here.   And   there.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": null,
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "...",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "!?.,;:",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "   ",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "\u00dcn\u00efcode l\u00ebtters w\u00f6rk. \u00c7a va? Tr\u00e8s bien!",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "\u65e5\u672c\u8a9e\u306e\u6587\u7ae0\u3067\u3059\u3002\u6b21\u306e\u6587\u3067\u3059\u3002",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "I have 3 apples and 4.5 pears. 100% sure.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Don't stop. It's John's book. 'Quoted' words and rock'n'roll.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "end with no punct",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "One. Two. Three.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "a.b.c is a thing. e.g. this one",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Visit www.example.com for more. Or email a@b.com now.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "He said \"Hello.\" Then left.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "He said \"Hello!\" Then left.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Wait... what? No!!! Yes.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "line one.\nline two.\n\nline three",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "tab\tseparated\twords. ok",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "hyphen-ated words and under_scores here",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "3.14 is pi. 2.71 is e.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "U.S.A. is big. The U.S. is large.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "a1b2 c3d4. 5 6",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "_under _score",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "'quoted'",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "'",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "it's.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "rock'n'roll 'n' roll",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "a,b;c:d",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "1,000 and 1.5 and 1:30 and a.m. and 3/4",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "email@example.com is mine.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "x.y",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "x. y",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "x .y",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello.World",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello. world",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello!world",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello?World",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "What?! No.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "(Parenthesis.) Next one.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Em\u2014dash and en\u2013dash.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "ellipsis\u2026 next.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "na\u00efve caf\u00e9 r\u00e9sum\u00e9",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "\u00df and \u01c5 and \u00aa",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "\u0663 arabic digit and \u00bd fraction",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "a\u00a0b nbsp",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "emoji \ud83d\ude00 here. \ud83d\ude00",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "x\u200by zero-width",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "\ud835\udc9c math script A. next",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello world",
+  "args": [
+   "en"
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello world",
+  "args": [
+   "en",
+   "US"
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello world",
+  "args": [
+   "fr",
+   "FR"
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello world",
+  "args": [
+   "xx"
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello world",
+  "args": [
+   "EN",
+   "us"
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello world",
+  "args": [
+   null,
+   "US"
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello world",
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello world",
+  "args": [
+   "en",
+   null
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello world",
+  "args": [
+   ""
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello world",
+  "args": [
+   "",
+   ""
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello world",
+  "args": [
+   "en",
+   ""
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": null,
+  "args": [
+   "en"
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hi there! Good morning.",
+  "args": [
+   "en",
+   "US"
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "",
+  "args": [
+   "en"
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": 123,
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": 4.5,
+  "args": []
+ },
+ {
+  "fn": "sha",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "sha1",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "sha1",
+  "owner": "",
   "args": []
  },
  {
@@ -852,6 +10336,72 @@
   ]
  },
  {
+  "fn": "sha2",
+  "owner": "abc",
+  "args": [
+   224
+  ]
+ },
+ {
+  "fn": "sha2",
+  "owner": "abc",
+  "args": [
+   384
+  ]
+ },
+ {
+  "fn": "sha2",
+  "owner": "abc",
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "sha2",
+  "owner": "abc",
+  "args": [
+   123
+  ]
+ },
+ {
+  "fn": "sha2",
+  "owner": "",
+  "args": [
+   256
+  ]
+ },
+ {
+  "fn": "shiftleft",
+  "owner": 1,
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "shiftright",
+  "owner": 16,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "shiftrightunsigned",
+  "owner": -1,
+  "args": [
+   60
+  ]
+ },
+ {
+  "fn": "shiftrightunsigned",
+  "owner": {
+   "cast": "bigint",
+   "value": -8
+  },
+  "args": [
+   1
+  ]
+ },
+ {
   "fn": "sign",
   "owner": -5,
   "args": []
@@ -859,6 +10409,27 @@
  {
   "fn": "sign",
   "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "sign",
+  "owner": {
+   "cast": "double",
+   "value": -2.5
+  },
+  "args": []
+ },
+ {
+  "fn": "sign",
+  "owner": -2.5,
+  "args": []
+ },
+ {
+  "fn": "sign",
+  "owner": {
+   "cast": "double",
+   "value": 0.0
+  },
   "args": []
  },
  {
@@ -882,6 +10453,16 @@
   "args": []
  },
  {
+  "fn": "smallint",
+  "owner": "40000",
+  "args": []
+ },
+ {
+  "fn": "smallint",
+  "owner": "-7",
+  "args": []
+ },
+ {
   "fn": "soundex",
   "owner": "Robert",
   "args": []
@@ -892,9 +10473,88 @@
   "args": []
  },
  {
+  "fn": "soundex",
+  "owner": "Tymczak",
+  "args": []
+ },
+ {
+  "fn": "soundex",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "soundex",
+  "owner": "123",
+  "args": []
+ },
+ {
+  "fn": "soundex",
+  "owner": "a",
+  "args": []
+ },
+ {
+  "fn": "soundex",
+  "owner": "Pfister",
+  "args": []
+ },
+ {
   "fn": "space",
   "owner": 3,
   "args": []
+ },
+ {
+  "fn": "space",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "space",
+  "owner": -1,
+  "args": []
+ },
+ {
+  "fn": "split",
+  "owner": "a,b,c",
+  "args": [
+   ","
+  ]
+ },
+ {
+  "fn": "split",
+  "owner": "a1b22c",
+  "args": [
+   "[0-9]+"
+  ]
+ },
+ {
+  "fn": "split",
+  "owner": "a,b,c",
+  "args": [
+   ",",
+   2
+  ]
+ },
+ {
+  "fn": "split",
+  "owner": "abc",
+  "args": [
+   ""
+  ]
+ },
+ {
+  "fn": "split",
+  "owner": "a,b,,",
+  "args": [
+   ","
+  ]
+ },
+ {
+  "fn": "split",
+  "owner": "a,b,,",
+  "args": [
+   ",",
+   -1
+  ]
  },
  {
   "fn": "split_part",
@@ -902,6 +10562,46 @@
   "args": [
    ",",
    2
+  ]
+ },
+ {
+  "fn": "split_part",
+  "owner": "a,b,c",
+  "args": [
+   ",",
+   0
+  ]
+ },
+ {
+  "fn": "split_part",
+  "owner": "a,b,c",
+  "args": [
+   ",",
+   5
+  ]
+ },
+ {
+  "fn": "split_part",
+  "owner": "a,b,c",
+  "args": [
+   ",",
+   -1
+  ]
+ },
+ {
+  "fn": "split_part",
+  "owner": "",
+  "args": [
+   ",",
+   1
+  ]
+ },
+ {
+  "fn": "split_part",
+  "owner": "abc",
+  "args": [
+   "",
+   1
   ]
  },
  {
@@ -915,6 +10615,19 @@
   "args": []
  },
  {
+  "fn": "sqrt",
+  "owner": {
+   "cast": "double",
+   "value": 2.0
+  },
+  "args": []
+ },
+ {
+  "fn": "sqrt",
+  "owner": 0,
+  "args": []
+ },
+ {
   "fn": "startswith",
   "owner": "hello",
   "args": [
@@ -922,9 +10635,219 @@
   ]
  },
  {
+  "fn": "startswith",
+  "owner": null,
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "startswith",
+  "owner": "abc",
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "startswith",
+  "owner": "abc",
+  "args": [
+   ""
+  ]
+ },
+ {
   "fn": "string",
   "owner": 42,
   "args": []
+ },
+ {
+  "fn": "string",
+  "owner": {
+   "cast": "double",
+   "value": 10000000000.0
+  },
+  "args": []
+ },
+ {
+  "fn": "string",
+  "owner": {
+   "cast": "double",
+   "value": 1e-05
+  },
+  "args": []
+ },
+ {
+  "fn": "string",
+  "owner": {
+   "cast": "double",
+   "value": 100.0
+  },
+  "args": []
+ },
+ {
+  "fn": "string",
+  "owner": {
+   "cast": "double",
+   "value": 123456789.0
+  },
+  "args": []
+ },
+ {
+  "fn": "string",
+  "owner": {
+   "cast": "double",
+   "value": 0.001
+  },
+  "args": []
+ },
+ {
+  "fn": "string",
+  "owner": 1.5,
+  "args": []
+ },
+ {
+  "fn": "string",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-08-31 10:11:12.5"
+  },
+  "args": []
+ },
+ {
+  "fn": "string",
+  "owner": {
+   "cast": "date",
+   "value": "2026-08-31"
+  },
+  "args": []
+ },
+ {
+  "fn": "string",
+  "owner": false,
+  "args": []
+ },
+ {
+  "fn": "struct",
+  "owner": 1,
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "struct",
+  "owner": 1,
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "struct",
+  "owner": null,
+  "args": []
+ },
+ {
+  "fn": "struct",
+  "owner": 1,
+  "args": [
+   {
+    "array": [
+     1,
+     2
+    ]
+   },
+   {
+    "map": [
+     [
+      "a",
+      1
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "struct",
+  "owner": {
+   "cast": "double",
+   "value": "1.5"
+  },
+  "args": [
+   true,
+   {
+    "cast": "date",
+    "value": "2026-01-02"
+   }
+  ]
+ },
+ {
+  "fn": "struct",
+  "owner": {
+   "array": [
+    1,
+    null
+   ]
+  },
+  "args": [
+   {
+    "array": []
+   }
+  ]
+ },
+ {
+  "fn": "struct",
+  "owner": 1,
+  "args": [],
+  "sql": "(select struct(a) from (select {0} as a))",
+  "ownerName": "a"
+ },
+ {
+  "fn": "struct",
+  "owner": 1,
+  "args": [
+   2,
+   "x"
+  ],
+  "sql": "(select struct(a, 2, b) from (select {0} as a, {2} as b))",
+  "ownerName": "a",
+  "argNames": [
+   "",
+   "b"
+  ]
+ },
+ {
+  "fn": "struct",
+  "owner": 1,
+  "args": [
+   1
+  ],
+  "sql": "(select struct(a, a) from (select {0} as a))",
+  "ownerName": "a",
+  "argNames": [
+   "a"
+  ]
+ },
+ {
+  "fn": "struct",
+  "owner": 1,
+  "args": [
+   5
+  ],
+  "sql": "(select struct({0}, c) from (select {1} as c))",
+  "argNames": [
+   "c"
+  ]
+ },
+ {
+  "fn": "struct",
+  "owner": 1,
+  "args": [
+   "x"
+  ],
+  "sql": "(select struct(c, d) from (select {0} as c, {1} as d))",
+  "ownerName": "c",
+  "argNames": [
+   "d"
+  ]
  },
  {
   "fn": "substr",
@@ -935,8 +10858,77 @@
   ]
  },
  {
+  "fn": "substr",
+  "owner": "abcdef",
+  "args": [
+   -2
+  ]
+ },
+ {
+  "fn": "substr",
+  "owner": "abcdef",
+  "args": [
+   0
+  ]
+ },
+ {
   "fn": "substring",
   "owner": "abcdef",
+  "args": [
+   2,
+   3
+  ]
+ },
+ {
+  "fn": "substring",
+  "owner": "abcdef",
+  "args": [
+   0,
+   2
+  ]
+ },
+ {
+  "fn": "substring",
+  "owner": "abcdef",
+  "args": [
+   -3,
+   2
+  ]
+ },
+ {
+  "fn": "substring",
+  "owner": "abcdef",
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "substring",
+  "owner": "abcdef",
+  "args": [
+   2,
+   -1
+  ]
+ },
+ {
+  "fn": "substring",
+  "owner": "abcdef",
+  "args": [
+   10,
+   2
+  ]
+ },
+ {
+  "fn": "substring",
+  "owner": "abcdef",
+  "args": [
+   -10,
+   3
+  ]
+ },
+ {
+  "fn": "substring",
+  "owner": "h\u00e9llo",
   "args": [
    2,
    3
@@ -959,6 +10951,54 @@
   ]
  },
  {
+  "fn": "substring_index",
+  "owner": "a.b.c",
+  "args": [
+   ".",
+   0
+  ]
+ },
+ {
+  "fn": "substring_index",
+  "owner": "a.b.c",
+  "args": [
+   ".",
+   5
+  ]
+ },
+ {
+  "fn": "substring_index",
+  "owner": "a.b.c",
+  "args": [
+   ".",
+   -5
+  ]
+ },
+ {
+  "fn": "substring_index",
+  "owner": "a..b",
+  "args": [
+   ".",
+   2
+  ]
+ },
+ {
+  "fn": "substring_index",
+  "owner": "abc",
+  "args": [
+   "",
+   1
+  ]
+ },
+ {
+  "fn": "substring_index",
+  "owner": "h\u00e9llo w\u00f6rld",
+  "args": [
+   "\u00f6",
+   1
+  ]
+ },
+ {
   "fn": "tan",
   "owner": 0,
   "args": []
@@ -969,9 +11009,3963 @@
   "args": []
  },
  {
+  "fn": "timestamp",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "timestamp",
+  "owner": "2026-08-31 10:11",
+  "args": []
+ },
+ {
+  "fn": "timestamp",
+  "owner": "2026-08-31T10:11:12.123456789",
+  "args": []
+ },
+ {
+  "fn": "timestamp",
+  "owner": "2026-08-31 10:11:12+02:00",
+  "args": []
+ },
+ {
+  "fn": "timestamp",
+  "owner": "2026-08-31 10:11:12 UTC",
+  "args": []
+ },
+ {
+  "fn": "timestamp",
+  "owner": "2026-08-31 10:11:12Z",
+  "args": []
+ },
+ {
+  "fn": "timestamp",
+  "owner": "2026-08-31 25:00:00",
+  "args": []
+ },
+ {
+  "fn": "timestamp",
+  "owner": {
+   "cast": "date",
+   "value": "2026-08-31"
+  },
+  "args": []
+ },
+ {
+  "fn": "timestamp",
+  "owner": 1788171072,
+  "args": []
+ },
+ {
+  "fn": "timestamp",
+  "owner": {
+   "cast": "double",
+   "value": 1788171072.5
+  },
+  "args": []
+ },
+ {
+  "fn": "timestamp",
+  "owner": "2026-08-31 10:11:12.5",
+  "args": []
+ },
+ {
+  "fn": "timestamp_micros",
+  "owner": 1000000,
+  "args": []
+ },
+ {
+  "fn": "timestamp_millis",
+  "owner": 1000,
+  "args": []
+ },
+ {
+  "fn": "timestamp_millis",
+  "owner": -1000,
+  "args": []
+ },
+ {
+  "fn": "timestamp_seconds",
+  "owner": 86400,
+  "args": []
+ },
+ {
+  "fn": "timestamp_seconds",
+  "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "timestampadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "DAY",
+   1
+  ],
+  "sql": "timestampadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "timestampadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MONTH",
+   1
+  ],
+  "sql": "timestampadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "timestampadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "HOUR",
+   -11
+  ],
+  "sql": "timestampadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "timestampadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "WEEK",
+   2
+  ],
+  "sql": "timestampadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "timestampadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "YEAR",
+   1
+  ],
+  "sql": "timestampadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "timestampadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "QUARTER",
+   1
+  ],
+  "sql": "timestampadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "timestampadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MINUTE",
+   90
+  ],
+  "sql": "timestampadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "timestampadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "SECOND",
+   59
+  ],
+  "sql": "timestampadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "timestampadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MILLISECOND",
+   1500
+  ],
+  "sql": "timestampadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "timestampadd",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MICROSECOND",
+   1
+  ],
+  "sql": "timestampadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "timestampadd",
+  "owner": "2024-02-29 10:00:00",
+  "args": [
+   "YEAR",
+   1
+  ],
+  "sql": "timestampadd({u1}, {2}, {0})"
+ },
+ {
+  "fn": "timestampdiff",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "DAY",
+   "2026-03-01 09:00:00"
+  ],
+  "sql": "timestampdiff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "timestampdiff",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MONTH",
+   "2026-02-28 10:00:00"
+  ],
+  "sql": "timestampdiff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "timestampdiff",
+  "owner": "2026-01-31 10:00:00",
+  "args": [
+   "MONTH",
+   "2026-03-31 09:59:59"
+  ],
+  "sql": "timestampdiff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "timestampdiff",
+  "owner": "2026-03-01 10:00:00",
+  "args": [
+   "HOUR",
+   "2026-01-31 10:00:00"
+  ],
+  "sql": "timestampdiff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "timestampdiff",
+  "owner": "2026-01-01 00:00:00",
+  "args": [
+   "YEAR",
+   "2028-12-31 23:59:59"
+  ],
+  "sql": "timestampdiff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "timestampdiff",
+  "owner": "2026-01-01 00:00:00",
+  "args": [
+   "QUARTER",
+   "2026-12-31 23:59:59"
+  ],
+  "sql": "timestampdiff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "timestampdiff",
+  "owner": "2026-01-01 00:00:00",
+  "args": [
+   "WEEK",
+   "2026-01-30 00:00:00"
+  ],
+  "sql": "timestampdiff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "timestampdiff",
+  "owner": "2026-01-01 00:00:00",
+  "args": [
+   "MINUTE",
+   "2026-01-01 01:30:59"
+  ],
+  "sql": "timestampdiff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "timestampdiff",
+  "owner": "2026-01-01 00:00:00",
+  "args": [
+   "SECOND",
+   "2025-12-31 23:59:00"
+  ],
+  "sql": "timestampdiff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "timestampdiff",
+  "owner": "2026-01-01 00:00:00",
+  "args": [
+   "MILLISECOND",
+   "2026-01-01 00:00:01.5"
+  ],
+  "sql": "timestampdiff({u1}, {0}, {2})"
+ },
+ {
+  "fn": "tinyint",
+  "owner": "200",
+  "args": []
+ },
+ {
+  "fn": "tinyint",
+  "owner": "100",
+  "args": []
+ },
+ {
+  "fn": "to_binary",
+  "owner": "616263",
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "616263",
+  "args": [
+   "HEX"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "abc",
+  "args": [
+   "utf-8"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "abc",
+  "args": [
+   "UTF-8"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "abc",
+  "args": [
+   "utf8"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "YWJj",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "YWJj",
+  "args": [
+   "BASE64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "to_binary",
+  "owner": "616263",
+  "args": []
+ },
+ {
+  "fn": "to_binary",
+  "owner": "abc",
+  "args": [
+   "ascii"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "abc",
+  "args": [
+   "utf-16"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "abc",
+  "args": [
+   "bogus"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "abc",
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": {
+   "cast": "string",
+   "value": null
+  },
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "abc",
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "1",
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "zz",
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "",
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "!!!",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "YWJ",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "YQ==",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "YQ",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "\u00e9",
+  "args": [
+   "utf-8"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": 616263,
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "abc",
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "",
+  "args": [
+   "utf-8"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "Y",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "YQ=",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "=YQ",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "YQ==YQ==",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "YWJj=",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "YW-_",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "====",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "Y===",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "ab!c",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "YQ==\n",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "YWJjZA==",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "YWJjZA=",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "YWJjZA",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "YWJjZ",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "=",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "\u00e9",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "abc",
+  "args": [
+   "hex",
+   "x"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": {
+   "cast": "double",
+   "value": "1.5"
+  },
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": true,
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "ABCDEF",
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "0a0B",
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": " 61",
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "61 ",
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "to_binary",
+  "owner": "+1",
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   ""
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "abc"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "X"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "99.99.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "$$99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "9,,9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   ",99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "99,"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "9.9,9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "9$9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "99$"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "S99S"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "MI99MI"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "99PRS"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "PR99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "99 "
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "$"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "S"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "$S99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "9.9$"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "9PR9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "9S9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "9,.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "G99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": null,
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": null,
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": null,
+  "args": [
+   "abc"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -1234,
+  "args": [
+   "9999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -1234,
+  "args": [
+   "S9999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 1234,
+  "args": [
+   "S9999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 1234,
+  "args": [
+   "9999S"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -1234,
+  "args": [
+   "9999S"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -1234,
+  "args": [
+   "9999MI"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 1234,
+  "args": [
+   "9999MI"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -1234,
+  "args": [
+   "9999PR"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 1234,
+  "args": [
+   "9999PR"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -1234,
+  "args": [
+   "MI9999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -1234,
+  "args": [
+   "S$9999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -1234,
+  "args": [
+   "$9999S"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12345,
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -12345,
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 454,
+  "args": [
+   "9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 1234,
+  "args": [
+   "9,99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 123.456,
+  "args": [
+   "999.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 123.456,
+  "args": [
+   "999.99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0.05,
+  "args": [
+   "9.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 99.95,
+  "args": [
+   "99.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0.5,
+  "args": [
+   "9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -1.5,
+  "args": [
+   "9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12345,
+  "args": [
+   "S$9,99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -12345,
+  "args": [
+   "9,99PR"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 454,
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 454,
+  "args": [
+   "9999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 454,
+  "args": [
+   "0000"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 454,
+  "args": [
+   "0999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 454.5,
+  "args": [
+   "999.99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 454.5,
+  "args": [
+   "999D99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 454,
+  "args": [
+   "999."
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 454,
+  "args": [
+   ".999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 1234567,
+  "args": [
+   "9,999,999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 1234567,
+  "args": [
+   "9G999G999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "9,999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "0,000"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 1234,
+  "args": [
+   "$9,999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 1234,
+  "args": [
+   "9,999$"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 1234,
+  "args": [
+   "$9999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "0"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "90"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "09"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "9.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "0.0"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   ".9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "S99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "99S"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "MI99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "9PR"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "9,9,0,9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "9,9,9,9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "$0,099.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "$99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "$09"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "9."
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "99."
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "S99."
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "99.S"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0,
+  "args": [
+   "9.S"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0.5,
+  "args": [
+   ".9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0.5,
+  "args": [
+   "9.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0.5,
+  "args": [
+   "99.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0.5,
+  "args": [
+   "09.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0.5,
+  "args": [
+   "S9.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -0.5,
+  "args": [
+   "9.9PR"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -0.5,
+  "args": [
+   "99.9PR"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -0.5,
+  "args": [
+   "9.9MI"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -0.5,
+  "args": [
+   "S$99.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0.5,
+  "args": [
+   "$99.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 0.5,
+  "args": [
+   "$.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -5,
+  "args": [
+   "$.9PR"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -5,
+  "args": [
+   "$9.PR"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -5,
+  "args": [
+   "$99.9PR"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 5,
+  "args": [
+   "S99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -5,
+  "args": [
+   "S99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 5,
+  "args": [
+   "MI$99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -5,
+  "args": [
+   "S$99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 5,
+  "args": [
+   "99.9S"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 5,
+  "args": [
+   "9PR"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 5,
+  "args": [
+   "S9PR"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -12,
+  "args": [
+   "S99PR"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "S99MI"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -12,
+  "args": [
+   "MI99S"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "s99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "99mi"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "99d9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "9g9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12,
+  "args": [
+   "99.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 1000.5,
+  "args": [
+   "9,999.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 1000.5,
+  "args": [
+   "09,999.99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 5,
+  "args": [
+   "9,9,9,9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 5,
+  "args": [
+   "0,9,9,9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 5,
+  "args": [
+   "9,0,9,9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 12345,
+  "args": [
+   "00,000"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": 9223372036854775807,
+  "args": [
+   "9999999999999999999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": -9223372036854775808,
+  "args": [
+   "9999999999999999999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "double",
+   "value": 1234.5
+  },
+  "args": [
+   "9999.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "double",
+   "value": -0.1
+  },
+  "args": [
+   "9.99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "double",
+   "value": 0.0
+  },
+  "args": [
+   "9.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "double",
+   "value": 1e+20
+  },
+  "args": [
+   "9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "double",
+   "value": 1000000000000000.0
+  },
+  "args": [
+   "9999999999999999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "double",
+   "value": 1e-05
+  },
+  "args": [
+   "9.99999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "double",
+   "value": 1.2345678901234567
+  },
+  "args": [
+   "9.999999999999999999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "double",
+   "value": "NaN"
+  },
+  "args": [
+   "9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "double",
+   "value": "Infinity"
+  },
+  "args": [
+   "9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "double",
+   "value": 0.1
+  },
+  "args": [
+   "9.9999999999999999999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": "12",
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": "abc",
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": "12.5",
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": "12.5",
+  "args": [
+   "99.9"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": "1e3",
+  "args": [
+   "9999"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": "  12 ",
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": "",
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": "-12",
+  "args": [
+   "S99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "date",
+   "value": "2026-01-02"
+  },
+  "args": [
+   "yyyy-MM-dd"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-01-02 03:04:05"
+  },
+  "args": [
+   "yyyy-MM-dd HH:mm:ss"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-01-02 03:04:05"
+  },
+  "args": [
+   "yyyy"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "date",
+   "value": "2026-01-02"
+  },
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "date",
+   "value": "2026-01-02"
+  },
+  "args": [
+   "bogus"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "date",
+   "value": "2026-01-02"
+  },
+  "args": [
+   "EEEE"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": true,
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1
+    ],
+    [
+     "b",
+     "x"
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1
+    ],
+    [
+     "b",
+     "x"
+    ]
+   ]
+  },
+  "args": [
+   {
+    "map": []
+   }
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     null
+    ],
+    [
+     "b",
+     "x"
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1
+    ],
+    [
+     "b",
+     "x,y"
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1
+    ],
+    [
+     "b",
+     "x\"y"
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1
+    ],
+    [
+     "b",
+     ""
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1.5
+    ],
+    [
+     "b",
+     true
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     {
+      "cast": "date",
+      "value": "2026-01-02"
+     }
+    ],
+    [
+     "b",
+     {
+      "cast": "timestamp",
+      "value": "2026-01-02 10:00:00"
+     }
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     {
+      "cast": "timestamp",
+      "value": "2026-01-02 10:00:00.5"
+     }
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     {
+      "cast": "timestamp",
+      "value": "2026-01-02 10:00:00.123456"
+     }
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     {
+      "cast": "timestamp",
+      "value": "0001-01-01 00:00:00"
+     }
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1
+    ],
+    [
+     "b",
+     "x"
+    ]
+   ]
+  },
+  "args": [
+   {
+    "map": [
+     [
+      "sep",
+      ";"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "null": "struct<a:int>"
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": 1,
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": "x",
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1
+    ],
+    [
+     "b",
+     "x"
+    ]
+   ]
+  },
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     "  x  "
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     "x\ny"
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     {
+      "cast": "double",
+      "value": "1.0"
+     }
+    ],
+    [
+     "b",
+     {
+      "cast": "double",
+      "value": "1e20"
+     }
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     {
+      "cast": "decimal(5,2)",
+      "value": "1.50"
+     }
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1
+    ],
+    [
+     "b",
+     null
+    ]
+   ]
+  },
+  "args": [
+   {
+    "map": [
+     [
+      "nullValue",
+      "NA"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1
+    ],
+    [
+     "b",
+     null
+    ]
+   ]
+  },
+  "args": [
+   {
+    "map": [
+     [
+      "emptyValue",
+      "E"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1
+    ],
+    [
+     "b",
+     ""
+    ]
+   ]
+  },
+  "args": [
+   {
+    "map": [
+     [
+      "emptyValue",
+      "E"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     {
+      "cast": "double",
+      "value": "1e-5"
+     }
+    ],
+    [
+     "b",
+     {
+      "cast": "double",
+      "value": "NaN"
+     }
+    ],
+    [
+     "c",
+     {
+      "cast": "double",
+      "value": "Infinity"
+     }
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     {
+      "cast": "double",
+      "value": "100000"
+     }
+    ],
+    [
+     "b",
+     {
+      "cast": "double",
+      "value": "1.0E7"
+     }
+    ],
+    [
+     "c",
+     {
+      "cast": "double",
+      "value": "123456789.5"
+     }
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     {
+      "cast": "double",
+      "value": "-0.0"
+     }
+    ],
+    [
+     "b",
+     {
+      "cast": "double",
+      "value": "0.1"
+     }
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     "x|y"
+    ],
+    [
+     "b",
+     "y"
+    ]
+   ]
+  },
+  "args": [
+   {
+    "map": [
+     [
+      "sep",
+      "|"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     "x,y"
+    ],
+    [
+     "b",
+     "y"
+    ]
+   ]
+  },
+  "args": [
+   {
+    "map": [
+     [
+      "sep",
+      "|"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     "x;y"
+    ]
+   ]
+  },
+  "args": [
+   {
+    "map": [
+     [
+      "delimiter",
+      ";"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1
+    ],
+    [
+     "b",
+     "x"
+    ]
+   ]
+  },
+  "args": [
+   {
+    "map": [
+     [
+      "SEP",
+      ";"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     "x y"
+    ],
+    [
+     "b",
+     " z"
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     "x\ty"
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     "x\\y"
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     "x\ry"
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     "#x"
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     " "
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     "   x"
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     "x   "
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     ""
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     null
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     null
+    ],
+    [
+     "b",
+     null
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     ""
+    ]
+   ]
+  },
+  "args": [
+   {
+    "map": [
+     [
+      "nullValue",
+      "NA"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     null
+    ]
+   ]
+  },
+  "args": [
+   {
+    "map": [
+     [
+      "emptyValue",
+      "E"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     "NA"
+    ]
+   ]
+  },
+  "args": [
+   {
+    "map": [
+     [
+      "nullValue",
+      "NA"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     true
+    ],
+    [
+     "b",
+     false
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     {
+      "cast": "decimal(10,3)",
+      "value": "-5"
+     }
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     {
+      "cast": "decimal(10,8)",
+      "value": "0.000001"
+     }
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1
+    ]
+   ]
+  },
+  "args": [
+   {
+    "map": [
+     [
+      "sep",
+      1
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1
+    ]
+   ]
+  },
+  "args": [
+   "x"
+  ]
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     "\u00e9"
+    ],
+    [
+     "b",
+     "\u65e5\u672c"
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     {
+      "null": "int"
+     }
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "map": [
+    [
+     "a",
+     1
+    ]
+   ]
+  },
+  "args": []
+ },
+ {
+  "fn": "to_csv",
+  "owner": {
+   "struct": [
+    [
+     "a",
+     1
+    ],
+    [
+     "b",
+     "x"
+    ]
+   ]
+  },
+  "args": [
+   {
+    "map": [
+     [
+      "sep",
+      ""
+     ]
+    ]
+   }
+  ]
+ },
+ {
   "fn": "to_date",
   "owner": "2026-08-31",
   "args": []
+ },
+ {
+  "fn": "to_date",
+  "owner": "2026-08-31",
+  "args": [
+   "yyyy-MM-dd"
+  ]
+ },
+ {
+  "fn": "to_date",
+  "owner": "31/08/2026",
+  "args": [
+   "dd/MM/yyyy"
+  ]
+ },
+ {
+  "fn": "to_date",
+  "owner": "2026-08-31 10:11:12",
+  "args": []
+ },
+ {
+  "fn": "to_date",
+  "owner": "not a date",
+  "args": []
+ },
+ {
+  "fn": "to_date",
+  "owner": "2026-02-30",
+  "args": []
+ },
+ {
+  "fn": "to_date",
+  "owner": "2026-8-3",
+  "args": []
+ },
+ {
+  "fn": "to_date",
+  "owner": "Aug 31, 2026",
+  "args": [
+   "MMM d, yyyy"
+  ]
+ },
+ {
+  "fn": "to_date",
+  "owner": "20260831",
+  "args": [
+   "yyyyMMdd"
+  ]
+ },
+ {
+  "fn": "to_date",
+  "owner": "31/08/2026",
+  "args": [
+   "yyyy-MM-dd"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   "9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "45",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "0454",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "0454",
+  "args": [
+   "9999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "0454",
+  "args": [
+   "0999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   "0999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "54",
+  "args": [
+   "0999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": " 454",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454 ",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "4 54",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "4 5 4 5",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454.5",
+  "args": [
+   "999.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454.50",
+  "args": [
+   "999.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454.5",
+  "args": [
+   "999.99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   "999.99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454.",
+  "args": [
+   "999.99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454.",
+  "args": [
+   "999."
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": ".5",
+  "args": [
+   ".9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": ".5",
+  "args": [
+   "9.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "0.5",
+  "args": [
+   ".9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "0.5",
+  "args": [
+   "9.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "0.5",
+  "args": [
+   "0.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": ".5",
+  "args": [
+   "0.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "0",
+  "args": [
+   ".9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "00",
+  "args": [
+   ".99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": " .5",
+  "args": [
+   ".9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": ". 5",
+  "args": [
+   ".9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1,234",
+  "args": [
+   "9,999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1,234,567",
+  "args": [
+   "9,999,999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1234",
+  "args": [
+   "9,999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1,234",
+  "args": [
+   "9999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1,234",
+  "args": [
+   "9G999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1.234",
+  "args": [
+   "9G999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1,23",
+  "args": [
+   "9,999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "12,345",
+  "args": [
+   "9,999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1,4",
+  "args": [
+   "9,99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   "9,99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1,4,5",
+  "args": [
+   "9,9,9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "145",
+  "args": [
+   "9,9,9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "0,12",
+  "args": [
+   "9,999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": ",12",
+  "args": [
+   "9,999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1,",
+  "args": [
+   "9,99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1,234",
+  "args": [
+   "09,999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "01,234",
+  "args": [
+   "09,999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "0,05",
+  "args": [
+   "0,99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "5",
+  "args": [
+   "0,99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "$454",
+  "args": [
+   "$999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   "$999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "$ 454",
+  "args": [
+   "$999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "$454",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": " $454",
+  "args": [
+   "$999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "-454",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "-454",
+  "args": [
+   "S999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "+454",
+  "args": [
+   "S999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   "S999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454-",
+  "args": [
+   "999S"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454+",
+  "args": [
+   "999S"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454-",
+  "args": [
+   "999MI"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454+",
+  "args": [
+   "999MI"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "-454",
+  "args": [
+   "MI999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "+454",
+  "args": [
+   "MI999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "<454>",
+  "args": [
+   "999PR"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   "999PR"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "<454",
+  "args": [
+   "999PR"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454>",
+  "args": [
+   "999PR"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "-454",
+  "args": [
+   "999PR"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "<454> ",
+  "args": [
+   "999PR"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "-$454",
+  "args": [
+   "S$999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "$-454",
+  "args": [
+   "S$999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "$454-",
+  "args": [
+   "$999MI"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "<$454>",
+  "args": [
+   "$999PR"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "-4-",
+  "args": [
+   "S9MI"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "+4-",
+  "args": [
+   "S9MI"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "<-4>",
+  "args": [
+   "S9PR"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "abc",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "   ",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "-",
+  "args": [
+   "S9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": ".",
+  "args": [
+   "9.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": null,
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   ""
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   "abc"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   "99.99.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   "99,"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "454",
+  "args": [
+   "$$9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1e3",
+  "args": [
+   "9999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "0",
+  "args": [
+   "9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "00",
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "0.0",
+  "args": [
+   "9.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "0.00",
+  "args": [
+   "9.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "-0",
+  "args": [
+   "S9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "005",
+  "args": [
+   "909"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "5",
+  "args": [
+   "909"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "5",
+  "args": [
+   "09"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "05",
+  "args": [
+   "09"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1.5",
+  "args": [
+   "99.90"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1.50",
+  "args": [
+   "99.90"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1.5",
+  "args": [
+   "99.09"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1.",
+  "args": [
+   "99.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1",
+  "args": [
+   "99.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1.2.3",
+  "args": [
+   "99.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "12",
+  "args": [
+   "9d9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1.2",
+  "args": [
+   "9d9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "1,2",
+  "args": [
+   "9g9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "12-",
+  "args": [
+   "99s"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "<12>",
+  "args": [
+   "99pr"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "\uff11\uff12",
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "\u0663\u0664",
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": 454,
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": -454,
+  "args": [
+   "S999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": 454.5,
+  "args": [
+   "999.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": {
+   "cast": "double",
+   "value": 454.0
+  },
+  "args": [
+   "999.9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": {
+   "cast": "double",
+   "value": 454.0
+  },
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": true,
+  "args": [
+   "9"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": 1,
+  "args": [
+   "99.99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "999999999999999999",
+  "args": [
+   "999999999999999999"
+  ]
+ },
+ {
+  "fn": "to_timestamp",
+  "owner": "2026-08-31 10:11:12",
+  "args": []
+ },
+ {
+  "fn": "to_timestamp",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "to_timestamp",
+  "owner": "2026-08-31T10:11:12",
+  "args": []
+ },
+ {
+  "fn": "to_timestamp",
+  "owner": "not a ts",
+  "args": []
+ },
+ {
+  "fn": "to_timestamp",
+  "owner": "31/08/2026 10:11",
+  "args": [
+   "dd/MM/yyyy HH:mm"
+  ]
+ },
+ {
+  "fn": "to_timestamp",
+  "owner": "2026-08-31 10:11:12.345",
+  "args": []
+ },
+ {
+  "fn": "to_timestamp",
+  "owner": "2026-08-31 10:11:12",
+  "args": [
+   "yyyy-MM-dd HH:mm:ss"
+  ]
+ },
+ {
+  "fn": "to_unix_timestamp",
+  "owner": "2026-08-31 10:11:12",
+  "args": []
+ },
+ {
+  "fn": "to_unix_timestamp",
+  "owner": "2026-08-31",
+  "args": [
+   "yyyy-MM-dd"
+  ]
+ },
+ {
+  "fn": "to_unix_timestamp",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-08-31 10:11:12"
+  },
+  "args": []
+ },
+ {
+  "fn": "to_utc_timestamp",
+  "owner": "2026-06-01 12:00:00",
+  "args": [
+   "America/New_York"
+  ]
+ },
+ {
+  "fn": "to_utc_timestamp",
+  "owner": "2026-01-01 00:30:00",
+  "args": [
+   "Asia/Tokyo"
+  ]
+ },
+ {
+  "fn": "to_varchar",
+  "owner": 12,
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "to_varchar",
+  "owner": -12,
+  "args": [
+   "S99"
+  ]
+ },
+ {
+  "fn": "to_varchar",
+  "owner": 12,
+  "args": [
+   "abc"
+  ]
+ },
+ {
+  "fn": "to_varchar",
+  "owner": null,
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "to_varchar",
+  "owner": 12,
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "to_varchar",
+  "owner": {
+   "cast": "date",
+   "value": "2026-01-02"
+  },
+  "args": [
+   "yyyy"
+  ]
+ },
+ {
+  "fn": "to_varchar",
+  "owner": 454.5,
+  "args": [
+   "999.99"
+  ]
+ },
+ {
+  "fn": "to_varchar",
+  "owner": 0,
+  "args": [
+   "9"
+  ]
+ },
+ {
+  "fn": "transform_keys",
+  "owner": {
+   "map": [
+    [
+     1,
+     10
+    ],
+    [
+     2,
+     20
+    ]
+   ]
+  },
+  "args": [
+   "try_add"
+  ],
+  "sql": "transform_keys({0}, (k, v) -> try_add(k, v))"
+ },
+ {
+  "fn": "transform_keys",
+  "owner": {
+   "map": [
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     1
+    ]
+   ]
+  },
+  "args": [
+   "try_add"
+  ],
+  "sql": "transform_keys({0}, (k, v) -> try_add(k, v))"
+ },
+ {
+  "fn": "transform_keys",
+  "owner": {
+   "map": [
+    [
+     "a",
+     "x"
+    ],
+    [
+     "b",
+     "y"
+    ]
+   ]
+  },
+  "args": [
+   "concat"
+  ],
+  "sql": "transform_keys({0}, (k, v) -> concat(k, v))"
+ },
+ {
+  "fn": "transform_keys",
+  "owner": {
+   "map": [
+    [
+     1,
+     1
+    ],
+    [
+     2,
+     3
+    ]
+   ]
+  },
+  "args": [
+   "nullif"
+  ],
+  "sql": "transform_keys({0}, (k, v) -> nullif(k, v))"
+ },
+ {
+  "fn": "transform_keys",
+  "owner": {
+   "map": [
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "args": [
+   "nullif"
+  ],
+  "sql": "transform_keys({0}, (k, v) -> nullif(k, v))"
+ },
+ {
+  "fn": "transform_keys",
+  "owner": {
+   "map": [
+    [
+     1,
+     null
+    ]
+   ]
+  },
+  "args": [
+   "try_add"
+  ],
+  "sql": "transform_keys({0}, (k, v) -> try_add(k, v))"
+ },
+ {
+  "fn": "transform_keys",
+  "owner": {
+   "null": "map<int,int>"
+  },
+  "args": [
+   "try_add"
+  ],
+  "sql": "transform_keys({0}, (k, v) -> try_add(k, v))"
+ },
+ {
+  "fn": "transform_keys",
+  "owner": {
+   "map": [
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "args": [
+   "bogus"
+  ],
+  "sql": "transform_keys({0}, (k, v) -> bogus(k, v))"
+ },
+ {
+  "fn": "transform_keys",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   "try_add"
+  ],
+  "sql": "transform_keys({0}, (k, v) -> try_add(k, v))"
+ },
+ {
+  "fn": "transform_values",
+  "owner": {
+   "map": [
+    [
+     1,
+     10
+    ],
+    [
+     2,
+     20
+    ]
+   ]
+  },
+  "args": [
+   "try_add"
+  ],
+  "sql": "transform_values({0}, (k, v) -> try_add(k, v))"
+ },
+ {
+  "fn": "transform_values",
+  "owner": {
+   "map": [
+    [
+     "a",
+     "x"
+    ],
+    [
+     "b",
+     "y"
+    ]
+   ]
+  },
+  "args": [
+   "concat"
+  ],
+  "sql": "transform_values({0}, (k, v) -> concat(k, v))"
+ },
+ {
+  "fn": "transform_values",
+  "owner": {
+   "map": [
+    [
+     "a",
+     null
+    ]
+   ]
+  },
+  "args": [
+   "concat"
+  ],
+  "sql": "transform_values({0}, (k, v) -> concat(k, v))"
+ },
+ {
+  "fn": "transform_values",
+  "owner": {
+   "null": "map<int,int>"
+  },
+  "args": [
+   "try_add"
+  ],
+  "sql": "transform_values({0}, (k, v) -> try_add(k, v))"
+ },
+ {
+  "fn": "transform_values",
+  "owner": {
+   "map": [
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "args": [
+   "bogus"
+  ],
+  "sql": "transform_values({0}, (k, v) -> bogus(k, v))"
+ },
+ {
+  "fn": "transform_values",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   "try_add"
+  ],
+  "sql": "transform_values({0}, (k, v) -> try_add(k, v))"
+ },
+ {
+  "fn": "transform_values",
+  "owner": {
+   "map": [
+    [
+     1,
+     1
+    ]
+   ]
+  },
+  "args": [
+   "nullif"
+  ],
+  "sql": "transform_values({0}, (k, v) -> nullif(k, v))"
+ },
+ {
+  "fn": "transform_values",
+  "owner": {
+   "map": [
+    [
+     1,
+     4
+    ]
+   ]
+  },
+  "args": [
+   "greatest"
+  ],
+  "sql": "transform_values({0}, (k, v) -> greatest(k, v))"
  },
  {
   "fn": "translate",
@@ -982,8 +14976,1000 @@
   ]
  },
  {
+  "fn": "translate",
+  "owner": "abcabc",
+  "args": [
+   "ab",
+   "x"
+  ]
+ },
+ {
+  "fn": "translate",
+  "owner": "abc",
+  "args": [
+   "",
+   "x"
+  ]
+ },
+ {
   "fn": "trim",
   "owner": "  a  ",
+  "args": []
+ },
+ {
+  "fn": "trim",
+  "owner": "\t a \t",
+  "args": []
+ },
+ {
+  "fn": "trim",
+  "owner": "\u00a0a\u00a0",
+  "args": []
+ },
+ {
+  "fn": "trunc",
+  "owner": "2026-08-31",
+  "args": [
+   "MM"
+  ]
+ },
+ {
+  "fn": "trunc",
+  "owner": "2026-08-31",
+  "args": [
+   "YEAR"
+  ]
+ },
+ {
+  "fn": "trunc",
+  "owner": "2026-08-31",
+  "args": [
+   "QUARTER"
+  ]
+ },
+ {
+  "fn": "trunc",
+  "owner": "2026-08-26",
+  "args": [
+   "WEEK"
+  ]
+ },
+ {
+  "fn": "trunc",
+  "owner": "2026-08-31",
+  "args": [
+   "MON"
+  ]
+ },
+ {
+  "fn": "trunc",
+  "owner": "2026-08-31",
+  "args": [
+   "DAY"
+  ]
+ },
+ {
+  "fn": "trunc",
+  "owner": "2026-08-31",
+  "args": [
+   "yy"
+  ]
+ },
+ {
+  "fn": "try_add",
+  "owner": 1,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "try_add",
+  "owner": 9223372036854775807,
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "try_add",
+  "owner": {
+   "cast": "bigint",
+   "value": 9223372036854775807
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "try_add",
+  "owner": 1.5,
+  "args": [
+   2.25
+  ]
+ },
+ {
+  "fn": "try_add",
+  "owner": {
+   "cast": "double",
+   "value": 1.5
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "try_add",
+  "owner": null,
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "try_add",
+  "owner": 1,
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "try_cast",
+  "owner": "abc",
+  "args": [
+   "int"
+  ],
+  "sql": "TRY_CAST({0} AS INT)"
+ },
+ {
+  "fn": "try_cast",
+  "owner": "42",
+  "args": [
+   "int"
+  ],
+  "sql": "TRY_CAST({0} AS INT)"
+ },
+ {
+  "fn": "try_cast",
+  "owner": "garbage",
+  "args": [
+   "date"
+  ],
+  "sql": "TRY_CAST({0} AS DATE)"
+ },
+ {
+  "fn": "try_cast",
+  "owner": "99999999999",
+  "args": [
+   "int"
+  ],
+  "sql": "TRY_CAST({0} AS INT)"
+ },
+ {
+  "fn": "try_cast",
+  "owner": "maybe",
+  "args": [
+   "boolean"
+  ],
+  "sql": "TRY_CAST({0} AS BOOLEAN)"
+ },
+ {
+  "fn": "try_divide",
+  "owner": 1,
+  "args": [
+   4
+  ]
+ },
+ {
+  "fn": "try_divide",
+  "owner": 1,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "try_divide",
+  "owner": 1.5,
+  "args": [
+   0.5
+  ]
+ },
+ {
+  "fn": "try_divide",
+  "owner": {
+   "cast": "double",
+   "value": 1
+  },
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "try_divide",
+  "owner": 6,
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "try_divide",
+  "owner": 0,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   -1
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   4
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   -4
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   -3
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "null": "array<int>"
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   {
+    "null": "int"
+   }
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   "1"
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   1.0
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   "1"
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   {
+    "null": "int"
+   }
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "map": [
+    [
+     "a",
+     1
+    ]
+   ]
+  },
+  "args": [
+   "b"
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "map": [
+    [
+     "a",
+     1
+    ]
+   ]
+  },
+  "args": [
+   "a"
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "map": [
+    [
+     1,
+     "a"
+    ]
+   ]
+  },
+  "args": [
+   1.0
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "array": [
+    null,
+    1
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "array": [
+    "x",
+    "y"
+   ]
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "array": [
+    {
+     "array": [
+      1
+     ]
+    },
+    {
+     "array": [
+      2
+     ]
+    }
+   ]
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": 1,
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": "abc",
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   3000000000
+  ]
+ },
+ {
+  "fn": "try_element_at",
+  "owner": {
+   "map": [
+    [
+     1,
+     null
+    ]
+   ]
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "try_make_timestamp",
+  "owner": 2026,
+  "args": [
+   2,
+   30,
+   0,
+   0,
+   0
+  ]
+ },
+ {
+  "fn": "try_make_timestamp",
+  "owner": 2026,
+  "args": [
+   8,
+   31,
+   10,
+   11,
+   12
+  ]
+ },
+ {
+  "fn": "try_mod",
+  "owner": 7,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "try_mod",
+  "owner": 7,
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "try_mod",
+  "owner": 7.5,
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "try_multiply",
+  "owner": 3,
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "try_multiply",
+  "owner": {
+   "cast": "bigint",
+   "value": 9223372036854775807
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "try_multiply",
+  "owner": 1.5,
+  "args": [
+   2.25
+  ]
+ },
+ {
+  "fn": "try_multiply",
+  "owner": {
+   "cast": "double",
+   "value": 1.5
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "try_subtract",
+  "owner": -9223372036854775808,
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "try_subtract",
+  "owner": 5,
+  "args": [
+   7
+  ]
+ },
+ {
+  "fn": "try_subtract",
+  "owner": 1.5,
+  "args": [
+   2.25
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "616263",
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "abc",
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "zz",
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "!!!",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "YWJ",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "abc",
+  "args": [
+   "utf-8"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "abc",
+  "args": [
+   "bogus"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "abc",
+  "args": [
+   "ascii"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": {
+   "cast": "string",
+   "value": null
+  },
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "abc",
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "616263",
+  "args": []
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "",
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "YQ=",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "Y",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": {
+   "cast": "double",
+   "value": "1.5"
+  },
+  "args": [
+   "hex"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "YWJj",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "try_to_binary",
+  "owner": "YQ==YQ==",
+  "args": [
+   "base64"
+  ]
+ },
+ {
+  "fn": "try_to_date",
+  "owner": "not a date",
+  "args": []
+ },
+ {
+  "fn": "try_to_date",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "try_to_date",
+  "owner": "31/08/2026",
+  "args": [
+   "dd/MM/yyyy"
+  ]
+ },
+ {
+  "fn": "try_to_date",
+  "owner": "31/08/2026",
+  "args": [
+   "yyyy-MM-dd"
+  ]
+ },
+ {
+  "fn": "try_to_number",
+  "owner": "454",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "try_to_number",
+  "owner": "abc",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "try_to_number",
+  "owner": "454",
+  "args": [
+   "99"
+  ]
+ },
+ {
+  "fn": "try_to_number",
+  "owner": "0454",
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "try_to_number",
+  "owner": "<454>",
+  "args": [
+   "999PR"
+  ]
+ },
+ {
+  "fn": "try_to_number",
+  "owner": "454",
+  "args": [
+   "abc"
+  ]
+ },
+ {
+  "fn": "try_to_number",
+  "owner": "454",
+  "args": [
+   ""
+  ]
+ },
+ {
+  "fn": "try_to_number",
+  "owner": null,
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "try_to_number",
+  "owner": "454",
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "try_to_number",
+  "owner": "1,234.5",
+  "args": [
+   "9,999.9"
+  ]
+ },
+ {
+  "fn": "try_to_number",
+  "owner": "1,234.56",
+  "args": [
+   "9,999.9"
+  ]
+ },
+ {
+  "fn": "try_to_number",
+  "owner": "0.5",
+  "args": [
+   "9"
+  ]
+ },
+ {
+  "fn": "try_to_number",
+  "owner": 454,
+  "args": [
+   "999"
+  ]
+ },
+ {
+  "fn": "try_to_number",
+  "owner": "",
+  "args": [
+   "9"
+  ]
+ },
+ {
+  "fn": "try_to_timestamp",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "try_to_timestamp",
+  "owner": "not a date",
+  "args": []
+ },
+ {
+  "fn": "try_to_timestamp",
+  "owner": "31/08/2026 10:11",
+  "args": [
+   "dd/MM/yyyy HH:mm"
+  ]
+ },
+ {
+  "fn": "try_to_timestamp",
+  "owner": "31/08/2026",
+  "args": [
+   "yyyy-MM-dd"
+  ]
+ },
+ {
+  "fn": "typeof",
+  "owner": 42,
+  "args": []
+ },
+ {
+  "fn": "typeof",
+  "owner": 4.5,
+  "args": []
+ },
+ {
+  "fn": "typeof",
+  "owner": true,
+  "args": []
+ },
+ {
+  "fn": "typeof",
+  "owner": "s",
+  "args": []
+ },
+ {
+  "fn": "typeof",
+  "owner": {
+   "cast": "date",
+   "value": "2026-08-31"
+  },
+  "args": []
+ },
+ {
+  "fn": "typeof",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-08-31 10:11:12"
+  },
+  "args": []
+ },
+ {
+  "fn": "typeof",
+  "owner": {
+   "cast": "double",
+   "value": 1.5
+  },
+  "args": []
+ },
+ {
+  "fn": "typeof",
+  "owner": null,
+  "args": []
+ },
+ {
+  "fn": "typeof",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "typeof",
+  "owner": {
+   "cast": "double",
+   "value": 2.5
+  },
+  "args": []
+ },
+ {
+  "fn": "typeof",
+  "owner": 123456789012,
   "args": []
  },
  {
@@ -997,8 +15983,96 @@
   "args": []
  },
  {
+  "fn": "unbase64",
+  "owner": "",
+  "args": []
+ },
+ {
   "fn": "unhex",
   "owner": "616263",
+  "args": []
+ },
+ {
+  "fn": "unhex",
+  "owner": "1",
+  "args": []
+ },
+ {
+  "fn": "unhex",
+  "owner": "ZZ",
+  "args": []
+ },
+ {
+  "fn": "unhex",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "unix_date",
+  "owner": "1970-01-02",
+  "args": []
+ },
+ {
+  "fn": "unix_date",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "unix_micros",
+  "owner": "2026-01-02 03:04:05",
+  "args": []
+ },
+ {
+  "fn": "unix_millis",
+  "owner": "2026-01-02 03:04:05",
+  "args": []
+ },
+ {
+  "fn": "unix_seconds",
+  "owner": "2026-01-02 03:04:05",
+  "args": []
+ },
+ {
+  "fn": "unix_timestamp",
+  "owner": "1970-01-02 00:00:00",
+  "args": []
+ },
+ {
+  "fn": "unix_timestamp",
+  "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "unix_timestamp",
+  "owner": "2026-08-31 10:11:12",
+  "args": []
+ },
+ {
+  "fn": "unix_timestamp",
+  "owner": "31/08/2026",
+  "args": [
+   "dd/MM/yyyy"
+  ]
+ },
+ {
+  "fn": "unix_timestamp",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-08-31 10:11:12"
+  },
+  "args": []
+ },
+ {
+  "fn": "unix_timestamp",
+  "owner": {
+   "cast": "date",
+   "value": "2026-08-31"
+  },
+  "args": []
+ },
+ {
+  "fn": "unix_timestamp",
+  "owner": "garbage",
   "args": []
  },
  {
@@ -1007,8 +16081,28 @@
   "args": []
  },
  {
+  "fn": "upper",
+  "owner": "stra\u00dfe",
+  "args": []
+ },
+ {
+  "fn": "upper",
+  "owner": "\u00e9a",
+  "args": []
+ },
+ {
   "fn": "url_decode",
   "owner": "a+b%26c",
+  "args": []
+ },
+ {
+  "fn": "url_decode",
+  "owner": "a%20b",
+  "args": []
+ },
+ {
+  "fn": "url_decode",
+  "owner": "%zz",
   "args": []
  },
  {
@@ -1017,8 +16111,179 @@
   "args": []
  },
  {
+  "fn": "url_encode",
+  "owner": "\u00e9 \u00fc",
+  "args": []
+ },
+ {
+  "fn": "url_encode",
+  "owner": "a/b?c=d",
+  "args": []
+ },
+ {
+  "fn": "weekday",
+  "owner": "2026-08-24",
+  "args": []
+ },
+ {
+  "fn": "weekday",
+  "owner": "2026-08-28",
+  "args": []
+ },
+ {
+  "fn": "weekofyear",
+  "owner": "2026-01-01",
+  "args": []
+ },
+ {
+  "fn": "weekofyear",
+  "owner": "2026-08-24",
+  "args": []
+ },
+ {
+  "fn": "weekofyear",
+  "owner": "2026-12-31",
+  "args": []
+ },
+ {
+  "fn": "weekofyear",
+  "owner": "2024-12-30",
+  "args": []
+ },
+ {
+  "fn": "width_bucket",
+  "owner": 5.3,
+  "args": [
+   0.2,
+   10.6,
+   5
+  ]
+ },
+ {
+  "fn": "width_bucket",
+  "owner": -1,
+  "args": [
+   0.2,
+   10.6,
+   5
+  ]
+ },
+ {
+  "fn": "width_bucket",
+  "owner": 11,
+  "args": [
+   0.2,
+   10.6,
+   5
+  ]
+ },
+ {
+  "fn": "xxhash64",
+  "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "xxhash64",
+  "owner": "hello world",
+  "args": [
+   ""
+  ]
+ },
+ {
+  "fn": "xxhash64",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "xxhash64",
+  "owner": 446744073709551616,
+  "args": []
+ },
+ {
+  "fn": "xxhash64",
+  "owner": -9223372036854775807,
+  "args": []
+ },
+ {
+  "fn": "xxhash64",
+  "owner": "abc",
+  "args": [
+   123456789012
+  ]
+ },
+ {
+  "fn": "xxhash64",
+  "owner": null,
+  "args": []
+ },
+ {
+  "fn": "xxhash64",
+  "owner": 1.5,
+  "args": []
+ },
+ {
+  "fn": "xxhash64",
+  "owner": {
+   "cast": "double",
+   "value": 1.5
+  },
+  "args": []
+ },
+ {
+  "fn": "xxhash64",
+  "owner": {
+   "cast": "date",
+   "value": "2026-08-31"
+  },
+  "args": []
+ },
+ {
+  "fn": "xxhash64",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-08-31 10:11:12.5"
+  },
+  "args": []
+ },
+ {
+  "fn": "xxhash64",
+  "owner": true,
+  "args": []
+ },
+ {
+  "fn": "xxhash64",
+  "owner": {
+   "cast": "double",
+   "value": -0.0
+  },
+  "args": []
+ },
+ {
+  "fn": "xxhash64",
+  "owner": "abcd",
+  "args": []
+ },
+ {
+  "fn": "xxhash64",
+  "owner": "abcdefgh",
+  "args": []
+ },
+ {
   "fn": "year",
   "owner": "2026-08-31",
+  "args": []
+ },
+ {
+  "fn": "year",
+  "owner": {
+   "cast": "timestamp",
+   "value": "2026-12-31 23:59:59"
+  },
+  "args": []
+ },
+ {
+  "fn": "year",
+  "owner": "0001-01-01",
   "args": []
  },
  {
@@ -1030,5 +16295,254 @@
   "fn": "zeroifnull",
   "owner": 5,
   "args": []
+ },
+ {
+  "fn": "zip_with",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     10,
+     20,
+     30
+    ]
+   },
+   "try_add"
+  ],
+  "sql": "zip_with({0}, {1}, (x, y) -> try_add(x, y))"
+ },
+ {
+  "fn": "zip_with",
+  "owner": {
+   "array": [
+    1,
+    2,
+    3
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     10
+    ]
+   },
+   "try_add"
+  ],
+  "sql": "zip_with({0}, {1}, (x, y) -> try_add(x, y))"
+ },
+ {
+  "fn": "zip_with",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     10,
+     20,
+     30
+    ]
+   },
+   "try_add"
+  ],
+  "sql": "zip_with({0}, {1}, (x, y) -> try_add(x, y))"
+ },
+ {
+  "fn": "zip_with",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "a",
+     "b"
+    ]
+   },
+   "concat"
+  ],
+  "sql": "zip_with({0}, {1}, (x, y) -> concat(x, y))"
+ },
+ {
+  "fn": "zip_with",
+  "owner": {
+   "array": [
+    1,
+    null
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     10,
+     20
+    ]
+   },
+   "try_add"
+  ],
+  "sql": "zip_with({0}, {1}, (x, y) -> try_add(x, y))"
+ },
+ {
+  "fn": "zip_with",
+  "owner": {
+   "null": "array<int>"
+  },
+  "args": [
+   {
+    "array": [
+     1
+    ]
+   },
+   "try_add"
+  ],
+  "sql": "zip_with({0}, {1}, (x, y) -> try_add(x, y))"
+ },
+ {
+  "fn": "zip_with",
+  "owner": {
+   "array": [
+    1
+   ]
+  },
+  "args": [
+   {
+    "null": "array<int>"
+   },
+   "try_add"
+  ],
+  "sql": "zip_with({0}, {1}, (x, y) -> try_add(x, y))"
+ },
+ {
+  "fn": "zip_with",
+  "owner": {
+   "array": []
+  },
+  "args": [
+   {
+    "array": []
+   },
+   "try_add"
+  ],
+  "sql": "zip_with({0}, {1}, (x, y) -> try_add(x, y))"
+ },
+ {
+  "fn": "zip_with",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     3,
+     4
+    ]
+   },
+   "equal_null"
+  ],
+  "sql": "zip_with({0}, {1}, (x, y) -> x <=> y)"
+ },
+ {
+  "fn": "zip_with",
+  "owner": {
+   "array": [
+    1,
+    null
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     1,
+     null
+    ]
+   },
+   "equal_null"
+  ],
+  "sql": "zip_with({0}, {1}, (x, y) -> x <=> y)"
+ },
+ {
+  "fn": "zip_with",
+  "owner": {
+   "array": [
+    "a",
+    null
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     "b",
+     "c"
+    ]
+   },
+   "nvl"
+  ],
+  "sql": "zip_with({0}, {1}, (x, y) -> nvl(x, y))"
+ },
+ {
+  "fn": "zip_with",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     3,
+     4
+    ]
+   },
+   "bogus"
+  ],
+  "sql": "zip_with({0}, {1}, (x, y) -> bogus(x, y))"
+ },
+ {
+  "fn": "zip_with",
+  "owner": 1,
+  "args": [
+   {
+    "array": [
+     1
+    ]
+   },
+   "try_add"
+  ],
+  "sql": "zip_with({0}, {1}, (x, y) -> try_add(x, y))"
+ },
+ {
+  "fn": "zip_with",
+  "owner": {
+   "array": [
+    1,
+    2
+   ]
+  },
+  "args": [
+   {
+    "array": [
+     2,
+     5
+    ]
+   },
+   "greatest"
+  ],
+  "sql": "zip_with({0}, {1}, (x, y) -> greatest(x, y))"
  }
 ]

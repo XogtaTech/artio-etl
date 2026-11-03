@@ -1,6 +1,7 @@
 package transforms
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
@@ -45,8 +46,18 @@ func TestElementAtNavigatesOneBasedAndFromTheEnd(t *testing.T) {
 	if got := apply(t, "element_at", list, lit(-1)).S; got != "z" {
 		t.Errorf("element_at(-1) = %q, want z (from the end)", got)
 	}
-	if !apply(t, "element_at", list, lit(9)).Null {
-		t.Error("out-of-range element_at should answer null")
+	// Spark's ANSI element_at raises past the end; try_element_at is the
+	// form that answers null.
+	if _, err := Apply(Call{Fn: "element_at", Args: []Arg{lit(9)}}, list, nil, map[string]int{}); err == nil ||
+		!strings.HasPrefix(err.Error(), "INVALID_ARRAY_INDEX_IN_ELEMENT_AT") {
+		t.Errorf("out-of-range element_at error = %v", err)
+	}
+	if _, err := Apply(Call{Fn: "element_at", Args: []Arg{lit(0)}}, list, nil, map[string]int{}); err == nil ||
+		!strings.HasPrefix(err.Error(), "INVALID_INDEX_OF_ZERO") {
+		t.Errorf("element_at(0) error = %v", err)
+	}
+	if !apply(t, "try_element_at", list, lit(9)).Null {
+		t.Error("out-of-range try_element_at should answer null")
 	}
 }
 

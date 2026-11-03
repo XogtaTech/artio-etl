@@ -8,6 +8,7 @@ package transforms
 // implementation drifts.
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -65,11 +66,12 @@ func TestSparkTimeParts(t *testing.T) {
 }
 
 func TestMakeDateRefusesAnImpossibleDateRatherThanNormalising(t *testing.T) {
-	got := apply(t, "make_date", frame.Int(2026), lit(2), lit(30))
-	if !got.Null {
-		t.Errorf("make_date(2026, 2, 30) = %v, want null", got.String())
+	// Under ANSI an impossible date raises; it is neither null nor normalised to
+	// March 2nd.
+	if _, err := Apply(Call{Fn: "make_date", Args: []Arg{lit(2), lit(30)}}, frame.Int(2026), nil, map[string]int{}); err == nil {
+		t.Error("make_date(2026, 2, 30) should raise")
 	}
-	got = apply(t, "make_date", frame.Int(2026), lit(2), lit(28))
+	got := apply(t, "make_date", frame.Int(2026), lit(2), lit(28))
 	if got.Null || got.String() != "2026-02-28" {
 		t.Errorf("make_date(2026, 2, 28) = %v, want 2026-02-28", got.String())
 	}
@@ -112,8 +114,8 @@ func TestNextDayFindsTheFollowingNamedWeekday(t *testing.T) {
 	if got := apply(t, "next_day", mon, lit("Monday")).String(); got != "2026-08-31" {
 		t.Errorf("next_day(Monday, Monday) = %s, want 2026-08-31", got)
 	}
-	if got := apply(t, "next_day", mon, lit("nonesuch")); !got.Null {
-		t.Errorf("next_day with an unknown day name = %v, want null", got.String())
+	if _, err := Apply(Call{Fn: "next_day", Args: []Arg{lit("nonesuch")}}, mon, nil, map[string]int{}); err == nil {
+		t.Error("next_day with an unknown day name should raise ILLEGAL_DAY_OF_WEEK")
 	}
 }
 
@@ -149,18 +151,22 @@ func TestZoneConversionReadsAndWritesUTC(t *testing.T) {
 	if !strings.Contains(back, "16:00") {
 		t.Errorf("to_utc_timestamp(noon wall clock in New York) = %s, want 16:00Z", back)
 	}
-	// An unknown zone is null rather than a guess.
-	if got := apply(t, "convert_tz", noon, lit("Mars/Olympus"), lit("UTC")); !got.Null {
-		t.Error("an unknown zone should convert to null")
+	// An unknown zone is an error rather than a guess.
+	if _, err := Apply(Call{Fn: "convert_tz", Args: []Arg{lit("Mars/Olympus"), lit("UTC")}}, noon, nil, map[string]int{}); err == nil {
+		t.Error("an unknown zone should raise")
 	}
 }
 
 func TestIfChoosesOnTruthyAndNullGoesToElse(t *testing.T) {
-	if got := apply(t, "if", frame.Float(150), lit("high"), lit("low")).String(); got != "high" {
-		t.Errorf("if(nonzero, high, low) = %q", got)
+	if got := apply(t, "if", frame.Bool(true), lit("high"), lit("low")).String(); got != "high" {
+		t.Errorf("if(true, high, low) = %q", got)
 	}
-	if got := apply(t, "if", frame.Float(0), lit("high"), lit("low")).String(); got != "low" {
-		t.Errorf("if(zero, high, low) = %q", got)
+	if got := apply(t, "if", frame.Bool(false), lit("high"), lit("low")).String(); got != "low" {
+		t.Errorf("if(false, high, low) = %q", got)
+	}
+	// Spark refuses a number where a boolean belongs.
+	if _, err := Apply(Call{Fn: "if", Args: []Arg{lit("high"), lit("low")}}, frame.Float(150), nil, map[string]int{}); err == nil {
+		t.Error("if(150, ...) should raise a type error")
 	}
 	// if(null, a, b) is b in Spark: null is not true.
 	got := apply(t, "if", frame.NullOf(frame.KindBool), lit(1), lit(2))
@@ -211,20 +217,27 @@ func TestRegexpExtractionFamily(t *testing.T) {
 func TestParseURLExtractsEachPart(t *testing.T) {
 	u := frame.Str("https://user:pass@example.com:8080/path/page?q=hello#frag")
 	for arg, want := range map[string]string{
-		"host":      "example.com",
-		"port":      "8080",
-		"protocol":  "https",
-		"path":      "/path/page",
-		"query":     "q=hello",
-		"ref":       "frag",
-		"authority": "example.com:8080",
+		"HOST":      "example.com",
+		"PROTOCOL":  "https",
+		"PATH":      "/path/page",
+		"QUERY":     "q=hello",
+		"REF":       "frag",
+		"AUTHORITY": "user:pass@example.com:8080",
+		"USERINFO":  "user:pass",
+		"FILE":      "/path/page?q=hello",
 	} {
 		if got := apply(t, "parse_url", u, lit(arg)).String(); got != want {
 			t.Errorf("parse_url(%s) = %q, want %q", arg, got, want)
 		}
 	}
-	if got := apply(t, "parse_url", u, lit("query:q")).String(); got != "hello" {
-		t.Errorf("parse_url(query:q) = %q, want hello", got)
+	if got := apply(t, "parse_url", u, lit("QUERY"), lit("q")).String(); got != "hello" {
+		t.Errorf("parse_url(QUERY, q) = %q, want hello", got)
+	}
+	// Spark's part names are case-sensitive and PORT is not one of them.
+	for _, part := range []string{"host", "PORT"} {
+		if got := apply(t, "parse_url", u, lit(part)); !got.Null {
+			t.Errorf("parse_url(%s) = %q, want null", part, got.String())
+		}
 	}
 }
 
@@ -283,8 +296,22 @@ func TestGeneratorsProduceWellFormedValues(t *testing.T) {
 	if len(u) != 36 || strings.Count(u, "-") != 4 {
 		t.Errorf("uuid() = %q, which is not a v4 rendering", u)
 	}
-	if f := apply(t, "rand", frame.NullOf(frame.KindInt)).F; f < 0 || f >= 1 {
-		t.Errorf("rand() = %v, outside [0, 1)", f)
+	// rand needs a seed, and a seeded rand is Spark's own sequence: rand(42) is
+	// 0.619189370225301 for the first row, as the conformance suite also pins.
+	if _, err := Apply(Call{Fn: "rand"}, frame.NullOf(frame.KindInt), nil, map[string]int{}); err == nil {
+		t.Error("rand() without a seed should be refused")
+	}
+	ResetRandom()
+	first := apply(t, "rand", frame.NullOf(frame.KindInt), lit(42)).F
+	if math.Abs(first-0.619189370225301) > 1e-12 {
+		t.Errorf("rand(42) = %v, want Spark's 0.619189370225301", first)
+	}
+	if second := apply(t, "rand", frame.NullOf(frame.KindInt), lit(42)).F; second == first {
+		t.Errorf("rand(42) repeated %v instead of advancing", second)
+	}
+	ResetRandom()
+	if again := apply(t, "rand", frame.NullOf(frame.KindInt), lit(42)).F; again != first {
+		t.Errorf("rand(42) after a reset = %v, want %v", again, first)
 	}
 }
 
@@ -399,22 +426,22 @@ func TestAssertTrueAndRaiseErrorStopTheRunOnDemand(t *testing.T) {
 	}
 }
 
-// try_cast is cast under another name here, because this engine's cast already
-// answers null on input it cannot read rather than raising. Spark 4 runs ANSI
-// on by default, where cast('abc' as int) is an error and only try_cast
-// tolerates it; a document written either way runs the same here.
-func TestTryCastIsCastAndAnswersNullOnMalformedInput(t *testing.T) {
+// Spark 4 runs ANSI on by default: cast('abc' as int) is an error and only
+// try_cast tolerates it. The two answer the same for input they can both read.
+func TestCastRaisesAndTryCastAnswersNullOnMalformedInput(t *testing.T) {
 	for _, fn := range []string{"cast", "try_cast"} {
 		if got := apply(t, fn, frame.Str("42"), lit("int")); got.I != 42 {
 			t.Errorf("%s('42','int') = %v, want 42", fn, got)
 		}
-		if got := apply(t, fn, frame.Str("abc"), lit("int")); !got.Null {
-			t.Errorf("%s('abc','int') = %v, want NULL", fn, got)
+	}
+	for _, bad := range []struct{ in, to string }{
+		{"abc", "int"}, {"42", "boolean"}, {"nonsense", "date"}, {"99999999999", "int"},
+	} {
+		if _, err := Apply(Call{Fn: "cast", Args: []Arg{lit(bad.to)}}, frame.Str(bad.in), nil, map[string]int{}); err == nil {
+			t.Errorf("cast(%q as %s) should raise", bad.in, bad.to)
 		}
-		// Spark's try_cast('42' as boolean) is NULL too: a number is not a
-		// boolean spelling.
-		if got := apply(t, fn, frame.Str("42"), lit("boolean")); !got.Null {
-			t.Errorf("%s('42','boolean') = %v, want NULL", fn, got)
+		if got := apply(t, "try_cast", frame.Str(bad.in), lit(bad.to)); !got.Null {
+			t.Errorf("try_cast(%q as %s) = %v, want NULL", bad.in, bad.to, got)
 		}
 	}
 }

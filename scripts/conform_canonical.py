@@ -71,13 +71,31 @@ def canonical(v):
     if isinstance(v, (bytes, bytearray)):
         return v.decode("utf-8", "replace")
 
+    # A struct (pyspark Row, a tuple that knows its field names) before the
+    # plain tuple case below: name and value, in field order.
+    if hasattr(v, "__fields__") and isinstance(v, tuple):
+        return "{" + ",".join(
+            "%s:%s" % (n, canonical(x)) for n, x in zip(v.__fields__, v)
+        ) + "}"
+
+    # A map, entries sorted: a map has no order to compare, and pyspark hands
+    # it over as a dict in the JVM hash map's order rather than Spark's.
+    if isinstance(v, dict):
+        return "{" + ",".join(
+            sorted("%s:%s" % (canonical(k), canonical(x)) for k, x in v.items())
+        ) + "}"
+
     if isinstance(v, (list, tuple)):
         return "[" + ",".join(canonical(x) for x in v) + "]"
 
     # Dates and timestamps print the way the Go side formats them.
     if hasattr(v, "strftime"):
         if hasattr(v, "hour"):
-            return v.strftime("%Y-%m-%d %H:%M:%S")
+            # Microseconds when there are any, trailing zeros trimmed: a
+            # timestamp answer that differs in the sixth digit is a different
+            # answer, and the whole-second form could not tell them apart.
+            frac = ("." + ("%06d" % v.microsecond).rstrip("0")) if v.microsecond else ""
+            return v.strftime("%Y-%m-%d %H:%M:%S") + frac
         return v.strftime("%Y-%m-%d")
 
     return str(v)
@@ -92,6 +110,12 @@ def normalise_type(t):
     even represent. That limit is stated rather than hidden — see
     conform.DecimalPrecisionIsNotCompared.
     """
+    # Container types compare on their kind: a frame.Value holding a list does
+    # not carry its declared element type, so array<string> is "array" here and
+    # on the Go side. The elements themselves are compared in the value.
+    for head in ("array<", "map<", "struct<"):
+        if t.startswith(head):
+            return head[:-1]
     if t.startswith("decimal(") and t.endswith(")"):
         _, scale = t[len("decimal("):-1].split(",")
         return "decimal(*,%s)" % scale.strip()

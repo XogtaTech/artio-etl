@@ -6,7 +6,16 @@ runs the expressions and normalises the answers the same way.
 """
 import json
 import os
+import re
 import sys
+import time
+
+# The Spark session is pinned to UTC below, but pyspark converts a timestamp
+# result to a Python datetime in the *process* zone. Left alone, a timestamp
+# answer is shifted by the host's offset and the golden depends on whose laptop
+# produced it. Pinned before anything reads a timestamp.
+os.environ["TZ"] = "UTC"
+time.tzset()
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from conform_canonical import canonical_null, normalise_type
@@ -49,7 +58,13 @@ for o in outcomes:
         row["type"] = normalise_type(got["t"])
         row["value"], row["isNull"] = value, is_null
     except Exception as exc:  # noqa: BLE001 - the message is the result here
-        msg = str(exc).split("\n")[0][:120]
+        # The first non-empty line: a parse error opens with a blank one, and
+        # an empty message is a result that says nothing about what happened.
+        lines = [ln for ln in str(exc).split("\n") if ln.strip()]
+        msg = (lines[0] if lines else type(exc).__name__)[:120]
+        # Py4J names the JVM object in the text ("calling o5249.collectToPython");
+        # the id changes on every run, so pinning it would make each refresh noisy.
+        msg = re.sub(r"\bo\d+\.", "o<id>.", msg)
         row["error"] = msg
     results.append(row)
 

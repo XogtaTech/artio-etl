@@ -96,6 +96,30 @@
       ]
     },
     {
+      "name": "array_append",
+      "group": "custom",
+      "description": "Add the element at the end of the array passed as first argument. Type of element should be similar to type of the elements of the array. Null element is also appended into the array. But if the array passed, is NULL output is NULL.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_append(array, element)"
+    },
+    {
+      "name": "array_compact",
+      "group": "custom",
+      "description": "Removes null values from the array.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_compact(array)"
+    },
+    {
       "name": "array_contains",
       "group": "custom",
       "description": "Returns true if the array contains the value.",
@@ -155,6 +179,18 @@
           "variadic": true
         }
       ]
+    },
+    {
+      "name": "array_insert",
+      "group": "custom",
+      "description": "Places val into index pos of array x. Array indices start at 1. The maximum negative index is -1 for which the function inserts new element after the current last element. Index above array size appends the array, or prepends the array if index is negative, with 'null' elements.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_insert(x, pos, val)"
     },
     {
       "name": "array_intersect",
@@ -217,6 +253,18 @@
       "signature": "array_position(array, element)"
     },
     {
+      "name": "array_prepend",
+      "group": "custom",
+      "description": "Add the element at the beginning of the array passed as first argument. Type of element should be the same as the type of the elements of the array. Null element is also prepended to the array. But if the array passed is NULL output is NULL.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_prepend(array, element)"
+    },
+    {
       "name": "array_remove",
       "group": "custom",
       "description": "Remove all elements that equal to element from array.",
@@ -239,6 +287,18 @@
       "enabled": true,
       "curated": false,
       "signature": "array_repeat(element, count)"
+    },
+    {
+      "name": "array_size",
+      "group": "custom",
+      "description": "Returns the size of an array. The function returns null for null input.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "array_size(expr)"
     },
     {
       "name": "array_sort",
@@ -283,6 +343,30 @@
       "enabled": true,
       "curated": false,
       "signature": "array_union(array1, array2)"
+    },
+    {
+      "name": "arrays_overlap",
+      "group": "custom",
+      "description": "Returns true if a1 contains at least a non-null element present also in a2. If the arrays have no common element and they are both non-empty and either of them contains a null element null is returned, false otherwise.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "arrays_overlap(a1, a2)"
+    },
+    {
+      "name": "arrays_zip",
+      "group": "custom",
+      "description": "Returns a merged array of structs in which the N-th struct contains all N-th values of input arrays.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "arrays_zip(a1, a2, ...)"
     },
     {
       "name": "ascii",
@@ -403,6 +487,18 @@
       "enabled": true,
       "curated": false,
       "signature": "bin(expr)"
+    },
+    {
+      "name": "binary",
+      "group": "custom",
+      "description": "Casts the value `expr` to the target data type `binary`.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "binary(expr)"
     },
     {
       "name": "bit_count",
@@ -800,6 +896,18 @@
       "signature": "current_timezone()"
     },
     {
+      "name": "date",
+      "group": "custom",
+      "description": "Casts the value `expr` to the target data type `date`.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "date(expr)"
+    },
+    {
       "name": "date_add",
       "group": "datetime",
       "description": "Adds a whole number of days.",
@@ -1052,6 +1160,22 @@
       "signature": "degrees(expr)"
     },
     {
+      "name": "div",
+      "group": "math",
+      "description": "Integral division, truncating toward zero; a zero divisor raises.",
+      "returnType": "integer",
+      "arguments": [
+        {
+          "name": "divisor",
+          "kind": "any",
+          "types": [
+            "number"
+          ],
+          "required": true
+        }
+      ]
+    },
+    {
       "name": "double",
       "group": "custom",
       "description": "Casts the value `expr` to the target data type `double`.",
@@ -1136,6 +1260,31 @@
       "signature": "equal_null(expr1, expr2)"
     },
     {
+      "name": "exists",
+      "group": "array",
+      "description": "True if a named predicate answers true for any element, null if none did and one answered null, else false: exists(items, 'isnull'). Takes a function name rather than a lambda.",
+      "returnType": "boolean",
+      "arguments": [
+        {
+          "name": "function",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": true
+        },
+        {
+          "name": "more",
+          "kind": "literal",
+          "types": [
+            "any"
+          ],
+          "required": false,
+          "variadic": true
+        }
+      ]
+    },
+    {
       "name": "exp",
       "group": "custom",
       "description": "Returns e to the power of `expr`.",
@@ -1158,6 +1307,18 @@
       "enabled": true,
       "curated": false,
       "signature": "expm1(expr)"
+    },
+    {
+      "name": "extract",
+      "group": "custom",
+      "description": "Extracts a part of the date or timestamp or time or interval source.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "extract(field FROM source)"
     },
     {
       "name": "factorial",
@@ -1219,6 +1380,31 @@
       "enabled": true
     },
     {
+      "name": "forall",
+      "group": "array",
+      "description": "False if a named predicate answers false for any element, null if none did and one answered null, else true (an empty array is true). Takes a function name rather than a lambda.",
+      "returnType": "boolean",
+      "arguments": [
+        {
+          "name": "function",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": true
+        },
+        {
+          "name": "more",
+          "kind": "literal",
+          "types": [
+            "any"
+          ],
+          "required": false,
+          "variadic": true
+        }
+      ]
+    },
+    {
       "name": "format_number",
       "group": "custom",
       "description": "Formats the number `expr1` like '#,###,###.##', rounded to `expr2` decimal places. If `expr2` is 0, the result has no decimal point or fractional part. `expr2` also accept a user specified format. This is supposed to function like MySQL's FORMAT.",
@@ -1253,6 +1439,18 @@
       "enabled": true,
       "curated": false,
       "signature": "from_avro(child, jsonFormatSchema, options)"
+    },
+    {
+      "name": "from_csv",
+      "group": "custom",
+      "description": "Returns a struct value with the given `csvStr` and `schema`.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "from_csv(csvStr, schema[, options])"
     },
     {
       "name": "from_json",
@@ -1422,6 +1620,30 @@
       "signature": "ifnull(expr1, expr2)"
     },
     {
+      "name": "ilike",
+      "group": "string",
+      "description": "Case-insensitive LIKE; same pattern and escape rules as like.",
+      "returnType": "boolean",
+      "arguments": [
+        {
+          "name": "pattern",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": true
+        },
+        {
+          "name": "escape",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": false
+        }
+      ]
+    },
+    {
       "name": "initcap",
       "group": "string",
       "description": "Capitalises the first letter of each word.",
@@ -1455,6 +1677,18 @@
       "enabled": true,
       "curated": false,
       "signature": "int(expr)"
+    },
+    {
+      "name": "is_valid_utf8",
+      "group": "custom",
+      "description": "Returns true if `str` is a valid UTF-8 string, otherwise returns false.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "is_valid_utf8(str)"
     },
     {
       "name": "isnan",
@@ -1503,6 +1737,30 @@
       "enabled": true,
       "curated": false,
       "signature": "json_array_length(jsonArray)"
+    },
+    {
+      "name": "json_object_keys",
+      "group": "custom",
+      "description": "Returns all the keys of the outermost JSON object as an array.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "json_object_keys(json_object)"
+    },
+    {
+      "name": "json_tuple",
+      "group": "custom",
+      "description": "Returns a tuple like the function get_json_object, but it takes multiple names. All the input parameters and output column types are string.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "json_tuple(jsonStr, p1, p2, ..., pn)"
     },
     {
       "name": "last_day",
@@ -1599,6 +1857,30 @@
       "signature": "levenshtein(str1, str2[, threshold])"
     },
     {
+      "name": "like",
+      "group": "string",
+      "description": "SQL LIKE as a function: % matches any run, _ any one character, backslash (or the optional escape argument) makes the next character literal.",
+      "returnType": "boolean",
+      "arguments": [
+        {
+          "name": "pattern",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": true
+        },
+        {
+          "name": "escape",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": false
+        }
+      ]
+    },
+    {
       "name": "ln",
       "group": "custom",
       "description": "Returns the natural logarithm (base e) of `expr`.",
@@ -1609,6 +1891,13 @@
       "enabled": true,
       "curated": false,
       "signature": "ln(expr)"
+    },
+    {
+      "name": "localtimestamp",
+      "group": "datetime",
+      "description": "The instant the run started, as a timestamp (the session zone is pinned to UTC).",
+      "returnType": "timestamp",
+      "arguments": []
     },
     {
       "name": "locate",
@@ -1747,6 +2036,66 @@
       "signature": "make_date(year, month, day)"
     },
     {
+      "name": "make_timestamp",
+      "group": "custom",
+      "description": "Create the current timestamp with local time zone from year, month, day, hour, min, sec and timezone fields. If the configuration `spark.sql.ansi.enabled` is false, the function returns NULL on invalid inputs. Otherwise, it will throw an error instead. make_timestamp(date[, time[, timezone]]) - Create timestamp from date and time fields.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "make_timestamp(year, month, day, hour, min, sec[, timezone])"
+    },
+    {
+      "name": "make_timestamp_ltz",
+      "group": "custom",
+      "description": "Create the current timestamp with local time zone from year, month, day, hour, min, sec and (optional) timezone fields. If the configuration `spark.sql.ansi.enabled` is false, the function returns NULL on invalid inputs. Otherwise, it will throw an error instead. make_timestamp_ltz(date, time[, timezone]) - Create a local date-time from date, time and (optional) timezone fields.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "make_timestamp_ltz(year, month, day, hour, min, sec[, timezone])"
+    },
+    {
+      "name": "make_timestamp_ntz",
+      "group": "custom",
+      "description": "Create local date-time from year, month, day, hour, min, sec fields. If the configuration `spark.sql.ansi.enabled` is false, the function returns NULL on invalid inputs. Otherwise, it will throw an error instead. make_timestamp_ntz(date, time) - Create a local date-time from date and time fields.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "make_timestamp_ntz(year, month, day, hour, min, sec)"
+    },
+    {
+      "name": "make_valid_utf8",
+      "group": "custom",
+      "description": "Returns the original string if `str` is a valid UTF-8 string, otherwise returns a new string whose invalid UTF8 byte sequences are replaced using the UNICODE replacement character U+FFFD.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "make_valid_utf8(str)"
+    },
+    {
+      "name": "map",
+      "group": "custom",
+      "description": "Creates a map with the given key/value pairs.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "map(key0, value0, key1, value1, ...)"
+    },
+    {
       "name": "map_concat",
       "group": "custom",
       "description": "Returns the union of all the given maps.",
@@ -1757,6 +2106,67 @@
       "enabled": true,
       "curated": false,
       "signature": "map_concat(map, ...)"
+    },
+    {
+      "name": "map_contains_key",
+      "group": "custom",
+      "description": "Returns true if the map contains the key.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "map_contains_key(map, key)"
+    },
+    {
+      "name": "map_entries",
+      "group": "custom",
+      "description": "Returns an unordered array of all entries in the given map.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "map_entries(map)"
+    },
+    {
+      "name": "map_filter",
+      "group": "map",
+      "description": "Keeps the entries a named predicate fn(key, value) answers true for; null drops the entry.",
+      "returnType": "map",
+      "arguments": [
+        {
+          "name": "function",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": true
+        },
+        {
+          "name": "more",
+          "kind": "literal",
+          "types": [
+            "any"
+          ],
+          "required": false,
+          "variadic": true
+        }
+      ]
+    },
+    {
+      "name": "map_from_arrays",
+      "group": "custom",
+      "description": "Creates a map with a pair of the given key/value arrays. All elements in keys should not be null.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "map_from_arrays(keys, values)"
     },
     {
       "name": "map_from_entries",
@@ -1884,6 +2294,18 @@
       "signature": "months_between(timestamp1, timestamp2[, roundOff])"
     },
     {
+      "name": "named_struct",
+      "group": "custom",
+      "description": "Creates a struct with the given field names and values.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "named_struct(name1, val1, name2, val2, ...)"
+    },
+    {
       "name": "nanvl",
       "group": "custom",
       "description": "Returns `expr1` if it's not NaN, or `expr2` otherwise.",
@@ -1996,6 +2418,18 @@
       "enabled": true,
       "curated": false,
       "signature": "octet_length(expr)"
+    },
+    {
+      "name": "overlay",
+      "group": "custom",
+      "description": "Replace `input` with `replace` that starts at `pos` and is of length `len`.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "overlay(input, replace, pos[, len])"
     },
     {
       "name": "parse_url",
@@ -2154,6 +2588,34 @@
       "description": "Standard normal random draw. Nondeterministic across runs by design.",
       "returnType": "number",
       "arguments": []
+    },
+    {
+      "name": "random",
+      "group": "generator",
+      "description": "Alias of rand. Requires a seed argument: a seeded stream is Spark's own generator, an unseeded call is refused as not reproducible.",
+      "returnType": "number",
+      "arguments": [
+        {
+          "name": "seed",
+          "kind": "literal",
+          "types": [
+            "integer"
+          ],
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "randstr",
+      "group": "custom",
+      "description": "Returns a string of the specified length whose characters are chosen uniformly at random from the following pool of characters: 0-9, a-z, A-Z. The random seed is optional. The string length must be a constant two-byte or four-byte integer (SMALLINT or INT, respectively).",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "randstr(length[, seed])"
     },
     {
       "name": "regexp",
@@ -2419,6 +2881,18 @@
       "enabled": true
     },
     {
+      "name": "schema_of_json",
+      "group": "custom",
+      "description": "Returns schema in the DDL format of JSON string.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "schema_of_json(json[, options])"
+    },
+    {
       "name": "sec",
       "group": "custom",
       "description": "Returns the secant of `expr`, as if computed by `1/java.lang.Math.cos`.",
@@ -2441,6 +2915,18 @@
       "enabled": true,
       "curated": false,
       "signature": "second(expr)"
+    },
+    {
+      "name": "sentences",
+      "group": "custom",
+      "description": "Splits `str` into an array of array of words.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "sentences(str[, lang[, country]])"
     },
     {
       "name": "sequence",
@@ -2740,6 +3226,18 @@
       "signature": "string(expr)"
     },
     {
+      "name": "struct",
+      "group": "custom",
+      "description": "Creates a struct with the given field values.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "struct(col1, col2, col3, ...)"
+    },
+    {
       "name": "substr",
       "group": "custom",
       "description": "Returns the substring of `str` that starts at `pos` and is of length `len`, or the slice of byte array that starts at `pos` and is of length `len`. substr(str FROM pos[ FOR len]]) - Returns the substring of `str` that starts at `pos` and is of length `len`, or the slice of byte array that starts at `pos` and is of length `len`.",
@@ -2818,6 +3316,18 @@
       "signature": "tanh(expr)"
     },
     {
+      "name": "timestamp",
+      "group": "custom",
+      "description": "Casts the value `expr` to the target data type `timestamp`.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "timestamp(expr)"
+    },
+    {
       "name": "timestamp_micros",
       "group": "custom",
       "description": "Creates timestamp from the number of microseconds since UTC epoch.",
@@ -2854,6 +3364,56 @@
       "signature": "timestamp_seconds(seconds)"
     },
     {
+      "name": "timestampadd",
+      "group": "datetime",
+      "description": "Adds a quantity of a unit (YEAR, QUARTER, MONTH, WEEK, DAY, HOUR, MINUTE, SECOND, MILLISECOND, MICROSECOND) to the timestamp column: timestampadd(ts, 'DAY', 3). The owning column is the timestamp.",
+      "returnType": "timestamp",
+      "arguments": [
+        {
+          "name": "unit",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": true
+        },
+        {
+          "name": "quantity",
+          "kind": "literal",
+          "types": [
+            "integer"
+          ],
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "timestampdiff",
+      "group": "datetime",
+      "description": "Whole units from the owning timestamp column to the end timestamp: timestampdiff(start, 'DAY', end).",
+      "returnType": "integer",
+      "arguments": [
+        {
+          "name": "unit",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": true
+        },
+        {
+          "name": "end",
+          "kind": "any",
+          "types": [
+            "timestamp",
+            "date",
+            "string"
+          ],
+          "required": true
+        }
+      ]
+    },
+    {
       "name": "tinyint",
       "group": "custom",
       "description": "Casts the value `expr` to the target data type `tinyint`.",
@@ -2876,6 +3436,42 @@
       "enabled": true,
       "curated": false,
       "signature": "to_avro(child[, jsonFormatSchema])"
+    },
+    {
+      "name": "to_binary",
+      "group": "custom",
+      "description": "Converts the input `str` to a binary value based on the supplied `fmt`. `fmt` can be a case-insensitive string literal of \"hex\", \"utf-8\", \"utf8\", or \"base64\". By default, the binary format for conversion is \"hex\" if `fmt` is omitted. The function returns NULL if at least one of the input parameters is NULL.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "to_binary(str[, fmt])"
+    },
+    {
+      "name": "to_char",
+      "group": "custom",
+      "description": "Convert `expr` to a string based on the `format`. Throws an exception if the conversion fails. The format can consist of the following characters, case insensitive: '0' or '9': Specifies an expected digit between 0 and 9. A sequence of 0 or 9 in the format string matches a sequence of digits in the input value, generating a result string of the same length as the corresponding sequence in the format string. The result string is left-padded with zeros if the 0/9 sequence comprises more digits than the matching part of the decimal value, starts with 0, and is before the decimal point. Otherwise, it is padded with spaces. '.' or 'D': Specifies the position of the decimal point (optional, only allowed once). ',' or 'G': Specifies the position of the grouping (thousands) separator (,). There must be a 0 or 9 to the left and right of each grouping separator. '$': Specifies the location of the $ currency sign. This character may only be specified once. 'S' or 'MI': Specifies the position of a '-' or '+' sign (optional, only allowed once at the beginning or end of the format string). Note that 'S' prints '+' for positive values but 'MI' prints a space. 'PR': Only allowed at the end of the format string; specifies that the result string will be wrapped by angle brackets if the input value is negative. ('<1>'). If `expr` is a datetime, `format` shall be a valid datetime pattern, see <a href=\"https://spark.apache.org/docs/latest/sql-ref-datetime-pattern.html\">Datetime Patterns</a>. If `expr` is a binary, it is converted to a string in one of the formats: 'base64': a base 64 string. 'hex': a string in the hexadecimal format. 'utf-8': the input binary is decoded to UTF-8 string.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "to_char(expr, format)"
+    },
+    {
+      "name": "to_csv",
+      "group": "custom",
+      "description": "Returns a CSV string with a given struct value.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "to_csv(expr[, options])"
     },
     {
       "name": "to_date",
@@ -2911,6 +3507,18 @@
       "signature": "to_json(expr[, options])"
     },
     {
+      "name": "to_number",
+      "group": "custom",
+      "description": "Convert string 'expr' to a number based on the string format 'fmt'. Throws an exception if the conversion fails. The format can consist of the following characters, case insensitive: '0' or '9': Specifies an expected digit between 0 and 9. A sequence of 0 or 9 in the format string matches a sequence of digits in the input string. If the 0/9 sequence starts with 0 and is before the decimal point, it can only match a digit sequence of the same size. Otherwise, if the sequence starts with 9 or is after the decimal point, it can match a digit sequence that has the same or smaller size. '.' or 'D': Specifies the position of the decimal point (optional, only allowed once). ',' or 'G': Specifies the position of the grouping (thousands) separator (,). There must be a 0 or 9 to the left and right of each grouping separator. 'expr' must match the grouping separator relevant for the size of the number. '$': Specifies the location of the $ currency sign. This character may only be specified once. 'S' or 'MI': Specifies the position of a '-' or '+' sign (optional, only allowed once at the beginning or end of the format string). Note that 'S' allows '-' but 'MI' does not. 'PR': Only allowed at the end of the format string; specifies that 'expr' indicates a negative number with wrapping angled brackets. ('<1>').",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "to_number(expr, fmt)"
+    },
+    {
       "name": "to_timestamp",
       "group": "datetime",
       "description": "Parses the column into a timestamp.",
@@ -2930,6 +3538,30 @@
         "date"
       ],
       "enabled": true
+    },
+    {
+      "name": "to_timestamp_ltz",
+      "group": "custom",
+      "description": "Parses the `timestamp_str` expression with the `fmt` expression to a timestamp with local time zone. Returns null with invalid input. By default, it follows casting rules to a timestamp if the `fmt` is omitted.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "to_timestamp_ltz(timestamp_str[, fmt])"
+    },
+    {
+      "name": "to_timestamp_ntz",
+      "group": "custom",
+      "description": "Parses the `timestamp_str` expression with the `fmt` expression to a timestamp without time zone. Returns null with invalid input. By default, it follows casting rules to a timestamp if the `fmt` is omitted.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "to_timestamp_ntz(timestamp_str[, fmt])"
     },
     {
       "name": "to_unix_timestamp",
@@ -2954,6 +3586,68 @@
       "enabled": true,
       "curated": false,
       "signature": "to_utc_timestamp(timestamp, timezone)"
+    },
+    {
+      "name": "to_varchar",
+      "group": "custom",
+      "description": "Convert `expr` to a string based on the `format`. Throws an exception if the conversion fails. The format can consist of the following characters, case insensitive: '0' or '9': Specifies an expected digit between 0 and 9. A sequence of 0 or 9 in the format string matches a sequence of digits in the input value, generating a result string of the same length as the corresponding sequence in the format string. The result string is left-padded with zeros if the 0/9 sequence comprises more digits than the matching part of the decimal value, starts with 0, and is before the decimal point. Otherwise, it is padded with spaces. '.' or 'D': Specifies the position of the decimal point (optional, only allowed once). ',' or 'G': Specifies the position of the grouping (thousands) separator (,). There must be a 0 or 9 to the left and right of each grouping separator. '$': Specifies the location of the $ currency sign. This character may only be specified once. 'S' or 'MI': Specifies the position of a '-' or '+' sign (optional, only allowed once at the beginning or end of the format string). Note that 'S' prints '+' for positive values but 'MI' prints a space. 'PR': Only allowed at the end of the format string; specifies that the result string will be wrapped by angle brackets if the input value is negative. ('<1>'). If `expr` is a datetime, `format` shall be a valid datetime pattern, see <a href=\"https://spark.apache.org/docs/latest/sql-ref-datetime-pattern.html\">Datetime Patterns</a>. If `expr` is a binary, it is converted to a string in one of the formats: 'base64': a base 64 string. 'hex': a string in the hexadecimal format. 'utf-8': the input binary is decoded to UTF-8 string.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "to_varchar(expr, format)"
+    },
+    {
+      "name": "transform_keys",
+      "group": "map",
+      "description": "Replaces each key with fn(key, value). A null key is NULL_MAP_KEY and a repeated key is DUPLICATED_MAP_KEY.",
+      "returnType": "map",
+      "arguments": [
+        {
+          "name": "function",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": true
+        },
+        {
+          "name": "more",
+          "kind": "literal",
+          "types": [
+            "any"
+          ],
+          "required": false,
+          "variadic": true
+        }
+      ]
+    },
+    {
+      "name": "transform_values",
+      "group": "map",
+      "description": "Replaces each value with fn(key, value).",
+      "returnType": "map",
+      "arguments": [
+        {
+          "name": "function",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": true
+        },
+        {
+          "name": "more",
+          "kind": "literal",
+          "types": [
+            "any"
+          ],
+          "required": false,
+          "variadic": true
+        }
+      ]
     },
     {
       "name": "translate",
@@ -3024,7 +3718,7 @@
     {
       "name": "try_cast",
       "group": "conversion",
-      "description": "Converts to the named type, answering null on input it cannot read. Identical to cast here: this engine's cast has no raising mode, where Spark 4 runs ANSI on and only try_cast tolerates malformed input. Types: string, boolean/bool, int/integer, bigint/long, double, float, decimal, date, timestamp.",
+      "description": "Converts to the named type, answering null on input it cannot read. Where cast raises (Spark 4 runs ANSI on), try_cast answers null. Types: string, boolean/bool, int/integer, bigint/long, double, float, decimal(p,s), date, timestamp.",
       "returnType": "any",
       "arguments": [
         {
@@ -3048,6 +3742,30 @@
       "enabled": true,
       "curated": false,
       "signature": "try_divide(dividend, divisor)"
+    },
+    {
+      "name": "try_element_at",
+      "group": "custom",
+      "description": "Returns element of array at given (1-based) index. If Index is 0, Spark will throw an error. If index < 0, accesses elements from the last to the first. The function always returns NULL if the index exceeds the length of the array. try_element_at(map, key) - Returns value for given key. The function always returns NULL if the key is not contained in the map.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "try_element_at(array, index)"
+    },
+    {
+      "name": "try_make_timestamp",
+      "group": "custom",
+      "description": "Try to create a timestamp from year, month, day, hour, min, sec and timezone fields. The result data type is consistent with the value of configuration `spark.sql.timestampType`. The function returns NULL on invalid inputs. try_make_timestamp(date[, time[, timezone]]) - Try to create a timestamp from date, time, and timezone fields.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "try_make_timestamp(year, month, day, hour, min, sec[, timezone])"
     },
     {
       "name": "try_mod",
@@ -3074,6 +3792,18 @@
       "signature": "try_multiply(expr1, expr2)"
     },
     {
+      "name": "try_parse_url",
+      "group": "custom",
+      "description": "This is a special version of `parse_url` that performs the same operation, but returns a NULL value instead of raising an error if the parsing cannot be performed.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "try_parse_url(url, partToExtract[, key])"
+    },
+    {
       "name": "try_subtract",
       "group": "custom",
       "description": "Returns `expr1`-`expr2` and the result is null on overflow. The acceptable input types are the same with the `-` operator.",
@@ -3084,6 +3814,18 @@
       "enabled": true,
       "curated": false,
       "signature": "try_subtract(expr1, expr2)"
+    },
+    {
+      "name": "try_to_binary",
+      "group": "custom",
+      "description": "This is a special version of `to_binary` that performs the same operation, but returns a NULL value instead of raising an error if the conversion cannot be performed.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "try_to_binary(str[, fmt])"
     },
     {
       "name": "try_to_date",
@@ -3098,6 +3840,18 @@
       "signature": "try_to_date(date_str[, fmt])"
     },
     {
+      "name": "try_to_number",
+      "group": "custom",
+      "description": "Convert string 'expr' to a number based on the string format `fmt`. Returns NULL if the string 'expr' does not match the expected format. The format follows the same semantics as the to_number function.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "try_to_number(expr, fmt)"
+    },
+    {
       "name": "try_to_timestamp",
       "group": "custom",
       "description": "Parses the `timestamp_str` expression with the `fmt` expression to a timestamp. The function always returns null on an invalid input with/without ANSI SQL mode enabled. By default, it follows casting rules to a timestamp if the `fmt` is omitted. The result data type is consistent with the value of configuration `spark.sql.timestampType`.",
@@ -3108,6 +3862,30 @@
       "enabled": true,
       "curated": false,
       "signature": "try_to_timestamp(timestamp_str[, fmt])"
+    },
+    {
+      "name": "try_url_decode",
+      "group": "custom",
+      "description": "This is a special version of `url_decode` that performs the same operation, but returns a NULL value instead of raising an error if the decoding cannot be performed.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "try_url_decode(str)"
+    },
+    {
+      "name": "try_validate_utf8",
+      "group": "custom",
+      "description": "Returns the original string if `str` is a valid UTF-8 string, otherwise returns NULL.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "try_validate_utf8(str)"
     },
     {
       "name": "typeof",
@@ -3260,6 +4038,18 @@
       "arguments": []
     },
     {
+      "name": "validate_utf8",
+      "group": "custom",
+      "description": "Returns the original string if `str` is a valid UTF-8 string, otherwise throws an exception.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "validate_utf8(str)"
+    },
+    {
       "name": "weekday",
       "group": "custom",
       "description": "Returns the day of the week for date/timestamp (0 = Monday, 1 = Tuesday, ..., 6 = Sunday).",
@@ -3282,6 +4072,18 @@
       "enabled": true,
       "curated": false,
       "signature": "weekofyear(date)"
+    },
+    {
+      "name": "width_bucket",
+      "group": "custom",
+      "description": "Returns the bucket number to which `value` would be assigned in an equiwidth histogram with `num_bucket` buckets, in the range `min_value` to `max_value`.\".",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "curated": false,
+      "signature": "width_bucket(value, min_value, max_value, num_bucket)"
     },
     {
       "name": "xxhash64",
@@ -3318,6 +4120,39 @@
       "enabled": true,
       "curated": false,
       "signature": "zeroifnull(expr)"
+    },
+    {
+      "name": "zip_with",
+      "group": "array",
+      "description": "Combines two arrays element by element with a named function fn(left, right); the shorter side is padded with null: zip_with(a, b, 'concat').",
+      "returnType": "array",
+      "arguments": [
+        {
+          "name": "other",
+          "kind": "any",
+          "types": [
+            "array"
+          ],
+          "required": true
+        },
+        {
+          "name": "function",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": true
+        },
+        {
+          "name": "more",
+          "kind": "literal",
+          "types": [
+            "any"
+          ],
+          "required": false,
+          "variadic": true
+        }
+      ]
     },
     {
       "name": "row_number",
@@ -3499,6 +4334,234 @@
   ],
   "aggregates": [
     {
+      "name": "any_value",
+      "description": "Some value of the column in each group: the first row's, or with ignoreNulls the first non-null one.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "arguments": [
+        {
+          "name": "ignoreNulls",
+          "kind": "literal",
+          "types": [
+            "boolean"
+          ],
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "approx_percentile",
+      "description": "Alias of percentile_approx.",
+      "returnType": "any",
+      "inputTypes": [
+        "integer",
+        "number"
+      ],
+      "enabled": true,
+      "arguments": [
+        {
+          "name": "percentage",
+          "kind": "literal",
+          "types": [
+            "number"
+          ],
+          "required": true
+        },
+        {
+          "name": "accuracy",
+          "kind": "literal",
+          "types": [
+            "number"
+          ],
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "array_agg",
+      "description": "Alias of collect_list.",
+      "returnType": "array",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true
+    },
+    {
+      "name": "corr",
+      "description": "Pearson correlation of two numeric columns, over the rows where both are present; null for one pair, and DIVIDE_BY_ZERO when a column has no spread, as Spark in ANSI mode.",
+      "returnType": "number",
+      "inputTypes": [
+        "integer",
+        "number"
+      ],
+      "enabled": true,
+      "arguments": [
+        {
+          "name": "other",
+          "kind": "column",
+          "types": [
+            "integer",
+            "number"
+          ],
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "count_if",
+      "description": "Counts the rows of a boolean column that are true; zero, not null, for an empty group.",
+      "returnType": "integer",
+      "inputTypes": [
+        "boolean"
+      ],
+      "enabled": true
+    },
+    {
+      "name": "covar_pop",
+      "description": "Population covariance of two numeric columns, over the rows where both are present.",
+      "returnType": "number",
+      "inputTypes": [
+        "integer",
+        "number"
+      ],
+      "enabled": true,
+      "arguments": [
+        {
+          "name": "other",
+          "kind": "column",
+          "types": [
+            "integer",
+            "number"
+          ],
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "covar_samp",
+      "description": "Sample covariance of two numeric columns, over the rows where both are present; null below two pairs.",
+      "returnType": "number",
+      "inputTypes": [
+        "integer",
+        "number"
+      ],
+      "enabled": true,
+      "arguments": [
+        {
+          "name": "other",
+          "kind": "column",
+          "types": [
+            "integer",
+            "number"
+          ],
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "listagg",
+      "description": "Joins the group's non-null values in input order with an optional literal delimiter; null for a group with no values. WITHIN GROUP ordering is refused.",
+      "returnType": "string",
+      "inputTypes": [
+        "string",
+        "integer",
+        "boolean"
+      ],
+      "enabled": true,
+      "arguments": [
+        {
+          "name": "delimiter",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "max_by",
+      "description": "The column's value in the row where the ordering column is largest; ties go to the later row, null orderings are ignored.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "arguments": [
+        {
+          "name": "other",
+          "kind": "column",
+          "types": [
+            "any"
+          ],
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "min_by",
+      "description": "The column's value in the row where the ordering column is smallest; ties go to the later row, null orderings are ignored.",
+      "returnType": "any",
+      "inputTypes": [
+        "any"
+      ],
+      "enabled": true,
+      "arguments": [
+        {
+          "name": "other",
+          "kind": "column",
+          "types": [
+            "any"
+          ],
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "string_agg",
+      "description": "Alias of listagg.",
+      "returnType": "string",
+      "inputTypes": [
+        "string",
+        "integer",
+        "boolean"
+      ],
+      "enabled": true,
+      "arguments": [
+        {
+          "name": "delimiter",
+          "kind": "literal",
+          "types": [
+            "string"
+          ],
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "try_avg",
+      "description": "Mean of the column across each group; null instead of an error when an exact total overflows.",
+      "returnType": "number",
+      "inputTypes": [
+        "integer",
+        "number"
+      ],
+      "enabled": true
+    },
+    {
+      "name": "try_sum",
+      "description": "Adds the column across each group; null instead of ARITHMETIC_OVERFLOW when the total passes the type.",
+      "returnType": "number",
+      "inputTypes": [
+        "integer",
+        "number"
+      ],
+      "enabled": true
+    },
+    {
       "name": "any",
       "description": "True when any non-null value in the group is true.",
       "returnType": "boolean",
@@ -3518,7 +4581,7 @@
     },
     {
       "name": "avg",
-      "description": "Mean of the column across each group, ignoring nulls.",
+      "description": "Mean of the column across each group, ignoring nulls. Raises on a decimal total past the exact range.",
       "returnType": "number",
       "inputTypes": [
         "integer",
@@ -3619,12 +4682,23 @@
     },
     {
       "name": "count",
-      "description": "Counts the rows in each group where the column is not null.",
+      "description": "Counts the rows in each group where the column is not null; further column arguments count rows where all are present, as count(a, b).",
       "returnType": "integer",
       "inputTypes": [
         "any"
       ],
-      "enabled": true
+      "enabled": true,
+      "arguments": [
+        {
+          "name": "more",
+          "kind": "column",
+          "types": [
+            "any"
+          ],
+          "required": false,
+          "variadic": true
+        }
+      ]
     },
     {
       "name": "every",
@@ -3637,16 +4711,26 @@
     },
     {
       "name": "first",
-      "description": "The group's first non-null value.",
+      "description": "The group's first value; a null first row answers null unless ignoreNulls is true.",
       "returnType": "any",
       "inputTypes": [
         "any"
       ],
-      "enabled": true
+      "enabled": true,
+      "arguments": [
+        {
+          "name": "ignoreNulls",
+          "kind": "literal",
+          "types": [
+            "boolean"
+          ],
+          "required": false
+        }
+      ]
     },
     {
       "name": "kurtosis",
-      "description": "Excess kurtosis with the sample-size correction; null below four observations.",
+      "description": "Excess kurtosis over the biased central moments, as Spark; null for an empty group or one with no spread.",
       "returnType": "number",
       "inputTypes": [
         "integer",
@@ -3656,12 +4740,22 @@
     },
     {
       "name": "last",
-      "description": "The group's last non-null value.",
+      "description": "The group's last value; a null last row answers null unless ignoreNulls is true.",
       "returnType": "any",
       "inputTypes": [
         "any"
       ],
-      "enabled": true
+      "enabled": true,
+      "arguments": [
+        {
+          "name": "ignoreNulls",
+          "kind": "literal",
+          "types": [
+            "boolean"
+          ],
+          "required": false
+        }
+      ]
     },
     {
       "name": "max",
@@ -3702,7 +4796,7 @@
     },
     {
       "name": "skewness",
-      "description": "Size-adjusted skewness; null below three observations.",
+      "description": "Skewness over the biased central moments, as Spark; null for an empty group or one with no spread.",
       "returnType": "number",
       "inputTypes": [
         "integer",
@@ -3742,7 +4836,7 @@
     },
     {
       "name": "sum",
-      "description": "Adds the column across each group.",
+      "description": "Adds the column across each group. An integer column sums exactly and raises ARITHMETIC_OVERFLOW past int64; decimal sums exactly.",
       "returnType": "number",
       "inputTypes": [
         "integer",

@@ -24,7 +24,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/xogtatech/snook-etl/internal/decimal"
 	"github.com/xogtatech/snook-etl/internal/frame"
@@ -75,6 +74,11 @@ type Arg struct {
 type Call struct {
 	Fn   string
 	Args []Arg
+	// OwnerName is the name of the column the call is declared on. Optional:
+	// only struct and arrays_zip read it, because Spark names their fields
+	// after a bare column reference. Empty means the owner is not known to be
+	// a column, and those fields get Spark's positional names.
+	OwnerName string
 }
 
 // resolved is an argument after the owning row has been supplied.
@@ -82,6 +86,9 @@ type resolved struct {
 	val frame.Value
 	raw any // the literal, for functions that want a Go-native argument
 	lit bool
+	// name is the column an argument was read from, for the functions that
+	// name a field after it. Empty for a literal.
+	name string
 }
 
 // value is the argument as a typed frame value, so a function that returns one
@@ -92,6 +99,8 @@ func (r resolved) value() frame.Value {
 		return r.val
 	}
 	switch t := r.raw.(type) {
+	case frame.Value:
+		return t
 	case int64:
 		return frame.Int(t)
 	case int:
@@ -109,6 +118,9 @@ func (r resolved) value() frame.Value {
 
 func (r resolved) asString() string {
 	if r.lit {
+		if v, ok := r.raw.(frame.Value); ok {
+			return v.String()
+		}
 		return fmt.Sprint(r.raw)
 	}
 	return r.val.String()
@@ -117,6 +129,8 @@ func (r resolved) asString() string {
 func (r resolved) asFloat() (float64, bool) {
 	if r.lit {
 		switch v := r.raw.(type) {
+		case frame.Value:
+			return v.AsApproximate()
 		case float64:
 			return v, true
 		case int:
@@ -144,6 +158,9 @@ func (r resolved) asInt() (int, bool) {
 // equal_null(NULL, NULL) answer false where Spark answers true.
 func (r resolved) isNull() bool {
 	if r.lit {
+		if v, ok := r.raw.(frame.Value); ok {
+			return v.Null
+		}
 		return r.raw == nil
 	}
 	return r.val.Null
@@ -161,6 +178,10 @@ func (r resolved) asValue() frame.Value {
 		return r.val
 	}
 	switch v := r.raw.(type) {
+	case nil:
+		return frame.NullOf(frame.KindString)
+	case frame.Value:
+		return v
 	case bool:
 		return frame.Bool(v)
 	case int:
@@ -186,9 +207,20 @@ type entry struct {
 	// propagating it.
 	nullSafe bool
 	group    string
+	// named, when set, is called instead of fn with the column names of the
+	// owner and of each argument ("" where an operand is not a bare column).
+	named func(owner frame.Value, args []resolved, names []string) (frame.Value, error)
 }
 
 var registry = map[string]entry{}
+
+// registerNamed registers a function that names fields after the columns its
+// operands came from.
+func registerNamed(name, group string, kind frame.Kind, nullSafe bool,
+	fn func(owner frame.Value, args []resolved, names []string) (frame.Value, error)) {
+	registry[name] = entry{kind: kind, nullSafe: nullSafe, group: group, named: fn,
+		fn: func(o frame.Value, a []resolved) (frame.Value, error) { return fn(o, a, make([]string, 1+len(a))) }}
+}
 
 func register(name, group string, kind frame.Kind, nullSafe bool, fn Fn) {
 	registry[name] = entry{fn: fn, kind: kind, nullSafe: nullSafe, group: group}
@@ -242,6 +274,11 @@ func KindFor(fn string, input frame.Kind, args ...Arg) (frame.Kind, bool) {
 	if WindowKnown(fn) {
 		return WindowResultKind(fn, input), true
 	}
+	// dateadd(unit, quantity, ts) and date_add(unit, quantity, ts) are Spark's
+	// TimestampAdd and answer a timestamp; with two arguments they answer a date.
+	if (fn == "dateadd" || fn == "date_add") && len(args) == 2 {
+		return frame.KindTimestamp, true
+	}
 	// A function that answers in the kind it was given cannot be described by
 	// the one static kind the registry holds. The registry says "double" for
 	// all of these, which is right for a double input and wrong for the two
@@ -268,6 +305,22 @@ func Known(name string) bool {
 	return ok || WindowKnown(name)
 }
 
+// nullIntolerantGroups are the families whose functions answer null when any
+// argument is null. The array, map and struct families are left to decide for
+// themselves, since a null element is often data there.
+var nullIntolerantGroups = map[string]bool{
+	"string": true, "math": true, "datetime": true, "conversion": true,
+}
+
+// nullTolerantFns are the functions inside those families that read a null
+// argument as information instead of poisoning the answer: concat_ws skips
+// it, format_string prints it, and the date and number formatters accept a
+// null pattern only to refuse it later.
+var nullTolerantFns = map[string]bool{
+	"concat_ws": true, "format_string": true, "printf": true,
+	"array_join": true,
+}
+
 // Apply evaluates a call against one row.
 func Apply(call Call, owner frame.Value, row []frame.Value, index map[string]int) (frame.Value, error) {
 	e, ok := registry[call.Fn]
@@ -287,7 +340,7 @@ func Apply(call Call, owner frame.Value, row []frame.Value, index map[string]int
 					"COLUMN_NOT_FOUND: argument %d of %s references unknown column %q",
 					i, call.Fn, name)
 			}
-			args[i] = resolved{val: row[j]}
+			args[i] = resolved{val: row[j], name: name}
 		default:
 			args[i] = resolved{raw: a.Value, lit: true}
 		}
@@ -295,22 +348,42 @@ func Apply(call Call, owner frame.Value, row []frame.Value, index map[string]int
 
 	// Rule 1: null in, null out — except for the functions built to inspect it.
 	if owner.Null && !e.nullSafe {
-		return frame.NullOf(e.kind), nil
+		return frame.NullOf(callKind(call, e)), nil
+	}
+	// Spark's default, which this engine follows for the scalar families: an
+	// expression is null when any of its inputs is, unless it was written to
+	// look at nulls. Without this every function had to remember to check its
+	// own arguments, and most did not: replace('abc', NULL, 'y') answered
+	// 'abc' here and NULL in Spark, and lpad, locate and the datetime
+	// functions had the same hole.
+	if !e.nullSafe && nullIntolerantGroups[e.group] && !nullTolerantFns[call.Fn] {
+		for _, a := range args {
+			if a.isNull() {
+				return frame.NullOf(callKind(call, e)), nil
+			}
+		}
+	}
+	if e.named != nil {
+		names := make([]string, 1+len(args))
+		names[0] = call.OwnerName
+		for i, a := range args {
+			names[i+1] = a.name
+		}
+		return e.named(owner, args, names)
 	}
 	return e.fn(owner, args)
 }
 
+// callKind is the kind a call answers, which for dateadd and date_add depends
+// on the argument count: a timestamp for the three-argument form.
+func callKind(call Call, e entry) frame.Kind {
+	if (call.Fn == "dateadd" || call.Fn == "date_add") && len(call.Args) == 2 {
+		return frame.KindTimestamp
+	}
+	return e.kind
+}
+
 func init() {
-	// ---- string ----------------------------------------------------------
-	register("upper", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		return frame.Str(strings.ToUpper(o.String())), nil
-	})
-	register("lower", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		return frame.Str(strings.ToLower(o.String())), nil
-	})
-	register("trim", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		return frame.Str(strings.TrimSpace(o.String())), nil
-	})
 	register("length", "string", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
 		// Character length, not bytes: `Éve Ådams` is 9 characters.
 		return frame.Int(int64(len([]rune(o.String())))), nil
@@ -326,82 +399,6 @@ func init() {
 			b.WriteString(a.asString())
 		}
 		return frame.Str(b.String()), nil
-	})
-	register("substring", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		if len(args) < 2 {
-			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: substring needs a start and a length")
-		}
-		start, ok1 := args[0].asInt()
-		length, ok2 := args[1].asInt()
-		if !ok1 || !ok2 {
-			return frame.Value{}, fmt.Errorf("ARGUMENT_TYPE: substring needs integer arguments")
-		}
-		r := []rune(o.String())
-		// SQL substring is 1-based, and a negative start counts from the end
-		// of the string the way SQL and Spark do: substring('abcdef', -2, 2)
-		// is "ef", not a clamped "ab".
-		if start < 0 {
-			start = len(r) + start + 1
-		}
-		if start < 1 {
-			start = 1
-		}
-		if start > len(r) {
-			return frame.Str(""), nil
-		}
-		end := start - 1 + length
-		if end > len(r) {
-			end = len(r)
-		}
-		return frame.Str(string(r[start-1 : end])), nil
-	})
-	register("replace", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		if len(args) < 1 {
-			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: replace needs a search string")
-		}
-		// The replacement is optional: `replace(email, '@example.com')` removes
-		// the match, matching SQL's two-argument form where the replacement
-		// defaults to the empty string.
-		replacement := ""
-		if len(args) > 1 {
-			replacement = args[1].asString()
-		}
-		return frame.Str(strings.ReplaceAll(o.String(), args[0].asString(), replacement)), nil
-	})
-	register("initcap", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		// Title-case each whitespace-separated word, lowercasing the remainder,
-		// which is what SQL initcap does — "ADA lovelace" becomes "Ada Lovelace".
-		words := strings.Fields(strings.ToLower(o.String()))
-		for i, w := range words {
-			r := []rune(w)
-			r[0] = []rune(strings.ToUpper(string(r[0])))[0]
-			words[i] = string(r)
-		}
-		return frame.Str(strings.Join(words, " ")), nil
-	})
-	register("ltrim", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		return frame.Str(strings.TrimLeft(o.String(), " \t\n\r")), nil
-	})
-	register("rtrim", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		return frame.Str(strings.TrimRight(o.String(), " \t\n\r")), nil
-	})
-	register("lpad", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		return pad(o, args, true)
-	})
-	register("rpad", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		return pad(o, args, false)
-	})
-	register("regexp_replace", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		if len(args) < 2 {
-			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: regexp_replace needs a pattern and a replacement")
-		}
-		re, err := compilePattern(args[0].asString())
-		if err != nil {
-			return frame.Value{}, err
-		}
-		// Go spells a capture reference $1 where SQL engines accept $1 too, so
-		// the common patterns port unchanged.
-		return frame.Str(re.ReplaceAllString(o.String(), args[1].asString())), nil
 	})
 
 	// ---- conditional -----------------------------------------------------
@@ -427,84 +424,6 @@ func init() {
 		}
 		return o, nil
 	})
-	register("greatest", "conditional", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		// Spark returns NULL if any argument is null; skipping the null and
-		// answering with a number would quietly disagree about whether the
-		// comparison happened at all.
-		if o.Null {
-			return frame.NullOf(o.Kind), nil
-		}
-		// The answer is one of the inputs, so it keeps that input's kind
-		// rather than becoming a double. Comparison still goes through a
-		// float: ordering two exact numbers by their approximate images is
-		// safe where choosing between them is not, because the comparison is
-		// discarded and the value is returned whole.
-		best, ok := o.AsApproximate()
-		if !ok {
-			return frame.NullOf(frame.KindFloat), nil
-		}
-		chosen := o
-		kinds := []frame.Value{o}
-		for _, a := range args {
-			if a.isNull() {
-				return frame.NullOf(o.Kind), nil
-			}
-			f, ok := a.asFloat()
-			if !ok {
-				return frame.NullOf(frame.KindFloat), nil
-			}
-			kinds = append(kinds, a.value())
-			if f > best {
-				best, chosen = f, a.value()
-			}
-		}
-		// One approximate input makes the whole answer approximate, which is
-		// the ordinary numeric tower and worth surfacing rather than hiding.
-		if widestExact(kinds...) == frame.KindFloat {
-			return frame.Float(best), nil
-		}
-
-		return chosen, nil
-	})
-	register("least", "conditional", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		// Spark returns NULL if any argument is null; skipping the null and
-		// answering with a number would quietly disagree about whether the
-		// comparison happened at all.
-		if o.Null {
-			return frame.NullOf(o.Kind), nil
-		}
-		// The answer is one of the inputs, so it keeps that input's kind
-		// rather than becoming a double. Comparison still goes through a
-		// float: ordering two exact numbers by their approximate images is
-		// safe where choosing between them is not, because the comparison is
-		// discarded and the value is returned whole.
-		best, ok := o.AsApproximate()
-		if !ok {
-			return frame.NullOf(frame.KindFloat), nil
-		}
-		chosen := o
-		kinds := []frame.Value{o}
-		for _, a := range args {
-			if a.isNull() {
-				return frame.NullOf(o.Kind), nil
-			}
-			f, ok := a.asFloat()
-			if !ok {
-				return frame.NullOf(frame.KindFloat), nil
-			}
-			kinds = append(kinds, a.value())
-			if f < best {
-				best, chosen = f, a.value()
-			}
-		}
-		// One approximate input makes the whole answer approximate, which is
-		// the ordinary numeric tower and worth surfacing rather than hiding.
-		if widestExact(kinds...) == frame.KindFloat {
-			return frame.Float(best), nil
-		}
-
-		return chosen, nil
-	})
 
 	// ---- math ------------------------------------------------------------
 	exactUnary("abs", "math", func(i int64) int64 {
@@ -514,20 +433,6 @@ func init() {
 		return i
 	}, math.Abs)
 	roundTo("round", decimal.HalfUp)
-	register("ceil", "math", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		f, ok := o.AsApproximate()
-		if !ok {
-			return frame.NullOf(frame.KindInt), nil
-		}
-		return frame.Int(int64(math.Ceil(f))), nil
-	})
-	register("floor", "math", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		f, ok := o.AsApproximate()
-		if !ok {
-			return frame.NullOf(frame.KindInt), nil
-		}
-		return frame.Int(int64(math.Floor(f))), nil
-	})
 	register("sqrt", "math", frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
 		f, ok := o.AsFloat()
 		if !ok {
@@ -576,111 +481,25 @@ func init() {
 	// run gives the same instants anywhere; doing otherwise here would make a
 	// result depend on the machine's zone.
 	register("year", "datetime", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		t, ok := asTime(o)
-		if !ok {
-			return frame.NullOf(frame.KindInt), nil
+		t, err := timeArg(o)
+		if err != nil {
+			return frame.Value{}, err
 		}
 		return frame.Int(int64(t.UTC().Year())), nil
 	})
 	register("month", "datetime", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		t, ok := asTime(o)
-		if !ok {
-			return frame.NullOf(frame.KindInt), nil
+		t, err := timeArg(o)
+		if err != nil {
+			return frame.Value{}, err
 		}
 		return frame.Int(int64(t.UTC().Month())), nil
 	})
 	register("dayofmonth", "datetime", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		t, ok := asTime(o)
-		if !ok {
-			return frame.NullOf(frame.KindInt), nil
+		t, err := timeArg(o)
+		if err != nil {
+			return frame.Value{}, err
 		}
 		return frame.Int(int64(t.UTC().Day())), nil
-	})
-	register("last_day", "datetime", frame.KindDate, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		t, ok := asTime(o)
-		if !ok {
-			return frame.NullOf(frame.KindDate), nil
-		}
-		u := t.UTC()
-		first := time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC)
-		return frame.Date(first.AddDate(0, 1, -1)), nil
-	})
-	register("date_add", "datetime", frame.KindDate, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		return shiftDays(o, args, 1)
-	})
-	register("date_sub", "datetime", frame.KindDate, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		return shiftDays(o, args, -1)
-	})
-	register("datediff", "datetime", frame.KindInt, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		if len(args) == 0 {
-			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: datediff needs a second date")
-		}
-		a, ok := asTime(o)
-		if !ok {
-			return frame.NullOf(frame.KindInt), nil
-		}
-		if args[0].isNull() {
-			return frame.NullOf(frame.KindInt), nil
-		}
-		var b time.Time
-		if args[0].lit {
-			p, err := parseTime(args[0].asString())
-			if err != nil {
-				return frame.Value{}, err
-			}
-			b = p
-		} else {
-			t, ok := asTime(args[0].val)
-			if !ok {
-				return frame.NullOf(frame.KindInt), nil
-			}
-			b = t
-		}
-		days := int64(a.UTC().Truncate(24*time.Hour).Sub(b.UTC().Truncate(24*time.Hour)).Hours() / 24)
-		return frame.Int(days), nil
-	})
-	register("date_format", "datetime", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		t, ok := asTime(o)
-		if !ok {
-			return frame.NullOf(frame.KindString), nil
-		}
-		layout := "2006-01-02"
-		if len(args) > 0 {
-			layout = sqlLayout(args[0].asString())
-		}
-		return frame.Str(t.UTC().Format(layout)), nil
-	})
-	register("trunc", "datetime", frame.KindDate, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		t, ok := asTime(o)
-		if !ok {
-			return frame.NullOf(frame.KindDate), nil
-		}
-		unit := "month"
-		if len(args) > 0 {
-			unit = strings.ToLower(args[0].asString())
-		}
-		u := t.UTC()
-		switch unit {
-		case "year", "yyyy", "yy":
-			return frame.Date(time.Date(u.Year(), 1, 1, 0, 0, 0, 0, time.UTC)), nil
-		default:
-			return frame.Date(time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC)), nil
-		}
-	})
-	register("to_date", "datetime", frame.KindDate, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		t, err := parseTime(o.String())
-		if err != nil {
-			return frame.NullOf(frame.KindDate), nil
-		}
-		u := t.UTC()
-		return frame.Date(time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)), nil
-	})
-	register("to_timestamp", "datetime", frame.KindTimestamp, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		t, err := parseTime(o.String())
-		if err != nil {
-			return frame.NullOf(frame.KindTimestamp), nil
-		}
-		return frame.Time(t.UTC()), nil
 	})
 }
 
@@ -695,10 +514,14 @@ func pad(o frame.Value, args []resolved, left bool) (frame.Value, error) {
 		return frame.Value{}, fmt.Errorf("ARGUMENT_TYPE: pad needs an integer width")
 	}
 	fill := " "
-	if len(args) > 1 && args[1].asString() != "" {
+	if len(args) > 1 {
 		fill = args[1].asString()
 	}
 	r := []rune(o.String())
+	if fill == "" && width > len(r) {
+		// Nothing to pad with: Spark answers the string as it is.
+		return o, nil
+	}
 	if width <= 0 {
 		// SQL pads to a non-negative width; a zero or negative one truncates
 		// to nothing rather than slicing with a negative bound.
@@ -712,58 +535,4 @@ func pad(o frame.Value, args []resolved, left bool) (frame.Value, error) {
 		return frame.Str(string(padding) + string(r)), nil
 	}
 	return frame.Str(string(r) + string(padding)), nil
-}
-
-func shiftDays(o frame.Value, args []resolved, sign int) (frame.Value, error) {
-	t, ok := asTime(o)
-	if !ok {
-		return frame.NullOf(frame.KindDate), nil
-	}
-	if len(args) == 0 {
-		return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: needs a number of days")
-	}
-	n, ok := args[0].asInt()
-	if !ok {
-		return frame.Value{}, fmt.Errorf("ARGUMENT_TYPE: needs an integer number of days")
-	}
-	return frame.Date(t.UTC().AddDate(0, 0, sign*n)), nil
-}
-
-func asTime(v frame.Value) (time.Time, bool) {
-	if v.Null {
-		return time.Time{}, false
-	}
-	switch v.Kind {
-	case frame.KindDate, frame.KindTimestamp:
-		return v.T, true
-	case frame.KindString:
-		t, err := parseTime(v.S)
-		return t, err == nil
-	}
-	return time.Time{}, false
-}
-
-func parseTime(s string) (time.Time, error) {
-	s = strings.TrimSpace(s)
-	for _, layout := range []string{
-		time.RFC3339Nano, time.RFC3339,
-		"2006-01-02 15:04:05-07", "2006-01-02 15:04:05",
-		"2006-01-02T15:04:05", "2006-01-02",
-	} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t.UTC(), nil
-		}
-	}
-	return time.Time{}, fmt.Errorf("UNPARSEABLE_DATE: %q", s)
-}
-
-// sqlLayout converts the common SQL date-format tokens to a Go layout. Only the
-// tokens the curated set advertises are supported; anything else passes through.
-func sqlLayout(pattern string) string {
-	r := strings.NewReplacer(
-		"yyyy", "2006", "yy", "06",
-		"MM", "01", "dd", "02",
-		"HH", "15", "mm", "04", "ss", "05",
-	)
-	return r.Replace(pattern)
 }

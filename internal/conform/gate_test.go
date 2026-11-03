@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -114,6 +115,13 @@ func TestGoMatchesPinnedSpark(t *testing.T) {
 		// One refusing where the other answered is a divergence, and skipping
 		// it was a hole big enough to drive a regression through — an
 		// injected error on a previously passing case slipped by unnoticed.
+		// A crash is not a refusal. Spark erroring and this engine panicking
+		// would otherwise pass as "both refused", which is exactly the case
+		// where the engine most needs to be told.
+		if strings.HasPrefix(got.Error, "PANIC") {
+			unexpected = append(unexpected, got.Expr+": go crashed ("+got.Error+")")
+			continue
+		}
 		if got.Error != "" && want.Error != "" {
 			continue
 		}

@@ -8,8 +8,40 @@
   "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
-  "fn": "ascii",
-  "expr": "ascii('A')",
+  "fn": "array_size",
+  "expr": "array_size(CAST(NULL AS array<int>))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "array_size",
+  "expr": "array_size(array())",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "array_size",
+  "expr": "array_size(array(1, 2))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "array_size",
+  "expr": "array_size(array(NULL, NULL))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "array_size",
+  "expr": "array_size(array(array(1), array(2, 3)))",
   "class": "integer-width",
   "goType": "bigint",
   "sparkType": "int",
@@ -22,6 +54,62 @@
   "goType": "bigint",
   "sparkType": "int",
   "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "ascii",
+  "expr": "ascii('A')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "ascii",
+  "expr": "ascii('é')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "ascii",
+  "expr": "ascii('日')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "binary",
+  "expr": "binary('')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "binary",
+  "expr": "binary('abc')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "binary",
+  "expr": "binary('é')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "binary",
+  "expr": "binary(CAST(NULL AS string))",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
  },
  {
   "fn": "bit_count",
@@ -56,32 +144,64 @@
   "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
-  "fn": "ceil",
-  "expr": "ceil(2.1)",
-  "class": "integer-for-decimal",
+  "fn": "bit_length",
+  "expr": "bit_length('é')",
+  "class": "integer-width",
   "goType": "bigint",
-  "sparkType": "decimal(*,0)",
-  "why": "Go answers an exact integer where Spark answers decimal(n,0); both exact, same value"
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
-  "fn": "ceiling",
-  "expr": "ceiling(2.1)",
-  "class": "integer-for-decimal",
+  "fn": "bround",
+  "expr": "bround(25, -1)",
+  "class": "integer-width",
   "goType": "bigint",
-  "sparkType": "decimal(*,0)",
-  "why": "Go answers an exact integer where Spark answers decimal(n,0); both exact, same value"
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
-  "fn": "ceiling",
-  "expr": "ceiling(-2.1)",
-  "class": "integer-for-decimal",
+  "fn": "bround",
+  "expr": "bround(35, -1)",
+  "class": "integer-width",
   "goType": "bigint",
-  "sparkType": "decimal(*,0)",
-  "why": "Go answers an exact integer where Spark answers decimal(n,0); both exact, same value"
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(' 42 ' AS INT)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST('42' AS INT)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(NULL AS INT)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
   "fn": "char_length",
-  "expr": "char_length('\u00c9ve')",
+  "expr": "char_length('Éve')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "char_length",
+  "expr": "char_length('日本語')",
   "class": "integer-width",
   "goType": "bigint",
   "sparkType": "int",
@@ -89,7 +209,103 @@
  },
  {
   "fn": "character_length",
-  "expr": "character_length('\u00c9ve')",
+  "expr": "character_length('Éve')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "coalesce",
+  "expr": "coalesce(7, NULL)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "date_diff",
+  "expr": "date_diff('2026-08-31', '2026-08-01')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "date_diff",
+  "expr": "date_diff(CAST('2026-03-05' AS date), '2026-03-01')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "date_part",
+  "expr": "date_part('dayofweek', '2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "date_part",
+  "expr": "date_part('dow', '2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "date_part",
+  "expr": "date_part('doy', '2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "date_part",
+  "expr": "date_part('hour', '2026-08-31 14:05:09')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "date_part",
+  "expr": "date_part('quarter', '2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "date_part",
+  "expr": "date_part('week', '2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "date_part",
+  "expr": "date_part('year', '2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "datediff",
+  "expr": "datediff('2026-01-01', '2026-12-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "datediff",
+  "expr": "datediff('2026-03-05 23:59:59', '2026-03-01')",
   "class": "integer-width",
   "goType": "bigint",
   "sparkType": "int",
@@ -104,8 +320,264 @@
   "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
+  "fn": "datediff",
+  "expr": "datediff('2026-08-31 23:59:59', '2026-08-31 00:00:00')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "datediff",
+  "expr": "datediff(CAST('2026-03-05' AS date), '2026-03-01')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "datediff",
+  "expr": "datediff(CAST('2026-03-05' AS date), NULL)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "day",
+  "expr": "day('2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
   "fn": "dayofmonth",
   "expr": "dayofmonth('2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "dayofmonth",
+  "expr": "dayofmonth(CAST('2026-02-28' AS date))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "dayofweek",
+  "expr": "dayofweek('2026-08-24')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "dayofweek",
+  "expr": "dayofweek('2026-08-28')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "dayofweek",
+  "expr": "dayofweek('2026-08-31 23:00:00')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "dayofweek",
+  "expr": "dayofweek(CAST('2026-08-30' AS date))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "dayofyear",
+  "expr": "dayofyear('2026-02-01')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "dayofyear",
+  "expr": "dayofyear('2026-12-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "element_at",
+  "expr": "element_at(CAST(NULL AS array<int>), 1)",
+  "class": "null-result-type",
+  "goType": "string",
+  "sparkType": "int",
+  "why": "the answer is null, and an element or entry lookup does not know the container's declared element type, so the engine types the null as a string where Spark types it as the element type"
+ },
+ {
+  "fn": "element_at",
+  "expr": "element_at(array(1, 2, 3), -1)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "element_at",
+  "expr": "element_at(array(1, 2, 3), -3)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "element_at",
+  "expr": "element_at(array(1, 2, 3), 2)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "element_at",
+  "expr": "element_at(array(1, 2, 3), 3)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "element_at",
+  "expr": "element_at(array(1, 2, 3), CAST(NULL AS int))",
+  "class": "null-result-type",
+  "goType": "string",
+  "sparkType": "int",
+  "why": "the answer is null, and an element or entry lookup does not know the container's declared element type, so the engine types the null as a string where Spark types it as the element type"
+ },
+ {
+  "fn": "element_at",
+  "expr": "element_at(array(NULL, 1), 1)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "element_at",
+  "expr": "element_at(map('a', 1), 'a')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "element_at",
+  "expr": "element_at(map('a', 1), 'b')",
+  "class": "null-result-type",
+  "goType": "string",
+  "sparkType": "int",
+  "why": "the answer is null, and an element or entry lookup does not know the container's declared element type, so the engine types the null as a string where Spark types it as the element type"
+ },
+ {
+  "fn": "element_at",
+  "expr": "element_at(map(1, NULL), 1)",
+  "class": "null-result-type",
+  "goType": "string",
+  "sparkType": "void",
+  "why": "the answer is null, and an element or entry lookup does not know the container's declared element type, so the engine types the null as a string where Spark types it as the element type"
+ },
+ {
+  "fn": "encode",
+  "expr": "encode('hello', 'UTF-8')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "encode",
+  "expr": "encode('é', 'ISO-8859-1')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "encode",
+  "expr": "encode('é', 'UTF-16LE')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "encode",
+  "expr": "encode('é', 'UTF-8')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "extract",
+  "expr": "extract(DAYOFWEEK FROM '2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "extract",
+  "expr": "extract(DOY FROM '2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "extract",
+  "expr": "extract(MONTH FROM '2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "extract",
+  "expr": "extract(QUARTER FROM '2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "extract",
+  "expr": "extract(YEAR FROM '2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "find_in_set",
+  "expr": "find_in_set('', 'a,,c')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "find_in_set",
+  "expr": "find_in_set('b', '')",
   "class": "integer-width",
   "goType": "bigint",
   "sparkType": "int",
@@ -121,19 +593,19 @@
  },
  {
   "fn": "find_in_set",
-  "expr": "find_in_set('z', 'a,b,c')",
+  "expr": "find_in_set('b,c', 'a,b,c')",
   "class": "integer-width",
   "goType": "bigint",
   "sparkType": "int",
   "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
-  "fn": "floor",
-  "expr": "floor(2.9)",
-  "class": "integer-for-decimal",
+  "fn": "find_in_set",
+  "expr": "find_in_set('z', 'a,b,c')",
+  "class": "integer-width",
   "goType": "bigint",
-  "sparkType": "decimal(*,0)",
-  "why": "Go answers an exact integer where Spark answers decimal(n,0); both exact, same value"
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
   "fn": "getbit",
@@ -145,7 +617,207 @@
  },
  {
   "fn": "greatest",
+  "expr": "greatest(1, NULL, 3)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "greatest",
   "expr": "greatest(99, 100)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "greatest",
+  "expr": "greatest(NULL, 4)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash('')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash('a', 'b')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash('abc')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash('abc', 123456789012)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash('abcd')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash('abcdefgh')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash('hello world', '')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(-9223372036854775807)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(1.5)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(446744073709551616)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(CAST('2026-08-31 10:11:12.5' AS timestamp))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(CAST('2026-08-31' AS date))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(CAST(-0.0 AS double))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(CAST(1.5 AS double))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(NULL)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(true)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hour",
+  "expr": "hour('2026-08-24 00:30:00')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hour",
+  "expr": "hour('2026-08-24 13:14:15')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hour",
+  "expr": "hour(CAST('2026-08-31 23:59:59' AS timestamp))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "if",
+  "expr": "if(NULL, 1, 2)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "if",
+  "expr": "if(NULL, 1, NULL)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "if",
+  "expr": "if(true, NULL, 2)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "instr",
+  "expr": "instr('hello', '')",
   "class": "integer-width",
   "goType": "bigint",
   "sparkType": "int",
@@ -168,8 +840,64 @@
   "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
+  "fn": "instr",
+  "expr": "instr('héllo', 'l')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
   "fn": "int",
   "expr": "int('42')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "int",
+  "expr": "int(CAST(3.5 AS double))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "json_array_length",
+  "expr": "json_array_length('\"text\"')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "json_array_length",
+  "expr": "json_array_length('[10,20]')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "json_array_length",
+  "expr": "json_array_length('[]')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "json_array_length",
+  "expr": "json_array_length('{\"list\":[1,2,3]}')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "least",
+  "expr": "least(1, NULL, 3)",
   "class": "integer-width",
   "goType": "bigint",
   "sparkType": "int",
@@ -185,7 +913,7 @@
  },
  {
   "fn": "len",
-  "expr": "len('\u00c9ve')",
+  "expr": "len('Éve')",
   "class": "integer-width",
   "goType": "bigint",
   "sparkType": "int",
@@ -193,7 +921,47 @@
  },
  {
   "fn": "length",
-  "expr": "length('\u00c9ve \u00c5dams')",
+  "expr": "length('')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "length",
+  "expr": "length('Éve Ådams')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "length",
+  "expr": "length('日本語')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "levenshtein",
+  "expr": "levenshtein('', 'abc')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "levenshtein",
+  "expr": "levenshtein('abc', 'abc')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "levenshtein",
+  "expr": "levenshtein('héllo', 'hello')",
   "class": "integer-width",
   "goType": "bigint",
   "sparkType": "int",
@@ -208,6 +976,94 @@
   "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
+  "fn": "levenshtein",
+  "expr": "levenshtein('kitten', 'sitting', 2)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "levenshtein",
+  "expr": "levenshtein('kitten', 'sitting', 3)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "locate",
+  "expr": "locate('', 'hello', 1)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "locate",
+  "expr": "locate('l', 'hello', 0)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "locate",
+  "expr": "locate('l', 'hello', 4)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "locate",
+  "expr": "locate('ll', 'hello')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "make_timestamp_ntz",
+  "expr": "make_timestamp_ntz(2026, 8, 31, 10, 11, 12.25)",
+  "class": "timestamp-ntz-as-timestamp",
+  "goType": "timestamp",
+  "sparkType": "timestamp_ntz",
+  "why": "Go has one timestamp kind, an instant read in the pinned UTC session; timestamp_ntz prints the same wall clock there, so the values are identical"
+ },
+ {
+  "fn": "minute",
+  "expr": "minute('2026-08-24 13:14:15')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "mod",
+  "expr": "mod(-7, -3)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "mod",
+  "expr": "mod(-7, 3)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "mod",
+  "expr": "mod(7, 3)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
   "fn": "month",
   "expr": "month('2026-08-31')",
   "class": "integer-width",
@@ -216,8 +1072,32 @@
   "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
+  "fn": "month",
+  "expr": "month(CAST('2026-08-31' AS date))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
   "fn": "negative",
   "expr": "negative(5)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "nullif",
+  "expr": "nullif(5, 5)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "nullif",
+  "expr": "nullif(5, 6)",
   "class": "integer-width",
   "goType": "bigint",
   "sparkType": "int",
@@ -240,8 +1120,40 @@
   "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
+  "fn": "nvl",
+  "expr": "nvl(3, 5)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "nvl",
+  "expr": "nvl(NULL, 5)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
   "fn": "octet_length",
   "expr": "octet_length('abc')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "octet_length",
+  "expr": "octet_length('héllo')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "octet_length",
+  "expr": "octet_length('日本')",
   "class": "integer-width",
   "goType": "bigint",
   "sparkType": "int",
@@ -257,7 +1169,23 @@
  },
  {
   "fn": "pmod",
+  "expr": "pmod(7, -3)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "pmod",
   "expr": "pmod(7, 3)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "position",
+  "expr": "position('lo', 'hello')",
   "class": "integer-width",
   "goType": "bigint",
   "sparkType": "int",
@@ -272,8 +1200,704 @@
   "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  },
  {
+  "fn": "quarter",
+  "expr": "quarter('2026-01-15')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "quarter",
+  "expr": "quarter('2026-04-01')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "quarter",
+  "expr": "quarter('2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "quarter",
+  "expr": "quarter('2026-12-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "regexp_count",
+  "expr": "regexp_count('a1b22c333', '[0-9]+')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "regexp_count",
+  "expr": "regexp_count('abc', '[0-9]+')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "regexp_instr",
+  "expr": "regexp_instr('no match', '[0-9]+')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "regexp_instr",
+  "expr": "regexp_instr('order 12345', '[0-9]+')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "round",
+  "expr": "round(125, -1)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "round",
+  "expr": "round(15, -1)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "round",
+  "expr": "round(5)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "second",
+  "expr": "second('2026-08-24 13:14:15')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "shiftleft",
+  "expr": "shiftleft(1, 3)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "shiftright",
+  "expr": "shiftright(16, 2)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "shiftrightunsigned",
+  "expr": "shiftrightunsigned(-1, 60)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "smallint",
+  "expr": "smallint('-7')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "smallint",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "tinyint",
+  "expr": "tinyint('100')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "tinyint",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('', 'base64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('', 'hex')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('', 'utf-8')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('0a0B', 'hex')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('1', 'hex')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('616263')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('616263', 'HEX')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('616263', 'hex')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('ABCDEF', 'hex')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('YQ', 'base64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('YQ==', 'base64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('YWJ', 'base64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('YWJj', 'BASE64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('YWJj', 'base64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('YWJjZA', 'base64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('YWJjZA==', 'base64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('abc')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('abc', 'UTF-8')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('abc', 'hex')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('abc', 'utf-8')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('abc', 'utf8')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('abc', NULL)",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary('é', 'utf-8')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary(616263, 'hex')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "to_binary",
+  "expr": "to_binary(CAST(NULL AS string), 'hex')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_add",
+  "expr": "try_add(1, 2)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_add",
+  "expr": "try_add(1, NULL)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_add",
+  "expr": "try_add(NULL, 1)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_cast",
+  "expr": "TRY_CAST('42' AS INT)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_cast",
+  "expr": "TRY_CAST('99999999999' AS INT)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_cast",
+  "expr": "TRY_CAST('abc' AS INT)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_element_at",
+  "expr": "try_element_at(CAST(NULL AS array<int>), 1)",
+  "class": "null-result-type",
+  "goType": "string",
+  "sparkType": "int",
+  "why": "the answer is null, and an element or entry lookup does not know the container's declared element type, so the engine types the null as a string where Spark types it as the element type"
+ },
+ {
+  "fn": "try_element_at",
+  "expr": "try_element_at(array(1, 2, 3), -1)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_element_at",
+  "expr": "try_element_at(array(1, 2, 3), -3)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_element_at",
+  "expr": "try_element_at(array(1, 2, 3), -4)",
+  "class": "null-result-type",
+  "goType": "string",
+  "sparkType": "int",
+  "why": "the answer is null, and an element or entry lookup does not know the container's declared element type, so the engine types the null as a string where Spark types it as the element type"
+ },
+ {
+  "fn": "try_element_at",
+  "expr": "try_element_at(array(1, 2, 3), 2)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_element_at",
+  "expr": "try_element_at(array(1, 2, 3), 3)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_element_at",
+  "expr": "try_element_at(array(1, 2, 3), 4)",
+  "class": "null-result-type",
+  "goType": "string",
+  "sparkType": "int",
+  "why": "the answer is null, and an element or entry lookup does not know the container's declared element type, so the engine types the null as a string where Spark types it as the element type"
+ },
+ {
+  "fn": "try_element_at",
+  "expr": "try_element_at(array(1, 2, 3), CAST(NULL AS int))",
+  "class": "null-result-type",
+  "goType": "string",
+  "sparkType": "int",
+  "why": "the answer is null, and an element or entry lookup does not know the container's declared element type, so the engine types the null as a string where Spark types it as the element type"
+ },
+ {
+  "fn": "try_element_at",
+  "expr": "try_element_at(array(NULL, 1), 1)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_element_at",
+  "expr": "try_element_at(map('a', 1), 'a')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_element_at",
+  "expr": "try_element_at(map('a', 1), 'b')",
+  "class": "null-result-type",
+  "goType": "string",
+  "sparkType": "int",
+  "why": "the answer is null, and an element or entry lookup does not know the container's declared element type, so the engine types the null as a string where Spark types it as the element type"
+ },
+ {
+  "fn": "try_element_at",
+  "expr": "try_element_at(map(1, NULL), 1)",
+  "class": "null-result-type",
+  "goType": "string",
+  "sparkType": "void",
+  "why": "the answer is null, and an element or entry lookup does not know the container's declared element type, so the engine types the null as a string where Spark types it as the element type"
+ },
+ {
+  "fn": "try_mod",
+  "expr": "try_mod(7, 0)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_mod",
+  "expr": "try_mod(7, 3)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_multiply",
+  "expr": "try_multiply(3, 2)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_subtract",
+  "expr": "try_subtract(5, 7)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('!!!', 'base64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('', 'base64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('', 'hex')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('616263')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('616263', 'hex')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('Y', 'base64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('YQ=', 'base64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('YQ==YQ==', 'base64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('YWJ', 'base64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('YWJj', 'base64')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('abc')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('abc', 'ascii')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('abc', 'bogus')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('abc', 'hex')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('abc', 'utf-8')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('abc', NULL)",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary('zz', 'hex')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary(CAST('1.5' AS double), 'hex')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "try_to_binary",
+  "expr": "try_to_binary(CAST(NULL AS string), 'hex')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "unbase64",
+  "expr": "unbase64('')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
   "fn": "unbase64",
   "expr": "unbase64('aGVsbG8=')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "unhex",
+  "expr": "unhex('')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "unhex",
+  "expr": "unhex('1')",
   "class": "binary-as-string",
   "goType": "string",
   "sparkType": "binary",
@@ -288,8 +1912,88 @@
   "why": "Go has no binary kind; the bytes are carried as a string"
  },
  {
+  "fn": "unhex",
+  "expr": "unhex('ZZ')",
+  "class": "binary-as-string",
+  "goType": "string",
+  "sparkType": "binary",
+  "why": "Go has no binary kind; the bytes are carried as a string"
+ },
+ {
+  "fn": "weekday",
+  "expr": "weekday('2026-08-24')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "weekday",
+  "expr": "weekday('2026-08-28')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "weekofyear",
+  "expr": "weekofyear('2024-12-30')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "weekofyear",
+  "expr": "weekofyear('2026-01-01')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "weekofyear",
+  "expr": "weekofyear('2026-08-24')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "weekofyear",
+  "expr": "weekofyear('2026-12-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "year",
+  "expr": "year('0001-01-01')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
   "fn": "year",
   "expr": "year('2026-08-31')",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "year",
+  "expr": "year(CAST('2026-12-31 23:59:59' AS timestamp))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "zeroifnull",
+  "expr": "zeroifnull(5)",
   "class": "integer-width",
   "goType": "bigint",
   "sparkType": "int",
@@ -302,13 +2006,5 @@
   "goType": "double",
   "sparkType": "int",
   "why": "a bare NULL literal has no type in either engine and the two pick different defaults; a real column carries its kind and the answer follows it, so nothing is lost"
- },
- {
-  "fn": "zeroifnull",
-  "expr": "zeroifnull(5)",
-  "class": "integer-width",
-  "goType": "bigint",
-  "sparkType": "int",
-  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
  }
 ]

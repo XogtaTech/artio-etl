@@ -35,6 +35,7 @@ package conform
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -85,7 +86,14 @@ func Canonical(v frame.Value) string {
 		return v.T.UTC().Format("2006-01-02")
 
 	case frame.KindTimestamp:
-		return v.T.UTC().Format("2006-01-02 15:04:05")
+		// Microseconds when there are any, trailing zeros trimmed, as the
+		// Spark side renders them: a timestamp that differs in the sixth digit
+		// is a different answer.
+		s := v.T.UTC().Format("2006-01-02 15:04:05")
+		if us := v.T.UTC().Nanosecond() / 1000; us != 0 {
+			s += strings.TrimRight(fmt.Sprintf(".%06d", us), "0")
+		}
+		return s
 
 	case frame.KindList:
 		// A collector's cell, rendered elementwise so the comparison is on the
@@ -97,6 +105,31 @@ func Canonical(v frame.Value) string {
 		}
 
 		return "[" + strings.Join(parts, ",") + "]"
+
+	case frame.KindMap:
+		// Entries, sorted: a map has no order to compare. The Spark side
+		// reads a map through Python's dict, which iterates in the JVM hash
+		// map's order, not the order Spark holds the entries in, so an
+		// order-sensitive rendering would report a difference that is only
+		// the Python bridge. Order that matters is compared through
+		// map_keys, map_values and map_entries, which answer arrays.
+		parts := make([]string, 0, v.MapLen())
+		for i := 0; i < v.MapLen(); i++ {
+			parts = append(parts, Canonical(v.MapKey(i))+":"+Canonical(v.MapValue(i)))
+		}
+		sort.Strings(parts)
+
+		return "{" + strings.Join(parts, ",") + "}"
+
+	case frame.KindStruct:
+		// Field name and value, in field order.
+		names := v.StructNames()
+		parts := make([]string, 0, len(names))
+		for i, n := range names {
+			parts = append(parts, n+":"+Canonical(v.StructAt(i)))
+		}
+
+		return "{" + strings.Join(parts, ",") + "}"
 
 	default:
 		return v.String()

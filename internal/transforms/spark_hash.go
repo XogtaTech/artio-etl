@@ -13,8 +13,9 @@ package transforms
 //     differ, everything else matches);
 //   - dates are the 4-byte day count since the epoch, timestamps the 8-byte
 //     microsecond count;
-//   - doubles go through float64bits with NaN canonicalised;
-//   - booleans are a single byte, strings their raw UTF-8 bytes;
+//   - doubles go through float64bits with NaN canonicalised and -0.0 as 0.0;
+//   - booleans are the integer 1 or 0, decimals of up to 18 digits their
+//     unscaled long, strings their raw UTF-8 bytes;
 //   - nulls are skipped, and hashing nothing answers the bare seed (42),
 //     which is what Spark's own accumulator does.
 
@@ -31,40 +32,59 @@ import (
 
 const sparkHashSeed = 42
 
+// Encodings, by the width Spark hashes them at: hashInt for the four-byte ones,
+// hashLong for the eight-byte ones, hashUnsafeBytes for the rest. The width
+// is carried beside the bytes because a four-byte string and an integer have
+// the same length and are hashed differently.
+const (
+	encBytes = 0
+	encInt   = 4
+	encLong  = 8
+)
+
 // sparkEncode renders one value the way Spark's hashers consume it.
-func sparkEncode(v frame.Value) ([]byte, error) {
+func sparkEncode(v frame.Value) ([]byte, int, error) {
 	if v.Null {
-		return nil, fmt.Errorf("SPARK_HASH_INTERNAL: null reached the encoder")
+		return nil, 0, fmt.Errorf("SPARK_HASH_INTERNAL: null reached the encoder")
+	}
+	le64 := func(u uint64) ([]byte, int, error) {
+		var b [8]byte
+		binary.LittleEndian.PutUint64(b[:], u)
+		return b[:], encLong, nil
+	}
+	le32 := func(u uint32) ([]byte, int, error) {
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], u)
+		return b[:], encInt, nil
 	}
 	switch v.Kind {
 	case frame.KindInt:
-		var b [8]byte
-		binary.LittleEndian.PutUint64(b[:], uint64(v.I))
-		return b[:], nil
+		return le64(uint64(v.I))
+	case frame.KindDecimal:
+		// A decimal of up to 18 digits hashes as its unscaled long.
+		return le64(uint64(v.I))
 	case frame.KindFloat:
 		bits := math.Float64bits(v.F)
-		if math.IsNaN(v.F) {
+		switch {
+		case math.IsNaN(v.F):
 			bits = 0x7ff8000000000000 // canonical NaN, as Java's doubleToLongBits
+		case v.F == 0:
+			bits = 0 // -0.0 hashes as 0.0
 		}
-		var b [8]byte
-		binary.LittleEndian.PutUint64(b[:], bits)
-		return b[:], nil
+		return le64(bits)
 	case frame.KindBool:
+		// A boolean is hashed as the integer 1 or 0.
 		if v.B {
-			return []byte{1}, nil
+			return le32(1)
 		}
-		return []byte{0}, nil
+		return le32(0)
 	case frame.KindDate:
-		days := int64(v.T.UTC().Truncate(24*time.Hour).Sub(time.Unix(0, 0).UTC()).Hours() / 24)
-		var b [4]byte
-		binary.LittleEndian.PutUint32(b[:], uint32(days))
-		return b[:], nil
+		days := int64(math.Floor(v.T.UTC().Sub(time.Unix(0, 0).UTC()).Hours() / 24))
+		return le32(uint32(days))
 	case frame.KindTimestamp:
-		var b [8]byte
-		binary.LittleEndian.PutUint64(b[:], uint64(v.T.UTC().UnixMicro()))
-		return b[:], nil
+		return le64(uint64(v.T.UTC().UnixMicro()))
 	default:
-		return []byte(v.S), nil
+		return []byte(v.S), encBytes, nil
 	}
 }
 
@@ -92,7 +112,7 @@ func init() {
 				if v.Null {
 					continue // nulls contribute nothing, as in Spark
 				}
-				data, err := sparkEncode(v)
+				data, _, err := sparkEncode(v)
 				if err != nil {
 					return frame.Value{}, err
 				}
@@ -104,18 +124,21 @@ func init() {
 
 	// Spark's hash() returns an INT, so the folded 32-bit state is read as a
 	// signed integer; xxhash64 returns the full 64-bit state as a long.
-	register("hash", "hash", frame.KindInt, false,
+	register("hash", "hash", frame.KindInt, true,
 		func(o frame.Value, args []resolved) (frame.Value, error) {
 			seed := int32(sparkHashSeed)
 			for _, v := range sparkHashValues(o, args) {
-				data, err := sparkEncode(v)
+				if v.Null {
+					continue // a null leaves the running hash as it is
+				}
+				data, width, err := sparkEncode(v)
 				if err != nil {
 					return frame.Value{}, err
 				}
-				switch len(data) {
-				case 4:
+				switch width {
+				case encInt:
 					seed = sparkHashInt(seed, int32(binary.LittleEndian.Uint32(data)))
-				case 8:
+				case encLong:
 					seed = sparkHashLong(seed, int64(binary.LittleEndian.Uint64(data)))
 				default:
 					seed = sparkHashBytes(seed, data)
@@ -123,7 +146,7 @@ func init() {
 			}
 			return frame.Int(int64(seed)), nil
 		})
-	register("xxhash64", "hash", frame.KindInt, false,
+	register("xxhash64", "hash", frame.KindInt, true,
 		fold(func(seed uint64, data []byte) uint64 {
 			d := xxhash.NewWithSeed(seed)
 			_, _ = d.Write(data)

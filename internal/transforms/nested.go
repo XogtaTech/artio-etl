@@ -13,21 +13,6 @@ import (
 )
 
 func init() {
-	// split(str, delim): the plain-string form; a null answers null.
-	register("split", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		if len(args) < 1 {
-			return frame.Value{}, errNeeds("split", "a delimiter")
-		}
-		if o.Null || args[0].isNull() {
-			return frame.NullOf(frame.KindList), nil
-		}
-		parts := strings.Split(o.String(), args[0].asString())
-		vals := make([]frame.Value, len(parts))
-		for i, p := range parts {
-			vals[i] = frame.Str(p)
-		}
-		return listValue(vals), nil
-	})
 
 	// size / cardinality count a list's elements or a map's entries.
 	sizeFn := func(o frame.Value, _ []resolved) (frame.Value, error) {
@@ -41,33 +26,6 @@ func init() {
 	}
 	register("size", "array", frame.KindInt, false, sizeFn)
 	register("cardinality", "array", frame.KindInt, false, sizeFn)
-
-	// element_at(list, pos) is 1-based, negative from the end, null past the
-	// edges; element_at(map, key) looks the key up.
-	register("element_at", "array", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		if o.ContainerKind() == frame.KindMap && len(args) >= 1 {
-			v, ok := o.MapGet(args[0].asValue())
-			if !ok {
-				return frame.NullOf(frame.KindString), nil
-			}
-			return v, nil
-		}
-		if len(args) < 1 {
-			return frame.NullOf(frame.KindString), nil
-		}
-		pos, ok := args[0].asInt()
-		if !ok {
-			return frame.NullOf(frame.KindString), nil
-		}
-		n := o.ListLen()
-		if pos < 0 {
-			pos += n + 1
-		}
-		if pos < 1 || pos > n {
-			return frame.NullOf(frame.KindString), nil
-		}
-		return o.ListAt(pos - 1), nil
-	})
 
 	// str_to_map(s, pairDelim, kvDelim): every pair becomes one dictionary
 	// entry; pairs without the key-value delimiter carry no entry.
@@ -124,35 +82,6 @@ func collect(o frame.Value, args []resolved, upsert func(frame.Value)) {
 
 func errNeeds(fn, what string) error {
 	return fmt.Errorf("ARGUMENT_COUNT: %s needs %s", fn, what)
-}
-
-// listValue wraps already-materialised elements as a list value for the
-// caller's row. The elements are copied into a fresh child column so the
-// value owns its contents.
-func listValue(vals []frame.Value) frame.Value {
-	elem := frame.Field{Kind: frame.KindString}
-	if len(vals) > 0 && !vals[0].Null {
-		elem = frame.Field{Kind: vals[0].Kind}
-	}
-	return listValueTyped(vals, &elem)
-}
-
-func listValueTyped(vals []frame.Value, elem *frame.Field) frame.Value {
-	c := frame.NewColumnFor(frame.Field{Kind: frame.KindList, Elem: elem}, len(vals))
-	c.AppendList(vals)
-	return c.At(0)
-}
-
-// mapValue wraps parallel key and value slices as one map value; both sides
-// are declared string-typed, which is what str_to_map produces.
-func mapValue(keys, vals []frame.Value) frame.Value {
-	elem := frame.Field{Kind: frame.KindStruct, Child: []frame.Field{
-		{Name: "key", Kind: frame.KindString},
-		{Name: "value", Kind: frame.KindString},
-	}}
-	c := frame.NewColumnFor(frame.Field{Kind: frame.KindMap, Elem: &elem}, len(keys))
-	c.AppendMap(keys, vals)
-	return c.At(0)
 }
 
 // ---- the last of the tier-five stragglers ----------------------------------

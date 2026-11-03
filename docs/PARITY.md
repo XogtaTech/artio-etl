@@ -4,9 +4,9 @@ The registry declares **410 functions** (harvested from Spark 4.2's catalog).
 This is the plan for matching them, and the reason the answer is not a single
 number.
 
-**Where it stands: 236 of 410 implemented, all differentially verified against
-Spark.** Up from 35, then 140. The Go registry holds **249** scalar functions —
-the 236 plus 13 that Spark 4.2's catalog does not list under those names
+**Where it stands: 282 of 410 implemented, all differentially verified against
+Spark.** Up from 35, then 140. The Go registry holds **312** scalar functions —
+the 282 plus 30 that Spark 4.2's catalog does not list under those names
 (`mod`, `now`, `sha256`, `shiftleft`, `uuid` and their kin). Window functions
 are counted separately: nine are implemented, in the window engine rather than
 here, for the reason §1 gives. Aggregates are a separate family again — 25 of
@@ -28,19 +28,19 @@ Counting them together produces a plan that is wrong for most of them. Sorted by
 
 | tier | count | what it needs |
 |---|---:|---|
-| **done** | **236** | implemented and verified |
-| **A — mechanical** | 16 | a Go stdlib call + a conformance case |
-| **B — datetime dialect** | 29 | Spark's format/zone/interval semantics pinned by test |
-| **C — a codec, mostly** | 46 | see below — no longer the value model |
+| **done** | **282** | implemented and verified |
+| **A — mechanical** | 0 | a Go stdlib call + a conformance case |
+| **B — datetime dialect** | 20 | Spark's format/zone/interval semantics pinned by test |
+| **C — a codec, mostly** | 26 | see below — no longer the value model |
 | **D — not scalar** | 61 | a window or sketch engine — the wrong layer entirely |
-| **E — not portable** | 22 | cluster runtime, or a domain we do not model |
+| **E — not portable** | 21 | cluster runtime, or a domain we do not model |
 
 **Two of these tiers have moved since they were written.**
 
 **C is no longer "needs complex types".** The frame has lists, structs and maps,
 so the value model stopped being the blocker — the array, map and struct
-functions that were waiting on it are in the 236. What is left under C is mostly
-**format codecs**: `from_xml`, `to_protobuf`, `from_csv`, the `xpath_*` family
+functions that were waiting on it are in the 282. What is left under C is mostly
+**format codecs**: `from_xml`, `to_protobuf`, `schema_of_csv`, the `xpath_*` family
 and the whole `variant` family. Those need a codec or a type the engine has no
 reason to carry yet, not a change to how a row is stored.
 
@@ -53,15 +53,15 @@ the sketch, bitmap and `session_window` families — is genuinely absent.
 
 **What the ceiling actually is:**
 
-- **281 of 410 (69%)** is reachable with what the engine has today: the 236
+- **302 of 410 (74%)** is reachable with what the engine has today: the 282
   done, plus A and B.
-- **327 of 410 (80%)** with the codecs and the variant type in tier C.
-- **83 (20%) will never belong here.** Tier D's sketch and bitmap families are
+- **328 of 410 (80%)** with the codecs and the variant type in tier C.
+- **82 (20%) will never belong here.** Tier D's sketch and bitmap families are
   aggregate state, not values per row. Tier E is `current_path`,
   `python_worker_logs`, `collation`, the geospatial `st_*` set and the ML
   `vector_*` set.
 
-So the honest target is still **not "all 410"**. It is 281 with the engine as it
+So the honest target is still **not "all 410"**. It is 302 with the engine as it
 stands, and the question worth deciding is whether tier C's codecs are worth
 carrying at all — a narrower question than the one this section used to ask.
 
@@ -116,7 +116,8 @@ Cases are chosen for the edges, not the happy path: a domain error, a negative
 length, an empty string, a null. The happy path is where two implementations are
 most likely to already agree.
 
-**Current: 177 cases, 177 agree, 0 differ.**
+**Current: 1339 cases; 1164 agree outright and 175 differ only in a type name
+(integer width), pinned in `testdata/conformance/known-divergences.json`.**
 
 ### What it caught on the first run
 
@@ -138,17 +139,17 @@ the reasoning that "SQL returns null for a domain error". Spark returns NaN.
 
 ## 4. Suggested order
 
-1. **Finish tier A (16 left).** Same pattern, same harness. Mostly the
-   `to_char`/`to_number` formatting family and the UTF-8 validators.
-2. **Tier B, datetime (29).** Slower per function — Spark's format strings,
+1. **Tier A is finished.** `binary`, `to_binary` and `try_to_binary` were the
+   last three.
+2. **Tier B, datetime (20).** Slower per function — Spark's format strings,
    `try_*` variants and interval types each need cases — but no new machinery.
-3. **Decide on tier C (46).** This was "the real fork" when it meant adding
+3. **Decide on tier C (26).** This was "the real fork" when it meant adding
    nested types to the value model. That fork was taken: lists, structs and maps
    landed child-column style, and the functions waiting on them are done. What
    remains is narrower and easier to decline — XML, CSV and Protobuf codecs, the
    `xpath_*` family, and Spark's `variant` type, which is a type this engine has
    no other reason to carry.
-4. **Never do D and E (83).** Route any pipeline declaring one to the PySpark
+4. **Never do D and E (82).** Route any pipeline declaring one to the PySpark
    engine; the capability check in `internal/runner/capability.go` already
    refuses unknown functions with a typed error, so this is already safe. Note
    that nine of D's entries are implemented — the window functions, which live
@@ -170,7 +171,7 @@ The harness compares scalar results for literal inputs. It does not yet cover:
   transforms, and arithmetic transforms on a decimal are refused rather than
   computed, so there is nothing yet to compare. See "What decimal covers" in
   the README.
-- **The 28 aggregates** — covered by `internal/aggregate` and swept separately
+- **The 41 aggregates** — covered by `internal/aggregate` and swept separately
   in §8, not by this harness.
 - **Window functions** — nine of them, verified by `internal/transforms`'
   own tests against declared partition/order clauses rather than differentially,
@@ -178,7 +179,7 @@ The harness compares scalar results for literal inputs. It does not yet cover:
 
 ## 6. Conformance sweep, 2026-08-24 (Spark 4.2.0, local)
 
-The registry held 197 scalar functions on the day of this sweep; it holds 249
+The registry held 197 scalar functions on the day of this sweep; it holds 284
 now, and the figures below are the record of that run rather than a current
 count. 274 deterministic cases were run
 through both engines (`scripts/gen_cases.py` → `cmd/conformance` →
@@ -307,6 +308,73 @@ differently would answer a visibly different value, not a marginally different
 one, so this is evidence of a faithful port and not merely of a valid sketch.
 
 
+### DISTINCT, the second wave, and the ANSI rules, 2026-11-03
+
+41 aggregates now (`aggregate.Supported`). The sweep grew to 61 cases against
+live Spark 4.2.0 (ANSI on): **48 agree, 0 differ**, and 13 more are queries
+Spark accepts that this engine refuses on purpose, each with a typed error.
+
+**New names**: `any_value` (optional `ignoreNulls`), `max_by`, `min_by`,
+`count_if`, `array_agg` (= `collect_list`), `listagg` and `string_agg`,
+`approx_percentile` (= `percentile_approx`), `try_sum`, `try_avg`, `corr`,
+`covar_pop`, `covar_samp`. An alias keeps the name the author wrote in the
+default output column.
+
+**DISTINCT** (`distinct: true` on the aggregate, contract 1.7) works for count,
+sum, avg, try_sum, try_avg, the variance/stddev/skewness/kurtosis family,
+median, bit and boolean aggregates, count_if, the collectors, listagg and
+percentile_approx. Nulls are ignored (`count(DISTINCT)` of an all-null group is
+0; `collect_list(DISTINCT)` of one is `[]`). `count(DISTINCT a, b)` is the
+multi-column form: further columns ride in `args` as `{"kind":"column"}`, and a
+row with a null in any of them is not counted. Distinct collectors return
+first-seen order; Spark's is unspecified, so the sweep compares them as sets.
+
+**Spark accepts, this engine refuses (`DISTINCT_UNSUPPORTED`)**: DISTINCT on
+`min`, `max` (no effect), and on `first`, `last`, `any_value`, `max_by`,
+`min_by`, whose answer depends on which of several equal inputs the shuffle
+delivers first. Spark itself rejects `mode(DISTINCT ...)`. `WITHIN GROUP
+(ORDER BY ...)` is declarable (`withinGroup`) so that it is refused with
+`WITHIN_GROUP_UNSUPPORTED` rather than ignored: this engine cannot order a
+group's input yet. Also refused, though Spark accepts them: `max_by`'s
+three-argument array form, a literal `max_by` ordering, a non-string `listagg`
+delimiter, and `sum`/`avg` over numeric text (the engine takes numeric columns
+only).
+
+**Measured conventions**
+
+| | Spark 4.2 |
+|---|---|
+| `max_by` / `min_by` tie | the **later** row wins (not the first); a null ordering value is ignored; a null value with the winning ordering is returned |
+| `first(x)` / `last(x)` / `any_value(x)` | respect nulls unless `ignoreNulls` is true. This engine used to skip nulls always; it no longer does |
+| `listagg(s[, delim])` | nulls skipped, input order, no values gives NULL, one empty string gives `''`; the delimiter must be a literal; a null delimiter joins with nothing |
+| `count_if` | boolean only; zero for an empty group |
+| `sum(bigint)` past int64 | **ARITHMETIC_OVERFLOW**, including when the total overflows midway and would come back; `try_sum` gives NULL. This engine used to continue in floating point. `avg` of bigint is a double and never overflows |
+| `sum` result type | bigint. An integer column's total is now an integer (it was a float that lost bits past 2^53) |
+| `skewness`, `kurtosis` | answer from the second value on (kurtosis of `{4,5}` is -2); NULL only for an empty or constant group. This engine returned NULL below three and four values |
+| `corr` | NULL for one pair; **DIVIDE_BY_ZERO** for a column with no spread in ANSI mode; `covar_pop` of one pair is 0, `covar_samp` NULL |
+
+`corr` and the covariances use Spark's streaming co-moment update and match it
+to the last digit (a 1e9-scale group is in the sweep and in a unit test with
+Spark's `repr` values). Spark's planner evaluates the same products with a
+different association when DISTINCT and plain aggregates share one query, which
+lands elsewhere in the ninth digit; the sweep keeps DISTINCT corr to
+well-conditioned groups for that reason.
+
+**Error classes** differ from Spark's in six rejections, all benign: the
+`any_value`/`first` second-argument errors carry no class in Spark (this
+engine: `INVALID_ARGUMENT`); an unknown ordering column is `COLUMN_NOT_FOUND`
+here and `UNRESOLVED_COLUMN` there; `corr` and `sum` over text are
+`DATATYPE_MISMATCH` here and `CAST_INVALID_INPUT` there (Spark accepts numeric
+text). Arity errors now use `WRONG_NUM_ARGS` and out-of-range arguments
+`DATATYPE_MISMATCH`, as Spark does (they were `UNEXPECTED_ARGUMENTS`,
+`TOO_MANY_ARGUMENTS`, `MISSING_ARGUMENT`, `INVALID_ARGUMENT`).
+
+**Paths**: the vectorised path takes `count_if` (boolean column), `try_sum`
+and `try_avg` beside the existing count/sum/avg/min/max; everything else added
+here, and any spec carrying DISTINCT, arguments or WITHIN GROUP, runs on the row
+path, and `vectorSpec` refuses those specs so a flag is never ignored.
+
+
 ## 9. Window value functions, 2026-09-02
 
 `first_value` and `last_value` join `nth_value`, and all three take Spark's
@@ -427,20 +495,20 @@ Spark refuses a scalar at analysis time — "Input schema INT must be a struct,
 an array, a map or a variant". This engine refuses it at the row, which is
 where it learns the value's kind. Either way it is a typed refusal.
 
-### json_tuple is absent, deliberately
+### json_tuple is a struct, not columns
 
 `json_tuple('{"a":1,"b":"x"}','a','b')` produces **two columns** in Spark —
-`struct<c0:string,c1:string>` — from a single call. A transform in this
-contract owns exactly one column, so that shape cannot be declared at all.
+`struct<c0:string,c1:string>` in a scalar subquery — from a single call, and it
+is a generator, so Spark will not run it inside an expression at all. A
+transform in this contract owns exactly one column, so the engine registers it
+as the nearest shape: one struct value with fields `c0`, `c1`, ... all strings,
+null for a missing key, a JSON null, a malformed document or a null document.
+A nested value is its compact JSON text; the last duplicate key wins. The
+conformance cases compare it with Spark's own row, read through a scalar
+subquery. `get_json_object` per column remains the way to get plain columns.
+`TestTwoGetJsonObjectsDoWhatJsonTupleWouldHave` checks both.
 
-Two columns each calling `get_json_object` with their own path is the same work
-and the same result, and needs nothing new. So the function is absent rather
-than approximated into something that would answer for one field and silently
-drop the rest. `TestTwoGetJsonObjectsDoWhatJsonTupleWouldHave` checks the
-substitute rather than leaving it a claim, and asserts json_tuple stays
-unregistered so the picker cannot offer it.
-
-Multi-column output is the same constraint that keeps `explode` out, and it is
+Multi-column output is still the constraint that keeps `explode` out, and it is
 the one architectural gap left in the transform layer.
 
 

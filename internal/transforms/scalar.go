@@ -18,14 +18,11 @@ package transforms
 // stated once on the helper.
 
 import (
-	"encoding/base64"
-	"encoding/hex"
 	"fmt"
 	"hash/crc32"
 	"math"
 	"math/bits"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/xogtatech/snook-etl/internal/decimal"
@@ -100,107 +97,8 @@ func init() {
 		nullUnary(name, f)
 	}
 
-	// Spark spells this log(base, expr), so with two arguments the *owning*
-	// column is the base and the declared argument is the value. Reading it the
-	// other way round makes log(100, 10) answer 2 where Spark answers 0.5 —
-	// plausible, symmetric, and wrong.
-	register("log", "math", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		x, ok := o.AsFloat()
-		if !ok {
-			return frame.NullOf(frame.KindFloat), nil
-		}
-		r := math.Log(x)
-		if len(args) > 0 {
-			value, ok := args[0].asFloat()
-			if !ok {
-				return frame.NullOf(frame.KindFloat), nil
-			}
-			base := x
-			// A base of 0 or 1 has no logarithm. Checking the result is not
-			// enough: log(0, 10) divides by -Inf and yields -0, which is
-			// neither NaN nor Inf, so it would slip past the guard below and
-			// report a number where Spark reports null.
-			if base <= 0 || base == 1 || value <= 0 {
-				return frame.NullOf(frame.KindFloat), nil
-			}
-			r = math.Log(value) / math.Log(base)
-		}
-		if math.IsNaN(r) || math.IsInf(r, 0) {
-			return frame.NullOf(frame.KindFloat), nil
-		}
-		return frame.Float(r), nil
-	})
-
-	// ---- two-argument maths ------------------------------------------------
-	binary := func(name string, f func(a, b float64) float64) {
-		register(name, "math", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-			a, ok := o.AsFloat()
-			if !ok || len(args) == 0 {
-				return frame.NullOf(frame.KindFloat), nil
-			}
-			b, ok := args[0].asFloat()
-			if !ok {
-				return frame.NullOf(frame.KindFloat), nil
-			}
-			return frame.Float(f(a, b)), nil
-		})
-	}
-	binary("atan2", math.Atan2)
-	binary("hypot", math.Hypot)
-	binary("pow", math.Pow)
-	binary("power", math.Pow)
-	// pmod is a floored modulo: pmod(-7, 3) is 2, where Go's % gives -1.
-	// pmod keeps its inputs' kind: a remainder of two integers is an integer,
-	// and routing it through a double loses digits above 2^53 for no reason —
-	// the operation is exact arithmetic on whole numbers.
-	register("pmod", "math", frame.KindFloat, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		if o.Null || len(args) == 0 || args[0].isNull() {
-			return frame.NullOf(o.Kind), nil
-		}
-		if o.Kind == frame.KindInt {
-			if bi, ok := args[0].asInt(); ok {
-				b := int64(bi)
-				if b == 0 {
-					return frame.NullOf(frame.KindInt), nil
-				}
-				m := o.I % b
-				if m != 0 && (m < 0) != (b < 0) {
-					m += b
-				}
-
-				return frame.Int(m), nil
-			}
-		}
-		a, ok := o.AsApproximate()
-		if !ok {
-			return frame.NullOf(frame.KindFloat), nil
-		}
-		b, ok := args[0].asFloat()
-		if !ok {
-			return frame.NullOf(frame.KindFloat), nil
-		}
-		if b == 0 {
-			return frame.Float(math.NaN()), nil
-		}
-		m := math.Mod(a, b)
-		if m != 0 && (m < 0) != (b < 0) {
-			m += b
-		}
-
-		return frame.Float(m), nil
-	})
-
-	register("sign", "math", frame.KindFloat, false, signum)
-	register("signum", "math", frame.KindFloat, false, signum)
 	exactUnary("negative", "math", func(i int64) int64 { return -i }, func(f float64) float64 { return -f })
 	exactUnary("positive", "math", func(i int64) int64 { return i }, func(f float64) float64 { return f })
-	register("ceiling", "math", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		x, ok := o.AsApproximate()
-		if !ok {
-			return frame.NullOf(frame.KindInt), nil
-		}
-		return frame.Int(int64(math.Ceil(x))), nil
-	})
 	// factorial is null outside 0..20 — negative has no value, and 21! exceeds
 	// a signed 64-bit integer, which Spark reports as null rather than wrapping.
 	register("factorial", "math", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
@@ -322,78 +220,18 @@ func init() {
 		return frame.Bool(o.String() == other.asString()), nil
 	})
 
-	// ---- strings -----------------------------------------------------------
-	strUnary("ucase", strings.ToUpper)
-	strUnary("lcase", strings.ToLower)
-	strUnary("base64", func(s string) string {
-		return base64.StdEncoding.EncodeToString([]byte(s))
-	})
-	strUnary("unbase64", func(s string) string {
-		b, err := base64.StdEncoding.DecodeString(s)
-		if err != nil {
-			return ""
-		}
-		return string(b)
-	})
-	// hex of a number is its integer digits in base 16 — hex(17) is "11" —
-	// while hex of a string is each byte's encoding. Reading a numeric owner as
-	// text would answer the wrong question.
-	register("hex", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		if o.Kind == frame.KindInt {
-			return frame.Str(strings.ToUpper(strconv.FormatInt(o.I, 16))), nil
-		}
-		return frame.Str(strings.ToUpper(hex.EncodeToString([]byte(o.String())))), nil
-	})
-	strUnary("unhex", func(s string) string {
-		b, err := hex.DecodeString(s)
-		if err != nil {
-			return ""
-		}
-		return string(b)
-	})
 	strUnary("quote", func(s string) string {
 		return "'" + strings.ReplaceAll(s, "'", "\\'") + "'"
 	})
 	strUnary("url_encode", url.QueryEscape)
-	strUnary("url_decode", func(s string) string {
-		d, err := url.QueryUnescape(s)
-		if err != nil {
-			return ""
-		}
-		return d
-	})
-	strUnary("soundex", soundex)
 	strUnary("space", func(string) string { return "" }) // replaced below
 
-	// ascii('') is 0, not null — the empty string has no first code point but
-	// Spark still answers with a number.
-	intUnary("ascii", "string", func(v frame.Value) int64 {
-		r := []rune(v.String())
-		if len(r) == 0 {
-			return 0
-		}
-		return int64(r[0])
-	})
 	intUnary("char_length", "string", func(v frame.Value) int64 { return int64(len([]rune(v.String()))) })
 	intUnary("character_length", "string", func(v frame.Value) int64 { return int64(len([]rune(v.String()))) })
 	intUnary("len", "string", func(v frame.Value) int64 { return int64(len([]rune(v.String()))) })
 	intUnary("octet_length", "string", func(v frame.Value) int64 { return int64(len(v.String())) })
 	intUnary("bit_length", "string", func(v frame.Value) int64 { return int64(len(v.String()) * 8) })
 
-	register("chr", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		x, ok := o.AsFloat()
-		if !ok {
-			return frame.NullOf(frame.KindString), nil
-		}
-		return frame.Str(string(rune(int64(x)))), nil
-	})
-	register("char", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		x, ok := o.AsFloat()
-		if !ok {
-			return frame.NullOf(frame.KindString), nil
-		}
-		return frame.Str(string(rune(int64(x)))), nil
-	})
 	// space(n) — the owning column is the count.
 	register("space", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
 		n, ok := o.AsFloat()
@@ -420,13 +258,6 @@ func init() {
 	})
 	register("right", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
 		return sideCut(o, args, false)
-	})
-	register("btrim", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		cut := " "
-		if len(args) > 0 {
-			cut = args[0].asString()
-		}
-		return frame.Str(strings.Trim(o.String(), cut)), nil
 	})
 	register("concat_ws", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
 		// The owning column is the separator, matching concat_ws(sep, ...).
@@ -455,62 +286,6 @@ func init() {
 	boolFn("startswith", strings.HasPrefix)
 	boolFn("endswith", strings.HasSuffix)
 
-	// instr / locate / position are 1-based, and 0 means "not found".
-	posFn := func(name string) {
-		register(name, "string", frame.KindInt, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-			if len(args) == 0 {
-				return frame.NullOf(frame.KindInt), nil
-			}
-			i := strings.Index(o.String(), args[0].asString())
-			if i < 0 {
-				return frame.Int(0), nil
-			}
-			return frame.Int(int64(len([]rune(o.String()[:i])) + 1)), nil
-		})
-	}
-	posFn("instr")
-	posFn("locate")
-	posFn("position")
-
-	register("substr", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		return registry["substring"].fn(o, args)
-	})
-	register("substring_index", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		if len(args) < 2 {
-			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: substring_index needs a delimiter and a count")
-		}
-		delim := args[0].asString()
-		n, _ := args[1].asInt()
-		parts := strings.Split(o.String(), delim)
-		switch {
-		case n > 0:
-			if n > len(parts) {
-				n = len(parts)
-			}
-			return frame.Str(strings.Join(parts[:n], delim)), nil
-		case n < 0:
-			if -n > len(parts) {
-				n = -len(parts)
-			}
-			return frame.Str(strings.Join(parts[len(parts)+n:], delim)), nil
-		default:
-			return frame.Str(""), nil
-		}
-	})
-	register("split_part", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		if len(args) < 2 {
-			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: split_part needs a delimiter and a part number")
-		}
-		parts := strings.Split(o.String(), args[0].asString())
-		n, _ := args[1].asInt()
-		if n < 0 {
-			n = len(parts) + n + 1
-		}
-		if n < 1 || n > len(parts) {
-			return frame.Str(""), nil
-		}
-		return frame.Str(parts[n-1]), nil
-	})
 	register("translate", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
 		if len(args) < 2 {
 			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: translate needs a from and a to set")
@@ -546,37 +321,6 @@ func init() {
 		}
 		return frame.Int(0), nil
 	})
-	register("elt", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		// The owning column is the 1-based index into the declared arguments.
-		n, ok := o.AsFloat()
-		if !ok {
-			return frame.NullOf(frame.KindString), nil
-		}
-		i := int(n)
-		if i < 1 || i > len(args) {
-			return frame.NullOf(frame.KindString), nil
-		}
-		return frame.Str(args[i-1].asString()), nil
-	})
-	register("levenshtein", "string", frame.KindInt, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		if len(args) == 0 {
-			return frame.NullOf(frame.KindInt), nil
-		}
-		return frame.Int(int64(levenshtein(o.String(), args[0].asString()))), nil
-	})
-	register("format_number", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		x, ok := o.AsApproximate()
-		if !ok {
-			return frame.NullOf(frame.KindString), nil
-		}
-		d := 0
-		if len(args) > 0 {
-			if v, ok := args[0].asInt(); ok {
-				d = v
-			}
-		}
-		return frame.Str(withThousands(strconv.FormatFloat(x, 'f', d, 64))), nil
-	})
 	register("luhn_check", "string", frame.KindBool, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
 		return frame.Bool(luhn(o.String())), nil
 	})
@@ -596,80 +340,9 @@ func init() {
 	}
 	register("bit_get", "math", frame.KindInt, false, getBit)
 	register("getbit", "math", frame.KindInt, false, getBit)
-	register("bin", "string", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		x, ok := o.AsFloat()
-		if !ok {
-			return frame.NullOf(frame.KindString), nil
-		}
-		return frame.Str(strconv.FormatInt(int64(x), 2)), nil
-	})
-	register("conv", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		if len(args) < 2 {
-			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: conv needs a from-base and a to-base")
-		}
-		from, _ := args[0].asInt()
-		to, _ := args[1].asInt()
-		n, err := strconv.ParseInt(strings.TrimSpace(o.String()), from, 64)
-		if err != nil {
-			return frame.NullOf(frame.KindString), nil
-		}
-		return frame.Str(strings.ToUpper(strconv.FormatInt(n, to))), nil
-	})
 	register("crc32", "hash", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
 		return frame.Int(int64(crc32.ChecksumIEEE([]byte(o.String())))), nil
 	})
-
-	// ---- casts -------------------------------------------------------------
-	intCast := func(name string) {
-		register(name, "conversion", frame.KindInt, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-			x, ok := o.AsFloat()
-			if !ok {
-				return frame.NullOf(frame.KindInt), nil
-			}
-			return frame.Int(int64(x)), nil
-		})
-	}
-	for _, n := range []string{"bigint", "int", "smallint", "tinyint"} {
-		intCast(n)
-	}
-	for _, n := range []string{"double", "float", "decimal"} {
-		register(n, "conversion", frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-			x, ok := o.AsFloat()
-			if !ok {
-				return frame.NullOf(frame.KindFloat), nil
-			}
-			return frame.Float(x), nil
-		})
-	}
-	register("string", "conversion", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		return frame.Str(o.String()), nil
-	})
-	register("boolean", "conversion", frame.KindBool, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		s := strings.ToLower(strings.TrimSpace(o.String()))
-		switch s {
-		case "true", "t", "1", "yes", "y":
-			return frame.Bool(true), nil
-		case "false", "f", "0", "no", "n":
-			return frame.Bool(false), nil
-		}
-		return frame.NullOf(frame.KindBool), nil
-	})
-}
-
-func signum(o frame.Value, _ []resolved) (frame.Value, error) {
-	x, ok := o.AsFloat()
-	if !ok {
-		return frame.NullOf(frame.KindFloat), nil
-	}
-	switch {
-	case x > 0:
-		return frame.Float(1), nil
-	case x < 0:
-		return frame.Float(-1), nil
-	default:
-		// signum(-0.0) is 0.0, not -0.0.
-		return frame.Float(0), nil
-	}
 }
 
 // sideCut implements left/right. A negative or zero count yields the empty

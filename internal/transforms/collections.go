@@ -343,40 +343,4 @@ func init() {
 		return frame.Str(string(r)), nil
 	})
 
-	// Every match of a capture group, as a list — the array-returning sibling
-	// of regexp_extract that was waiting for list kinds to exist.
-	register("regexp_extract_all", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
-		if len(args) < 1 {
-			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: regexp_extract_all needs a pattern")
-		}
-		re, err := compilePattern(args[0].asString())
-		if err != nil {
-			return frame.Value{}, err
-		}
-		idx := 1
-		if len(args) > 1 {
-			idx, _ = args[1].asInt()
-		}
-		matches := re.FindAllStringSubmatch(o.String(), -1)
-		var out []frame.Value
-		elem := frame.Field{Kind: frame.KindString}
-		for _, m := range matches {
-			if idx < 0 || idx >= len(m) {
-				continue
-			}
-			out = append(out, frame.Str(m[idx]))
-		}
-		return listValueTyped(out, &elem), nil
-	})
-}
-
-// elemFieldOf infers the declared element field from the first non-null
-// element, falling back to string.
-func elemFieldOf(elems []frame.Value) *frame.Field {
-	for _, e := range elems {
-		if !e.Null {
-			return &frame.Field{Kind: e.Kind}
-		}
-	}
-	return &frame.Field{Kind: frame.KindString}
 }

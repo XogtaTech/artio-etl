@@ -144,8 +144,10 @@ func TestSubstringNegativeStartCountsFromTheEnd(t *testing.T) {
 	if got := apply(t, "substring", frame.Str("abcdef"), lit(-2), lit(2)); got.String() != "ef" {
 		t.Errorf("substring(-2, 2) = %q, want %q", got.String(), "ef")
 	}
-	if got := apply(t, "substring", frame.Str("abc"), lit(-5), lit(2)); got.String() != "ab" {
-		t.Errorf("substring(-5, 2) = %q, want %q (clamped to the start)", got.String(), "ab")
+	// Spark: the window starts before the string does, so the two characters it
+	// asks for are both off the front and nothing is left.
+	if got := apply(t, "substring", frame.Str("abc"), lit(-5), lit(2)); got.String() != "" {
+		t.Errorf("substring(-5, 2) = %q, want empty", got.String())
 	}
 }
 
@@ -168,19 +170,17 @@ func TestNvlKeepsTheLiteralKind(t *testing.T) {
 	}
 }
 
-// Spark returns NULL if any argument to greatest or least is null; skipping
-// the null answers a question nobody asked.
-func TestGreatestAndLeastPropagateANullArgument(t *testing.T) {
-	for _, fn := range []string{"greatest", "least"} {
+// greatest and least skip a null argument and answer null only when every
+// argument is null. (An earlier reading of Spark had a null poison the whole
+// comparison; Spark 4.2 answers greatest(1, NULL, 3) as 3.)
+func TestGreatestAndLeastSkipANullArgument(t *testing.T) {
+	for fn, want := range map[string]float64{"greatest": 5, "least": 3} {
 		got := apply(t, fn, frame.Float(5), Arg{Kind: ArgLiteral, Value: nil}, lit(3))
-		if !got.Null {
-			t.Errorf("%s(5, NULL, 3) = %v, want null", fn, got.String())
+		if got.Null || got.F != want {
+			t.Errorf("%s(5, NULL, 3) = %v, want %v", fn, got.String(), want)
 		}
-		// The numbers still compare when none is null.
-		if got := apply(t, fn, frame.Float(5), lit(3)); got.F != 5 && fn == "greatest" {
-			t.Errorf("greatest(5, 3) = %v, want 5", got.F)
-		} else if fn == "least" && got.F != 3 {
-			t.Errorf("least(5, 3) = %v, want 3", got.F)
+		if got := apply(t, fn, frame.NullOf(frame.KindFloat), Arg{Kind: ArgLiteral, Value: nil}); !got.Null {
+			t.Errorf("%s(NULL, NULL) = %v, want null", fn, got.String())
 		}
 	}
 }
@@ -206,7 +206,7 @@ func TestDatetimeFunctionsWorkInUTC(t *testing.T) {
 	if got := apply(t, "date_sub", frame.Date(time.Date(2026, 8, 2, 0, 0, 0, 0, time.UTC)), lit(3)); got.String() != "2026-07-30" {
 		t.Errorf("date_sub = %s, want 2026-07-30", got.String())
 	}
-	if got := apply(t, "trunc", d); got.String() != "2026-08-01" {
+	if got := apply(t, "trunc", d, lit("MM")); got.String() != "2026-08-01" {
 		t.Errorf("trunc to month = %s", got.String())
 	}
 }

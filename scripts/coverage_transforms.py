@@ -65,7 +65,7 @@ SKETCH_EXTRA = {"approx_top_k_estimate", "schema_of_variant_agg"}
 RUNTIME = {
     "current_path", "sql_keywords", "collations", "collate", "collation",
     "python_worker_logs", "raise_error", "assert_true", "try_reflect",
-    "range", "randstr", "uniform",
+    "range", "uniform",
 }
 DOMAIN_PREFIX = ("st_", "vector_")
 

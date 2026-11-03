@@ -107,14 +107,12 @@ func TestToJSONOfANullContainerIsNull(t *testing.T) {
 	}
 }
 
-// json_tuple has no equivalent here, and this is what to write instead.
-//
-// Spark's json_tuple('{"a":1,"b":"x"}','a','b') produces two columns —
+// json_tuple('{"a":1,"b":"x"}','a','b') produces two columns in Spark —
 // struct<c0:string,c1:string> — from one call. A transform in this contract
-// owns exactly one column, so the shape cannot be declared at all. Two columns
-// each extracting their own path is the same work and the same result, so the
-// function is absent rather than approximated. This test is here so the claim
-// is checked rather than asserted.
+// owns exactly one column, so it is registered as the one value it can be: a
+// struct with fields c0, c1, ... Two get_json_object columns are still the way
+// to get two plain columns; this test pins that the struct holds the same
+// answers.
 func TestTwoGetJsonObjectsDoWhatJsonTupleWouldHave(t *testing.T) {
 	const doc = `{"a":1,"b":"x"}`
 	for _, c := range []struct{ path, want string }{{"$.a", "1"}, {"$.b", "x"}} {
@@ -127,7 +125,15 @@ func TestTwoGetJsonObjectsDoWhatJsonTupleWouldHave(t *testing.T) {
 			t.Errorf("get_json_object(%s) = %q, want %q", c.path, got.String(), c.want)
 		}
 	}
-	if _, ok := registry["json_tuple"]; ok {
-		t.Error("json_tuple is registered; it cannot be, one transform owns one column")
+	got, err := Apply(Call{Fn: "json_tuple", Args: []Arg{lit("a"), lit("b")}},
+		frame.Str(doc), nil, map[string]int{})
+	if err != nil {
+		t.Fatalf("json_tuple: %v", err)
+	}
+	if c0, _ := got.StructGet("c0"); c0.S != "1" {
+		t.Errorf("json_tuple c0 = %q, want 1", c0.S)
+	}
+	if c1, _ := got.StructGet("c1"); c1.S != "x" {
+		t.Errorf("json_tuple c1 = %q, want x", c1.S)
 	}
 }
