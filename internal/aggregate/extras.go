@@ -291,26 +291,7 @@ func (a *accumulator) addBy(v, o frame.Value) {
 	}
 }
 
-// addCov is Spark's streaming co-moment update for corr and covariance:
-// ck += dx*(y - newYAvg), xMk += dx*(x - newXAvg), yMk += dy*(y - newYAvg).
-// A plain aggregate evaluates exactly this (a rewrite that merges row by row,
-// which Spark's planner uses when DISTINCT and plain aggregates share a query,
-// associates the products differently and lands elsewhere in the ninth digit on
-// columns around 1e9). Each product is rounded before it is added so that a
-// fused multiply-add, which Go may emit on arm64, cannot change the result.
-func (a *accumulator) addCov(x, y float64) {
-	n1 := a.cn + 1.0
-	dx := x - a.cxAvg
-	dxN := dx / n1
-	dy := y - a.cyAvg
-	dyN := dy / n1
-	newX := a.cxAvg + dxN
-	newY := a.cyAvg + dyN
-	a.cck += float64(dx * (y - newY))
-	a.cxm += float64(dx * (x - newX))
-	a.cym += float64(dy * (y - newY))
-	a.cxAvg, a.cyAvg, a.cn = newX, newY, n1
-}
+func (a *accumulator) addCov(x, y float64) { a.cov.add(x, y) }
 
 func (a *accumulator) covResult(fn string) frame.Value {
 	null := frame.NullOf(frame.KindFloat)

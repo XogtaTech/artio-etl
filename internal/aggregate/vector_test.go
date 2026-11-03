@@ -146,9 +146,11 @@ func TestVectorPathMatchesRowPathExactly(t *testing.T) {
 	}
 }
 
-// What stays on the row path, and why: a composite key is not one int64, a
-// widened column has no uniform storage, and the functions outside the five
-// keep their accumulators. A string key is dictionary-encoded and goes.
+// What stays on the row path, and why: a widened column has no uniform
+// storage, a multi-column count has nowhere to put its tuple, and the
+// aggregates vector_ext.go does not take (mode, the bit aggregates, min and max
+// of text, DISTINCT over anything but count, sum and avg). A string key is
+// dictionary-encoded, and a composite key is folded into one int64.
 func TestWhatTakesTheVectorPath(t *testing.T) {
 	f := vectorInput(100, 5, 1)
 	ok := func(keys []string, specs ...Spec) bool {
@@ -167,43 +169,62 @@ func TestWhatTakesTheVectorPath(t *testing.T) {
 	if !ok([]string{"vs"}, Spec{Column: "vi", Fn: "sum"}) {
 		t.Error("a string key should take the vector path, dictionary-encoded")
 	}
-	if ok([]string{"ki", "kb"}, Spec{Column: "vi", Fn: "sum"}) {
-		t.Error("a composite key took the vector path")
+	if !ok([]string{"ki", "kb"}, Spec{Column: "vi", Fn: "sum"}) {
+		t.Error("a composite key should take the vector path, folded into one int64")
+	}
+	if !ok([]string{"ki", "vs", "kt"}, Spec{Column: "vi", Fn: "sum"}) {
+		t.Error("a composite key with a string should take the vector path")
+	}
+	if ok([]string{"vf"}, Spec{Column: "vi", Fn: "sum"}) {
+		t.Error("a float key took the vector path")
 	}
 	if !ok([]string{"ki"}, Spec{Column: "vb", Fn: "count_if"}, Spec{Column: "vi", Fn: "try_sum"},
 		Spec{Column: "vd", Fn: "try_avg"}) {
 		t.Error("count_if over a boolean and try_sum / try_avg should take the vector path")
 	}
-	// A flag or an argument the fused loops cannot honour must send the spec
-	// to the row path, never be dropped on the vector one.
+	// A flag or an argument nothing on the vector path can honour must send
+	// the spec to the row path, never be dropped on the vector one.
 	for _, sp := range []Spec{
-		{Column: "vi", Fn: "sum", Distinct: true},
-		{Column: "vi", Fn: "count", Distinct: true},
 		{Column: "vi", Fn: "count", Args: []Arg{{Kind: ArgColumn, Value: "vf"}}},
-		{Column: "vi", Fn: "max_by", Args: []Arg{{Kind: ArgColumn, Value: "vf"}}},
-		{Column: "vi", Fn: "any_value"},
-		{Column: "vs", Fn: "listagg"},
-		{Column: "vf", Fn: "corr", Args: []Arg{{Kind: ArgColumn, Value: "vf"}}},
+		{Column: "vi", Fn: "count", Args: []Arg{{Kind: ArgColumn, Value: "vf"}}, Distinct: true},
+		{Column: "vi", Fn: "stddev", Distinct: true},
+		{Column: "vi", Fn: "collect_set", Distinct: true},
+		{Column: "vi", Fn: "mode"},
+		{Column: "vi", Fn: "bit_and"},
+		{Column: "vi", Fn: "median"}, // an int median answers a float in an int column
+		{Column: "vd", Fn: "stddev"},
+		{Column: "vd", Fn: "sum", Distinct: true},
+		{Column: "vs", Fn: "stddev"},
+		{Column: "vi", Fn: "max_by", Args: []Arg{{Kind: ArgColumn, Value: "vs"}}},
+		{Column: "vi", Fn: "corr", Args: []Arg{{Kind: ArgColumn, Value: "vb"}}},
+		{Column: "vi", Fn: "sum", WithinGroup: []string{"vi"}},
 	} {
-		_, keyIdx, specIdx, err := resolve(f.Fields, []string{"ki"}, []Spec{sp})
+		specs := []Spec{sp}
+		_, keyIdx, specIdx, err := resolve(f.Fields, []string{"ki"}, specs)
 		if err != nil {
-			t.Fatalf("%s: %v", sp.Fn, err)
+			continue // refused before any path is chosen
 		}
-		if vectorisable(f, keyIdx, specIdx, []Spec{sp}) {
+		if vectorisable(f, keyIdx, specIdx, specs) {
 			t.Errorf("%s (distinct=%v, args=%d) took the vector path", sp.Fn, sp.Distinct, len(sp.Args))
+		}
+	}
+	// And what vector_ext.go takes.
+	for _, sp := range []Spec{
+		{Column: "vi", Fn: "sum", Distinct: true}, {Column: "vi", Fn: "count", Distinct: true},
+		{Column: "vi", Fn: "max_by", Args: []Arg{{Kind: ArgColumn, Value: "vf"}}},
+		{Column: "vi", Fn: "any_value"}, {Column: "vs", Fn: "listagg"}, {Column: "vi", Fn: "stddev"},
+		{Column: "vf", Fn: "median"}, {Column: "vf", Fn: "corr", Args: []Arg{{Kind: ArgColumn, Value: "vi"}}},
+		{Column: "vb", Fn: "bool_and"}, {Column: "vs", Fn: "approx_count_distinct"},
+	} {
+		if !ok([]string{"ki"}, sp) {
+			t.Errorf("%s did not take the vector path", sp.Fn)
 		}
 	}
 	if vectorSpec(Spec{Column: "vi", Fn: "sum", WithinGroup: []string{"vi"}}, f.Col(3)) {
 		t.Error("a spec with WITHIN GROUP took the vector path")
 	}
-	if ok([]string{"ki"}, Spec{Column: "vs", Fn: "min"}) {
-		t.Error("min over a string column took the vector path")
-	}
-	if ok([]string{"ki"}, Spec{Column: "vi", Fn: "stddev"}) {
-		t.Error("stddev took the vector path")
-	}
-	if ok([]string{"ki"}, Spec{Column: "vf", Fn: "median"}) {
-		t.Error("median took the vector path")
+	if !ok([]string{"ki"}, Spec{Column: "vs", Fn: "min"}) {
+		t.Error("min over a string column did not take the vector path")
 	}
 	// A widened column: an int column handed a string.
 	w := frame.New([]frame.Field{{Name: "k", Kind: frame.KindInt}, {Name: "v", Kind: frame.KindInt}})

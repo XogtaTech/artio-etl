@@ -38,14 +38,16 @@
 // checked against the row path on every combination of key kind, column kind
 // and function they share.
 //
-// What takes this path: one group key of a kind whose stored int64 is
-// one-to-one with its rendered key (int, timestamp, bool — the same rule the
-// join's packed key uses), and aggregates from {count, count_if, sum, avg,
-// try_sum, try_avg, min, max} over int, float and decimal columns (count over
-// any, count_if over booleans). Everything else — composite keys, the
-// moments, the collectors, the sketches, any_value, max_by, min_by, listagg,
-// the two-column family, and any aggregate declared DISTINCT or with
-// arguments — goes through the row path unchanged.
+// What takes this path: one or more group keys of kinds whose stored int64 is
+// one-to-one with the rendered key (int, timestamp, date, bool, and strings by
+// dictionary; several columns are folded into one int64, vector_key.go), and
+// aggregates from {count, count_if, sum, avg, try_sum, try_avg, min, max} over
+// int, float and decimal columns (count over any, count_if over booleans),
+// which are fused here; and the statistics, DISTINCT, collectors, sketches,
+// any_value, max_by and the two-column family, which vector_ext.go holds. What
+// stays on the row path: a multi-column count (DISTINCT or not), mode, the bit
+// aggregates, min and max over strings, a float or decimal key, a column of
+// mixed kinds, and the few aggregates over kinds vectorSpec lists as refused.
 package aggregate
 
 import (
@@ -107,6 +109,16 @@ func vectorKey(c *frame.Column) bool {
 	switch c.Kind() {
 	case frame.KindInt, frame.KindTimestamp, frame.KindBool:
 		return true
+	case frame.KindDate:
+		// A date renders to its day, so it is one-to-one with its stored
+		// microseconds only when every value is a midnight.
+		d := c.Data()
+		for i := 0; i < d.N && i < len(d.Fixed); i++ {
+			if d.Fixed[i]%86_400_000_000 != 0 && !isNull(d.Nulls, i) {
+				return false
+			}
+		}
+		return true
 	case frame.KindString:
 		// Dictionary-encoded to int64 ids first; see encodeStringKey.
 		return true
@@ -139,14 +151,20 @@ func vectorSpec(s Spec, c *frame.Column) bool {
 }
 
 func vectorisable(f *frame.Frame, keyIdx, specIdx []int, specs []Spec) bool {
-	if !vectorised || len(keyIdx) != 1 || !vectorKey(f.Col(keyIdx[0])) {
+	if !vectorised || len(keyIdx) == 0 {
 		return false
+	}
+	for _, k := range keyIdx {
+		if !vectorKey(f.Col(k)) {
+			return false
+		}
 	}
 	if int64(f.NumRows()) > math.MaxInt32 {
 		return false
 	}
+	extra := extraIndexes(f.Fields, specs)
 	for i, s := range specs {
-		if !vectorSpec(s, f.Col(specIdx[i])) {
+		if !vectorSpec(s, f.Col(specIdx[i])) && !extSpec(f, s, specIdx[i], extra[i]) {
 			return false
 		}
 	}
@@ -223,61 +241,6 @@ func (t *groupTable) id(k int64, next int32) (int32, bool) {
 	}
 }
 
-// vecPlan is what the specs ask of each input column, with the aggregates
-// that read one column folded into one accumulator over it: count, sum, avg,
-// min and max of the same column are one loop that reads the column once and
-// keeps a count, a sum and a pair of extremes, not five loops that each
-// re-read it and each recount the nulls.
-type vecPlan struct {
-	accs  []accShape
-	specs []specRef
-}
-
-// accShape is one column's accumulator template: which column, its kind, and
-// which arrays it keeps. The count is always kept.
-type accShape struct {
-	col    int // index into the per-spec column list
-	kind   frame.Kind
-	sum    bool
-	minmax bool
-	// countIf is its own accumulator, over a boolean column: it tallies the
-	// true values and nothing else.
-	countIf bool
-}
-
-// specRef says which accumulator answers a spec, and with which function.
-type specRef struct {
-	acc int
-	fn  string
-}
-
-func planVector(specs []Spec, specIdx []int, kinds []frame.Kind) *vecPlan {
-	pl := &vecPlan{}
-	byCol := map[int]int{}
-	for i, sp := range specs {
-		// count_if reads a boolean column differently from count, so it gets
-		// an accumulator of its own even when another spec reads the column.
-		key := specIdx[i]
-		if sp.Fn == "count_if" {
-			key = -1 - key
-		}
-		a, ok := byCol[key]
-		if !ok {
-			a = len(pl.accs)
-			byCol[key] = a
-			pl.accs = append(pl.accs, accShape{col: i, kind: kinds[i], countIf: sp.Fn == "count_if"})
-		}
-		switch sp.Fn {
-		case "sum", "avg", "try_sum", "try_avg":
-			pl.accs[a].sum = true
-		case "min", "max":
-			pl.accs[a].minmax = true
-		}
-		pl.specs = append(pl.specs, specRef{acc: a, fn: sp.Fn})
-	}
-	return pl
-}
-
 // partition is one set of groups and their accumulators: a hash partition's,
 // or one worker's share of the rows, or the merge of all of them.
 type partition struct {
@@ -286,18 +249,32 @@ type partition struct {
 	keyNull  []bool
 	firstRow []int32 // the row that created each group, for output order
 	accs     []*colAcc
+	exts     []extAcc
 	// rowOf maps the index a loop sees to the frame row it stands for, when
 	// the partition works on rows scattered into its own arrays. Nil means
 	// the index is the row.
 	rowOf []int32
 }
 
-func newPartition(pl *vecPlan) *partition {
+// newPartition makes the state for one partition that will see about rows
+// rows.
+func newPartition(pl *vecPlan, rows int) *partition {
 	pt := &partition{table: newGroupTable(), accs: make([]*colAcc, len(pl.accs))}
 	for i, sh := range pl.accs {
 		pt.accs[i] = &colAcc{accShape: sh}
 	}
+	for _, e := range pl.exts {
+		pt.exts = append(pt.exts, e.make(rows))
+	}
 	return pt
+}
+
+// finish runs the accumulators that answer from a whole group, once the last
+// row is in.
+func (pt *partition) finish() {
+	for _, e := range pt.exts {
+		e.finish(len(pt.keys))
+	}
 }
 
 // reserve sizes the table and every per-group array for about n groups, so
@@ -337,6 +314,9 @@ func (pt *partition) newGroup(k int64, null bool, row int32) {
 	pt.firstRow = append(pt.firstRow, row)
 	for _, a := range pt.accs {
 		a.grow()
+	}
+	for _, e := range pt.exts {
+		e.grow()
 	}
 }
 
@@ -400,6 +380,9 @@ func (pt *partition) vector(key frame.ColumnData, cols []frame.ColumnData, rows,
 	}
 	for _, a := range pt.accs {
 		a.accumulate(cols[a.col], rows, gids)
+	}
+	for _, e := range pt.exts {
+		e.accumulate(cols, rows, gids)
 	}
 }
 
@@ -961,18 +944,22 @@ func applyVector(
 	f *frame.Frame, fields []frame.Field, keyIdx, specIdx []int, specs []Spec, workers int,
 ) (*frame.Frame, error) {
 	n := f.NumRows()
-	key := padNulls(f.Col(keyIdx[0]).Data(), n)
-	var dict []string
-	if f.Col(keyIdx[0]).Kind() == frame.KindString {
-		key, dict = encodeStringKey(key, n, Workers(workers))
+	var kc keyCodec
+	if len(keyIdx) == 1 {
+		kc = singleKey(f, keyIdx[0], n, Workers(workers))
+	} else {
+		kc = compositeKey(f, keyIdx, n, workers)
 	}
-	cols := make([]frame.ColumnData, len(specs))
+	key := kc.key
+	plan := planVector(f, specs, specIdx, extraIndexes(f.Fields, specs))
+	cols := make([]frame.ColumnData, len(plan.slots))
 	kinds := make([]frame.Kind, len(specs))
 	for i, si := range specIdx {
-		cols[i] = padNulls(f.Col(si).Data(), n)
 		kinds[i] = f.Col(si).Kind()
 	}
-	plan := planVector(specs, specIdx, kinds)
+	for s, sl := range plan.slots {
+		cols[s] = padNulls(f.Col(sl.frameCol).Data(), n)
+	}
 	p := Workers(workers)
 	if n < vectorThreshold {
 		p = 1
@@ -981,15 +968,16 @@ func applyVector(
 	var parts []*partition
 	switch {
 	case p == 1:
-		pt := newPartition(plan)
+		pt := newPartition(plan, n)
 		pt.resolveRange(key, cols, 0, n)
+		pt.finish()
 		parts = []*partition{pt}
 
-	case !orderSensitive(specs, kinds) && fewGroups(key, n):
+	case len(plan.exts) == 0 && !orderSensitive(specs, kinds) && fewGroups(key, n):
 		// Per-worker tables over morsels of rows, merged at the end.
 		workerParts := make([]*partition, p)
 		for w := range workerParts {
-			workerParts[w] = newPartition(plan)
+			workerParts[w] = newPartition(plan, 0)
 		}
 		forMorsels(n, p, func(w, lo, hi int) {
 			workerParts[w].resolveRange(key, cols, lo, hi)
@@ -1004,7 +992,8 @@ func applyVector(
 		// Partition rows by key hash: a count per (morsel, partition), a
 		// prefix sum, a scatter into one set of partition-ordered arrays with
 		// morsels in order, so a partition's rows stay in row order — which
-		// is what makes a sum of floats come out as the row path's.
+		// is what makes a sum of floats come out as the row path's, and what
+		// the order-dependent aggregates need.
 		//
 		// The scatter carries the values, not just the row numbers. The
 		// first version scattered indexes and had each partition read its
@@ -1014,7 +1003,9 @@ func applyVector(
 		// the key and the aggregated cells into partition order costs one
 		// sequential write per cell and makes the second phase a sequential
 		// read. Nulls travel as a byte per cell here and are folded back to
-		// a bitmap per partition, so no two morsels write one word.
+		// a bitmap per partition, so no two morsels write one word. A column
+		// is copied only as far as it is read: a column that is only counted
+		// carries its null bytes and nothing else.
 		nparts := p * partitionsPerWorker
 		morsels := (n + morselRows - 1) / morselRows
 		counts := make([][]int32, morsels)
@@ -1041,21 +1032,19 @@ func applyVector(
 				starts[b+1] += counts[m][b]
 			}
 		}
-		// One set of scattered arrays per distinct input column the plan
-		// reads, plus the key. A column without fixed storage (a string
-		// counted for nulls) carries only its null bytes.
 		type scattered struct {
 			fixed []int64
 			null  []uint8
 		}
 		skey := scattered{fixed: make([]int64, n), null: make([]uint8, n)}
 		perm := make([]int32, n)
-		scols := make([]scattered, len(plan.accs))
-		for a, sh := range plan.accs {
-			if cols[sh.col].Fixed != nil {
-				scols[a].fixed = make([]int64, n)
+		pos := make([]int32, n) // where each row went
+		scols := make([]scattered, len(plan.slots))
+		for s, sl := range plan.slots {
+			if sl.needFixed && cols[s].Fixed != nil {
+				scols[s].fixed = make([]int64, n)
 			}
-			scols[a].null = make([]uint8, n)
+			scols[s].null = make([]uint8, n)
 		}
 		forMorsels(n, p, func(_, lo, hi int) {
 			off := offsets[lo/morselRows]
@@ -1068,23 +1057,30 @@ func applyVector(
 				at := off[b]
 				off[b] = at + 1
 				perm[at] = int32(i)
+				pos[i] = at
 				if knull {
 					skey.null[at] = 1
 				} else {
 					skey.fixed[at] = key.Fixed[i]
 				}
-				for a, sh := range plan.accs {
-					cd := cols[sh.col]
+			}
+			// One column at a time, so each loop reads one input and writes
+			// into at most as many streams as there are partitions.
+			for s := range scols {
+				cd, sc := cols[s], &scols[s]
+				for i := lo; i < hi; i++ {
+					at := pos[i]
 					if isNull(cd.Nulls, i) {
-						scols[a].null[at] = 1
+						sc.null[at] = 1
 						continue
 					}
-					if scols[a].fixed != nil {
-						scols[a].fixed[at] = cd.Fixed[i]
+					if sc.fixed != nil {
+						sc.fixed[at] = cd.Fixed[i]
 					}
 				}
 			}
 		})
+		pos = nil
 
 		parts = make([]*partition, nparts)
 		var next atomic.Int64
@@ -1101,22 +1097,41 @@ func applyVector(
 					lo, hi := int(starts[b]), int(starts[b+1])
 					pkey := frame.ColumnData{Fixed: skey.fixed[lo:hi], Nulls: bitmapOf(skey.null[lo:hi])}
 					pcols := make([]frame.ColumnData, len(cols))
-					for a, sh := range plan.accs {
-						pcols[sh.col] = frame.ColumnData{Nulls: bitmapOf(scols[a].null[lo:hi])}
-						if scols[a].fixed != nil {
-							pcols[sh.col].Fixed = scols[a].fixed[lo:hi]
+					for s := range scols {
+						pcols[s] = frame.ColumnData{Nulls: bitmapOf(scols[s].null[lo:hi])}
+						if scols[s].fixed != nil {
+							pcols[s].Fixed = scols[s].fixed[lo:hi]
+						}
+						// Strings are not scattered with the rest: a pointerful
+						// array of every row would live through the whole
+						// division and be scanned by the collector. Each
+						// partition reads its own rows' strings back through
+						// perm, which is in row order, and drops them with
+						// the partition's buffers.
+						if plan.slots[s].needText && cols[s].Text != nil {
+							txt := make([]string, hi-lo)
+							for j, row := range perm[lo:hi] {
+								if scols[s].null[lo+j] == 0 {
+									txt[j] = cols[s].Text[row]
+								}
+							}
+							pcols[s].Text = txt
 						}
 					}
-					pt := newPartition(plan)
+					pt := newPartition(plan, hi-lo)
 					pt.rowOf = perm[lo:hi]
 					// Sized from the partition's row count, not from the
 					// sample: a sample of the leading rows cannot tell a
 					// million groups from twenty million, and sizing for the
 					// latter zeroed a gigabyte of tables. An eighth of the
 					// rows is right for the usual case and leaves three
-					// doublings for the all-distinct one.
+					// doublings for the all-distinct one. Only the fused
+					// accumulators are sized this way; the extended ones grow
+					// with their groups, so a partition of a few groups does
+					// not hold room for thousands.
 					pt.reserve((hi - lo) / 8)
 					pt.resolveRange(pkey, pcols, 0, hi-lo)
+					pt.finish()
 					parts[b] = pt
 				}
 			}()
@@ -1153,30 +1168,46 @@ func applyVector(
 		pt := parts[r.part]
 		vals[i], nulls[i] = pt.keys[r.gid], pt.keyNull[r.gid]
 	}
+	kc.emit(out, vals, nulls)
 	nullAt := func(i int) bool { return nulls[i] }
-	if dict != nil {
-		texts := make([]string, len(order))
-		for i, id := range vals {
-			if !nulls[i] {
-				texts[i] = dict[id]
-			}
-		}
-		out.Col(0).AppendText(texts, nullAt)
-	} else {
-		out.Col(0).AppendFixed(vals, nullAt)
-	}
 	for s := range specs {
 		inScale := f.Fields[specIdx[s]].Scale()
-		outScale := fields[1+s].Scale()
+		outScale := fields[len(keyIdx)+s].Scale()
 		ref := plan.specs[s]
-		for i, r := range order {
-			acc := parts[r.part].accs[ref.acc]
-			if acc.overflowed(ref.fn, int(r.gid)) {
-				return nil, overflowError(ref.fn, specs[s].Column)
+		col := out.Col(len(keyIdx) + s)
+		if ref.acc >= 0 {
+			for i, r := range order {
+				acc := parts[r.part].accs[ref.acc]
+				if acc.overflowed(ref.fn, int(r.gid)) {
+					return nil, overflowError(ref.fn, specs[s].Column)
+				}
+				vals[i], nulls[i] = acc.result(ref.fn, int(r.gid), inScale, outScale)
 			}
-			vals[i], nulls[i] = acc.result(ref.fn, int(r.gid), inScale, outScale)
+			col.AppendFixed(vals, nullAt)
+			continue
 		}
-		out.Col(1+s).AppendFixed(vals, nullAt)
+		switch parts[0].exts[ref.ext].shape(ref.sub) {
+		case outFixed:
+			for i, r := range order {
+				e := parts[r.part].exts[ref.ext]
+				if err := e.failure(ref.sub, int(r.gid), specs[s]); err != nil {
+					return nil, err
+				}
+				vals[i], nulls[i] = e.fixed(ref.sub, int(r.gid))
+			}
+			col.AppendFixed(vals, nullAt)
+		case outText:
+			texts := make([]string, len(order))
+			for i, r := range order {
+				e := parts[r.part].exts[ref.ext]
+				texts[i], nulls[i] = e.text(ref.sub, int(r.gid))
+			}
+			col.AppendText(texts, nullAt)
+		case outList:
+			for _, r := range order {
+				parts[r.part].exts[ref.ext].list(ref.sub, int(r.gid), col)
+			}
+		}
 	}
 	return out, nil
 }

@@ -68,6 +68,23 @@ func (q *quantileSummaries) insert(x float64) {
 	}
 }
 
+// insertAll is insert over a run of observations, in order. The head fills to
+// exactly the size at which insert would have folded it in, so the result is
+// the same as inserting one at a time.
+func (q *quantileSummaries) insertAll(xs []float64) {
+	for len(xs) > 0 {
+		take := min(defaultHeadSize-len(q.head), len(xs))
+		q.head = append(q.head, xs[:take]...)
+		xs = xs[take:]
+		if len(q.head) >= defaultHeadSize {
+			q.withHeadBufferInserted()
+			if len(q.sampled) >= defaultCompressThreshold {
+				q.compress()
+			}
+		}
+	}
+}
+
 // withHeadBufferInserted merges the sorted buffer into the sampled set.
 //
 // The delta rule is Spark's and is the line most easily "corrected" into
@@ -81,8 +98,8 @@ func (q *quantileSummaries) withHeadBufferInserted() {
 	if len(q.head) == 0 {
 		return
 	}
-	sorted := make([]float64, len(q.head))
-	copy(sorted, q.head)
+	// Sorted in place: the head is emptied below, and the samples copy values.
+	sorted := q.head
 	sort.Float64s(sorted)
 
 	currentCount := q.count

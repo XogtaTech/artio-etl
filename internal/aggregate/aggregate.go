@@ -322,8 +322,10 @@ func ApplyWith(f *frame.Frame, groupBy []string, specs []Spec, workers int) (*fr
 	if err != nil {
 		return nil, err
 	}
-	// A spec that carries DISTINCT or names a second column is never handed to
-	// the vector path (vectorSpec refuses it), so the flag cannot be ignored.
+	// vectorisable takes the whole grouping or none of it: a spec the vector
+	// path cannot honour (a multi-column count, mode, DISTINCT outside count,
+	// sum and avg, ...) sends every aggregate to the row path, which is also the
+	// reference the vector path is tested against.
 	if vectorisable(f, keyIdx, specIdx, specs) {
 		return applyVector(f, fields, keyIdx, specIdx, specs, workers)
 	}
@@ -419,12 +421,12 @@ func applyRows(
 // when a spec actually names that function, so a pipeline grouping by
 // sum(amount) does not pay for median's value buffer.
 type accumulator struct {
-	fn   string // which aggregate this is for; add() consults it at the edges
-	n    int64  // non-null count
-	nf   int64  // non-null numeric count, which avg and variance divide by
-	sum  float64
-	mean float64 // Welford's running mean
-	m2   float64 // Welford's sum of squared deviations from the mean
+	fn  string // which aggregate this is for; add() consults it at the edges
+	n   int64  // non-null count
+	sum float64
+	// mom is the numeric count, Welford's mean and the central moments; see
+	// moments.go. Its fields are promoted, so a.nf and a.m2 read as before.
+	mom
 	min  frame.Value
 	max  frame.Value
 	seen bool
@@ -458,9 +460,8 @@ type accumulator struct {
 	bitAcc  int64
 	haveBit bool
 
-	// Third and fourth central moments, updated alongside Welford's mean and
-	// M2 whenever a spec names skewness or kurtosis. moment arms them.
-	m3, m4 float64
+	// moment arms the third and fourth central moments in mom, whenever a spec
+	// names skewness or kurtosis.
 	moment bool
 
 	trues, falses int64
@@ -500,9 +501,8 @@ type accumulator struct {
 	delim string
 	lagg  []string
 
-	// corr and covariance: Spark's streaming co-moment update.
-	cn                          float64
-	cxAvg, cyAvg, cck, cxm, cym float64
+	// corr and covariance: Spark's streaming co-moment update (moments.go).
+	cov
 
 	// qs is percentile_approx's sketch, allocated only when a spec names it.
 	// Its memory is bounded where median's is not, but not from the first row:
@@ -588,26 +588,11 @@ func (a *accumulator) add(v frame.Value) {
 	}
 	if f, ok := v.AsFloat(); ok {
 		a.num = true
-		a.nf++
 		a.sum += f
-		// Welford's online algorithm, generalised to the third and fourth
-		// central moments (Pebay's update) when a spec names skewness or
-		// kurtosis. The textbook `sumSq − n·mean²` form subtracts two nearly
-		// equal numbers for low-variance data, and for large magnitudes it
-		// loses so much precision that a column of values around 1e8 yields a
-		// negative or zero variance from genuinely spread data.
-		d := f - a.mean
-		deltaN := d / float64(a.nf)
-		prevM2, prevM3 := a.m2, a.m3
-		a.mean += deltaN
-		term1 := d * deltaN * float64(a.nf-1)
-		a.m2 += term1
-		if a.moment {
-			n := float64(a.nf)
-			a.m3 += term1*deltaN*(n-2) - 3*deltaN*prevM2
-			a.m4 += term1*deltaN*deltaN*(n*n-3*n+3) +
-				6*deltaN*deltaN*prevM2 - 4*deltaN*prevM3
-		}
+		// Welford's online algorithm and Pebay's third and fourth moment
+		// updates, shared with the vector path (moments.go) so the two
+		// cannot round differently.
+		a.mom.add(f, a.moment)
 	}
 	if !a.seen {
 		a.min, a.max, a.seen = v, v, true
@@ -670,7 +655,11 @@ func (a *accumulator) add(v frame.Value) {
 		}
 	}
 	if a.distinct != nil {
-		a.distinct[v.String()] = struct{}{}
+		// Keyed like DISTINCT and the collectors (Value.Key), not by the
+		// rendering: a timestamp renders to the second, so two instants a
+		// microsecond apart were one value.
+		k, _ := v.Key()
+		a.distinct[k] = struct{}{}
 	}
 }
 
