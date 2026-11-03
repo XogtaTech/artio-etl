@@ -10,7 +10,7 @@ import "github.com/xogtatech/snook-etl/internal/frame"
 // It lives here so every place that filters a frame — a node's filters, a
 // quality rule, a source's residual after pushdown — runs the same code.
 func KeepRows(f *frame.Frame, exprs []*Expr, index map[string]int) (*frame.Frame, error) {
-	if sel, ok := SelectAll(exprs, f, index); ok {
+	if sel, ok := selectAll(exprs, f, index, true); ok {
 		parts := make([][]frame.GatherPart, f.NumCols())
 		for c := range parts {
 			parts[c] = []frame.GatherPart{{Src: f.Col(c), Idx: sel}}

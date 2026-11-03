@@ -60,6 +60,7 @@ package predicate
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -77,8 +78,12 @@ type rxError struct{ code, msg string }
 func (e *rxError) Error() string { return e.code + ": " + e.msg }
 
 type javaRegex struct {
-	re      *regexp2.Regexp
-	pattern string
+	re       *regexp2.Regexp
+	pattern  string
+	fast     rlikeFast      // a literal route, when the pattern is one
+	lit      string         // its literal
+	required string         // a literal every match contains ("" when unknown)
+	goRe     *regexp.Regexp // the same pattern in Go's linear engine, when it reads identically
 }
 
 // rlikeRegexp compiles a Java regular expression for RLIKE.
@@ -92,11 +97,21 @@ func rlikeRegexp(pattern string) (*javaRegex, error) {
 		return nil, &rxError{"UNSUPPORTED_FILTER", fmt.Sprintf("RLIKE pattern %q has no faithful spelling in this engine's regex dialect (%v)", pattern, err)}
 	}
 	re.MatchTimeout = rlikeTimeout
-	return &javaRegex{re: re, pattern: pattern}, nil
+	jr := &javaRegex{re: re, pattern: pattern}
+	if f, lit, ok := literalForm(pattern); ok {
+		jr.fast, jr.lit = f, lit
+	} else {
+		jr.required = requiredLiteral(pattern)
+		jr.goRe = goEquivalent(pattern, out)
+	}
+	return jr, nil
 }
 
 // match reports whether the pattern matches anywhere in s.
 func (r *javaRegex) match(s string) (bool, error) {
+	if ok, decided := r.tryFast(s); decided {
+		return ok, nil
+	}
 	ok, err := r.re.MatchString(s)
 	if err != nil {
 		return false, evalErr("REGEX_TIMEOUT", "RLIKE pattern %q did not finish within %v on a %d-character value; "+

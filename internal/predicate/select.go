@@ -1,6 +1,8 @@
 package predicate
 
 import (
+	"sort"
+
 	"github.com/xogtatech/snook-etl/internal/decimal"
 	"github.com/xogtatech/snook-etl/internal/frame"
 )
@@ -20,27 +22,54 @@ import (
 // calls are not covered; they decline and run row by row.
 func (e *Expr) Select(f *frame.Frame, index map[string]int) ([]int32, bool) {
 	n := f.NumRows()
-	mask, ok := selectCond(e.root, f, index, n)
+	mask, ok := selectCond(e.root, f, index, n, nil, false)
 	if !ok {
 		return nil, false
 	}
-	out := make([]int32, 0, n)
+	return trues(mask), true
+}
+
+// trues is the indexes of the tvTrue cells.
+func trues(mask []truth) []int32 {
+	cnt := 0
+	for _, t := range mask {
+		if t == tvTrue {
+			cnt++
+		}
+	}
+	out := make([]int32, 0, cnt)
 	for i, t := range mask {
 		if t == tvTrue {
 			out = append(out, int32(i))
 		}
 	}
-	return out, true
+	return out
 }
 
-func selectCond(c condition, f *frame.Frame, index map[string]int, n int) ([]truth, bool) {
+// selectCond is the three-valued answer of c for every row, or false when c
+// has a shape that must be left to the row path (or when a row would raise:
+// the row path then reports it with its row number).
+//
+// live, when not nil, marks the rows whose answer can still matter: a row it
+// excludes already has its outcome fixed by a sibling (the left of an AND was
+// false, the left of an OR was true), so the costly leaves (LIKE, RLIKE, the
+// per-row fallback) skip it and leave tvFalse there. A skipped cell is never
+// read for its value, only combined with a sibling that decided the row.
+func selectCond(c condition, f *frame.Frame, index map[string]int, n int, live []bool, rw bool) ([]truth, bool) {
 	switch c := c.(type) {
 	case *andCond:
-		l, ok := selectCond(c.l, f, index, n)
+		l, ok := selectCond(c.l, f, index, n, live, rw)
 		if !ok {
 			return nil, false
 		}
-		r, ok := selectCond(c.r, f, index, n)
+		rlive := live
+		if costOf(c.r) > 0 {
+			rlive = make([]bool, n)
+			for i, t := range l {
+				rlive[i] = t != tvFalse && (live == nil || live[i])
+			}
+		}
+		r, ok := selectCond(c.r, f, index, n, rlive, rw)
 		if !ok {
 			return nil, false
 		}
@@ -49,11 +78,18 @@ func selectCond(c condition, f *frame.Frame, index map[string]int, n int) ([]tru
 		}
 		return l, true
 	case *orCond:
-		l, ok := selectCond(c.l, f, index, n)
+		l, ok := selectCond(c.l, f, index, n, live, rw)
 		if !ok {
 			return nil, false
 		}
-		r, ok := selectCond(c.r, f, index, n)
+		rlive := live
+		if costOf(c.r) > 0 {
+			rlive = make([]bool, n)
+			for i, t := range l {
+				rlive[i] = t != tvTrue && (live == nil || live[i])
+			}
+		}
+		r, ok := selectCond(c.r, f, index, n, rlive, rw)
 		if !ok {
 			return nil, false
 		}
@@ -62,7 +98,8 @@ func selectCond(c condition, f *frame.Frame, index map[string]int, n int) ([]tru
 		}
 		return l, true
 	case *notCond:
-		m, ok := selectCond(c.n, f, index, n)
+		// a NOT turns a skipped false into true, so nothing below may skip
+		m, ok := selectCond(c.n, f, index, n, nil, rw)
 		if !ok {
 			return nil, false
 		}
@@ -73,7 +110,7 @@ func selectCond(c condition, f *frame.Frame, index map[string]int, n int) ([]tru
 	case *nullCond:
 		col, ok := selectSubject(c.subject, f, index)
 		if !ok {
-			return nil, false
+			return selectRowwise(c, f, index, n, live, rw)
 		}
 		m := make([]truth, n)
 		for i := range m {
@@ -81,64 +118,328 @@ func selectCond(c condition, f *frame.Frame, index map[string]int, n int) ([]tru
 		}
 		return m, true
 	case *boolCond:
-		return selectBool(c, f, index, n)
-	case *cmpCond:
-		return selectCompare(c, f, index, n)
-	case *inCond:
-		col, ok := selectSubject(c.subject, f, index)
-		if !ok || !col.Uniform() {
-			return nil, false
-		}
-		items := make([]frame.Value, len(c.items))
-		for i, it := range c.items {
-			lit, ok := it.(*litNode)
-			if !ok {
-				return nil, false
-			}
-			items[i] = lit.v
-		}
-		m := make([]truth, n)
-		for i := range m {
-			m[i] = inTruth(col.At(i), items, c.forms, c.negated)
-		}
-		return m, true
-	case *betweenCond:
-		col, ok := selectSubject(c.subject, f, index)
-		if !ok || !col.Uniform() {
-			return nil, false
-		}
-		lo, ok1 := c.low.(*litNode)
-		hi, ok2 := c.high.(*litNode)
-		if !ok1 || !ok2 {
-			return nil, false
-		}
-		m := make([]truth, n)
-		for i := range m {
-			m[i] = c.test(col.At(i), lo.v, hi.v)
-		}
-		return m, true
-	case *likeCond:
-		col, ok := selectSubject(c.subject, f, index)
-		if !ok || c.re == nil || !col.Uniform() {
-			return nil, false
-		}
-		m := make([]truth, n)
-		if d := col.Data(); col.Kind() == frame.KindString && len(d.Text) == n {
-			for i, s := range d.Text {
-				if col.IsNull(i) {
-					m[i] = tvUnknown
-					continue
-				}
-				m[i] = truthOf(c.re.MatchString(s) != c.negated)
-			}
+		if m, ok := selectBool(c, f, index, n); ok {
 			return m, true
 		}
-		for i := range m {
-			m[i] = c.test(col.At(i))
+	case *cmpCond:
+		if m, ok := selectCompare(c, f, index, n); ok {
+			return m, true
+		}
+	case *inCond:
+		if m, ok := selectIn(c, f, index, n); ok {
+			return m, true
+		}
+	case *betweenCond:
+		col, ok1 := selectSubject(c.subject, f, index)
+		_, ok2 := c.low.(*litNode)
+		_, ok3 := c.high.(*litNode)
+		if ok1 && ok2 && ok3 && col.Uniform() {
+			ge := &cmpCond{l: c.subject, r: c.low, op: ">=", rf: c.lowForms}
+			le := &cmpCond{l: c.subject, r: c.high, op: "<=", rf: c.highForms}
+			g, okg := selectCompare(ge, f, index, n)
+			l, okl := selectCompare(le, f, index, n)
+			if okg && okl {
+				for i := range g {
+					t := g[i].and(l[i])
+					if c.negated {
+						t = t.not()
+					}
+					g[i] = t
+				}
+				return g, true
+			}
+		}
+	case *likeCond:
+		if m, ok := selectLike(c, f, index, n, live); ok {
+			return m, true
+		}
+	case *rlikeCond:
+		if m, ok, err := selectRlike(c, f, index, n, live); err != nil {
+			return nil, false
+		} else if ok {
+			return m, true
+		}
+	case *distinctCond:
+		if m, ok := selectDistinct(c, f, index, n, live); ok {
+			return m, true
+		}
+	}
+	return selectRowwise(c, f, index, n, live, rw)
+}
+
+// costOf ranks a condition by what it costs per row, so a conjunction can run
+// the cheap typed tests first and the costly ones only on the survivors.
+func costOf(c condition) int {
+	switch c := c.(type) {
+	case *andCond:
+		return max(costOf(c.l), costOf(c.r))
+	case *orCond:
+		return max(costOf(c.l), costOf(c.r))
+	case *notCond:
+		return costOf(c.n)
+	case *distinctCond:
+		return 1
+	case *nullCond, *boolCond, *cmpCond, *inCond, *betweenCond:
+		if cc, ok := c.(*cmpCond); ok && !(isPlainOperand(cc.l) && isPlainOperand(cc.r)) {
+			return 2
+		}
+		return 0
+	case *likeCond:
+		if c.m != nil {
+			return 1
+		}
+	case *rlikeCond:
+		if c.re != nil {
+			return 1
+		}
+	}
+	return 2
+}
+
+func isPlainOperand(v valueNode) bool {
+	switch v.(type) {
+	case *colNode, *litNode:
+		return true
+	}
+	return false
+}
+
+// selectRowwise evaluates c a row at a time over only the columns it reads.
+// It is the row path's own evaluation, so the answers are the same; a row that
+// raises sends the whole frame back to the row path to be reported there.
+func selectRowwise(c condition, f *frame.Frame, index map[string]int, n int, live []bool, rw bool) ([]truth, bool) {
+	if !rw {
+		return nil, false
+	}
+	var names []string
+	c.cols(&names)
+	cols := make([]*frame.Column, 0, len(names))
+	slots := make([]int, 0, len(names))
+	seen := map[int]bool{}
+	for _, nm := range names {
+		i, ok := index[nm]
+		if !ok || i >= f.NumCols() {
+			return nil, false
+		}
+		if !seen[i] {
+			seen[i] = true
+			cols = append(cols, f.Col(i))
+			slots = append(slots, i)
+		}
+	}
+	row := make([]frame.Value, f.NumCols())
+	m := make([]truth, n)
+	for i := 0; i < n; i++ {
+		if live != nil && !live[i] {
+			continue
+		}
+		for k, col := range cols {
+			row[slots[k]] = col.At(i)
+		}
+		t, err := c.eval(row, index)
+		if err != nil {
+			return nil, false
+		}
+		m[i] = t
+	}
+	return m, true
+}
+
+func selectLike(c *likeCond, f *frame.Frame, index map[string]int, n int, live []bool) ([]truth, bool) {
+	col, ok := selectSubject(c.subject, f, index)
+	if !ok || c.m == nil || !col.Uniform() {
+		return nil, false
+	}
+	m := make([]truth, n)
+	if d := col.Data(); col.Kind() == frame.KindString && len(d.Text) == n {
+		for i, s := range d.Text {
+			if live != nil && !live[i] {
+				continue
+			}
+			if col.IsNull(i) {
+				m[i] = tvUnknown
+				continue
+			}
+			m[i] = truthOf(c.m.match(s) != c.negated)
 		}
 		return m, true
 	}
-	return nil, false
+	for i := range m {
+		if live != nil && !live[i] {
+			continue
+		}
+		m[i] = c.test(col.At(i))
+	}
+	return m, true
+}
+
+func selectRlike(c *rlikeCond, f *frame.Frame, index map[string]int, n int, live []bool) ([]truth, bool, error) {
+	col, ok := selectSubject(c.subject, f, index)
+	if !ok || c.re == nil || !col.Uniform() {
+		return nil, false, nil
+	}
+	m := make([]truth, n)
+	d := col.Data()
+	text := col.Kind() == frame.KindString && len(d.Text) == n
+	for i := 0; i < n; i++ {
+		if live != nil && !live[i] {
+			continue
+		}
+		if col.IsNull(i) {
+			m[i] = tvUnknown
+			continue
+		}
+		var s string
+		if text {
+			s = d.Text[i]
+		} else {
+			s = col.At(i).String()
+		}
+		hit, err := c.re.match(s)
+		if err != nil {
+			return nil, false, err
+		}
+		m[i] = truthOf(hit != c.negated)
+	}
+	return m, true, nil
+}
+
+// selectDistinct covers a column against a literal (or another column) for
+// IS [NOT] DISTINCT FROM without building rows.
+func selectDistinct(c *distinctCond, f *frame.Frame, index map[string]int, n int, live []bool) ([]truth, bool) {
+	lcol, lok := selectSubject(c.l, f, index)
+	if !lok || !lcol.Uniform() {
+		return nil, false
+	}
+	var rcol *frame.Column
+	var lit frame.Value
+	if rc, ok := selectSubject(c.r, f, index); ok {
+		if !rc.Uniform() {
+			return nil, false
+		}
+		rcol = rc
+	} else if ln, ok := c.r.(*litNode); ok {
+		lit = ln.v
+	} else {
+		return nil, false
+	}
+	m := make([]truth, n)
+	for i := range m {
+		if live != nil && !live[i] {
+			continue
+		}
+		b := lit
+		if rcol != nil {
+			b = rcol.At(i)
+		}
+		t, err := c.test(lcol.At(i), b)
+		if err != nil {
+			return nil, false
+		}
+		m[i] = t
+	}
+	return m, true
+}
+
+// selectIn is IN over literal members: a hash set from eight members up when
+// the column and the members are all integers or all strings, and the generic
+// per-cell test otherwise.
+func selectIn(c *inCond, f *frame.Frame, index map[string]int, n int) ([]truth, bool) {
+	col, ok := selectSubject(c.subject, f, index)
+	if !ok || !col.Uniform() {
+		return nil, false
+	}
+	items := make([]frame.Value, len(c.items))
+	for i, it := range c.items {
+		lit, ok := it.(*litNode)
+		if !ok {
+			return nil, false
+		}
+		items[i] = lit.v
+	}
+	m := make([]truth, n)
+	d := col.Data()
+	allKind := func(k frame.Kind) bool {
+		for _, it := range items {
+			if it.Null || it.Kind != k {
+				return false
+			}
+		}
+		return len(items) > 0
+	}
+	in, out := tvTrue, tvFalse
+	if c.negated {
+		in, out = tvFalse, tvTrue
+	}
+	switch {
+	case col.Kind() == frame.KindInt && len(d.Fixed) == n && allKind(frame.KindInt):
+		set := make(map[int64]struct{}, len(items))
+		for _, it := range items {
+			set[it.I] = struct{}{}
+		}
+		small := make([]int64, 0, len(set))
+		for k := range set {
+			small = append(small, k)
+		}
+		for i, v := range d.Fixed {
+			if col.IsNull(i) {
+				m[i] = tvUnknown
+				continue
+			}
+			hit := false
+			if len(small) < 8 {
+				for _, k := range small {
+					if k == v {
+						hit = true
+						break
+					}
+				}
+			} else {
+				_, hit = set[v]
+			}
+			if hit {
+				m[i] = in
+			} else {
+				m[i] = out
+			}
+		}
+	case col.Kind() == frame.KindString && len(d.Text) == n && allKind(frame.KindString):
+		set := make(map[string]struct{}, len(items))
+		for _, it := range items {
+			set[it.S] = struct{}{}
+		}
+		small := make([]string, 0, len(set))
+		for k := range set {
+			small = append(small, k)
+		}
+		for i, v := range d.Text {
+			if col.IsNull(i) {
+				m[i] = tvUnknown
+				continue
+			}
+			hit := false
+			if len(small) < 8 {
+				for _, k := range small {
+					if k == v {
+						hit = true
+						break
+					}
+				}
+			} else {
+				_, hit = set[v]
+			}
+			if hit {
+				m[i] = in
+			} else {
+				m[i] = out
+			}
+		}
+	default:
+		for i := range m {
+			m[i] = inTruth(col.At(i), items, c.forms, c.negated)
+		}
+	}
+	return m, true
 }
 
 // selectSubject is the column a condition reads, when its subject is a plain
@@ -303,26 +604,43 @@ func compareText(a, b string) int {
 // how a node's filters combine. It reports false if any of them needs the row
 // path, so the caller evaluates all of them that way and the two never mix.
 func SelectAll(exprs []*Expr, f *frame.Frame, index map[string]int) ([]int32, bool) {
+	return selectAll(exprs, f, index, false)
+}
+
+// selectAll is SelectAll, with rw allowing the per-row fallback for the
+// conditions that have no column form.
+func selectAll(exprs []*Expr, f *frame.Frame, index map[string]int, rw bool) ([]int32, bool) {
 	n := f.NumRows()
+	// The cheap typed tests first, the costly ones (LIKE, RLIKE, row-wise)
+	// only on the rows that survive. The conjunction is the same in any order;
+	// a row the later tests would have raised on is simply never given to them,
+	// as in the row path, which stops at the first test a row fails.
+	order := make([]*Expr, len(exprs))
+	copy(order, exprs)
+	sort.SliceStable(order, func(i, j int) bool { return costOf(order[i].root) < costOf(order[j].root) })
+	var live []bool
 	var keep []truth
-	for _, e := range exprs {
-		m, ok := selectCond(e.root, f, index, n)
+	for _, e := range order {
+		m, ok := selectCond(e.root, f, index, n, live, rw)
 		if !ok {
 			return nil, false
 		}
 		if keep == nil {
 			keep = m
-			continue
+		} else {
+			for i := range keep {
+				keep[i] = keep[i].and(m[i])
+			}
 		}
-		for i := range keep {
-			keep[i] = keep[i].and(m[i])
+		if live == nil {
+			live = make([]bool, n)
+		}
+		for i, k := range keep {
+			live[i] = k == tvTrue
 		}
 	}
-	out := make([]int32, 0, n)
-	for i, k := range keep {
-		if k == tvTrue {
-			out = append(out, int32(i))
-		}
+	if keep == nil {
+		return nil, false
 	}
-	return out, true
+	return trues(keep), true
 }

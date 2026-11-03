@@ -84,7 +84,7 @@ func compileLikeMarker(v *ast.FunctionCall, negated, fold bool) (condition, erro
 	c := &likeCond{subject: subject, patNode: pat, negated: negated, fold: fold, esc: esc}
 	if text, ok := literalTextOf(pat); ok {
 		// not produced by the pre-pass, but cheap to get right
-		if c.re, err = likeRegexpEsc(text, fold, esc); err != nil {
+		if c.m, err = compileLike(text, fold, esc); err != nil {
 			return nil, err
 		}
 		c.patNode, c.pattern = nil, ""
@@ -166,6 +166,11 @@ func (c *distinctCond) eval(row []frame.Value, index map[string]int) (truth, err
 	if err != nil {
 		return tvFalse, err
 	}
+	return c.test(a, b)
+}
+
+// test is the comparison itself, on two operands already read.
+func (c *distinctCond) test(a, b frame.Value) (truth, error) {
 	if !a.Null && !b.Null && (a.Kind == frame.KindBool && isNumKind(b.Kind) || b.Kind == frame.KindBool && isNumKind(a.Kind)) {
 		return tvFalse, evalErr("DATATYPE_MISMATCH", "IS [NOT] DISTINCT FROM / <=> cannot compare a boolean with a number; Spark raises here too")
 	}

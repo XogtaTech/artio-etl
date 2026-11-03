@@ -45,7 +45,6 @@ package predicate
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -291,14 +290,14 @@ func compileCondN(e ast.Expression, nullOK bool) (condition, error) {
 				// to a source, which has no such shape.
 				return &likeCond{subject: subject, patNode: pat, negated: v.Not, fold: fold}, nil
 			}
-			re, err := likeRegexp(text, fold)
+			lm, err := compileLike(text, fold, 0)
 			if err != nil {
 				return nil, err
 			}
 			// The SQL pattern is kept verbatim: source pushdown translates
 			// LIKE back into the dialect's own form.
 			return &likeCond{
-				subject: subject, re: re, pattern: text, negated: v.Not, fold: fold,
+				subject: subject, m: lm, pattern: text, negated: v.Not, fold: fold,
 			}, nil
 		default:
 			// the parser reads NOT EXISTS (SELECT …) as a binary expression
@@ -743,7 +742,7 @@ func compileValue(e ast.Expression) (valueNode, error) {
 		case v.Distinct:
 			return nil, fmt.Errorf(
 				"UNSUPPORTED_FILTER: DISTINCT has no meaning inside a filter expression")
-		case aggregateNames[name] && !transforms.Known(name):
+		case aggregateNames[name] && (!transforms.Known(name) || transforms.WindowKnown(name)):
 			return nil, fmt.Errorf(
 				"UNSUPPORTED_FILTER: %q is an aggregate; aggregates cannot run inside a row filter", v.Name)
 		case !transforms.Known(name):
@@ -882,8 +881,8 @@ func (c *nullCond) cols(out *[]string) { c.subject.cols(out) }
 type likeCond struct {
 	subject valueNode
 	patNode valueNode // non-nil when the pattern varies per row; re is then nil
-	cache   patCache[*regexp.Regexp]
-	re      *regexp.Regexp
+	cache   patCache[*likeMatcher]
+	m       *likeMatcher
 	pattern string // the SQL form, kept verbatim for pushdown translators
 	negated bool
 	fold    bool // ILIKE
@@ -895,7 +894,7 @@ func (c *likeCond) eval(row []frame.Value, index map[string]int) (truth, error) 
 	if err != nil {
 		return tvFalse, err
 	}
-	if c.re != nil {
+	if c.m != nil {
 		return c.test(v), nil
 	}
 	pv, err := c.patNode.value(row, index)
@@ -905,18 +904,18 @@ func (c *likeCond) eval(row []frame.Value, index map[string]int) (truth, error) 
 	if v.Null || pv.Null {
 		return tvUnknown, nil
 	}
-	re, err := c.cache.get(pv.String(), func(p string) (*regexp.Regexp, error) { return likeRegexpEsc(p, c.fold, c.esc) })
+	lm, err := c.cache.get(pv.String(), func(p string) (*likeMatcher, error) { return compileLike(p, c.fold, c.esc) })
 	if err != nil {
 		return tvFalse, asEvalErr(err)
 	}
-	return truthOf(re.MatchString(v.String()) != c.negated), nil
+	return truthOf(lm.match(v.String()) != c.negated), nil
 }
 
 func (c *likeCond) test(v frame.Value) truth {
 	if v.Null {
 		return tvUnknown
 	}
-	matched := c.re.MatchString(v.String())
+	matched := c.m.match(v.String())
 	if c.negated {
 		return truthOf(!matched)
 	}
@@ -1031,55 +1030,6 @@ func (c *betweenCond) cols(out *[]string) {
 }
 
 // ---- helpers --------------------------------------------------------------
-
-// likeRegexp compiles a SQL LIKE pattern with Spark's default escape. `%` is
-// any run, `_` any one character, and backslash escapes the next character
-// (only %, _ or a backslash, as in Spark). LIKE is case-sensitive, ILIKE is not,
-// and either matches across newlines.
-func likeRegexp(pattern string, fold bool) (*regexp.Regexp, error) {
-	return likeRegexpEsc(pattern, fold, 0)
-}
-
-// likeRegexpEsc is likeRegexp with ESCAPE esc (0 means the backslash). The
-// escape may precede only %, _ or itself and may not end the pattern; Spark
-// raises on anything else, so it is an error here.
-func likeRegexpEsc(pattern string, fold bool, esc rune) (*regexp.Regexp, error) {
-	if esc == 0 {
-		esc = '\\'
-	}
-	var b strings.Builder
-	b.WriteString("(?s")
-	if fold {
-		b.WriteString("i")
-	}
-	b.WriteString(")^")
-	runes := []rune(pattern)
-	for i := 0; i < len(runes); i++ {
-		switch r := runes[i]; {
-		case r == esc:
-			if i+1 >= len(runes) {
-				return nil, fmt.Errorf("INVALID_FORMAT.ESC_AT_THE_END: the escape character ends the LIKE pattern %q", pattern)
-			}
-			i++
-			if n := runes[i]; n != '%' && n != '_' && n != esc {
-				return nil, fmt.Errorf("INVALID_FORMAT.ESC_IN_THE_MIDDLE: the escape character cannot precede %q in the LIKE pattern %q", string(n), pattern)
-			}
-			b.WriteString(regexp.QuoteMeta(string(runes[i])))
-		case r == '%':
-			b.WriteString(".*")
-		case r == '_':
-			b.WriteString(".")
-		default:
-			b.WriteString(regexp.QuoteMeta(string(r)))
-		}
-	}
-	b.WriteString("$")
-	re, err := regexp.Compile(b.String())
-	if err != nil {
-		return nil, fmt.Errorf("INVALID_PARAMETER_VALUE: bad LIKE pattern %q: %v", pattern, err)
-	}
-	return re, nil
-}
 
 func literalTextOf(n valueNode) (string, bool) {
 	lit, ok := n.(*litNode)
@@ -1306,7 +1256,7 @@ func asFilterNode(c condition) (FilterNode, bool) {
 		}, true
 	case *likeCond:
 		col, ok := subjectColumn(t.subject)
-		if !ok || t.re == nil || t.fold {
+		if !ok || t.m == nil || t.fold {
 			return nil, false
 		}
 		return &LikeNode{
