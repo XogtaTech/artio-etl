@@ -85,9 +85,9 @@ func Collect(s Stream) (*Frame, error) {
 		if out == nil {
 			out = New(batch.Fields)
 		}
-		for i := 0; i < batch.NumRows(); i++ {
-			out.AppendCells(0, batch, i, nil)
-		}
+		// Column by column: a materialised block used to pay a call per cell
+		// here, on every column, before any operator saw it.
+		out.AppendFrame(batch)
 	}
 	if out == nil {
 		return nil, nil

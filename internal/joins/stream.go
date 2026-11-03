@@ -121,20 +121,28 @@ func streamParallel(
 	left frame.Stream, right *frame.Frame, rIdx []int, spec Spec, workers int,
 	yield func(*frame.Frame, error) bool,
 ) {
+	// A job is a run of consecutive batches, not one batch. At the batch
+	// sizes a source produces — eight thousand rows, forty microseconds of
+	// probing — handing each one through two channels cost more in goroutine
+	// wake-ups than the probe itself: with four workers and with twelve the
+	// wall clock was the same and half the samples were in the scheduler.
+	// Grouping batches into morsels of about sixty-five thousand rows cuts
+	// the hand-offs by the same factor and changes nothing a consumer sees:
+	// the output is still one frame per input batch, in input order.
 	type job struct {
 		seq int
-		in  *frame.Frame
+		in  []*frame.Frame
 	}
 	type done struct {
 		seq int
-		out *frame.Frame
+		out []*frame.Frame
 		err error
 	}
 
 	// Both channels are bounded, so the feeder cannot run away from the workers
 	// and the workers cannot run away from the collector. That bound is what
-	// keeps a parallel join's memory a small multiple of a batch rather than a
-	// function of the stream's length.
+	// keeps a parallel join's memory a small multiple of a morsel rather than
+	// a function of the stream's length.
 	jobs := make(chan job, workers)
 	results := make(chan done, workers)
 	quit := make(chan struct{})
@@ -160,8 +168,28 @@ func streamParallel(
 		}()
 
 		seq := 0
+		var morsel []*frame.Frame
+		rows := 0
+		send := func() bool {
+			if len(morsel) == 0 {
+				return true
+			}
+			select {
+			case jobs <- job{seq, morsel}:
+			case <-quit:
+				return false
+			}
+			seq++
+			morsel, rows = nil, 0
+			return true
+		}
 		for batch, err := range left {
 			if err != nil {
+				// The batches before the failure go out first, so the
+				// consumer sees the same prefix a serial run would give it.
+				if !send() {
+					return
+				}
 				select {
 				case results <- done{seq: seq, err: err}:
 				case <-quit:
@@ -181,13 +209,15 @@ func streamParallel(
 				opened = true
 				close(ready)
 			}
-			select {
-			case jobs <- job{seq, batch}:
-			case <-quit:
-				return
+			morsel = append(morsel, batch)
+			rows += batch.NumRows()
+			if rows >= streamMorselRows || len(morsel) >= streamMorselBatches {
+				if !send() {
+					return
+				}
 			}
-			seq++
 		}
+		send()
 	}()
 
 	var wg sync.WaitGroup
@@ -204,9 +234,19 @@ func streamParallel(
 				return
 			}
 			for j := range jobs {
-				out, err := probe(j.in)
+				d := done{seq: j.seq, out: make([]*frame.Frame, 0, len(j.in))}
+				for _, in := range j.in {
+					out, err := probe(in)
+					if err != nil {
+						// The batches of this morsel before the failing one
+						// are still good, and go out ahead of the error.
+						d.err = err
+						break
+					}
+					d.out = append(d.out, out)
+				}
 				select {
-				case results <- done{j.seq, out, err}:
+				case results <- d:
 				case <-quit:
 					return
 				}
@@ -231,38 +271,40 @@ func streamParallel(
 	// would have given it — rather than a result that depends on which worker
 	// happened to finish first. Everything after the failure is dropped, which
 	// is what the serial path does too.
-	pending := map[int]*frame.Frame{}
+	pending := map[int]done{}
 	want, failAt := 0, -1
 	var failure error
 
 	flush := func() bool {
-		for failAt < 0 || want < failAt {
-			out, ok := pending[want]
+		for failAt < 0 || want <= failAt {
+			d, ok := pending[want]
 			if !ok {
 				return true
 			}
 			delete(pending, want)
-			want++
-			if !yield(out, nil) {
-				return false
+			for _, out := range d.out {
+				if !yield(out, nil) {
+					return false
+				}
 			}
+			if want == failAt {
+				return true
+			}
+			want++
 		}
 		return true
 	}
 
 	for r := range results {
 		if r.err != nil {
-			// Several workers can fail at once; the earliest batch is the one
-			// the run actually stopped at.
+			// Several workers can fail at once; the earliest morsel is the
+			// one the run actually stopped at. Its good batches, if any,
+			// still go out before the error.
 			if failAt < 0 || r.seq < failAt {
 				failAt, failure = r.seq, r.err
 			}
-			if !flush() {
-				return
-			}
-			continue
 		}
-		pending[r.seq] = r.out
+		pending[r.seq] = r
 		if !flush() {
 			return
 		}
@@ -271,6 +313,14 @@ func streamParallel(
 		yield(nil, failure)
 	}
 }
+
+// streamMorselRows and streamMorselBatches bound a morsel of the streaming
+// join: enough rows that the hand-off is paid rarely, few enough batches that
+// a morsel of tiny batches does not hold the feeder back indefinitely.
+const (
+	streamMorselRows    = 1 << 16
+	streamMorselBatches = 64
+)
 
 // newProber builds the hash table and returns the per-batch probe.
 //
@@ -301,77 +351,65 @@ func newProber(
 	}
 	fields = aliasFields(fields, spec.Aliases)
 
-	if canPack(first, right, lIdx, rIdx) {
-		p := &prober[int64]{
-			right: right, bind: bindPacked, lIdx: lIdx, rIdx: rIdx,
-			keep: keep, fields: fields, width: len(first.Fields), typ: spec.Type,
-			budget: spec.Budget,
-		}
-		p.table = newTable(nil, right.NumRows(), bindPacked(right, rIdx))
-		return p.probe, nil
-	}
-	p := &prober[string]{
-		right: right, bind: bindString, lIdx: lIdx, rIdx: rIdx,
-		keep: keep, fields: fields, width: len(first.Fields), typ: spec.Type,
+	pr := &prober{
+		right: right, lIdx: lIdx, rIdx: rIdx, keep: keep, fields: fields,
+		width: len(first.Fields), typ: spec.Type, wantRight: spec.Type != Semi && spec.Type != Anti,
 		budget: spec.Budget,
 	}
-	p.table = newTable(nil, right.NumRows(), bindString(right, rIdx))
-	return p.probe, nil
+	if canPack(first, right, lIdx, rIdx) {
+		rk := right.Col(rIdx[0]).Data().WithFullNulls(right.NumRows())
+		pr.packed = buildPacked(rk, right.NumRows(), max(workerCount(spec.Workers), 1))
+		return pr.probe, nil
+	}
+	t := newTable(nil, right.NumRows(), bindString(right, rIdx))
+	hash := hashFor[string]()
+	pr.generic = func(batch *frame.Frame) pairs {
+		return probeGeneric([]*table[string]{t}, hash, bindString(batch, lIdx),
+			0, batch.NumRows(), pr.typ, pr.wantRight, nil)
+	}
+	return pr.probe, nil
 }
 
-// prober holds everything one streaming join reuses across its batches.
-type prober[K comparable] struct {
-	right  *frame.Frame
-	table  *table[K]
-	bind   keyBinder[K]
-	lIdx   []int
-	rIdx   []int
-	keep   []int
-	fields []frame.Field
-	width  int
-	typ    Type
-	budget memory.Budget
+// prober holds everything one streaming join reuses across its batches: the
+// tables over the build side and the output shape. One of packed and generic
+// is set, by the keying canPack chose from the first batch.
+type prober struct {
+	right     *frame.Frame
+	packed    []*packedTable
+	generic   func(*frame.Frame) pairs
+	lIdx      []int
+	rIdx      []int
+	keep      []int
+	fields    []frame.Field
+	width     int
+	typ       Type
+	wantRight bool
+	budget    memory.Budget
 }
 
 // probe joins one batch, returning its output batch.
 //
-// It is the same body as the resident and spilling paths, which is the point:
-// the three differ in where the rows come from, not in what they decide.
+// It is the resident join's shape, one batch at a time: the batch's rows are
+// probed to index pairs and the output is gathered from the batch and the
+// build side in one pass per column. It used to copy each output cell with a
+// call, which on a twenty-million-row stream was a fifth of the whole run,
+// writer included.
 //
 // The budget check lives here rather than at the two yield sites because there
 // are two: the serial loop and streamParallel. Putting it at the point both
 // converge is what stops one of them being fixed and the other not — which had
 // already happened once, when the check went in at the serial site and the
 // parallel one carried on unbounded.
-func (p *prober[K]) probe(batch *frame.Frame) (*frame.Frame, error) {
-	out := frame.NewSized(p.fields, batch.NumRows())
-	lkey := p.bind(batch, p.lIdx)
-
-	for i := 0; i < batch.NumRows(); i++ {
-		var entry int32
-		if k, ok := lkey(i); ok {
-			entry = p.table.first(k)
-		}
-
-		switch p.typ {
-		case Semi, Anti:
-			if (p.typ == Semi) == (entry != 0) {
-				out.AppendCells(0, batch, i, nil)
-			}
-		default:
-			if entry == 0 {
-				if p.typ == Left {
-					out.AppendCells(0, batch, i, nil)
-					out.AppendNulls(p.width, len(p.keep))
-				}
-				continue
-			}
-			for ; entry != 0; entry = p.table.after(entry) {
-				out.AppendCells(0, batch, i, nil)
-				out.AppendCells(p.width, p.right, p.table.row(entry-1), p.keep)
-			}
-		}
+func (p *prober) probe(batch *frame.Frame) (*frame.Frame, error) {
+	var pr pairs
+	if p.packed != nil {
+		lk := batch.Col(p.lIdx[0]).Data().WithFullNulls(batch.NumRows())
+		pr = probePacked(p.packed, lk, 0, batch.NumRows(), p.typ, p.wantRight, nil)
+	} else {
+		pr = p.generic(batch)
 	}
+	out := frame.Gather(p.fields,
+		gatherParts(batch, p.right, p.width, p.keep, p.lIdx, p.rIdx, []pairs{pr}, pairs{}), 1)
 	// One output batch is resident, whatever the total streamed comes to. A
 	// many-to-many join turns an input batch of n rows into n x m output rows
 	// in a single frame, and that frame is held while the consumer takes it —
@@ -383,6 +421,5 @@ func (p *prober[K]) probe(batch *frame.Frame) (*frame.Frame, error) {
 	if err := refuseHeld(p.budget, "one streamed output batch", out.Bytes()); err != nil {
 		return nil, err
 	}
-
 	return out, nil
 }

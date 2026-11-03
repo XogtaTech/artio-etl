@@ -307,6 +307,25 @@ func (c *Column) widenTo(k Kind) {
 func (c *Column) AppendNull() {
 	c.widenTo(c.kind)
 	c.markNull(c.n)
+	// A container column keeps more than a bitmap bit per cell: offsets for a
+	// list or a map, one cell per child for a struct. A null that skipped them
+	// left the next cell reading its neighbour's elements.
+	switch c.kind {
+	case KindList:
+		c.offsets = append(c.offsets, int32(c.child.n))
+		c.n++
+		return
+	case KindMap:
+		c.offsets = append(c.offsets, int32(c.children[0].n))
+		c.n++
+		return
+	case KindStruct:
+		for _, ch := range c.children {
+			ch.AppendNull()
+		}
+		c.n++
+		return
+	}
 	if c.kind == KindString {
 		c.ensureText()
 		c.text = append(c.text, "")
@@ -380,6 +399,58 @@ func (c *Column) Append(v Value) {
 	c.n++
 	c.pad()
 }
+
+// AppendFixed appends a run of already-packed cells to a fixed-width column,
+// null where null says so. AppendText is the same for a string column.
+//
+// These exist for a reader that already holds a column: Arrow hands over a
+// batch as arrays, and turning each cell into a Value on the way in costs an
+// 80-byte struct per cell — 250 million of them for a fifty-column table of
+// five million rows, which is most of what the scan spends and most of what
+// the collector then has to walk. The caller packs the values (packed() is
+// what Append would have used) and the cells land in the column's storage.
+//
+// A null cell's slot is zeroed rather than left as whatever the source had
+// there: At reads the null bit first, but the spill encoder writes the whole
+// slice, and a file that differs run to run in bytes nobody reads is a
+// difference somebody eventually has to explain.
+func (c *Column) AppendFixed(vals []int64, null func(i int) bool) {
+	c.widenTo(c.kind)
+	c.ensureFixed()
+	start := c.n
+	c.fixed = append(c.fixed, vals...)
+	if null != nil {
+		for i := range vals {
+			if null(i) {
+				c.markNull(start + i)
+				c.fixed[start+i] = 0
+			}
+		}
+	}
+	c.n += len(vals)
+	c.pad()
+}
+
+// AppendText appends a run of cells to a string column, null where null says so.
+func (c *Column) AppendText(vals []string, null func(i int) bool) {
+	c.widenTo(c.kind)
+	c.ensureText()
+	start := c.n
+	c.text = append(c.text, vals...)
+	if null != nil {
+		for i := range vals {
+			if null(i) {
+				c.markNull(start + i)
+				c.text[start+i] = ""
+			}
+		}
+	}
+	c.n += len(vals)
+	c.pad()
+}
+
+// PackFloat is a float's packed form, for a reader filling a column in bulk.
+func PackFloat(f float64) int64 { return int64(math.Float64bits(f)) }
 
 // packed is a non-string value's 8-byte form.
 func packed(v Value) int64 {
@@ -462,6 +533,23 @@ func (c *Column) AppendFrom(src *Column, i int) {
 		c.n++
 		return
 	}
+	if k == KindStruct && c.kind == KindStruct && len(src.children) == len(c.children) {
+		for j := range c.children {
+			c.children[j].AppendFrom(src.children[j], i)
+		}
+		c.n++
+		return
+	}
+	if k == KindMap && c.kind == KindMap && len(src.children) == 2 {
+		start, end := src.offsets[i], src.offsets[i+1]
+		for j := int(start); j < int(end); j++ {
+			c.children[0].AppendFrom(src.children[0], j)
+			c.children[1].AppendFrom(src.children[1], j)
+		}
+		c.offsets = append(c.offsets, int32(c.children[0].n))
+		c.n++
+		return
+	}
 	c.widenTo(k)
 	if k == KindString {
 		c.ensureText()
@@ -529,6 +617,20 @@ func (c *Column) View() *Column {
 	}
 	if c.kinds != nil {
 		v.kinds = c.kinds[:len(c.kinds):len(c.kinds)]
+	}
+	// A container's cells live in its offsets and child columns, not in
+	// fixed or text. A view that left them behind read as a column of n null
+	// -looking cells with no elements, which is what an array passed through
+	// a block's projection unchanged became.
+	v.scale, v.elem, v.sfields = c.scale, c.elem, c.sfields
+	if c.offsets != nil {
+		v.offsets = c.offsets[:len(c.offsets):len(c.offsets)]
+	}
+	if c.child != nil {
+		v.child = c.child.View()
+	}
+	for _, ch := range c.children {
+		v.children = append(v.children, ch.View())
 	}
 	return v
 }

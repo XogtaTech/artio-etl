@@ -18,8 +18,11 @@ package joins
 
 import (
 	"fmt"
+	"hash/maphash"
 	"math"
+	"math/bits"
 	"strings"
+	"unsafe"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
 	"github.com/xogtatech/snook-etl/internal/memory"
@@ -213,21 +216,52 @@ func packable(c *frame.Column) bool {
 
 // table indexes the build side by key.
 //
+// It is a flat open-addressing table: a power-of-two array of keys beside an
+// array of positions, linear probing, sized once from the row count so it is
+// never more than half full. It replaced a Go map, which is a fine general
+// structure and the wrong one here: its buckets are pointers the collector has
+// to walk, its hashing is generic over the key, and a probe through it is a
+// call. Here a probe is a multiply, a shift, a compare and usually one cache
+// line, and the whole table is two slices the collector sees as such.
+//
 // Rows sharing a key are chained through a single int32 array rather than each
 // key owning a []int. A map[K][]int allocates a slice header and a backing
 // array per distinct key, which at ten million keys costs more than everything
 // else in the join put together; the chain costs four bytes a row and no
 // allocations at all.
 //
-// Entries are stored as position+1 so that the map's zero value means "no
-// match" without a second lookup.
+// Entries are stored as position+1 so that an empty slot and "no match" are
+// both zero, and no key value has to be reserved as a sentinel.
 type table[K comparable] struct {
-	head map[K]int32
-	next []int32
+	keys  []K
+	slots []int32
+	shift uint
+	next  []int32
 	// rows maps a position back to a build-side row. It is nil when the table
-	// covers every row in order, which is the serial path; the parallel path
-	// gives each worker one bucket and needs the indirection.
+	// covers every row in order; the partitioned path gives each table a
+	// bucket of rows and needs the indirection.
 	rows []int
+	hash func(K) uint64
+}
+
+// hashFor is the hash a table and the partitioning over it both use. The two
+// key types this package instantiates are an int64 that the column already
+// stores, which gets a finalizer that avalanches in four instructions, and a
+// rendered string, which gets the runtime's string hash.
+//
+// The conversions go through unsafe rather than an interface because an
+// interface conversion of an int64 allocates, and this runs once per row on
+// both sides. The type switch on the zero value is what makes it sound: inside
+// each case the instantiated K is exactly that type.
+func hashFor[K comparable]() func(K) uint64 {
+	var zero K
+	switch any(zero).(type) {
+	case int64:
+		return func(k K) uint64 { return intBucket(*(*int64)(unsafe.Pointer(&k))) }
+	case string:
+		return func(k K) uint64 { return stringBucket(*(*string)(unsafe.Pointer(&k))) }
+	}
+	return func(k K) uint64 { return maphash.Comparable(hashSeed, k) }
 }
 
 // newTable indexes n build rows, or the rows listed in `rows` when it is given.
@@ -235,7 +269,18 @@ func newTable[K comparable](rows []int, n int, key keyFn[K]) *table[K] {
 	if rows != nil {
 		n = len(rows)
 	}
-	t := &table[K]{head: make(map[K]int32, n), next: make([]int32, n), rows: rows}
+	capacity := uint64(2)
+	for capacity < uint64(n)*2 {
+		capacity <<= 1
+	}
+	t := &table[K]{
+		keys:  make([]K, capacity),
+		slots: make([]int32, capacity),
+		shift: shiftFor(capacity),
+		next:  make([]int32, n),
+		rows:  rows,
+		hash:  hashFor[K](),
+	}
 	// Built from the last position backwards so that following a chain yields
 	// rows in ascending order. A left row that matches several build rows must
 	// fan out in build-row order, and the serial, parallel and spilling paths
@@ -243,11 +288,31 @@ func newTable[K comparable](rows []int, n int, key keyFn[K]) *table[K] {
 	// files or the comparison means nothing.
 	for p := n - 1; p >= 0; p-- {
 		if k, ok := key(t.row(int32(p))); ok {
-			t.next[p] = t.head[k]
-			t.head[k] = int32(p) + 1
+			s := t.slot(k, t.hash(k))
+			t.next[p] = t.slots[s]
+			t.slots[s] = int32(p) + 1
+			t.keys[s] = k
 		}
 	}
 	return t
+}
+
+// shiftFor is the right shift that maps a mixed 64-bit hash onto a table of
+// the given power-of-two capacity.
+func shiftFor(capacity uint64) uint { return uint(64 - bits.Len64(capacity-1)) }
+
+// slot is where k lives, or the empty slot it would take. The hash is already
+// well mixed, and the multiply is there so that the bits choosing a slot are
+// not the bits that chose the partition: with a power-of-two partition count
+// both would otherwise be the low bits, and every key in one table would share
+// them.
+func (t *table[K]) slot(k K, h uint64) uint64 {
+	mask := uint64(len(t.keys) - 1)
+	s := (h * 0x9e3779b97f4a7c15) >> t.shift
+	for t.slots[s] != 0 && t.keys[s] != k {
+		s = (s + 1) & mask
+	}
+	return s
 }
 
 func (t *table[K]) row(pos int32) int {
@@ -258,7 +323,11 @@ func (t *table[K]) row(pos int32) int {
 }
 
 // first is the first matching position+1, or 0 when nothing matches.
-func (t *table[K]) first(k K) int32 { return t.head[k] }
+func (t *table[K]) first(k K) int32 { return t.firstHashed(k, t.hash(k)) }
+
+// firstHashed is first for a caller that has already hashed the key, which the
+// probe has, because the same hash chose the partition.
+func (t *table[K]) firstHashed(k K, h uint64) int32 { return t.slots[t.slot(k, h)] }
 
 // after is the next position+1 in the chain, or 0 at its end.
 func (t *table[K]) after(entry int32) int32 { return t.next[entry-1] }
@@ -352,24 +421,23 @@ func execute(left, right *frame.Frame, spec Spec) (*Result, error) {
 		return graceJoin(left, right, lIdx, rIdx, spec, spec.Budget)
 	}
 
-	// Partition when there is enough work to pay for it and the join type is
-	// one the partitioned path implements.
-	if w := workerCount(spec.Workers); w > 1 &&
-		left.NumRows() >= parallelThreshold && canParallelise(spec.Type) {
-		return parallelJoin(left, right, lIdx, rIdx, spec, w)
+	// One engine for the five probe-from-the-left types, serial or parallel
+	// by worker count alone. Below the threshold the work does not pay for
+	// the goroutines, so it runs on this one.
+	w := workerCount(spec.Workers)
+	if left.NumRows() < parallelThreshold {
+		w = 1
 	}
-
-	switch spec.Type {
-	case Semi, Anti:
-		return semiAnti(left, right, lIdx, rIdx, spec)
-	case Right:
+	if spec.Type == Right {
 		// A right join is a left join with the sides swapped, then the columns
 		// put back in declared order. Implementing it directly would duplicate
 		// the outer-padding logic for no benefit.
 		return rightJoin(left, right, lIdx, rIdx, spec)
-	default:
-		return hashJoin(left, right, lIdx, rIdx, spec)
 	}
+	if canPack(left, right, lIdx, rIdx) {
+		return joinPacked(left, right, lIdx, rIdx, spec, w)
+	}
+	return joinOn(left, right, bindString, bindString, lIdx, rIdx, spec, w)
 }
 
 // outputSchema builds the joined schema: every left column, then every right
@@ -486,76 +554,12 @@ func nullsFor(fields []frame.Field, keep []int) []frame.Value {
 	return out
 }
 
-// hashJoin covers inner, left and full. The right side is built into a hash
-// table; the left side probes it.
-//
-// Nothing here materialises a row. Keys come from the key columns and output
-// rows are assembled cell to cell straight from the input columns, so what the
-// join holds is its hash table and its output columns — not a slice of 80-byte
-// cells per row on top of them.
-func hashJoin(left, right *frame.Frame, lIdx, rIdx []int, spec Spec) (*Result, error) {
-	if canPack(left, right, lIdx, rIdx) {
-		return hashJoinOn(left, right,
-			bindPacked(left, lIdx), bindPacked(right, rIdx), lIdx, rIdx, spec)
-	}
-	return hashJoinOn(left, right,
-		bindString(left, lIdx), bindString(right, rIdx), lIdx, rIdx, spec)
-}
-
+// hashJoinOn covers inner, left and full on one goroutine, from already-bound
+// key functions. The join itself is joinOn; this is the serial door to it.
 func hashJoinOn[K comparable](
 	left, right *frame.Frame, lkey, rkey keyFn[K], lIdx, rIdx []int, spec Spec,
 ) (*Result, error) {
-	fields, keep, err := outputSchema(left, right, rIdx)
-	if err != nil {
-		return nil, err
-	}
-	out := frame.NewSized(fields, left.NumRows())
-	width := len(left.Fields)
-
-	// A right row with a null key is unmatchable, and newTable drops it. For a
-	// full join it still has to appear as an unmatched right row, which the
-	// sweep below does by tracking matches rather than by consulting the table.
-	t := newTable(nil, right.NumRows(), rkey)
-
-	// Only a full join reads which right rows were matched; every other type
-	// leaves the sweep out, so it does not pay for the tracking either.
-	var matchedRight []bool
-	if spec.Type == Full {
-		matchedRight = make([]bool, right.NumRows())
-	}
-	for li := 0; li < left.NumRows(); li++ {
-		var entry int32
-		if k, ok := lkey(li); ok {
-			entry = t.first(k)
-		}
-		if entry == 0 {
-			if spec.Type == Left || spec.Type == Full {
-				out.AppendCells(0, left, li, nil)
-				out.AppendNulls(width, len(keep))
-			}
-			continue
-		}
-		for ; entry != 0; entry = t.after(entry) {
-			ri := t.row(entry - 1)
-			if matchedRight != nil {
-				matchedRight[ri] = true
-			}
-			out.AppendCells(0, left, li, nil)
-			out.AppendCells(width, right, ri, keep)
-		}
-	}
-
-	if spec.Type == Full {
-		carry := keyCarry(width, lIdx, rIdx)
-		for ri := 0; ri < right.NumRows(); ri++ {
-			if matchedRight[ri] {
-				continue
-			}
-			appendUnmatchedRight(out, left, right, ri, carry, keep, width)
-		}
-	}
-
-	return &Result{Frame: applyAliases(out, spec.Aliases)}, nil
+	return joinOn(left, right, constBinder(lkey), constBinder(rkey), lIdx, rIdx, spec, 1)
 }
 
 // keyCarry maps each left column to the right column whose value it takes when
@@ -628,36 +632,12 @@ func rightJoinOn[K comparable](
 	return &Result{Frame: applyAliases(out, spec.Aliases)}, nil
 }
 
-// semiAnti emits left rows only, with no right-hand columns at all.
-func semiAnti(left, right *frame.Frame, lIdx, rIdx []int, spec Spec) (*Result, error) {
-	if canPack(left, right, lIdx, rIdx) {
-		return semiAntiOn(left, right, bindPacked(left, lIdx), bindPacked(right, rIdx), spec)
-	}
-	return semiAntiOn(left, right, bindString(left, lIdx), bindString(right, rIdx), spec)
-}
-
+// semiAntiOn emits left rows only, with no right-hand columns at all, on one
+// goroutine from already-bound key functions.
 func semiAntiOn[K comparable](
 	left, right *frame.Frame, lkey, rkey keyFn[K], spec Spec,
 ) (*Result, error) {
-	// Presence is all these two need, so the build side is a set rather than a
-	// chained table: an anti join asks whether anything matched, never which.
-	present := make(map[K]struct{}, right.NumRows())
-	for ri := 0; ri < right.NumRows(); ri++ {
-		if k, ok := rkey(ri); ok {
-			present[k] = struct{}{}
-		}
-	}
-	out := frame.NewSized(append([]frame.Field{}, left.Fields...), left.NumRows())
-	for li := 0; li < left.NumRows(); li++ {
-		matched := false
-		if k, ok := lkey(li); ok {
-			_, matched = present[k]
-		}
-		if (spec.Type == Semi) == matched {
-			out.AppendCells(0, left, li, nil)
-		}
-	}
-	return &Result{Frame: applyAliases(out, spec.Aliases)}, nil
+	return joinOn(left, right, constBinder(lkey), constBinder(rkey), nil, nil, spec, 1)
 }
 
 // crossJoin is the cartesian product. With no key there is nothing to collapse a

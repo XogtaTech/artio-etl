@@ -67,7 +67,7 @@ const maxParts = 128
 //
 // These replace an earlier figure of three times the build frame's bytes, which
 // was calibrated against a `map[string][]int` and became wrong in both
-// directions once the table became a `map[K]int32` over an int32 chain. The
+// directions once the table became a flat index over an int32 chain. The
 // error was not small: a thirty-column build side costs about 1.2KB a row as a
 // frame, so the old estimate claimed 3.6KB a row for a table that actually
 // costs 40 bytes — ninety times too much, which would spill a join that fitted
@@ -78,14 +78,17 @@ const maxParts = 128
 // not sized by how wide the rows are, and the columns that are not part of the
 // key do not appear in it at all.
 const (
-	// packedEntryBytes covers the map entry and the chain slot for an int64
-	// key. It does not vary with cardinality, because the map is presized to
-	// the row count.
+	// packedEntryBytes covers the table slots and the chain entry for an int64
+	// key. The table is a power of two kept at most half full, so a row costs
+	// between two and four 12-byte slots plus its 4-byte chain entry: 28 to
+	// 52, and this is the middle. It does not vary with cardinality, because
+	// the table is sized from the row count.
 	packedEntryBytes = 40
-	// renderedEntryBytes is the same for a string key, excluding the key text
-	// itself, which is counted separately because its length is the data's.
-	renderedEntryBytes = 57
-	// stringHeaderBytes is the pointer and length the map retains per key.
+	// renderedEntryBytes is the same for a string key — 20-byte slots, so 44
+	// to 84 — excluding the key text itself, which is counted separately
+	// because its length is the data's.
+	renderedEntryBytes = 64
+	// stringHeaderBytes is the pointer and length the table retains per key.
 	stringHeaderBytes = 16
 	// keySamples is how many keys are rendered to estimate their average
 	// length. Rendering all of them to decide whether to spill would cost more
@@ -393,6 +396,18 @@ func joinPartition[K comparable](
 	}
 	defer reader.Close()
 
+	if t == nil {
+		// No build partition to match against: every probe row misses,
+		// which a left or anti join still emits. The gather still wants a
+		// right-hand source of the right schema to take its nulls from.
+		t = emptyTable[K]()
+		build = frame.New(rightRun.Fields())
+	}
+	tables := []*table[K]{t}
+	hash := hashFor[K]()
+	wantRight := spec.Type != Semi && spec.Type != Anti
+	fields := outRun.Fields()
+
 	for {
 		probe, index, ok, err := reader.Next()
 		if err != nil {
@@ -401,43 +416,22 @@ func joinPartition[K comparable](
 		if !ok {
 			return held, nil
 		}
-		lkey := bind(probe, lIdx)
-
-		for i := 0; i < probe.NumRows(); i++ {
-			var entry int32
-			if t != nil {
-				if k, keyed := lkey(i); keyed {
-					entry = t.first(k)
-				}
-			}
-
-			switch spec.Type {
-			case Semi, Anti:
-				if (spec.Type == Semi) == (entry != 0) {
-					outRun.AppendCells(p, 0, probe, i, nil)
-					if err := outRun.Commit(p, index[i]); err != nil {
-						return held, err
-					}
-				}
-			default:
-				if entry == 0 {
-					if spec.Type == Left {
-						outRun.AppendCells(p, 0, probe, i, nil)
-						outRun.AppendNulls(p, width, len(keep))
-						if err := outRun.Commit(p, index[i]); err != nil {
-							return held, err
-						}
-					}
-					continue
-				}
-				for ; entry != 0; entry = t.after(entry) {
-					outRun.AppendCells(p, 0, probe, i, nil)
-					outRun.AppendCells(p, width, build, t.row(entry-1), keep)
-					if err := outRun.Commit(p, index[i]); err != nil {
-						return held, err
-					}
-				}
-			}
+		// The resident join's shape, per batch read back: index pairs, then
+		// one gather per column, then the batch goes to its output partition
+		// whole. Each output row carries the input position of the probe
+		// row that made it, which is how the merge restores input order.
+		pr := probeGeneric(tables, hash, bind(probe, lIdx), 0, probe.NumRows(), spec.Type, wantRight, nil)
+		if len(pr.l) == 0 {
+			continue
+		}
+		out := frame.Gather(fields,
+			gatherParts(probe, build, width, keep, lIdx, rIdx, []pairs{pr}, pairs{}), 1)
+		idx := make([]int64, len(pr.l))
+		for j, li := range pr.l {
+			idx[j] = index[li]
+		}
+		if err := outRun.AppendBatch(p, out, idx); err != nil {
+			return held, err
 		}
 	}
 }

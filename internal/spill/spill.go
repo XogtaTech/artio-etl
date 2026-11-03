@@ -196,6 +196,30 @@ func (r *Run) Append(part int, src *frame.Frame, row int, index int64) error {
 	return r.Commit(part, index)
 }
 
+// AppendBatch writes every row of f, with index[i] as row i's input position.
+// The rows join the partition's pending batch in bulk, so a join that has
+// already gathered its output as a frame does not hand it over cell by cell.
+func (r *Run) AppendBatch(part int, f *frame.Frame, index []int64) error {
+	if err := r.check(part); err != nil {
+		return err
+	}
+	if f.NumRows() != len(index) {
+		return fmt.Errorf("SPILL_FAILED: partition %d given %d rows and %d indexes",
+			part, f.NumRows(), len(index))
+	}
+	p := r.pend[part]
+	p.f.AppendFrame(f)
+	p.index = append(p.index, index...)
+	n := int64(len(index))
+	if len(p.index) >= r.batch {
+		if err := r.flush(part); err != nil {
+			return err
+		}
+	}
+	r.counts[part] += n
+	return nil
+}
+
 // flush writes the accumulated batch and starts a fresh one.
 func (r *Run) flush(part int) error {
 	p := r.pend[part]
