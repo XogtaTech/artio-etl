@@ -14,7 +14,7 @@ import (
 //
 // MergeIceberg takes the whole batch in hand. MergeIcebergStream takes it a
 // batch at a time, partitions both the incoming rows and the table's open rows
-// to disk by a hash of the key, and merges one partition at a time. They share
+// to disk by a hash of the key, and merges those partitions in parallel. They share
 // historyMergeFrames and nothing else: the partitioning, the spill encoding
 // and the order rows come back in are the streamed path's own.
 //

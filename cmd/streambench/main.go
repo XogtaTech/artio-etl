@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"runtime/pprof"
+	"strconv"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -47,28 +49,46 @@ func probeFields(text int) []frame.Field {
 // output — the headroom any pruning scheme, range shards or runtime filters,
 // would be trying to recover.
 func fillProbe(f *frame.Frame, start, end, right, text, match int) {
-	for i := start; i < end; i++ {
-		var k frame.Value
+	n := end - start
+	buf := make([]int64, n)
+	for i := range buf {
+		buf[i] = int64(start + i)
+	}
+	f.Col(0).AppendFixed(buf, nil)
+	for i := range buf {
+		row := start + i
 		switch {
-		case i%20 == 0:
-			k = frame.NullOf(frame.KindInt)
-		case int(uint64(i)*7919%100) >= match:
+		case int(uint64(row)*7919%100) >= match:
 			// An orphan: a key above every key the build side holds.
-			k = frame.Int(int64(right + i))
+			buf[i] = int64(right + row)
 		default:
-			k = frame.Int(int64(i % right))
+			buf[i] = int64(row % right)
 		}
-		f.Col(0).Append(frame.Int(int64(i)))
-		f.Col(1).Append(k)
+	}
+	// Every twentieth key is null, as before the generator went bulk.
+	f.Col(1).AppendFixed(buf, func(i int) bool { return (start+i)%20 == 0 })
+	if text > 0 {
+		sbuf := make([]string, n)
 		for c := 0; c < text; c++ {
-			f.Col(2 + c).Append(frame.Str(fmt.Sprintf("col%02d-value-%012d", c, i)))
+			for i := range sbuf {
+				sbuf[i] = fmt.Sprintf("col%02d-value-%012d", c, start+i)
+			}
+			f.Col(2+c).AppendText(sbuf, nil)
 		}
 	}
 }
 
-// probeStream produces the probe side a batch at a time and never holds it.
-// This is what a streaming source would do; nothing here is retained after the
-// consumer is finished with a batch.
+// sliceStream streams a materialised frame as zero-copy slices of batch rows.
+func sliceStream(f *frame.Frame, batch int) frame.Stream {
+	return func(yield func(*frame.Frame, error) bool) {
+		for lo := 0; lo < f.NumRows(); lo += batch {
+			if !yield(f.Slice(lo, min(lo+batch, f.NumRows())), nil) {
+				return
+			}
+		}
+	}
+}
+
 func probeStream(n, batch, right, text, match int) frame.Stream {
 	fields := probeFields(text)
 	return func(yield func(*frame.Frame, error) bool) {
@@ -104,10 +124,7 @@ func buildStream(right, batch int) frame.Stream {
 				end = right
 			}
 			b := frame.NewSized(fields, end-start)
-			for i := start; i < end; i++ {
-				b.Col(0).Append(frame.Int(int64(i)))
-				b.Col(1).Append(frame.Str(fmt.Sprintf("label-value-%d", i)))
-			}
+			fillBuild(b, start, end)
 			if !yield(b, nil) {
 				return
 			}
@@ -120,11 +137,21 @@ func buildSide(right int) *frame.Frame {
 		{Name: "key", Kind: frame.KindInt},
 		{Name: "label", Kind: frame.KindString},
 	}, right)
-	for i := 0; i < right; i++ {
-		r.Col(0).Append(frame.Int(int64(i)))
-		r.Col(1).Append(frame.Str(fmt.Sprintf("label-value-%d", i)))
-	}
+	fillBuild(r, 0, right)
 	return r
+}
+
+// fillBuild writes build rows [start, end) into f, in bulk.
+func fillBuild(f *frame.Frame, start, end int) {
+	n := end - start
+	keys := make([]int64, n)
+	labels := make([]string, n)
+	for i := range keys {
+		keys[i] = int64(start + i)
+		labels[i] = "label-value-" + strconv.Itoa(start+i)
+	}
+	f.Col(0).AppendFixed(keys, nil)
+	f.Col(1).AppendText(labels, nil)
 }
 
 // peakRSS is the process high-water resident size in bytes. Linux reports
@@ -151,7 +178,23 @@ func main() {
 	ratio := flag.Int("ratio", 5, "probe rows per build row; 1 makes the build side as large as the probe")
 	format := flag.String("format", "csv", "output format")
 	out := flag.String("out", "", "warehouse directory (required)")
+	workers := flag.Int("workers", 1, "join goroutines; 1 is the serial streaming join")
+	writers := flag.Int("writers", 1, "part files written at once; above 1 uses WriteStreamParallel")
+	source := flag.String("source", "generated", "generated: the probe side is made a batch at a time on the feeder; materialised: built first, then streamed as zero-copy slices, the way an engine scans a table it already holds")
+	cpuprofile := flag.String("cpuprofile", "", "write a CPU profile of the whole run here")
 	flag.Parse()
+	if *cpuprofile != "" {
+		pf, err := os.Create(*cpuprofile)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := pprof.StartCPUProfile(pf); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		defer pprof.StopCPUProfile()
+	}
 
 	if *out == "" {
 		fmt.Fprintln(os.Stderr, "streambench: -out is required; it writes real files")
@@ -163,9 +206,21 @@ func main() {
 	}
 
 	spec := joins.Spec{
-		Type: joins.Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: 1,
+		Type: joins.Inner, LeftKeys: []string{"key"}, RightKeys: []string{"key"}, Workers: *workers,
 	}
 	opts := targets.Options{Warehouse: *out, Format: *format}
+
+	// Materialised inputs are built before the clock starts, as DuckDB's
+	// tables are built before its COPY is timed; the generated source is
+	// produced inside the run, on the feeder goroutine.
+	var probe *frame.Frame
+	build := buildSide(right)
+	prep := time.Now()
+	if *source == "materialised" {
+		probe = frame.NewSized(probeFields(*text), *rows)
+		fillProbe(probe, 0, *rows, right, *text, *match)
+	}
+	prepTook := time.Since(prep)
 
 	started := time.Now()
 	var written *targets.Written
@@ -173,11 +228,17 @@ func main() {
 
 	switch *mode {
 	case "stream":
-		s := joins.ExecuteStream(probeStream(*rows, *batch, right, *text, *match), buildSide(right), spec)
+		var in frame.Stream
+		if probe != nil {
+			in = sliceStream(probe, *batch)
+		} else {
+			in = probeStream(*rows, *batch, right, *text, *match)
+		}
+		s := joins.ExecuteStream(in, build, spec)
 		// The output schema is the probe's columns plus the build's, less the
 		// key, which USING semantics emits once.
 		fields := append(probeFields(*text), frame.Field{Name: "label", Kind: frame.KindString})
-		written, err = targets.WriteStream(s, fields, "bench.joined", "overwrite", opts)
+		written, err = targets.WriteStreamParallel(s, fields, "bench.joined", "overwrite", opts, *writers)
 	case "shard":
 		// Both sides arrive as streams and are co-partitioned by key, so
 		// neither is ever whole. The build side here is a fifth of the probe
@@ -201,7 +262,7 @@ func main() {
 		probe := frame.NewSized(probeFields(*text), *rows)
 		fillProbe(probe, 0, *rows, right, *text, *match)
 		var res *joins.Result
-		res, err = joins.Execute(probe, buildSide(right), spec)
+		res, err = joins.Execute(probe, build, spec)
 		if err == nil {
 			written, err = targets.Write(res.Frame, "bench.joined", "overwrite", opts)
 		}
@@ -214,8 +275,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("%-12s rows=%-9d build=%-9d text=%-3d match=%-4d out=%-9d bytes=%-9s peak=%-9s %v\n",
-		*mode, *rows, right, *text, *match, written.RowCount,
+	fmt.Printf("%-12s rows=%-9d build=%-9d text=%-3d match=%-4d out=%-9d files=%-2d bytes=%-9s peak=%-9s prep=%v run=%v\n",
+		*mode, *rows, right, *text, *match, written.RowCount, len(written.Files),
 		memory.FormatSize(written.Bytes), memory.FormatSize(peakRSS()),
-		time.Since(started).Round(time.Millisecond))
+		prepTook.Round(time.Millisecond), time.Since(started).Round(time.Millisecond))
 }

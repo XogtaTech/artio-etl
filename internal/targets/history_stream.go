@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"hash/maphash"
 	"iter"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -28,8 +31,15 @@ import (
 // partitioned by key onto disk as they stream past, and each partition is
 // then merged on its own with only its two halves resident. The output goes
 // to disk the same way and is read back into the table a batch at a time.
-// What stays in memory is one partition of each side, the key maps of that
-// partition, and the rows the merge supersedes.
+// What stays in memory is the partitions being merged at this moment, the key
+// maps of each, and the rows the merge supersedes.
+//
+// Those partitions are merged by several workers at once, because a key's
+// incoming rows and its open rows hash to the same partition and so no two
+// workers can meet over a key. The partition count is multiplied by the worker
+// count for exactly that reason: W workers holding one partition each must add
+// up to what one worker held, or sharding to go faster would cost the memory
+// the streaming was for.
 //
 // That last one is the exception, and it is worth naming rather than passing
 // over: superseded rows accumulate across every partition and are not spilled.
@@ -45,18 +55,45 @@ import (
 // million open rows and the whole result, at once, was what a pod could not
 // hold and a laptop did not notice.
 
-// historyParts is how many key partitions the streamed merge spills into.
-// Bounded runs use more, smaller partitions; an unbounded run keeps the disk
-// traffic down.
-func historyParts(budget memory.Budget) int {
-	if budget.Unbounded() {
-		return 8
+// historyParts is how many key partitions the streamed merge spills into per
+// worker that might merge them. Bounded runs use more, smaller partitions; an
+// unbounded run keeps the disk traffic down.
+//
+// The count is multiplied by the workers because they are merged at once: W
+// workers each holding one partition hold W of them, so partitioning W times
+// finer is what keeps the resident set where it was when one worker held one
+// eighth of the data. Sharding to go faster and holding the whole table while
+// doing it would be a worse answer than the serial merge, which is what the
+// first cut of this measured: eight workers over eight partitions held 3.4 GB
+// where one worker over eight held 423 MB.
+func historyParts(budget memory.Budget, workers int) int {
+	per := 8
+	if !budget.Unbounded() {
+		per = 32
 	}
-	return 32
+	return per * max(workers, 1)
 }
 
-// spillBatchRows is how many rows a spill batch holds on the way to disk.
+// mergeWorkerCap bounds the workers a merge will divide itself between, and so
+// also the partition count and the spill files behind it. Twelve cores is a
+// laptop and ninety-six is a machine nobody runs this on; past this the
+// partitions are small enough that opening and reading them costs more than
+// the parallelism returns.
+const mergeWorkerCap = 16
+
+// spillBatchRows is how many rows a spill batch holds on the way to disk, for
+// one partition. Every partition holds one such batch while it is being
+// written, so the buffer is divided by the partition multiplier rather than
+// paid per partition: sixty-four partitions of the full size would hold more
+// in write buffers than the merge holds in rows.
 const spillBatchRows = 1 << 16
+
+// spillBatchFloor keeps a batch worth writing even when it has been divided.
+const spillBatchFloor = 4096
+
+func spillBatch(workers int) int {
+	return max(spillBatchRows/max(workers, 1), spillBatchFloor)
+}
 
 var historySeed = maphash.MakeSeed()
 
@@ -64,11 +101,39 @@ func partOf(sig string, parts int) int {
 	return int(maphash.String(historySeed, sig) % uint64(parts))
 }
 
+// mergeWorkers resolves how many partitions are merged at once.
+//
+// Partitions are independent by construction — equal keys hash equally, so a
+// key's incoming rows and its open rows land in the same one and in no other —
+// so merging several at once needs no shared state. What it does need is room:
+// each worker holds one partition's two halves while it works, so W workers
+// hold W of them. That is the coupling the sharded join already documents, and
+// it is why a bounded run divides its ceiling here rather than taking a core
+// per partition and exceeding it.
+//
+// partBytes is what one partition of both sides is expected to hold, measured
+// while the sides were spilled rather than guessed. The output a partition
+// writes and the rows it supersedes are held beside its halves, so the estimate
+// is doubled before it is divided into the budget.
+func mergeWorkers(requested, ceiling int, budget memory.Budget, partBytes int64) int {
+	if requested > 0 {
+		return min(requested, ceiling)
+	}
+	w := min(runtime.GOMAXPROCS(0), ceiling)
+	if !budget.Unbounded() && partBytes > 0 {
+		fits := int(budget.Allocated / (2 * partBytes))
+		if fits < w {
+			w = fits
+		}
+	}
+	return max(w, 1)
+}
+
 // WriteIcebergStream is WriteIceberg for rows that arrive a batch at a time.
 // Appends and overwrites go straight through to the table; a history merge
 // streams through the partitioned merge above; any other mode collects the
 // stream and takes the frame path.
-func WriteIcebergStream(ctx context.Context, cat icecatalog.Catalog, t contract.Target, batches frame.Stream, fields []frame.Field, params map[string]string, budget memory.Budget) (*IcebergWrite, error) {
+func WriteIcebergStream(ctx context.Context, cat icecatalog.Catalog, t contract.Target, batches frame.Stream, fields []frame.Field, params map[string]string, budget memory.Budget, mergeWorkers int) (*IcebergWrite, error) {
 	ident := identifier(t.Table)
 	if len(ident) < 2 {
 		return nil, fmt.Errorf("INVALID_TARGET: iceberg table %q must be namespace.table", t.Table)
@@ -97,6 +162,7 @@ func WriteIcebergStream(ctx context.Context, cat icecatalog.Catalog, t contract.
 		if err != nil {
 			return nil, err
 		}
+		spec.Workers = mergeWorkers
 		incoming := func(yield func(*frame.Frame, error) bool) {
 			for b, err := range batches {
 				if err != nil {
@@ -215,19 +281,34 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 		return MergeIceberg(ctx, tbl, f, spec)
 	}
 
-	parts := historyParts(budget)
+	// How many workers this merge might use decides how finely both sides are
+	// partitioned, and that has to be settled before either is spilled. The
+	// count actually used is resolved below, once the sizes are known; asking
+	// for fewer than the ceiling leaves more, smaller partitions, which costs
+	// a little more disk traffic and nothing in memory.
+	ceiling := mergeWorkerCap
+	if spec.Workers > 0 {
+		ceiling = spec.Workers
+	}
+	ceiling = max(min(ceiling, runtime.GOMAXPROCS(0)), 1)
+	parts := historyParts(budget, ceiling)
+	batchRows := spillBatch(ceiling)
 
 	// The incoming side, partitioned by key as it arrives.
-	inRun, err := spill.NewRun(budget.Dir, "incoming", parts, fields, spillBatchRows)
+	inRun, err := spill.NewRun(budget.Dir, "incoming", parts, fields, batchRows)
 	if err != nil {
 		return nil, err
 	}
 	defer inRun.Close()
-	var received int64
+	var received, inBytes int64
 	for b, err := range incoming {
 		if err != nil {
 			return nil, err
 		}
+		// What one partition will hold is not knowable before both sides have
+		// been consumed, so it is accumulated here rather than estimated: the
+		// worker count is divided out of it below.
+		inBytes += b.Bytes()
 		for r := 0; r < b.NumRows(); r++ {
 			p := 0
 			if sig, ok := rowKey(b, spec.Keys, r); ok {
@@ -255,10 +336,12 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 	}
 	var openRun *spill.Run
 	var openFields []frame.Field
+	var openBytes int64
 	err = sources.ScanTableBatches(ctx, tbl, filter, func(open *frame.Frame) error {
+		openBytes += open.Bytes()
 		if openRun == nil {
 			openFields = open.Fields
-			openRun, err = spill.NewRun(budget.Dir, "open", parts, openFields, spillBatchRows)
+			openRun, err = spill.NewRun(budget.Dir, "open", parts, openFields, batchRows)
 			if err != nil {
 				return err
 			}
@@ -284,57 +367,135 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 		}
 	}
 
-	// One partition at a time: its incoming half, its open half, the rows it
-	// writes to disk and the rows it supersedes kept.
-	outRun, err := spill.NewRun(budget.Dir, "out", parts, fields, spillBatchRows)
+	// The partitions, merged several at a time: each holds its incoming half,
+	// its open half, the rows it writes to disk and the rows it supersedes.
+	outRun, err := spill.NewRun(budget.Dir, "out", parts, fields, batchRows)
 	if err != nil {
 		return nil, err
 	}
 	defer outRun.Close()
-	var supersede *frame.Frame
-	var counts historyCounts
-	var written int64
-	// The peak this merge holds: the two halves of the partition being merged,
-	// plus the superseded rows, which accumulate across every partition and are
-	// not spilled. The package comment calls those "its changes, not the
-	// table", and for a delta merge they are. For a snapshot that closes most
-	// of what was open — a full reload, a source that changed a tracked column
-	// everywhere — they are the table, and nothing was measuring them.
-	var peak int64
-	for p := 0; p < parts; p++ {
-		inPart, _, err := inRun.Load(p)
-		if err != nil {
-			return nil, err
-		}
-		var openPart *frame.Frame
-		if openRun != nil {
-			if openPart, _, err = openRun.Load(p); err != nil {
-				return nil, err
+	workers := mergeWorkers(spec.Workers, ceiling, budget, (inBytes+openBytes)/int64(parts))
+	res.Workers = workers
+	res.Partitions = parts
+
+	// The peak this merge holds: the halves of every partition being merged at
+	// this moment, plus the superseded rows, which accumulate across every
+	// partition and are not spilled. The package comment calls those "its
+	// changes, not the table", and for a delta merge they are. For a snapshot
+	// that closes most of what was open — a full reload, a source that changed
+	// a tracked column everywhere — they are the table.
+	//
+	// With workers the first term is a sum over whatever is in flight rather
+	// than one partition's, which is the whole reason the count is bounded by
+	// the budget: held is sampled as each partition is taken, so the figure
+	// reported is a real moment rather than the largest partition seen.
+	var (
+		inFlight  atomic.Int64
+		supBytes  atomic.Int64
+		peakBytes atomic.Int64
+		written   atomic.Int64
+		taken     atomic.Int64
+		mu        sync.Mutex
+		first     error
+		counts    historyCounts
+		supersede *frame.Frame
+		wg        sync.WaitGroup
+	)
+	observe := func(held int64) {
+		for {
+			was := peakBytes.Load()
+			if held <= was || peakBytes.CompareAndSwap(was, held) {
+				return
 			}
-		} else {
-			openPart = frame.New(fields)
-		}
-		out, sup, c, err := historyMergeFrames(inPart, openPart, spec)
-		if err != nil {
-			return nil, err
-		}
-		counts.add(c)
-		if held := inPart.Bytes() + openPart.Bytes() + supersedeBytes(supersede); held > peak {
-			peak = held
-		}
-		for r := 0; r < out.NumRows(); r++ {
-			if err := outRun.Append(p, out, r, written); err != nil {
-				return nil, err
-			}
-			written++
-		}
-		if supersede == nil {
-			supersede = frame.New(sup.Fields)
-		}
-		for r := 0; r < sup.NumRows(); r++ {
-			supersede.AppendCells(0, sup, r, nil)
 		}
 	}
+	failed := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return first != nil
+	}
+	fail := func(err error) {
+		mu.Lock()
+		if first == nil {
+			first = err
+		}
+		mu.Unlock()
+	}
+
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// Each worker keeps its own superseded rows and its own counts,
+			// so nothing is shared until they are joined at the end. Row order
+			// within them carries no meaning: they name rows to supersede.
+			var mine *frame.Frame
+			var myCounts historyCounts
+			for {
+				p := int(taken.Add(1)) - 1
+				if p >= parts || failed() {
+					break
+				}
+				inPart, _, err := inRun.Load(p)
+				if err != nil {
+					fail(err)
+					return
+				}
+				var openPart *frame.Frame
+				if openRun != nil {
+					if openPart, _, err = openRun.Load(p); err != nil {
+						fail(err)
+						return
+					}
+				} else {
+					openPart = frame.New(fields)
+				}
+				held := inPart.Bytes() + openPart.Bytes()
+				observe(inFlight.Add(held) + supBytes.Load())
+				out, sup, c, err := historyMergeFrames(inPart, openPart, spec)
+				if err != nil {
+					inFlight.Add(-held)
+					fail(err)
+					return
+				}
+				myCounts.add(c)
+				// A partition's rows go to that partition's file, which no
+				// other worker writes to, and the index is only a row number:
+				// the reader hands the partitions back in turn and ignores it.
+				for r := 0; r < out.NumRows(); r++ {
+					if err := outRun.Append(p, out, r, written.Add(1)-1); err != nil {
+						inFlight.Add(-held)
+						fail(err)
+						return
+					}
+				}
+				if mine == nil {
+					mine = frame.New(sup.Fields)
+				}
+				for r := 0; r < sup.NumRows(); r++ {
+					mine.AppendCells(0, sup, r, nil)
+				}
+				supBytes.Add(supersedeBytes(sup))
+				inFlight.Add(-held)
+			}
+			mu.Lock()
+			counts.add(myCounts)
+			if mine != nil {
+				if supersede == nil {
+					supersede = frame.New(mine.Fields)
+				}
+				for r := 0; r < mine.NumRows(); r++ {
+					supersede.AppendCells(0, mine, r, nil)
+				}
+			}
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if first != nil {
+		return nil, first
+	}
+	peak := peakBytes.Load()
 	if err := outRun.Seal(); err != nil {
 		return nil, err
 	}
@@ -348,13 +509,13 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 	}
 	res.Held = peak
 	res.OverBudget = budget.Exceeds(peak)
-	res.RowsWritten = int(written)
+	res.RowsWritten = int(written.Load())
 	res.RowsClosed = counts.Closed
 	res.RowsDeleted = counts.Deleted
 	res.MissingDeletes = counts.MissingDeletes
 	res.AbsentDeletes = counts.AbsentDeletes
 	res.RowsUnchanged = counts.Unchanged
-	if written == 0 {
+	if written.Load() == 0 {
 		return res, nil
 	}
 

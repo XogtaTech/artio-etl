@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"syscall"
 	"time"
@@ -85,12 +86,32 @@ func main() {
 	targetWriters := fs.Int("target-writers", 0,
 		"part files a target writes at once; 0 or 1 keeps one file. Writing several "+
 			"parallelises the encoding and gives up the output's global row order")
+	mergeWorkers := fs.Int("merge-workers", 0,
+		"key partitions a streamed history merge merges at once; 0 divides the machine "+
+			"within -memory, since each one holds a partition of both sides. 1 is the serial merge")
 	joinWorkers := fs.Int("join-workers", 0,
 		"probe workers per streaming join; 0 divides the machine between the joins "+
 			"that run at once")
+	cpuProfile := fs.String("cpuprofile", "",
+		"write a CPU profile of the run here. For finding which stage of a pipeline "+
+			"is the one holding a core: go tool pprof -top <binary> <file>")
 	var params paramFlag
 	fs.Var(&params, "param", "run parameter as name=value; repeat for more")
 	_ = fs.Parse(os.Args[2:])
+
+	if *cpuProfile != "" {
+		f, err := os.Create(*cpuProfile)
+		if err != nil {
+			fatal("USAGE", fmt.Sprintf("cpuprofile: %v", err))
+		}
+		if err := pprof.StartCPUProfile(f); err != nil {
+			fatal("USAGE", fmt.Sprintf("cpuprofile: %v", err))
+		}
+		defer func() {
+			pprof.StopCPUProfile()
+			_ = f.Close()
+		}()
+	}
 
 	if cmd == "metrics" {
 		// Push the gauges of an earlier run from its manifest: for a gateway
@@ -239,6 +260,7 @@ func main() {
 			DryRun:        *dryRun,
 			Budget:        budget,
 			JoinWorkers:   *joinWorkers,
+			MergeWorkers:  *mergeWorkers,
 			SourceReaders: *sourceReaders,
 			TargetWriters: *targetWriters,
 			ShardBytes:    shardBytes,

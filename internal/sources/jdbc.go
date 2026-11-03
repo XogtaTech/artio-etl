@@ -15,6 +15,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"sort"
@@ -56,6 +57,10 @@ type Streamed struct {
 	// file until it is drained or the consumer stops early, both of which
 	// release it; abandoning it without ranging over it does not.
 	Batches frame.Stream
+	// Residual holds the conjuncts of the declared filters that the source
+	// could not evaluate exactly as the engine does. Open has already applied
+	// them to Batches; they are listed so a caller can see what was not pushed.
+	Residual []*predicate.Expr
 }
 
 // A batch is sized in rows by default and in bytes when the run has a budget.
@@ -151,6 +156,14 @@ func Open(
 	}
 	if err != nil {
 		return nil, err
+	}
+	// What the source did not take is evaluated here, on its rows, before the
+	// cap: a row limit pushed to the database before this filter would count
+	// rows the filter then removes.
+	if len(s.Residual) > 0 {
+		if s.Batches, err = keepResidual(s.Fields, s.Batches, cols, s.Residual); err != nil {
+			return nil, err
+		}
 	}
 	// The cap is applied here as well as pushed, so it holds for a source whose
 	// dialect cannot express it and for mode "sql", whose query is the
@@ -406,17 +419,29 @@ func openJDBC(
 	if err != nil {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: %v", err)
 	}
-	query, ds, err := buildQueryWithFilters(src, cols, conn, opt.Filters, driver, opt.Limit)
+	pushed, residual, err := splitJDBCFilters(src, cols, driver, opt.Filters)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
+	limit := opt.Limit
+	if len(residual) > 0 {
+		// A row cap in the query would count rows the residual filter then
+		// removes; the stream is capped after it instead (see Open).
+		limit = 0
+	}
+	query, ds, err := buildQueryWithFilters(src, cols, conn, pushed, driver, limit)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	hasWhere := len(pushed) > 0 && src.Mode != "sql"
 
 	// A limited read is never partitioned. Each reader carries the whole query,
 	// so N readers each capped at the limit would return N times it — and a
 	// read of at most a few rows has nothing to gain from parallelism anyway.
 	readers := opt.Readers
-	if opt.Limit > 0 {
+	if limit > 0 {
 		readers = 1
 	}
 	parts := planPartitions(opt.Ctx, db, driver, src, readers)
@@ -429,7 +454,7 @@ func openJDBC(
 	// real queries belong to the readers.
 	describe := query
 	if parts != nil {
-		describe += " WHERE false"
+		describe += whereOrAnd(hasWhere) + " false"
 	}
 	rows, err := db.QueryContext(opt.Ctx, describe)
 	if err != nil {
@@ -491,12 +516,12 @@ func openJDBC(
 			defer db.Close()
 			scanRows(rows, fields, kinds, batchRows, yield)
 		}
-		return &Streamed{Fields: fields, Dataset: ds, Batches: batches}, nil
+		return &Streamed{Fields: fields, Dataset: ds, Batches: batches, Residual: residual}, nil
 	}
 
 	rows.Close()
-	batches := readParts(opt.Ctx, db, query, parts, fields, kinds, batchRows)
-	return &Streamed{Fields: fields, Dataset: ds, Batches: batches}, nil
+	batches := readParts(opt.Ctx, db, query, whereOrAnd(hasWhere), parts, fields, kinds, batchRows)
+	return &Streamed{Fields: fields, Dataset: ds, Batches: batches, Residual: residual}, nil
 }
 
 // scanRows drains a result set into batches and hands each to emit. It is the
@@ -508,9 +533,13 @@ func scanRows(
 ) {
 	defer rows.Close()
 
-	batch := frame.NewSized(fields, batchRows)
+	// Cells are staged a column at a time and handed to the frame in bulk at
+	// the end of each batch. The first version built a []frame.Value per row
+	// and appended it, which cost an 80-byte tagged union per cell and a
+	// type dispatch per append on the way in; the driver's own work per cell
+	// is still paid, but nothing is paid twice.
+	st := newStaging(fields, kinds, batchRows)
 	holders := make([]any, len(fields))
-	row := make([]frame.Value, len(fields))
 	for i := range holders {
 		holders[i] = new(any)
 	}
@@ -520,33 +549,178 @@ func scanRows(
 			return
 		}
 		for i, h := range holders {
-			row[i] = convert(*(h.(*any)), kinds[i], fields[i].Scale())
+			st.put(i, convert(*(h.(*any)), kinds[i], fields[i].Scale()))
 		}
-		if err := batch.Append(row); err != nil {
-			emit(nil, err)
-			return
-		}
-		if batch.NumRows() >= batchRows {
-			if !emit(batch, nil) {
+		st.n++
+		if st.n >= batchRows {
+			if !emit(st.flush(), nil) {
 				return
 			}
-			batch = frame.NewSized(fields, batchRows)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		emit(nil, jdbcFailure("READ_FAILED", err))
 		return
 	}
-	if batch.NumRows() > 0 {
-		emit(batch, nil)
+	if st.n > 0 {
+		emit(st.flush(), nil)
 	}
+}
+
+// staging is one batch of scanned cells in column order, before it becomes a
+// frame.
+type staging struct {
+	fields []frame.Field
+	kinds  []frame.Kind
+	cap    int
+	n      int
+	fixed  [][]int64
+	text   [][]string
+	nulls  [][]bool
+	// mixed marks a column that received a value of a kind other than its
+	// own, which the bulk path cannot carry: that column is appended cell by
+	// cell so it widens the way it always did.
+	mixed  []bool
+	values [][]frame.Value
+}
+
+func newStaging(fields []frame.Field, kinds []frame.Kind, capacity int) *staging {
+	st := &staging{
+		fields: fields, kinds: kinds, cap: capacity,
+		fixed: make([][]int64, len(fields)), text: make([][]string, len(fields)),
+		nulls: make([][]bool, len(fields)), mixed: make([]bool, len(fields)),
+		values: make([][]frame.Value, len(fields)),
+	}
+	for i, k := range kinds {
+		st.nulls[i] = make([]bool, 0, capacity)
+		if k == frame.KindString {
+			st.text[i] = make([]string, 0, capacity)
+		} else {
+			st.fixed[i] = make([]int64, 0, capacity)
+		}
+	}
+	return st
+}
+
+// put stages column c's cell for the current row.
+func (st *staging) put(c int, v frame.Value) {
+	if st.mixed[c] {
+		st.values[c] = append(st.values[c], v)
+		return
+	}
+	k := st.kinds[c]
+	if !v.Null && v.Kind != k {
+		// Replay what this column has so far as values and continue that
+		// way for the rest of the batch.
+		st.mixed[c] = true
+		st.values[c] = make([]frame.Value, 0, st.cap)
+		for i := 0; i < st.n; i++ {
+			st.values[c] = append(st.values[c], st.cellAt(c, i))
+		}
+		st.values[c] = append(st.values[c], v)
+		return
+	}
+	st.nulls[c] = append(st.nulls[c], v.Null)
+	if k == frame.KindString {
+		st.text[c] = append(st.text[c], v.S)
+		return
+	}
+	var packed int64
+	if !v.Null {
+		switch k {
+		case frame.KindFloat:
+			packed = frame.PackFloat(v.F)
+		case frame.KindBool:
+			if v.B {
+				packed = 1
+			}
+		case frame.KindDate, frame.KindTimestamp:
+			packed = v.T.UTC().UnixMicro()
+		default: // int, decimal: the integer is the cell
+			packed = v.I
+		}
+	}
+	st.fixed[c] = append(st.fixed[c], packed)
+}
+
+// cellAt rebuilds a staged cell as a value, for the column that has to fall
+// back to the per-cell path part-way through a batch.
+func (st *staging) cellAt(c, i int) frame.Value {
+	k := st.kinds[c]
+	if st.nulls[c][i] {
+		return frame.NullOf(k)
+	}
+	if k == frame.KindString {
+		return frame.Str(st.text[c][i])
+	}
+	p := st.fixed[c][i]
+	switch k {
+	case frame.KindFloat:
+		return frame.Float(math.Float64frombits(uint64(p)))
+	case frame.KindBool:
+		return frame.Bool(p != 0)
+	case frame.KindDate:
+		return frame.Date(time.UnixMicro(p).UTC())
+	case frame.KindTimestamp:
+		return frame.Time(time.UnixMicro(p).UTC())
+	case frame.KindDecimal:
+		return frame.Decimal(p, st.fields[c].Scale())
+	default:
+		return frame.Int(p)
+	}
+}
+
+// flush turns the staged batch into a frame and starts the next batch.
+func (st *staging) flush() *frame.Frame {
+	f := frame.NewSized(st.fields, st.n)
+	for c, k := range st.kinds {
+		col := f.Col(c)
+		if st.mixed[c] {
+			for _, v := range st.values[c] {
+				col.Append(v)
+			}
+			st.values[c] = nil
+			st.mixed[c] = false
+		} else {
+			nulls := st.nulls[c]
+			var null func(i int) bool
+			for _, isNull := range nulls {
+				if isNull {
+					null = func(i int) bool { return nulls[i] }
+					break
+				}
+			}
+			if k == frame.KindString {
+				col.AppendText(st.text[c], null)
+			} else {
+				col.AppendFixed(st.fixed[c], null)
+			}
+		}
+		st.nulls[c] = make([]bool, 0, st.cap)
+		if k == frame.KindString {
+			st.text[c] = make([]string, 0, st.cap)
+		} else {
+			st.fixed[c] = make([]int64, 0, st.cap)
+		}
+	}
+	st.n = 0
+	return f
+}
+
+// whereOrAnd is the keyword that adds a condition to a query: WHERE when it
+// has none, AND when the pushed filters already opened the clause.
+func whereOrAnd(hasWhere bool) string {
+	if hasWhere {
+		return "AND"
+	}
+	return "WHERE"
 }
 
 // readParts streams one query per partition, concurrently, into a single
 // sequence. Batches arrive in whatever order the readers produce them, which is
 // the price of the parallelism and the reason it is opt-in.
 func readParts(
-	ctx context.Context, db *sql.DB, query string, parts []string,
+	ctx context.Context, db *sql.DB, query, joiner string, parts []string,
 	fields []frame.Field, kinds []frame.Kind, batchRows int,
 ) frame.Stream {
 	return func(yield func(*frame.Frame, error) bool) {
@@ -573,7 +747,7 @@ func readParts(
 						return false
 					}
 				}
-				rows, err := db.QueryContext(ctx, query+" WHERE "+where)
+				rows, err := db.QueryContext(ctx, query+" "+joiner+" "+where)
 				if err != nil {
 					// A cancelled read is the consumer stopping, not a failure.
 					if ctx.Err() == nil {

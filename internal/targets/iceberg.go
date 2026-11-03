@@ -95,6 +95,13 @@ type MergeSpec struct {
 	// date for it.
 	SnapshotAt *frame.Value
 
+	// Workers is how many key partitions the streamed merge merges at once.
+	// Zero lets the merge divide the machine, bounded by the budget: each
+	// worker holds one partition's two halves, so the resident set rises with
+	// the count and a stated ceiling has to survive it. One is the serial
+	// merge, and the two produce the same table.
+	Workers int
+
 	// TrackedColumns are the columns whose change opens a new version. Empty
 	// means every non-metadata column is tracked.
 	//
@@ -255,6 +262,11 @@ type MergeResult struct {
 	// across every partition. Zero from the resident merge, which holds both
 	// sides and the whole result by construction and does not claim otherwise.
 	Held int64 `json:"held,omitempty"`
+	// Workers is how many partitions were merged at once, and Partitions how
+	// many there were. A run that is slower than its cores suggest is usually
+	// a run where these two are one and thirty-two.
+	Workers    int `json:"workers,omitempty"`
+	Partitions int `json:"partitions,omitempty"`
 	// OverBudget records that Held exceeded the declared budget.
 	//
 	// The partition count is fixed — eight or thirty-two — because neither

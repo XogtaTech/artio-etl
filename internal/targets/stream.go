@@ -5,12 +5,15 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	arrowmem "github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/apache/arrow-go/v18/parquet"
@@ -44,12 +47,21 @@ type Writer struct {
 	csv  *csv.Writer
 	json *json.Encoder
 	pq   *pqarrow.FileWriter
+	sink *asyncSink
+	// Row groups are encoded on their own goroutine: Write hands a finished
+	// record down enc and carries on building the next, so the Parquet
+	// encoding runs beside the pipeline instead of on its critical path.
+	enc     chan rowGroupData
+	encDone chan struct{}
+	encMu   sync.Mutex
+	encErr  error
 	// Parquet accumulates batches into a row group rather than writing one per
 	// batch: a batch is sized for the memory a pipeline holds, and a row group
 	// is sized for the file a reader will later open. They are not the same
 	// number, and tying them together makes a wide pipeline write a Parquet
 	// file of hundreds of tiny row groups.
 	arrow    *array.RecordBuilder
+	chunks   [][]arrow.Array
 	rowGroup int
 	buffered int
 
@@ -249,12 +261,16 @@ func openWriter(fields []frame.Field, table, dir, mode string, opts Options) (*W
 	switch format {
 	case "parquet":
 		schema := arrowSchemaOf(fields)
-		props := parquet.NewWriterProperties(
-			// Snappy is what the rest of the tooling reads by default and is
-			// the cheapest codec that every Iceberg reader supports.
-			parquet.WithCompression(compress.Codecs.Snappy),
-		)
-		pq, err := pqarrow.NewFileWriter(schema, fh, props, pqarrow.DefaultWriterProps())
+		props := parquetProps(fields)
+		// Through a sink that writes on its own goroutine. The Parquet writer
+		// hands pages to its sink as it encodes them, and with the file as
+		// the sink every page was a system call on the goroutine that was
+		// also doing the encoding: a third of a twenty-million-row streaming
+		// run was the encoder waiting on write(2). Now the encoder hands a
+		// page off and carries on; the disk is kept busy by the last page
+		// while the next one is made.
+		w.sink = newAsyncSink(fh)
+		pq, err := pqarrow.NewFileWriter(schema, w.sink, props, pqarrow.DefaultWriterProps())
 		if err != nil {
 			fh.Close()
 			return nil, fmt.Errorf("WRITE_FAILED: %v", err)
@@ -262,6 +278,22 @@ func openWriter(fields []frame.Field, table, dir, mode string, opts Options) (*W
 		w.pq = pq
 		w.arrow = array.NewRecordBuilder(arrowmem.NewGoAllocator(), schema)
 		w.rowGroup = rowGroupRowsFor(fields)
+		w.chunks = make([][]arrow.Array, len(fields))
+		w.enc = make(chan rowGroupData, 1)
+		w.encDone = make(chan struct{})
+		go func() {
+			defer close(w.encDone)
+			for rg := range w.enc {
+				if w.encFailed() == nil {
+					if err := writeRowGroup(pq, rg); err != nil {
+						w.encMu.Lock()
+						w.encErr = err
+						w.encMu.Unlock()
+					}
+				}
+				rg.release()
+			}
+		}()
 	case "jsonl":
 		w.buf = bufio.NewWriterSize(fh, bufferSize)
 		w.json = json.NewEncoder(w.buf)
@@ -366,7 +398,7 @@ func (w *Writer) writeJSONBatch(f *frame.Frame) error {
 // it is large enough.
 func (w *Writer) writeParquetBatch(f *frame.Frame) error {
 	for i := range w.fields {
-		appendColumn(w.arrow.Field(i), f.Col(i), w.fields[i].Kind)
+		w.chunks[i] = append(w.chunks[i], w.columnArray(i, f.Col(i)))
 	}
 	w.buffered += f.NumRows()
 	w.rows += f.NumRows()
@@ -382,13 +414,66 @@ func (w *Writer) flushRowGroup() error {
 	if w.buffered == 0 {
 		return nil
 	}
-	rec := w.arrow.NewRecord()
-	defer rec.Release()
-	if err := w.pq.Write(rec); err != nil {
+	if err := w.encFailed(); err != nil {
 		return fmt.Errorf("WRITE_FAILED: %v", err)
 	}
+	// The arrays are immutable once built, so the next row group can be
+	// gathered while this one is encoded. The channel holds one, so at most
+	// three row groups exist at a time: being built, waiting, being written.
+	rg := rowGroupData{rows: w.buffered, cols: make([]*arrow.Chunked, len(w.fields))}
+	for i, arrs := range w.chunks {
+		rg.cols[i] = arrow.NewChunked(arrowTypeOf(w.fields[i]), arrs)
+		for _, a := range arrs {
+			a.Release()
+		}
+		w.chunks[i] = nil
+	}
+	w.enc <- rg
 	w.buffered = 0
 	return nil
+}
+
+// rowGroupData is one row group on its way to the encoder: a chunked column
+// per field, one chunk per batch.
+type rowGroupData struct {
+	rows int
+	cols []*arrow.Chunked
+}
+
+func (rg rowGroupData) release() {
+	for _, c := range rg.cols {
+		c.Release()
+	}
+}
+
+func writeRowGroup(pq *pqarrow.FileWriter, rg rowGroupData) error {
+	pq.NewRowGroup()
+	for _, c := range rg.cols {
+		if err := pq.WriteColumnChunked(c, 0, int64(rg.rows)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// columnArray is the batch's column i as an Arrow array: wrapped around the
+// frame's own values where the layout matches, built through the column's
+// builder otherwise.
+func (w *Writer) columnArray(i int, c *frame.Column) arrow.Array {
+	k := w.fields[i].Kind
+	if wrappable(c, k) {
+		return wrapFixed(c, k, arrowTypeOf(w.fields[i]), 0, c.Len())
+	}
+	bld := w.arrow.Field(i)
+	appendColumn(bld, c, k)
+	return bld.NewArray()
+}
+
+// encFailed is the first error the encoding goroutine met, if any.
+func (w *Writer) encFailed() error {
+	w.encMu.Lock()
+	defer w.encMu.Unlock()
+	return w.encErr
 }
 
 // Close finishes the file and reports what was written.
@@ -402,16 +487,33 @@ func (w *Writer) Close() (*Written, error) {
 	var closeErr error
 	if w.pq != nil {
 		closeErr = w.flushRowGroup()
+		close(w.enc)
+		<-w.encDone
+		if err := w.encFailed(); err != nil && closeErr == nil {
+			closeErr = err
+		}
+		for i := range w.chunks {
+			for _, a := range w.chunks[i] {
+				a.Release()
+			}
+			w.chunks[i] = nil
+		}
 		if w.arrow != nil {
 			w.arrow.Release()
 			w.arrow = nil
 		}
 		// Closed even when the flush failed, or the file is leaked; the first
-		// error is the one worth reporting. The Parquet writer owns the file
-		// once it has been handed one — its Close writes the footer and closes
-		// the handle — so closing it again here is not harmless: it reports
-		// "file already closed" and turns a successful write into a failed one.
+		// error is the one worth reporting. The Parquet writer's Close writes
+		// the footer and would close its sink if the sink could be closed;
+		// the buffer in front of the file cannot be, so the flush and the
+		// file close are this writer's to do, in that order.
 		if err := w.pq.Close(); err != nil && closeErr == nil {
+			closeErr = err
+		}
+		if err := w.sink.Close(); err != nil && closeErr == nil {
+			closeErr = err
+		}
+		if err := file.Close(); err != nil && closeErr == nil {
 			closeErr = err
 		}
 	} else {
@@ -511,4 +613,110 @@ func WriteStream(s frame.Stream, fields []frame.Field, table, mode string, opts 
 	}
 	out.Files = relink(out.Files, work, dir)
 	return out, nil
+}
+
+// parquetProps is how every Parquet file this package writes is encoded.
+//
+// Snappy is what the rest of the tooling reads by default and is the cheapest
+// codec every Iceberg reader supports. Dictionaries are kept for strings,
+// where repeated values are the norm, and turned off for everything numeric:
+// the writer tries a dictionary on every column by default and gives up on a
+// numeric one once it sees too many distinct values, having built the
+// dictionary first, and on a twenty-million-row stream that attempt was a
+// fifth of the writer's time. Plain-encoded integers also compressed smaller.
+func parquetProps(fields []frame.Field) *parquet.WriterProperties {
+	opts := []parquet.WriterProperty{
+		parquet.WithCompression(compress.Codecs.Snappy),
+		parquet.WithDictionaryDefault(false),
+	}
+	for _, fl := range fields {
+		if fl.Kind == frame.KindString {
+			opts = append(opts, parquet.WithDictionaryFor(fl.Name, true))
+		}
+	}
+	return parquet.NewWriterProperties(opts...)
+}
+
+// asyncSink is an io.Writer that hands each write to a goroutine and returns
+// at once, so the goroutine encoding Parquet pages never waits for the disk.
+//
+// Writes are copied, because the Parquet writer reuses its page buffers once
+// Write returns, and ordered, because they go down one channel. The first
+// error the writer goroutine meets is returned by the next Write or by Close,
+// and nothing after it is written: a file that failed part-way is discarded
+// by the caller, so what matters is that the failure is reported, not where
+// in the file it fell. The channel is bounded, so a slow disk holds the
+// encoder back after a few pages rather than letting pages pile up in memory.
+type asyncSink struct {
+	ch    chan []byte
+	done  chan struct{}
+	err   error
+	mu    sync.Mutex
+	close sync.Once
+}
+
+// asyncSinkDepth is how many writes may be queued ahead of the disk.
+const asyncSinkDepth = 8
+
+// asyncSinkBuffer is how much the writing goroutine gathers before a system
+// call. Parquet pages are tens of kilobytes; a megabyte at a time is what
+// the disk prefers.
+const asyncSinkBuffer = 4 << 20
+
+func newAsyncSink(w io.Writer) *asyncSink {
+	s := &asyncSink{ch: make(chan []byte, asyncSinkDepth), done: make(chan struct{})}
+	go func() {
+		defer close(s.done)
+		buf := bufio.NewWriterSize(w, asyncSinkBuffer)
+		fail := func(err error) {
+			s.mu.Lock()
+			if s.err == nil {
+				s.err = err
+			}
+			s.mu.Unlock()
+		}
+		for p := range s.ch {
+			if s.failed() != nil {
+				continue // drain; the error is already recorded
+			}
+			if _, err := buf.Write(p); err != nil {
+				fail(err)
+			}
+		}
+		if s.failed() == nil {
+			if err := buf.Flush(); err != nil {
+				fail(err)
+			}
+		}
+	}()
+	return s
+}
+
+func (s *asyncSink) failed() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
+}
+
+// Write queues p. It reports a failure from an earlier write, which is the
+// soonest the caller can learn of one.
+func (s *asyncSink) Write(p []byte) (int, error) {
+	if err := s.failed(); err != nil {
+		return 0, err
+	}
+	buf := make([]byte, len(p))
+	copy(buf, p)
+	s.ch <- buf
+	return len(p), nil
+}
+
+// Close waits for every queued write to reach the file and returns the first
+// error, if any. It does not close the underlying file. The Parquet writer
+// closes its sink when it is closed, and the Writer closes it again to be
+// sure the pages are down before the file is closed; the second call is a
+// wait, not a fault.
+func (s *asyncSink) Close() error {
+	s.close.Do(func() { close(s.ch) })
+	<-s.done
+	return s.failed()
 }

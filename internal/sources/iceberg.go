@@ -29,6 +29,7 @@ import (
 	"github.com/xogtatech/snook-etl/internal/contract"
 	"github.com/xogtatech/snook-etl/internal/decimal"
 	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/predicate"
 )
 
 // readIceberg materialises a governed table through its catalog.
@@ -78,14 +79,20 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt
 	}
 
 	options := []icetable.ScanOption{icetable.WithSelectedFields(selected...)}
+	var residual []*predicate.Expr
 	if len(opt.Filters) > 0 {
 		// Declared block filters become an Iceberg row filter: manifests,
-		// partitions and data files are pruned before any byte moves.
-		filterExpr, err := compileFilters(opt.Filters, cols)
+		// partitions and data files are pruned before any byte moves. The
+		// conjuncts Iceberg cannot state exactly as the engine means them stay
+		// with the engine (see pushdown.go) rather than failing the read.
+		var filterExpr iceberg.BooleanExpression
+		filterExpr, residual, err = splitIcebergFilters(opt.Filters, cols)
 		if err != nil {
 			return nil, err
 		}
-		options = append(options, icetable.WithRowFilter(filterExpr))
+		if filterExpr != nil {
+			options = append(options, icetable.WithRowFilter(filterExpr))
+		}
 	}
 	if src.SnapshotID != "" {
 		// A pinned read: the table as it stood at that snapshot, not now.
@@ -155,26 +162,42 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt
 				yield(nil, fmt.Errorf("READ_FAILED: %v", err))
 				return false
 			}
-			n := int(rec.NumRows())
-			b := frame.NewSized(fields, n)
-			for c := range fields {
-				col := rec.Column(c)
-				if isContainerArrow(col.DataType()) {
-					if err := fillColumn(b.Col(c), col, fields[c]); err != nil {
-						yield(nil, err)
-						return false
-					}
-					continue
-				}
-				for r := 0; r < n; r++ {
-					b.Col(c).Append(valueFromArrow(col, r, fields[c]))
-				}
+			b, err := frameFromRecord(rec, fields)
+			if err != nil {
+				yield(nil, err)
+				return false
 			}
 			return yield(b, nil)
 		})
 	}
 
-	return &Streamed{Fields: fields, Dataset: ds, Batches: batches}, nil
+	return &Streamed{Fields: fields, Dataset: ds, Batches: batches, Residual: residual}, nil
+}
+
+// frameFromRecord turns one Arrow batch into a frame.
+//
+// Column at a time where the types line up (bulkFromArrow), cell at a time
+// where they do not. Both paths produce the same frame; the fast one just does
+// not build a Value to get there.
+func frameFromRecord(rec arrow.RecordBatch, fields []frame.Field) (*frame.Frame, error) {
+	n := int(rec.NumRows())
+	b := frame.NewSized(fields, n)
+	for c := range fields {
+		col := rec.Column(c)
+		if isContainerArrow(col.DataType()) {
+			if err := fillColumn(b.Col(c), col, fields[c]); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if bulkFromArrow(b.Col(c), col, fields[c]) {
+			continue
+		}
+		for r := 0; r < n; r++ {
+			b.Col(c).Append(valueFromArrow(col, r, fields[c]))
+		}
+	}
+	return b, nil
 }
 
 func kindFromArrow(t arrow.DataType) frame.Kind {
@@ -363,20 +386,10 @@ func ScanTableBatches(ctx context.Context, tbl *icetable.Table, filter iceberg.B
 			scanErr = fmt.Errorf("READ_FAILED: %v", err)
 			return false
 		}
-		n := int(rec.NumRows())
-		batch := frame.NewSized(fields, n)
-		for c := range fields {
-			col := rec.Column(c)
-			if isContainerArrow(col.DataType()) {
-				if err := fillColumn(batch.Col(c), col, fields[c]); err != nil {
-					scanErr = err
-					return false
-				}
-				continue
-			}
-			for r := 0; r < n; r++ {
-				batch.Col(c).Append(valueFromArrow(col, r, fields[c]))
-			}
+		batch, err := frameFromRecord(rec, fields)
+		if err != nil {
+			scanErr = err
+			return false
 		}
 		if err := each(batch); err != nil {
 			scanErr = err

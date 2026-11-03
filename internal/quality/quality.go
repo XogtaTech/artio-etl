@@ -136,39 +136,54 @@ func Apply(f *frame.Frame, spec *Spec, node, runID string, now time.Time) (*Resu
 	// failures[row] lists the rules that row broke, in declaration order.
 	failures := make([][]string, f.NumRows())
 	counts := map[string]int{}
+	fail := func(i int, name string) {
+		failures[i] = append(failures[i], name)
+		counts[name]++
+	}
 
+	// Column rules read one column each, so they run down that column and
+	// never materialise a row. notNull is the null bitmap; the others see a
+	// value per cell of their own column only. The first version built every
+	// row as values once per rule, and on a five-million-row gate that was
+	// most of its time.
 	for _, rule := range spec.Columns {
-		col, ok := index[rule.Column]
+		ci, ok := index[rule.Column]
 		if !ok {
 			return nil, fmt.Errorf("COLUMN_NOT_FOUND: quality rule names unknown column %q", rule.Column)
 		}
+		col := f.Col(ci)
 		check, err := columnChecker(rule)
 		if err != nil {
 			return nil, err
 		}
-		if rule.Kind == "unique" {
+		name := rule.Name()
+		switch rule.Kind {
+		case "unique":
 			// Uniqueness is a property of the column, not of a row in
 			// isolation, so every member of a duplicated group is rejected —
 			// keeping the first would make the result depend on row order.
 			seen := map[string]int{}
-			for _, row := range f.Rows() {
-				if k, ok := row[col].Key(); ok {
+			for i := 0; i < col.Len(); i++ {
+				if k, ok := col.At(i).Key(); ok {
 					seen[k]++
 				}
 			}
-			for i, row := range f.Rows() {
-				k, ok := row[col].Key()
-				if ok && seen[k] > 1 {
-					failures[i] = append(failures[i], rule.Name())
-					counts[rule.Name()]++
+			for i := 0; i < col.Len(); i++ {
+				if k, ok := col.At(i).Key(); ok && seen[k] > 1 {
+					fail(i, name)
 				}
 			}
-			continue
-		}
-		for i, row := range f.Rows() {
-			if !check(row[col]) {
-				failures[i] = append(failures[i], rule.Name())
-				counts[rule.Name()]++
+		case "notNull":
+			for i := 0; i < col.Len(); i++ {
+				if col.IsNull(i) {
+					fail(i, name)
+				}
+			}
+		default:
+			for i := 0; i < col.Len(); i++ {
+				if !check(col.At(i)) {
+					fail(i, name)
+				}
 			}
 		}
 	}
@@ -187,11 +202,10 @@ func Apply(f *frame.Frame, spec *Spec, node, runID string, now time.Time) (*Resu
 		for i, row := range f.Rows() {
 			ok, err := expr.Eval(row, index)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("rule %s: %w", rule.RuleName, predicate.AtRow(err, i))
 			}
 			if !ok {
-				failures[i] = append(failures[i], rule.RuleName)
-				counts[rule.RuleName]++
+				fail(i, rule.RuleName)
 			}
 		}
 	}
@@ -220,32 +234,58 @@ func Apply(f *frame.Frame, spec *Spec, node, runID string, now time.Time) (*Resu
 		}
 	}
 
-	passing := frame.New(append([]frame.Field{}, f.Fields...))
-	rejected := frame.New(append(append([]frame.Field{}, f.Fields...),
-		frame.Field{Name: FailuresColumn, Kind: frame.KindString},
-		frame.Field{Name: FromColumn, Kind: frame.KindString},
-		frame.Field{Name: RunColumn, Kind: frame.KindString},
-		frame.Field{Name: AtColumn, Kind: frame.KindTimestamp},
-	))
-
-	for i, row := range f.Rows() {
+	// The split is two gathers over index vectors, one per side, plus the
+	// four evidence columns appended to the rejected side in bulk.
+	var passIdx, rejIdx []int32
+	for i := range failures {
 		if len(failures[i]) == 0 {
-			if err := passing.Append(append([]frame.Value{}, row...)); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		out := append([]frame.Value{}, row...)
-		out = append(out,
-			frame.Str(strings.Join(failures[i], ",")),
-			frame.Str(node),
-			frame.Str(runID),
-			frame.Time(now.UTC()),
-		)
-		if err := rejected.Append(out); err != nil {
-			return nil, err
+			passIdx = append(passIdx, int32(i))
+		} else {
+			rejIdx = append(rejIdx, int32(i))
 		}
 	}
+	dataFields := append([]frame.Field{}, f.Fields...)
+	gather := func(idx []int32) *frame.Frame {
+		parts := make([][]frame.GatherPart, len(dataFields))
+		for c := range dataFields {
+			parts[c] = []frame.GatherPart{{Src: f.Col(c), Idx: idx}}
+		}
+		return frame.Gather(dataFields, parts, frame.DefaultGatherWorkers())
+	}
+	passing := gather(passIdx)
+	rejectedData := gather(rejIdx)
+
+	extraFields := []frame.Field{
+		{Name: FailuresColumn, Kind: frame.KindString},
+		{Name: FromColumn, Kind: frame.KindString},
+		{Name: RunColumn, Kind: frame.KindString},
+		{Name: AtColumn, Kind: frame.KindTimestamp},
+	}
+	reasons := make([]string, len(rejIdx))
+	froms := make([]string, len(rejIdx))
+	runs := make([]string, len(rejIdx))
+	ats := make([]int64, len(rejIdx))
+	at := now.UTC().UnixMicro()
+	for j, i := range rejIdx {
+		reasons[j] = strings.Join(failures[i], ",")
+		froms[j] = node
+		runs[j] = runID
+		ats[j] = at
+	}
+	extra := make([]*frame.Column, len(extraFields))
+	for c, fl := range extraFields {
+		extra[c] = frame.NewColumnFor(fl, len(rejIdx))
+	}
+	extra[0].AppendText(reasons, nil)
+	extra[1].AppendText(froms, nil)
+	extra[2].AppendText(runs, nil)
+	extra[3].AppendFixed(ats, nil)
+	cols := make([]*frame.Column, 0, len(dataFields)+len(extraFields))
+	for c := range dataFields {
+		cols = append(cols, rejectedData.Col(c))
+	}
+	cols = append(cols, extra...)
+	rejected := frame.NewFromColumns(append(dataFields, extraFields...), cols)
 
 	return &Result{Passing: passing, Rejected: rejected, Violations: violations}, nil
 }

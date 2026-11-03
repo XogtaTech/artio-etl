@@ -154,26 +154,140 @@ func ComputeWindow(
 // partitionRows groups row indexes by partition key and sorts each group into
 // its ordered position.
 func partitionRows(in *frame.Frame, partIdx []int, order []windowOrderCol) []*orderedPartition {
-	keys := map[string][]int{}
-	var b strings.Builder
-	for r := 0; r < in.NumRows(); r++ {
-		b.Reset()
-		for _, pi := range partIdx {
-			v := in.Col(pi).At(r)
-			part := "\x00null"
-			if k, ok := v.Key(); ok {
-				part = k
+	var groups [][]int
+	if g, ok := packedPartitions(in, partIdx); ok && packedWindows {
+		groups = g
+	} else {
+		keys := map[string][]int{}
+		var b strings.Builder
+		for r := 0; r < in.NumRows(); r++ {
+			b.Reset()
+			for _, pi := range partIdx {
+				v := in.Col(pi).At(r)
+				part := "\x00null"
+				if k, ok := v.Key(); ok {
+					part = k
+				}
+				frame.WriteKeyPart(&b, part)
 			}
-			frame.WriteKeyPart(&b, part)
+			keys[b.String()] = append(keys[b.String()], r)
 		}
-		keys[b.String()] = append(keys[b.String()], r)
+		for _, rows := range keys {
+			groups = append(groups, rows)
+		}
 	}
 
-	groups := make([]*orderedPartition, 0, len(keys))
-	for _, rows := range keys {
-		sort.SliceStable(rows, func(a, c int) bool {
+	less := orderLess(in, order)
+	out := make([]*orderedPartition, 0, len(groups))
+	for _, rows := range groups {
+		sort.SliceStable(rows, func(a, c int) bool { return less(rows[a], rows[c]) })
+		out = append(out, &orderedPartition{rows: rows, order: order})
+	}
+	return out
+}
+
+// packedWindows is the test hook that forces the rendered partitioning, so
+// the two can be compared.
+var packedWindows = true
+
+// packedPartitions groups rows by a single partition column whose stored
+// int64 is one-to-one with its rendered key — int, timestamp, bool — through
+// a flat table rather than a rendered string per row. Rendering the key was
+// three quarters of a window over five million rows; the flat table is the
+// one the grouping operator uses. Nulls form their own partition, as they do
+// on the rendered path.
+func packedPartitions(in *frame.Frame, partIdx []int) ([][]int, bool) {
+	if len(partIdx) != 1 {
+		return nil, false
+	}
+	c := in.Col(partIdx[0])
+	if !c.Uniform() {
+		return nil, false
+	}
+	switch c.Kind() {
+	case frame.KindInt, frame.KindTimestamp, frame.KindBool:
+	default:
+		return nil, false
+	}
+	n := in.NumRows()
+	d := c.Data()
+	if len(d.Fixed) != n {
+		return nil, false
+	}
+	// Open addressing on the key, group ids in creation order, which is the
+	// order the rendered path's map would iterate only by accident; the
+	// output is per row, so partition order never shows.
+	capacity := 1024
+	for capacity < n/2 {
+		capacity <<= 1
+	}
+	keys := make([]int64, capacity)
+	ids := make([]int32, capacity) // group + 1
+	mask := uint64(capacity - 1)
+	var groups [][]int
+	nullGroup := -1
+	for r := 0; r < n; r++ {
+		if c.IsNull(r) {
+			if nullGroup < 0 {
+				nullGroup = len(groups)
+				groups = append(groups, nil)
+			}
+			groups[nullGroup] = append(groups[nullGroup], r)
+			continue
+		}
+		k := d.Fixed[r]
+		x := uint64(k) + 0x9e3779b97f4a7c15
+		x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+		x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+		s := (x ^ (x >> 31)) & mask
+		for {
+			if ids[s] == 0 {
+				keys[s], ids[s] = k, int32(len(groups))+1
+				groups = append(groups, []int{r})
+				break
+			}
+			if keys[s] == k {
+				g := ids[s] - 1
+				groups[g] = append(groups[g], r)
+				break
+			}
+			s = (s + 1) & mask
+		}
+	}
+	return groups, true
+}
+
+// orderLess is the window's ordering over row indexes. When every order
+// column is a uniform int, float or timestamp it compares the stored values
+// directly, with the same results compareValues gives — numbers as float64,
+// nulls last — and otherwise it goes through compareValues per comparison.
+func orderLess(in *frame.Frame, order []windowOrderCol) func(a, c int) bool {
+	type packed struct {
+		fixed []int64
+		col   *frame.Column
+		kind  frame.Kind
+		desc  bool
+	}
+	cols := make([]packed, len(order))
+	fast := true
+	for i, o := range order {
+		col := in.Col(o.idx)
+		d := col.Data()
+		cols[i] = packed{fixed: d.Fixed, col: col, kind: col.Kind(), desc: o.desc}
+		if !col.Uniform() || len(d.Fixed) != in.NumRows() {
+			fast = false
+			continue
+		}
+		switch col.Kind() {
+		case frame.KindInt, frame.KindFloat, frame.KindTimestamp, frame.KindDate:
+		default:
+			fast = false
+		}
+	}
+	if !fast {
+		return func(a, c int) bool {
 			for _, o := range order {
-				cmp := compareValues(in.Col(o.idx).At(rows[a]), in.Col(o.idx).At(rows[c]))
+				cmp := compareValues(in.Col(o.idx).At(a), in.Col(o.idx).At(c))
 				if cmp == 0 {
 					continue
 				}
@@ -182,11 +296,56 @@ func partitionRows(in *frame.Frame, partIdx []int, order []windowOrderCol) []*or
 				}
 				return cmp < 0
 			}
-			return false // full peers keep input order
-		})
-		groups = append(groups, &orderedPartition{rows: rows, order: order})
+			return false
+		}
 	}
-	return groups
+	return func(a, c int) bool {
+		for _, p := range cols {
+			an, cn := p.col.IsNull(a), p.col.IsNull(c)
+			var cmp int
+			switch {
+			case an && cn:
+				continue
+			case an:
+				cmp = 1
+			case cn:
+				cmp = -1
+			default:
+				av, cv := p.fixed[a], p.fixed[c]
+				switch p.kind {
+				case frame.KindFloat:
+					af, cf := frame.UnpackFloat(av), frame.UnpackFloat(cv)
+					if af < cf {
+						cmp = -1
+					} else if af > cf {
+						cmp = 1
+					}
+				case frame.KindInt:
+					// As float64, which is how compareValues sees an int.
+					af, cf := float64(av), float64(cv)
+					if af < cf {
+						cmp = -1
+					} else if af > cf {
+						cmp = 1
+					}
+				default: // timestamp, date: microseconds order as instants do
+					if av < cv {
+						cmp = -1
+					} else if av > cv {
+						cmp = 1
+					}
+				}
+			}
+			if cmp == 0 {
+				continue
+			}
+			if p.desc {
+				return cmp > 0
+			}
+			return cmp < 0
+		}
+		return false
+	}
 }
 
 func (p *orderedPartition) size() int               { return len(p.rows) }
