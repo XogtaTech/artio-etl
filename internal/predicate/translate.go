@@ -14,27 +14,20 @@ import (
 // `a > 1 AND b = 2` yields two independent conditions, which lets the planner
 // route each to its own destination instead of refusing because the parts
 // belong to different tables.
+//
+// Only the conjuncts that have a translatable shape are returned: a part with
+// arithmetic, a function or a column-to-column comparison is not here, because
+// a router cannot move what it cannot name. Dropping one is sound for every
+// caller, since the filter itself still applies in full where it was declared;
+// the parts returned are only ever a way to prune earlier.
 func (e *Expr) Conjuncts() []FilterNode {
-	return conjunctsOf(e.root)
-}
-
-func conjunctsOf(c condition) []FilterNode {
-	n, ok := asFilterNode(c)
-	if !ok {
-		return nil
+	var out []FilterNode
+	for _, part := range e.ConjunctExprs() {
+		if n, ok := asFilterNode(part.root); ok {
+			out = append(out, n)
+		}
 	}
-	if a, isAnd := n.(*AndNode); isAnd {
-		out := append(conjunctsOfNode(a.Left), conjunctsOfNode(a.Right)...)
-		return out
-	}
-	return []FilterNode{n}
-}
-
-func conjunctsOfNode(n FilterNode) []FilterNode {
-	if a, isAnd := n.(*AndNode); isAnd {
-		return append(conjunctsOfNode(a.Left), conjunctsOfNode(a.Right)...)
-	}
-	return []FilterNode{n}
+	return out
 }
 
 // ColumnsOf lists the columns one filter-tree node reads.
@@ -70,7 +63,7 @@ func collectColumns(n FilterNode, out *[]string) {
 // RenderNode renders one filter-tree node back to SQL text, so a routed
 // conjunct can travel as text and be recompiled by the source.
 func RenderNode(n FilterNode) (string, error) {
-	return renderNode(n)
+	return renderNode(n, true)
 }
 
 // IsNullIntolerant reports whether a null operand makes this expression

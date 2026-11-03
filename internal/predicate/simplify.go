@@ -85,15 +85,21 @@ func negate(n FilterNode) FilterNode {
 	case *OrNode:
 		return &AndNode{Left: negate(t.Left), Right: negate(t.Right)}
 	case *CompareNode:
-		return &CompareNode{Column: t.Column, Op: flipOp(t.Op), Lit: t.Lit, IsNum: t.IsNum}
+		c := *t
+		c.Op = flipOp(t.Op)
+		return &c
 	case *NullNode:
 		return &NullNode{Column: t.Column, Negated: !t.Negated}
 	case *InNode:
-		return &InNode{Column: t.Column, Values: t.Values, Negated: !t.Negated}
+		return &InNode{Column: t.Column, Values: t.Values, Kinds: t.Kinds, Negated: !t.Negated}
 	case *BetweenNode:
-		return &BetweenNode{Column: t.Column, Low: t.Low, High: t.High, Negated: !t.Negated}
+		c := *t
+		c.Negated = !t.Negated
+		return &c
 	case *LikeNode:
-		return &LikeNode{Column: t.Column, Pattern: t.Pattern, Negated: !t.Negated}
+		c := *t
+		c.Negated = !t.Negated
+		return &c
 	}
 	return &NotNode{Child: n}
 }
@@ -134,8 +140,8 @@ func andConjuncts(n FilterNode) []FilterNode {
 // cannot prove it leaves alone, because a wrong answer here skips a read.
 func unsatisfiable(conjuncts []FilterNode) bool {
 	type bounds struct {
-		eq        *string
-		neq       map[string]bool
+		eq        *eqLit
+		neq       map[eqLit]bool
 		lo, hi    *float64
 		loEq      bool
 		hiEq      bool
@@ -146,7 +152,7 @@ func unsatisfiable(conjuncts []FilterNode) bool {
 	get := func(c string) *bounds {
 		b, ok := byCol[c]
 		if !ok {
-			b = &bounds{neq: map[string]bool{}}
+			b = &bounds{neq: map[eqLit]bool{}}
 			byCol[c] = b
 		}
 		return b
@@ -163,15 +169,15 @@ func unsatisfiable(conjuncts []FilterNode) bool {
 			}
 		case *CompareNode:
 			b := get(t.Column)
+			l := eqLit{t.LitKind, t.Lit}
 			switch t.Op {
 			case "=":
-				if b.eq != nil && *b.eq != t.Lit {
+				if b.eq != nil && differentLiterals(*b.eq, l) {
 					return true // a = 1 AND a = 2
 				}
-				lit := t.Lit
-				b.eq = &lit
+				b.eq = &l
 			case "!=":
-				b.neq[t.Lit] = true
+				b.neq[l] = true
 			}
 			if !t.IsNum {
 				continue
@@ -213,4 +219,42 @@ func unsatisfiable(conjuncts []FilterNode) bool {
 		}
 	}
 	return false
+}
+
+// eqLit is a literal an equality compares against.
+type eqLit struct {
+	kind LitKind
+	text string
+}
+
+// differentLiterals reports whether no value can equal both literals. The
+// column's type is not known here, and the type decides what equal means: a
+// timestamp column equals both '2026-05-01' and '2026-05-01 00:00:00'. So two
+// numbers differ when their values do, two strings differ only when neither
+// could be read as another type, and anything mixed is left alone.
+func differentLiterals(x, y eqLit) bool {
+	switch {
+	case x.kind.IsNumeric() && y.kind.IsNumeric():
+		fx, e1 := strconv.ParseFloat(x.text, 64)
+		fy, e2 := strconv.ParseFloat(y.text, 64)
+		return e1 == nil && e2 == nil && fx != fy
+	case x.kind == LitString && y.kind == LitString:
+		return x.text != y.text && plainText(x.text) && plainText(y.text)
+	}
+	return false
+}
+
+// plainText: a string no other column type would read as itself.
+func plainText(s string) bool {
+	if _, ok := parseTimestamp(s); ok {
+		return false
+	}
+	if _, ok := parseDate(s); ok {
+		return false
+	}
+	if _, ok := parseFloatText(s); ok {
+		return false
+	}
+	_, isBool := parseBoolText(s)
+	return !isBool
 }

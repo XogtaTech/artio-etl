@@ -183,9 +183,14 @@ func TestFunctionFiltersRefuseWhatTheyShould(t *testing.T) {
 		!strings.Contains(err.Error(), "UNSUPPORTED_FILTER") {
 		t.Errorf("subquery in filter must be refused, got %v", err)
 	}
-	// Arithmetic is still beyond the language.
-	if _, err := Compile("amount + 1 > 150"); err == nil {
-		t.Error("arithmetic in filter must stay refused")
+	// An aggregate needs a group, not a row.
+	if _, err := Compile("sum(amount) > 150"); err == nil ||
+		!strings.Contains(err.Error(), "UNSUPPORTED_FILTER") {
+		t.Errorf("aggregate in a row filter must be refused, got %v", err)
+	}
+	// Arithmetic is part of the language: amount is 150 in the row below.
+	if !mustEval(t, "amount + 1 > 150", testRow(150, "US")) || mustEval(t, "amount + 1 > 151", testRow(150, "US")) {
+		t.Error("arithmetic in a filter must evaluate")
 	}
 
 	_ = row

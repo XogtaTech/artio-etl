@@ -11,6 +11,7 @@ require (
 	github.com/apache/iceberg-go v0.6.0
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/databricks/databricks-sql-go v1.14.0
+	github.com/dlclark/regexp2 v1.12.0
 	github.com/go-sql-driver/mysql v1.10.0
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/microsoft/go-mssqldb v1.10.0

@@ -24,25 +24,29 @@ func (e *Expr) SQL() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return renderNode(root)
+	return renderNode(root, false)
 }
 
-func renderNode(n FilterNode) (string, error) {
+// renderNode renders one node. forParser says the text will be read by this
+// package's own parser rather than sent to a database: this parser (like
+// Spark's) reads a backslash inside a string literal as an escape, so it must
+// be doubled to survive, where a database receives it as written.
+func renderNode(n FilterNode, forParser bool) (string, error) {
 	switch t := n.(type) {
 	case *AndNode:
-		l, r, err := renderBoth(t.Left, t.Right)
+		l, r, err := renderBoth(t.Left, t.Right, forParser)
 		if err != nil {
 			return "", err
 		}
 		return "(" + l + " AND " + r + ")", nil
 	case *OrNode:
-		l, r, err := renderBoth(t.Left, t.Right)
+		l, r, err := renderBoth(t.Left, t.Right, forParser)
 		if err != nil {
 			return "", err
 		}
 		return "(" + l + " OR " + r + ")", nil
 	case *NotNode:
-		inner, err := renderNode(t.Child)
+		inner, err := renderNode(t.Child, forParser)
 		if err != nil {
 			return "", err
 		}
@@ -52,7 +56,7 @@ func renderNode(n FilterNode) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		lit, err := sqlLiteral(t.Lit, t.IsNum)
+		lit, err := sqlLiteral(t.Lit, t.LitKind, forParser)
 		if err != nil {
 			return "", err
 		}
@@ -72,8 +76,8 @@ func renderNode(n FilterNode) (string, error) {
 			return "", err
 		}
 		lits := make([]string, 0, len(t.Values))
-		for _, v := range t.Values {
-			lit, err := sqlLiteral(v, isNumericText(v))
+		for i, v := range t.Values {
+			lit, err := sqlLiteral(v, kindAt(t.Kinds, i), forParser)
 			if err != nil {
 				return "", err
 			}
@@ -89,11 +93,11 @@ func renderNode(n FilterNode) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		lo, err := sqlLiteral(t.Low, isNumericText(t.Low))
+		lo, err := sqlLiteral(t.Low, t.LowKind, forParser)
 		if err != nil {
 			return "", err
 		}
-		hi, err := sqlLiteral(t.High, isNumericText(t.High))
+		hi, err := sqlLiteral(t.High, t.HighKind, forParser)
 		if err != nil {
 			return "", err
 		}
@@ -107,7 +111,10 @@ func renderNode(n FilterNode) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		pat := "'" + strings.ReplaceAll(t.Pattern, "'", "''") + "'"
+		pat, err := sqlLiteral(t.Pattern, LitString, forParser)
+		if err != nil {
+			return "", err
+		}
 		if t.Negated {
 			return col + " NOT LIKE " + pat, nil
 		}
@@ -116,12 +123,12 @@ func renderNode(n FilterNode) (string, error) {
 	return "", fmt.Errorf("UNSUPPORTED_FILTER: cannot render %T as SQL", n)
 }
 
-func renderBoth(l, r FilterNode) (string, string, error) {
-	ls, err := renderNode(l)
+func renderBoth(l, r FilterNode, forParser bool) (string, string, error) {
+	ls, err := renderNode(l, forParser)
 	if err != nil {
 		return "", "", err
 	}
-	rs, err := renderNode(r)
+	rs, err := renderNode(r, forParser)
 	if err != nil {
 		return "", "", err
 	}
@@ -136,17 +143,28 @@ func renderIdent(name string) (string, error) {
 	return name, nil
 }
 
-func sqlLiteral(text string, numeric bool) (string, error) {
-	if numeric {
+func kindAt(kinds []LitKind, i int) LitKind {
+	if i < len(kinds) {
+		return kinds[i]
+	}
+	return LitString
+}
+
+func sqlLiteral(text string, kind LitKind, forParser bool) (string, error) {
+	switch {
+	case kind.IsNumeric():
 		if _, err := strconv.ParseFloat(text, 64); err != nil {
 			return "", fmt.Errorf("INVALID_LITERAL: %q claims to be numeric", text)
 		}
 		return text, nil
+	case kind == LitBool:
+		if text != "true" && text != "false" {
+			return "", fmt.Errorf("INVALID_LITERAL: %q claims to be boolean", text)
+		}
+		return strings.ToUpper(text), nil
+	}
+	if forParser {
+		text = strings.ReplaceAll(text, `\`, `\\`)
 	}
 	return "'" + strings.ReplaceAll(text, "'", "''") + "'", nil
-}
-
-func isNumericText(s string) bool {
-	_, err := strconv.ParseFloat(s, 64)
-	return err == nil
 }
