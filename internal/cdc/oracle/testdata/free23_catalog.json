@@ -1,0 +1,107 @@
+{
+  "dbName": "FREE",
+  "logMode": "ARCHIVELOG",
+  "suppMin": "YES",
+  "suppAll": false,
+  "suppPK": false,
+  "cdb": true,
+  "currentSCN": 2149537,
+  "user": "C##SNOOKCDC",
+  "container": "CDB$ROOT",
+  "conID": 1,
+  "charset": "AL32UTF8",
+  "pdb": {
+    "name": "FREEPDB1",
+    "conID": 3,
+    "openMode": "READ WRITE"
+  },
+  "sessionPrivs": [
+    "CREATE SESSION",
+    "CREATE TABLE",
+    "FLASHBACK ANY TABLE",
+    "LOGMINING",
+    "SELECT ANY DICTIONARY",
+    "SELECT ANY TABLE",
+    "SELECT ANY TRANSACTION",
+    "SET CONTAINER",
+    "UNLIMITED TABLESPACE"
+  ],
+  "viewsDenied": null,
+  "logMinerExec": true,
+  "table": {
+    "found": true,
+    "objectID": 73451,
+    "kind": "TABLE",
+    "temporary": false,
+    "columns": [
+      {
+        "Name": "ID",
+        "Type": "NUMBER",
+        "Precision": 18,
+        "Scale": 0,
+        "CharLen": 0,
+        "DataLen": 22,
+        "SegCol": 1,
+        "ColID": 1,
+        "Virtual": false,
+        "Hidden": false
+      },
+      {
+        "Name": "CUSTOMER",
+        "Type": "VARCHAR2",
+        "Precision": -1000,
+        "Scale": -1000,
+        "CharLen": 50,
+        "DataLen": 50,
+        "SegCol": 2,
+        "ColID": 2,
+        "Virtual": false,
+        "Hidden": false
+      },
+      {
+        "Name": "AMOUNT",
+        "Type": "NUMBER",
+        "Precision": 12,
+        "Scale": 2,
+        "CharLen": 0,
+        "DataLen": 22,
+        "SegCol": 3,
+        "ColID": 3,
+        "Virtual": false,
+        "Hidden": false
+      },
+      {
+        "Name": "CREATED",
+        "Type": "TIMESTAMP(6)",
+        "Precision": -1000,
+        "Scale": 6,
+        "CharLen": 0,
+        "DataLen": 11,
+        "SegCol": 4,
+        "ColID": 4,
+        "Virtual": false,
+        "Hidden": false
+      },
+      {
+        "Name": "NOTE",
+        "Type": "CLOB",
+        "Precision": -1000,
+        "Scale": -1000,
+        "CharLen": 0,
+        "DataLen": 4000,
+        "SegCol": 5,
+        "ColID": 5,
+        "Virtual": false,
+        "Hidden": false
+      }
+    ],
+    "pk": [
+      "ID"
+    ],
+    "logGroups": [
+      "ALL COLUMN LOGGING"
+    ],
+    "selectDenied": 0,
+    "flashbackDenied": 0
+  }
+}

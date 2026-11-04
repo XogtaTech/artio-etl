@@ -7,6 +7,7 @@ require (
 	github.com/XogtaTech/snook-catalog v0.0.0-00010101000000-000000000000
 	github.com/XogtaTech/snook-secrets v0.0.0
 	github.com/ajitpratap0/GoSQLX v1.14.0
+	github.com/alexbrainman/odbc v0.0.0-20250601004241-49e6b2bc0cf0
 	github.com/apache/arrow-go/v18 v18.6.0
 	github.com/apache/iceberg-go v0.6.0
 	github.com/cespare/xxhash/v2 v2.3.0
@@ -17,6 +18,7 @@ require (
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/microsoft/go-mssqldb v1.10.0
 	github.com/segmentio/kafka-go v0.4.51
+	github.com/sijms/go-ora/v2 v2.9.0
 	github.com/snowflakedb/gosnowflake v1.19.1
 	github.com/trinodb/trino-go-client v0.333.0
 	github.com/xeipuuv/gojsonschema v1.2.0

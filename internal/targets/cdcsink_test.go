@@ -343,3 +343,41 @@ func TestSnapshotHasNoOffsetUntilItCompletes(t *testing.T) {
 		t.Fatalf("status = %+v %v", st, err)
 	}
 }
+
+// An idle stream records its position without a snapshot or a data file: the
+// offset moves, the rows and the snapshot do not.
+func TestCommitOffsetMovesThePositionAndNothingElse(t *testing.T) {
+	ctx := context.Background()
+	cat := cdcCatalog(t)
+	tgt := replaceTarget("", "hard")
+	s, err := OpenCDCSink(ctx, cat, tgt, "people", sinkFields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BeginSnapshot(ctx, "tst"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendSnapshot(ctx, "tst", batchFrame(t, chg{1, "a", "I"})); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteSnapshot(ctx, tpos(10)); err != nil {
+		t.Fatal(err)
+	}
+	snap := s.tbl.CurrentSnapshot().SnapshotID
+	if err := s.CommitOffset(ctx, tpos(250)); err != nil {
+		t.Fatal(err)
+	}
+	if o, ok, _ := s.Offset(); !ok || o.Compare(tpos(250)) != 0 {
+		t.Fatalf("offset after the heartbeat: %v %v", o, ok)
+	}
+	if got := s.tbl.CurrentSnapshot().SnapshotID; got != snap {
+		t.Errorf("a position-only commit made a snapshot (%d -> %d)", snap, got)
+	}
+	if got := table(t, s); !same(got, map[int64]string{1: "a"}) {
+		t.Fatalf("rows changed: %v", got)
+	}
+	st, err := ReadCDCStatus(ctx, cat, tgt, "people")
+	if err != nil || st.Offset != "tst:250" {
+		t.Fatalf("status = %+v %v", st, err)
+	}
+}

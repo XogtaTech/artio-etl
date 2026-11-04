@@ -7,8 +7,8 @@ import (
 	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
-// Six of the seven dialects take a trailing LIMIT; SQL Server has none and
-// takes TOP (n) after the SELECT.
+// Most dialects take a trailing LIMIT; SQL Server has none and takes TOP (n)
+// after the SELECT, Oracle takes FETCH FIRST n ROWS ONLY.
 func TestLimitSyntaxFollowsTheDialect(t *testing.T) {
 	for _, d := range []string{"pgx", "mysql", "clickhouse", "trino", "snowflake", "databricks"} {
 		top, tail := limitSyntax(d, 10)
@@ -18,6 +18,10 @@ func TestLimitSyntaxFollowsTheDialect(t *testing.T) {
 	}
 	if top, tail := limitSyntax("sqlserver", 10); top != "TOP (10) " || tail != "" {
 		t.Errorf("sqlserver: top=%q tail=%q, want TOP (10)", top, tail)
+	}
+	// Oracle 12c's row-limiting clause.
+	if top, tail := limitSyntax("oracle", 10); top != "" || tail != " FETCH FIRST 10 ROWS ONLY" {
+		t.Errorf("oracle: top=%q tail=%q", top, tail)
 	}
 	if top, tail := limitSyntax("pgx", 0); top != "" || tail != "" {
 		t.Errorf("no limit should render nothing, got %q/%q", top, tail)
@@ -116,5 +120,14 @@ func TestLimitStreamTruncatesAtTheBoundary(t *testing.T) {
 			t.Errorf("limit %d over %v: %d rows ending %d, want %d ending %d",
 				c.limit, c.sizes, got, last, c.want, c.wantLast)
 		}
+	}
+}
+
+// Oracle folds an unquoted name to upper case, so a document that reads "id"
+// is answered with "ID"; the stream's fields take the document's spelling.
+func TestDeclaredCaseRestoresTheDocumentsSpelling(t *testing.T) {
+	got := declaredCase([]string{"ID", "CUSTOMER", "EXTRA"}, []contract.Column{{Name: "id"}, {Name: "Customer"}})
+	if got[0] != "id" || got[1] != "Customer" || got[2] != "EXTRA" {
+		t.Errorf("%v", got)
 	}
 }

@@ -1,0 +1,306 @@
+[
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_15_1242687965.dbf",
+    "thread": 1,
+    "sequence": 15,
+    "firstSCN": 2144434,
+    "nextSCN": 2149575,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_16_1242687965.dbf",
+    "thread": 1,
+    "sequence": 16,
+    "firstSCN": 2149575,
+    "nextSCN": 2152381,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_17_1242687965.dbf",
+    "thread": 1,
+    "sequence": 17,
+    "firstSCN": 2152381,
+    "nextSCN": 2154314,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_18_1242687965.dbf",
+    "thread": 1,
+    "sequence": 18,
+    "firstSCN": 2154314,
+    "nextSCN": 2159500,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_19_1242687965.dbf",
+    "thread": 1,
+    "sequence": 19,
+    "firstSCN": 2159500,
+    "nextSCN": 2160107,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_20_1242687965.dbf",
+    "thread": 1,
+    "sequence": 20,
+    "firstSCN": 2160107,
+    "nextSCN": 2161462,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_21_1242687965.dbf",
+    "thread": 1,
+    "sequence": 21,
+    "firstSCN": 2161462,
+    "nextSCN": 2162032,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_22_1242687965.dbf",
+    "thread": 1,
+    "sequence": 22,
+    "firstSCN": 2162032,
+    "nextSCN": 2164224,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_23_1242687965.dbf",
+    "thread": 1,
+    "sequence": 23,
+    "firstSCN": 2164224,
+    "nextSCN": 2164783,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_24_1242687965.dbf",
+    "thread": 1,
+    "sequence": 24,
+    "firstSCN": 2164783,
+    "nextSCN": 2166328,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_25_1242687965.dbf",
+    "thread": 1,
+    "sequence": 25,
+    "firstSCN": 2166328,
+    "nextSCN": 2173326,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_26_1242687965.dbf",
+    "thread": 1,
+    "sequence": 26,
+    "firstSCN": 2173326,
+    "nextSCN": 2173818,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_27_1242687965.dbf",
+    "thread": 1,
+    "sequence": 27,
+    "firstSCN": 2173818,
+    "nextSCN": 2177179,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_28_1242687965.dbf",
+    "thread": 1,
+    "sequence": 28,
+    "firstSCN": 2177179,
+    "nextSCN": 2185703,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_29_1242687965.dbf",
+    "thread": 1,
+    "sequence": 29,
+    "firstSCN": 2185703,
+    "nextSCN": 2187702,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_30_1242687965.dbf",
+    "thread": 1,
+    "sequence": 30,
+    "firstSCN": 2187702,
+    "nextSCN": 2187709,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_31_1242687965.dbf",
+    "thread": 1,
+    "sequence": 31,
+    "firstSCN": 2187709,
+    "nextSCN": 2187720,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_32_1242687965.dbf",
+    "thread": 1,
+    "sequence": 32,
+    "firstSCN": 2187720,
+    "nextSCN": 2187727,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_33_1242687965.dbf",
+    "thread": 1,
+    "sequence": 33,
+    "firstSCN": 2187727,
+    "nextSCN": 2187734,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_34_1242687965.dbf",
+    "thread": 1,
+    "sequence": 34,
+    "firstSCN": 2187734,
+    "nextSCN": 2187744,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_35_1242687965.dbf",
+    "thread": 1,
+    "sequence": 35,
+    "firstSCN": 2187744,
+    "nextSCN": 2188649,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_36_1242687965.dbf",
+    "thread": 1,
+    "sequence": 36,
+    "firstSCN": 2188649,
+    "nextSCN": 2188657,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_37_1242687965.dbf",
+    "thread": 1,
+    "sequence": 37,
+    "firstSCN": 2188657,
+    "nextSCN": 2188664,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_38_1242687965.dbf",
+    "thread": 1,
+    "sequence": 38,
+    "firstSCN": 2188664,
+    "nextSCN": 2188678,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_39_1242687965.dbf",
+    "thread": 1,
+    "sequence": 39,
+    "firstSCN": 2188678,
+    "nextSCN": 2188690,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_40_1242687965.dbf",
+    "thread": 1,
+    "sequence": 40,
+    "firstSCN": 2188690,
+    "nextSCN": 2188697,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_41_1242687965.dbf",
+    "thread": 1,
+    "sequence": 41,
+    "firstSCN": 2188697,
+    "nextSCN": 2197769,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_42_1242687965.dbf",
+    "thread": 1,
+    "sequence": 42,
+    "firstSCN": 2197769,
+    "nextSCN": 2200435,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_43_1242687965.dbf",
+    "thread": 1,
+    "sequence": 43,
+    "firstSCN": 2200435,
+    "nextSCN": 2200438,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_44_1242687965.dbf",
+    "thread": 1,
+    "sequence": 44,
+    "firstSCN": 2200438,
+    "nextSCN": 2200452,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_45_1242687965.dbf",
+    "thread": 1,
+    "sequence": 45,
+    "firstSCN": 2200452,
+    "nextSCN": 2345675,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_46_1242687965.dbf",
+    "thread": 1,
+    "sequence": 46,
+    "firstSCN": 2345675,
+    "nextSCN": 2348706,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_47_1242687965.dbf",
+    "thread": 1,
+    "sequence": 47,
+    "firstSCN": 2348706,
+    "nextSCN": 2348713,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_48_1242687965.dbf",
+    "thread": 1,
+    "sequence": 48,
+    "firstSCN": 2348713,
+    "nextSCN": 2348720,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_49_1242687965.dbf",
+    "thread": 1,
+    "sequence": 49,
+    "firstSCN": 2348720,
+    "nextSCN": 2348789,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_50_1242687965.dbf",
+    "thread": 1,
+    "sequence": 50,
+    "firstSCN": 2348789,
+    "nextSCN": 2348796,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/product/26ai/dbhomeFree/dbs/arch1_51_1242687965.dbf",
+    "thread": 1,
+    "sequence": 51,
+    "firstSCN": 2348796,
+    "nextSCN": 2348807,
+    "online": false
+  },
+  {
+    "name": "/opt/oracle/oradata/FREE/redo03.log",
+    "thread": 1,
+    "sequence": 52,
+    "firstSCN": 2348807,
+    "nextSCN": 281474976710655,
+    "online": true
+  }
+]

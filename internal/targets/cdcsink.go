@@ -275,6 +275,21 @@ func (s *CDCSink) Apply(ctx context.Context, f *frame.Frame, truncated bool, off
 	return res, s.Reload(ctx)
 }
 
+// CommitOffset commits an offset and nothing else: a table property in a
+// commit of its own, with no snapshot and no data file. It is how a stream
+// that has nothing to write still records how far it has read (a driver's
+// idle heartbeat).
+func (s *CDCSink) CommitOffset(ctx context.Context, offset cdc.Offset) error {
+	if err := s.Reload(ctx); err != nil {
+		return err
+	}
+	_, tbl := s.props(offset.Driver(), offset)
+	if err := commitProps(ctx, s.tbl, MergeSpec{TableProps: tbl}); err != nil {
+		return err
+	}
+	return s.Reload(ctx)
+}
+
 // prepare turns a batch frame into the frame the merge takes.
 func (s *CDCSink) prepare(ctx context.Context, f *frame.Frame) (*frame.Frame, error) {
 	switch {

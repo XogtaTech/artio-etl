@@ -29,6 +29,7 @@ import (
 	_ "github.com/databricks/databricks-sql-go"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "github.com/microsoft/go-mssqldb"
+	_ "github.com/sijms/go-ora/v2"
 	_ "github.com/snowflakedb/gosnowflake"
 	_ "github.com/trinodb/trino-go-client/trino"
 
@@ -230,6 +231,7 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 	// the authority — host;databaseName=db;UID=x — which url.Parse cannot
 	// read. Normalise them into query parameters first.
 	raw = normaliseSemicolonParams(raw)
+	raw = normaliseOracleJDBC(raw)
 
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -330,6 +332,23 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 			RawQuery: q.Encode(),
 		}).String(), nil
 
+	case "oracle":
+		// go-ora's URL form: oracle://user:password@host:port/service. The
+		// path is the service name (a PDB's, or the CDB's), never a SID.
+		// Passed through url.UserPassword so a user like C##LOGMINER, whose
+		// '#' would otherwise start a fragment, survives.
+		if u.Host == "" || db == "" {
+			return "", "", fmt.Errorf(
+				"CONNECTION_UNAVAILABLE: an oracle connection needs its host and service name, e.g. oracle://host:1521/FREEPDB1")
+		}
+		return "oracle", (&url.URL{
+			Scheme:   "oracle",
+			User:     url.UserPassword(user, pass),
+			Host:     u.Host,
+			Path:     "/" + db,
+			RawQuery: u.Query().Encode(),
+		}).String(), nil
+
 	case "snowflake":
 		if u.Host == "" {
 			return "", "", fmt.Errorf(
@@ -369,11 +388,28 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 		}
 		return "databricks", target, nil
 
+	case "odbc", "db2", "teradata":
+		// Compiled in only with -tags odbcsql; the default build refuses
+		// these with the tag named (odbc_off.go).
+		return odbcDSN(u.Scheme, u, user, pass)
+
 	default:
 		return "", "", fmt.Errorf(
 			"CONNECTION_UNAVAILABLE: %q is not a dialect this engine speaks; "+
-				"supported schemes are postgres, mysql, clickhouse, trino, sqlserver, snowflake and databricks", u.Scheme)
+				"supported schemes are postgres, mysql, clickhouse, trino, sqlserver, oracle, snowflake and databricks "+
+				"(odbc, db2 and teradata with -tags odbcsql)", u.Scheme)
 	}
+}
+
+// normaliseOracleJDBC rewrites the thin driver's spelling,
+// oracle:thin:@//host:1521/service (or oracle:thin:@host:1521/service), into
+// the URL form the rest of dsn reads. Anything else is returned unchanged.
+func normaliseOracleJDBC(raw string) string {
+	rest, ok := strings.CutPrefix(raw, "oracle:thin:@")
+	if !ok {
+		return raw
+	}
+	return "oracle://" + strings.TrimPrefix(rest, "//")
 }
 
 // normaliseSemicolonParams rewrites `scheme://host;p=v;p=v` — the SQL Server
@@ -480,6 +516,9 @@ func openJDBC(
 		db.Close()
 		return nil, jdbcFailure("READ_FAILED", err)
 	}
+	if driver == "oracle" || driver == "odbc" {
+		names = declaredCase(names, cols)
+	}
 
 	// The declared type wins over whatever the driver guesses, so the two
 	// engines agree on a column's type even when the database is vague.
@@ -534,6 +573,24 @@ func openJDBC(
 	rows.Close()
 	batches := readParts(opt.Ctx, db, query, whereOrAnd(hasWhere), parts, fields, kinds, batchRows)
 	return &Streamed{Fields: fields, Dataset: ds, Batches: batches, Residual: residual}, nil
+}
+
+// declaredCase gives each column the spelling the document declared it with.
+// Oracle folds an unquoted identifier to upper case, so a document that reads
+// "id" gets "ID" back; every later stage looks columns up by the declared
+// name. A column the document does not declare keeps what the database says.
+func declaredCase(names []string, cols []contract.Column) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = n
+		for _, c := range cols {
+			if strings.EqualFold(c.Name, n) {
+				out[i] = c.Name
+				break
+			}
+		}
+	}
+	return out
 }
 
 // scanRows drains a result set into batches and hands each to emit. It is the
@@ -868,8 +925,16 @@ func limitSyntax(driver string, limit int) (top, tail string) {
 	if limit <= 0 {
 		return "", ""
 	}
-	if driver == "sqlserver" {
+	switch driver {
+	case "sqlserver":
 		return fmt.Sprintf("TOP (%d) ", limit), ""
+	case "oracle":
+		// 12c's row-limiting clause; ROWNUM would need a wrapping query.
+		return "", fmt.Sprintf(" FETCH FIRST %d ROWS ONLY", limit)
+	case "odbc":
+		// DB2 says FETCH FIRST, Teradata says TOP, and the driver name is
+		// "odbc" for both; the cap is enforced over the stream instead.
+		return "", ""
 	}
 	return "", fmt.Sprintf(" LIMIT %d", limit)
 }

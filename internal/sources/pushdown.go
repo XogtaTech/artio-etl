@@ -268,7 +268,7 @@ func jdbcLiteralFits(col frame.Kind, lit predicate.LitKind, text, driver string)
 	case frame.KindDecimal:
 		return lit == predicate.LitInt || lit == predicate.LitDecimal
 	case frame.KindBool:
-		return lit == predicate.LitBool && driver != "sqlserver"
+		return lit == predicate.LitBool && driver != "sqlserver" && driver != "oracle" && driver != "odbc"
 	case frame.KindString:
 		return lit == predicate.LitString && !strings.ContainsAny(text, "\\\x00")
 	}
