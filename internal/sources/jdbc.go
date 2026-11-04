@@ -502,7 +502,7 @@ func openJDBC(
 	// real queries belong to the readers.
 	describe := query
 	if parts != nil {
-		describe += whereOrAnd(hasWhere) + " false"
+		describe += " " + whereOrAnd(hasWhere) + " false"
 	}
 	rows, err := db.QueryContext(opt.Ctx, describe)
 	if err != nil {
