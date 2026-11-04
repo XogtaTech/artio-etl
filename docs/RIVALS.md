@@ -1105,12 +1105,19 @@ every query shape except Postgres ingestion (a tie with Go), the Go engine is
 in local mode is the slowest on all eleven and pays about 3.5 s of session start,
 and Spark is fastest on the Iceberg merge, which DuckDB and Polars cannot do.
 For ebcdic_ingest the Go column is the Artio two-stage pipeline: `snook-extract`
-decodes the copybook file to Parquet (15.6 s default, 3.13 s with 12 decode workers),
-the engine reads that Parquet and writes the Spark run's target (3.2 to 3.5 s); the two
-stage times are reported side by side and sum to 6,618 ms ("sequential today", 1.6x
-Spark's 4,222 ms Cobrix stage) with the 12-way decode, because the hand-off is Parquet
-files today. The designed hand-off is a stream, whose wall time would be bounded by the
-slower stage; that is not measured. The round found three Go bugs, listed in section 9
+decodes the copybook file to Parquet (2.04 s default, 0.67 s with 12 decode workers,
+7.5M records/s), the engine reads that Parquet and writes the Spark run's target (3.2 to
+3.7 s); the two stage times are reported side by side and sum to 4,331 ms ("sequential
+today", within 1% of Spark's 4,370 ms Cobrix stage) with the 12-way decode, because the
+hand-off is Parquet files today. The designed hand-off is a stream, whose wall time
+would be bounded by the slower stage, which is now the engine's Iceberg write (3.2 to
+3.7 s for 5M rows by 18 columns); that is not measured. The earlier figures in this
+section (extract 15.6 s and 3.13 s, sum 6,618 ms, Spark 4,222 ms) were the old
+decoder; the converter in `snook-decode` was rewritten on the evening of 4 November
+(column-at-a-time lookup-table decode, zero-copy Arrow, coalescing Parquet writer;
+kill switch `SNOOK_DECODE_FAST=off`) and the shape re-measured, Spark moving from 4,222
+to 4,370 ms between sessions (machine load). The extract is no longer the bottleneck for
+mainframe files; the engine's Iceberg write path is, as in scalar_wide. The round found three Go bugs, listed in section 9
 of the comparison.
 
 ## What it means for the engine

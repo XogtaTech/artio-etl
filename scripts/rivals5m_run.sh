@@ -162,11 +162,14 @@ extract_run() {
 # then ebcdic_ingest_engine.pipeline.json casts and writes the target the Spark run writes. Today the
 # hand-off is the files, so the two stage times add up; the designed hand-off is a stream.
 extract_engine() {
-  label=$1; workers=$2
-  extract_run "x$label" "$workers"
+  # own names: extract_run and go_run assign $label and $workers themselves,
+  # and POSIX sh functions share one namespace with their caller.
+  elabel=$1; eworkers=$2
+  extract_run "x$elabel" "$eworkers"
   # the register step is a mode of the runner test binary built by prep
-  R5M_REGISTER=$ROOT/extracted/x$label R5M_DIR=$ROOT/lake-extract-$label "$SCRATCH/runner.test" -test.run Rivals5mRegister -test.count=1 > /dev/null
-  go_run ebcdic_ingest "xengine$label" "$DOCS/ebcdic_ingest_engine.pipeline.json" "$ROOT/lake-extract-$label"
+  rm -rf "$ROOT/lake-extract-$elabel"
+  R5M_REGISTER=$ROOT/extracted/x$elabel R5M_DIR=$ROOT/lake-extract-$elabel "$SCRATCH/runner.test" -test.run Rivals5mRegister -test.count=1 > "$RES/log-register-x$elabel.out"
+  go_run ebcdic_ingest "xengine$elabel" "$DOCS/ebcdic_ingest_engine.pipeline.json" "$ROOT/lake-extract-$elabel"
 }
 
 compare() { # engine reference [shape]

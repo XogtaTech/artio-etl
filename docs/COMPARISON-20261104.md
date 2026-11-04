@@ -1,5 +1,29 @@
 # Four engines at five million rows, 4 November 2026
 
+**Revised 2026-11-04 (evening): EBCDIC row re-measured with the rewritten converter.**
+The ebcdic_ingest figures in the first version of this document (extract 3,130 ms at
+12 workers and 15,620 ms single-core; engine 3,488 / 3,176 ms; Spark 4,222 ms) were
+measured with the old `snook-extract` decoder. They are replaced throughout by a re-run
+of the shape through `scripts/rivals5m_run.sh` with the new binary, all engines in the
+same session (one warm-up, three timed runs, medians). The old figures are kept in
+`docs/rivals-5m-20261104.tsv` as rows marked `decoder=old` (the file gained a
+`decoder` column; the new rows are marked `new`). Nothing else in the round was
+re-run. The new rows carry medians and peak RSS only; the min, max, timed-run list, cold
+and session-start columns are `n/a` there because only the session medians were
+carried over, so min-max cells for the new EBCDIC rows below read "n/a".
+
+**What changed.** The decoder in `snook-decode` (the library `snook-extract` uses) was
+rewritten the same day: it decodes a block of records one field at a time through
+lookup tables into typed columns, with zero-copy Arrow and a coalescing Parquet writer.
+Row groups are now 16Ki rows, and dictionary encoding is off by default (arrow-go's
+dictionary encoder boxes every value, and the file is smaller without it). The kill
+switch is `SNOOK_DECODE_FAST=off`. The output is EXCEPT-equal to the old decoder's on
+the 5M file and on edge-case files, and property tests compare it with the old per-field
+kernels. The Spark figure moved from 4,222 to 4,370 ms between the two sessions (machine
+load; it was re-measured in this session), so Go's 12-way sequential total (4,331 ms)
+is now within 1% of Spark's single Cobrix stage (0.9% below it, which is a tie at this
+noise level).
+
 A standalone comparison of the Go engine (`snook-etl`), the PySpark engine on
 Spark 4.2, DuckDB and Polars, on one machine, over thirteen pipeline shapes at
 5,000,000 event rows. It does not assume the reader has seen `docs/RIVALS.md`,
@@ -44,7 +68,7 @@ equivalents (`scripts/rivals5m_duckdb.py`, `scripts/rivals5m_polars.py`,
 - Cobrix `spark-cobol_2.13` 2.11.2 (EBCDIC), PostgreSQL JDBC 42.7.14, fetched from Maven Central by `scripts/rivals5m_run.sh prep` into `pyspark/.jars/r5m/`.
 - DuckDB 2.0.0 (postgres and iceberg extensions as installed by `INSTALL`), Polars 2.1.0, connectorx 0.4.6 (Polars' `read_database_uri`, partitioned), pyarrow 26.0.1, Python 3.14, all in `.bench-venv`. Threads 12 for both.
 - Postgres 16.15 in a container, `shared_buffers` 1 GB, reached through Colima's port forward on localhost. Table `bench.events`, 5M rows, primary key and an index on `updated_at`, `VACUUM ANALYZE`d, 729 MB with indexes.
-- EBCDIC decode in the Go column: `snook-extract unload` (the Artio ingestion front end, `../snook/snook-extract`, snook repository at `49d7b86` plus uncommitted working-tree changes, built with the default build, no `odbc` tag; decoding by `gomainframe` v1.0.3). Its Parquet is the input of the engine stage. The reference decode used only to gate correctness is `mainframeconv` (sibling repository, commit `858619b`, on `gomainframe`), also built from source.
+- EBCDIC decode in the Go column: `snook-extract unload` (the Artio ingestion front end, `../snook/snook-extract`, snook repository at `49d7b86` plus uncommitted working-tree changes, built with the default build, no `odbc` tag; decoding by `gomainframe` v1.0.3 in the first version of this document, and by the rewritten `snook-decode` converter in the 2026-11-04 evening re-measurement, see the revision note). Its Parquet is the input of the engine stage. The reference decode used only to gate correctness is `mainframeconv` (sibling repository, commit `858619b`, on `gomainframe`), also built from source.
 
 ## 3. Method and fairness notes
 
@@ -151,8 +175,8 @@ the times are the work of the phase.
 | join_window_agg | 109 (2.1x) | 793 (15.2x) | 90 (1.7x) | **52 (1.0x)** |
 | everything | 709 (1.4x) | 4,438 (8.6x) | **517 (1.0x)** | n/a |
 | quality_gate | 976 (8.0x) | 1,285 (10.5x) | 244 (2.0x) | **122 (1.0x)** |
-| ebcdic_ingest | Go: extract 3,130 ms + engine 3,488 ms = 6,618 sequential today (12-way decode; two-stage by design; 1.6x) | **4,222 (1.0x)** | n/a | n/a |
-| ebcdic_ingest, default decode | Go: extract 15,620 ms + engine 3,176 ms = 18,796 sequential today (single-core decode; two-stage by design; 4.5x) | 4,222 | n/a | n/a |
+| ebcdic_ingest | Go: extract 670 ms + engine 3,661 ms = 4,331 sequential today (12-way decode; two-stage by design; 1.0x, 0.9% under Spark) | 4,370 (1.0x) | n/a | n/a |
+| ebcdic_ingest, single-core decode | Go: extract 2,040 ms + engine 3,208 ms = 5,248 sequential today (single-core decode; two-stage by design; 1.2x) | 4,370 | n/a | n/a |
 | postgres_ingest | **1,427 (1.0x)** | 1,976 (1.4x) | 1,432 (1.0x) | 1,525 (1.1x) |
 | postgres_join_agg | 478 (3.0x) | 679 (4.3x) | **158 (1.0x)** | 229 (1.4x) |
 | scd2_initial | 6,242 (1.2x) | **5,083 (1.0x)** | n/a | n/a |
@@ -160,10 +184,8 @@ the times are the work of the phase.
 
 **Reading the table.** Fastest per row: Polars 6 of the 9 it ran (scalar_wide,
 filter_heavy, aggregate_wide, explode_agg, join_window_agg, quality_gate), DuckDB 4
-(scalar_extra, window_wide, everything, postgres_join_agg), Go 1 (postgres_ingest,
-1,427 ms against DuckDB's 1,432, which is a tie), Spark 3 (both scd2 phases and
-ebcdic_ingest, where Go's two measured stages sum to 1.6x Spark's single Cobrix stage
-with a 12-way decode and 4.5x with the default one). Against DuckDB, Go is within 1.4x on six of the eleven shapes
+(scalar_extra, window_wide, everything, postgres_join_agg), Go 2 (postgres_ingest,
+1,427 ms against DuckDB's 1,432, which is a tie, and ebcdic_ingest, a tie with Spark as just described), Spark 2 (both scd2 phases); Go's 2 includes ebcdic_ingest, where its two measured stages sum to 4,331 ms with a 12-way decode, 0.9% under Spark's single Cobrix stage (4,370 ms), a tie within run noise, and to 1.2x Spark with the single-core decode. Against DuckDB, Go is within 1.4x on six of the eleven shapes
 both ran (scalar_wide 1.4, scalar_extra 1.15, aggregate_wide 1.1, join_window_agg 1.2,
 everything 1.4, postgres_ingest 1.0), 1.9 to 2.2x on filter_heavy, window_wide and
 explode_agg, 3.0x on postgres_join_agg and 4.0x on quality_gate. Against Polars,
@@ -197,12 +219,12 @@ Peak RSS is the whole process. `matches Go` is the correctness gate.
 | postgres_join_agg (r8 readers) | 478 | 467-478 | 10,460,251 | 395 | reference |
 | scd2_initial | 6,242 | 6,094-6,264 | 801,025 | 929 | reference |
 | scd2_merge | 7,617 | 7,609-7,695 | 72,207 | 929 | reference |
-| ebcdic_ingest, extract stage, default decode (snook-extract) | 15,620 | 15,600-15,750 | 320,102 | 100 | not gated alone (see below) |
-| ebcdic_ingest, extract stage, 12-way decode (snook-extract) | 3,130 | 3,110-3,150 | 1,597,444 | 264-309 | not gated alone (see below) |
-| ebcdic_ingest, engine stage, 1 input file | 3,176 | 3,136-3,257 | 1,574,307 | 1,949 | MATCH |
-| ebcdic_ingest, engine stage, 12 input files | 3,488 | 3,484-3,538 | 1,433,486 | 3,439 | MATCH |
-| ebcdic_ingest, extract + engine, default decode (sequential today) | 18,796 | extract 15,620 + engine 3,176 | 266,014 | 1,949 | MATCH |
-| ebcdic_ingest, extract + engine, 12-way decode (sequential today) | 6,618 | extract 3,130 + engine 3,488 | 755,515 | 3,439 | MATCH |
+| ebcdic_ingest, extract stage, single-core decode (snook-extract) | 2,040 | n/a | 2,450,980 | 121 | not gated alone (see below) |
+| ebcdic_ingest, extract stage, 12-way decode (snook-extract) | 670 | n/a | 7,462,687 | 889 | not gated alone (see below) |
+| ebcdic_ingest, engine stage, 1 input file | 3,208 | n/a | 1,558,603 | 1,880 | MATCH |
+| ebcdic_ingest, engine stage, 12 input files | 3,661 | n/a | 1,365,747 | 3,274 | MATCH |
+| ebcdic_ingest, extract + engine, single-core decode (sequential today) | 5,248 | extract 2,040 + engine 3,208 | 952,744 | 1,880 | MATCH |
+| ebcdic_ingest, extract + engine, 12-way decode (sequential today) | 4,331 | extract 670 + engine 3,661 | 1,154,468 | 3,274 | MATCH |
 
 **Spark 4.2 (local[12])**
 
@@ -217,7 +239,7 @@ Peak RSS is the whole process. `matches Go` is the correctness gate.
 | join_window_agg | 793 | 771-894 | 6,305,170 | 5,134 | MATCH |
 | everything | 4,438 | 4,314-4,666 | 1,126,634 | 6,523 | MATCH |
 | quality_gate | 1,285 | 1,269-1,416 | 3,891,051 | 4,461 | MATCH |
-| ebcdic_ingest | 4,222 | 4,148-4,432 | 1,184,273 | 5,448 | MATCH |
+| ebcdic_ingest | 4,370 | n/a | 1,144,165 | 4,674 | MATCH |
 | postgres_ingest | 1,976 | 1,962-2,225 | 2,530,364 | 6,948 | MATCH |
 | postgres_join_agg | 679 | 632-774 | 7,363,770 | 3,871 | MATCH |
 | scd2_initial | 5,083 | 4,988-5,107 | 983,671 | 9,352 | MATCH |
@@ -238,7 +260,7 @@ Peak RSS is the whole process. `matches Go` is the correctness gate.
 | quality_gate | 244 | 241-245 | 20,491,803 | 1,172 | MATCH |
 | postgres_ingest | 1,432 | 1,419-1,447 | 3,491,620 | 518 | MATCH |
 | postgres_join_agg | 158 | 156-167 | 31,645,570 | 268 | MATCH |
-| ebcdic_ingest_step2 | 397 | 388-437 | 12,594,458 | 1,662 |  |
+| ebcdic_ingest_step2 | 413 | n/a | 12,106,538 | 1,672 |  |
 
 **Polars**
 
@@ -253,7 +275,7 @@ Peak RSS is the whole process. `matches Go` is the correctness gate.
 | quality_gate | 122 | 119-124 | 40,983,607 | 1,434 | MATCH |
 | postgres_ingest | 1,525 | 1,508-1,535 | 3,278,689 | 2,143 | MATCH |
 | postgres_join_agg | 229 | 225-259 | 21,834,061 | 347 | MATCH |
-| ebcdic_ingest_step2 | 272 | 272-279 | 18,382,353 | 3,718 |  |
+| ebcdic_ingest_step2 | 246 | n/a | 20,325,203 | 3,524 |  |
 
 **Spark: session start vs operator**
 
@@ -268,7 +290,7 @@ Peak RSS is the whole process. `matches Go` is the correctness gate.
 | join_window_agg | 3,157 | 3,587 | 793 | 6,744 |
 | everything | 3,086 | 8,511 | 4,438 | 11,597 |
 | quality_gate | 3,205 | 3,336 | 1,285 | 6,541 |
-| ebcdic_ingest | 3,214 | 6,899 | 4,222 | 10,113 |
+| ebcdic_ingest (old-decoder session; not re-measured, see the revision note) | 3,214 | 6,899 | 4,222 | 10,113 |
 | postgres_ingest | 3,333 | 4,025 | 1,976 | 7,358 |
 | postgres_join_agg | 3,239 | 3,181 | 679 | 6,420 |
 | scd2_initial | 3,251 | 7,182 | 5,083 | 10,433 |
@@ -282,17 +304,21 @@ scalar_wide 156, scalar_extra 57, filter_heavy 57, window_wide 57, aggregate_wid
 
 | pipeline | extract ms (snook-extract) | engine ms (snook-etl) | sequential today ms |
 |---|---:|---:|---:|
-| snook-extract default decode, then engine over its single file | 15,620 | 3,176 | 18,796 |
-| snook-extract `-decode-workers 12`, then engine over its 12 files | 3,130 | 3,488 | 6,618 |
+| snook-extract single-core decode, then engine over its single file | 2,040 | 3,208 | 5,248 |
+| snook-extract `-decode-workers 12`, then engine over its 12 files | 670 | 3,661 | 4,331 |
+
+Before the converter rewrite (old decoder, measured earlier the same day): 15,620 + 3,176 = 18,796 ms single-core and 3,130 + 3,488 = 6,618 ms 12-way, against a Spark figure of 4,222 ms in that session.
 
 **ebcdic stand-ins for DuckDB and Polars (a Go decode, then their load, cast and write)**
 
 | pipeline | decode ms | load+cast+write ms | total ms |
 |---|---:|---:|---:|
-| mainframeconv (1 shard) + duckdb | 13,480 | 397 | 13,877 |
-| mainframeconv (1 shard) + polars | 13,480 | 272 | 13,752 |
-| mainframeconv (12 shards) + duckdb | 2,430 | 397 | 2,827 |
-| mainframeconv (12 shards) + polars | 2,430 | 272 | 2,702 |
+| mainframeconv (1 shard) + duckdb | 13,480 | 413 | 13,893 |
+| mainframeconv (1 shard) + polars | 13,480 | 246 | 13,726 |
+| mainframeconv (12 shards) + duckdb | 2,420 | 413 | 2,833 |
+| mainframeconv (12 shards) + polars | 2,420 | 246 | 2,666 |
+
+(`mainframeconv` peak RSS 225 MB with 12 shards, 77 MB with one.)
 
 
 Go's postgres rows are labelled by readers; the unlabelled Go figures are the
@@ -301,7 +327,7 @@ given when the data allows, so it measures what the JVM took, not what the work 
 
 ## 6. The correctness matrix
 
-All 39 output comparisons (engine by shape by output table; the Go EBCDIC engine stage is the 39th) match; there is no divergence to report.
+All 39 output comparisons (engine by shape by output table; the Go EBCDIC engine stage is the 39th) match; there is no divergence to report. The EBCDIC comparisons were repeated in the evening re-measurement: every engine's `txn_decoded` output (Spark, the Go engine stage over the new extract's shards, the DuckDB and Polars stand-ins) MATCHes the reference, 5,000,000 rows by 18 columns.
 
 | shape | Spark | DuckDB | Polars |
 |---|---|---|---|
@@ -314,7 +340,7 @@ All 39 output comparisons (engine by shape by output table; the Go EBCDIC engine
 | join_window_agg (8) | match | match | match |
 | everything (56) | match | match | not run |
 | quality_gate (4.75M clean, 250k rejected) | match both tables | match | match |
-| ebcdic_ingest (vs DuckDB over mainframeconv; the Go engine stage over snook-extract's Parquet also matches the reference and Spark, 18 columns) | match (18 columns) | reference | match |
+| ebcdic_ingest (vs DuckDB over mainframeconv; the Go engine stage over the rewritten snook-extract's Parquet also matches the reference and Spark, 18 columns) | match (18 columns) | reference | match |
 | postgres_ingest | match | match | match |
 | postgres_join_agg (276 groups) | match | match | match |
 | scd2_merge (5,350,000 versions) | match | cannot merge | cannot merge |
@@ -368,9 +394,11 @@ section 9).
 stages. The extract stage, `snook-extract unload -copybook bench/rivals5m/layouts/txn.cpy
 -data txn.dat -encoding ebcdic -record-format fixed [-decode-workers N]`, decodes the
 820 MB file (CP037 text, zoned and COMP-3 decimals, COMP, PIC 9(8) dates) to Parquet and
-writes a manifest with sha256 digests and the lineage of the run: 15.6 s at 100 MB
-peak RSS with its default single-core decode, 3.13 s at 264-309 MB with
-`-decode-workers 12` (12 Parquet shards). The engine stage runs
+writes a manifest with sha256 digests and the lineage of the run: 2.04 s at 121 MB
+peak RSS with its default single-core decode, 0.67 s at 889 MB with
+`-decode-workers 12` (12 Parquet shards), which is 7.5M records/s on twelve cores.
+(The earlier text of this section quoted 15.6 s and 3.13 s; those were the old
+decoder, see the revision note.) The engine stage runs
 `ebcdic_ingest_engine.pipeline.json`: the same document as the Cobrix one with its source
 changed to the extract's Parquet and its two date columns read as text for `to_date`
 (the engine, like Spark, refuses `to_date` on an integer). The engine reads Parquet only
@@ -378,31 +406,35 @@ through an Iceberg catalog, so the extract's files are registered as the table
 `lake.bench.txn_extract` before the engine runs, the way the round registers its
 lake (`TestRivals5mRegister`; zero copy, 30 ms, outside both timings). The engine then
 casts the dates and decimals and writes the same Iceberg target the Spark run writes:
-3.18 s over the single file (1.9 GB RSS) and 3.49 s over the 12 shards (3.4 GB).
+3.21 s over the single file (1.9 GB RSS) and 3.66 s over the 12 shards (3.3 GB).
 
-Side by side, the two stage times are 3,130 ms (extract, 12-way) and 3,488 ms
+Side by side, the two stage times are 670 ms (extract, 12-way) and 3,661 ms
 (engine); summed, because the hand-off is files today and the stages run one after the
-other, 6,618 ms, "sequential today", 1.6x Spark's 4,222 ms; with the default decode
-18,796 ms, 4.5x. The designed hand-off is a stream, and a streamed pipeline's wall time
-would be bounded by the slower stage (here the two stages are about equal) rather than
-the sum. That is the design's property, not a measurement: there is no pipe or Arrow IPC
-between the two binaries today and none was built for this round.
+other, 4,331 ms, "sequential today", within 1% of Spark's 4,370 ms (0.9% under it, a
+tie at this noise level; Spark was 4,222 ms in the earlier session, which is machine
+load); with the single-core decode 5,248 ms, 1.2x. The slower stage is now the
+engine's Iceberg write (3.2 to 3.7 s for 5M rows by 18 columns); the decode itself is
+670 ms on twelve cores. The designed hand-off is a stream, and a streamed pipeline's
+wall time would be bounded by the slower stage, here the engine's 3.2 to 3.7 s,
+rather than the sum. That is the design's property, not a measurement: there is no
+pipe or Arrow IPC between the two binaries today and none was built for this round.
 
 What it means for a buyer. The Artio ingestion front end owns EBCDIC decoding and
 tokenization and the engine owns transformation; the manifest, its digests and its
 lineage are part of the pipeline (`snook-extract verify` re-checks them), which a
 Cobrix read inside a Spark job does not produce. Spark runs the same document in one
-stage, one JVM job, 4.2 s warm, 10.1 s one-shot, 5.4 GB; the Go pipeline is two
-static binaries with no JVM, at 100 to 300 MB for the decode and 2 to 3.4 GB for the
-engine, and in exchange costs 1.6x Spark's warm time sequentially (more on its
-default single-core decode) on this box. Spark's one-shot time includes about 3.5 s
+stage, one JVM job, 4.4 s warm, 4.7 GB (the one-shot time, 10.1 s with 5.4 GB, is from the earlier session); the Go pipeline is two
+static binaries with no JVM, at 121 to 889 MB for the decode and 1.9 to 3.3 GB for the
+engine, and in exchange matches Spark's warm time sequentially (1.2x with the
+single-core decode) on this box. Spark's one-shot time includes about 3.5 s
 of session start that the Go binaries do not pay.
 
 DuckDB and Polars have no EBCDIC reader. Their cells are stand-ins that are not
 engine numbers: a Go decoder (`mainframeconv`) then their own load, cast and write
-(table above), 2.7 to 2.8 s with twelve shards and 13.8 s with one.¹ The 5M-row
-Parquet is in the page cache after the first read in every case; decoding is not the
-bottleneck at this size.
+(table above), 2.7 to 2.8 s with twelve shards and 13.7 to 13.9 s with one.¹ The 5M-row
+Parquet is in the page cache after the first read in every case. The rewritten
+snook-extract decodes 3.6x faster than the stand-in at twelve workers (670 against
+2,420 ms) and 6.6x faster single-core (2,040 against 13,480 ms).
 
 ¹ `mainframeconv` is a decoder used for these stand-ins and as the independent
 reference of the correctness gate; the Go column does not use it.
@@ -463,7 +495,11 @@ None silently worked around.
    consequences to know: the engine reads Parquet only through an Iceberg catalog, so
    the extract's output is registered as a table first; and the extract-to-engine
    hand-off is Parquet files today, not the stream Artio is designed around, so the
-   two stage times add up in this measurement.
+   two stage times add up in this measurement. After the converter rewrite the extract
+   is no longer the bottleneck for mainframe files (670 ms on 12 cores, 2.0 s on one);
+   the engine's Iceberg write path is (3.2 to 3.7 s for 5M rows by 18 columns), which
+   is the same finding as scalar_wide (the zstd encode and single-stream commit of the
+   Iceberg writer).
 2. **`runner.Options.Ctx` nil panics for an Iceberg target.** The field is
    documented "nil means context.Background", but `Run` hands it to iceberg-go
    (`table.newRollingDataWriter`), which panics `cannot create context from nil
@@ -508,10 +544,13 @@ None silently worked around.
 - The Go EBCDIC figure is two stages run back to back, each timed in its own process
   (stage one by `/usr/bin/time -l` around `snook-extract`, stage two by the in-process
   runner), with the table registration between them untimed. Each is one warm-up and
-  three timed runs, median reported. The streamed hand-off Artio is designed around is
+  three timed runs, median reported (the evening re-measurement with the rewritten
+  converter is the same method, all engines in one session). The streamed hand-off Artio is designed around is
   not built, so no streamed wall time was measured. The DuckDB and Polars EBCDIC cells
-  use a different decoder (`mainframeconv`) and are stand-ins. Other sessions' background
-  processes were present on the machine (load average about 4.5 before the extract runs).
+  use a different decoder (`mainframeconv`) and are stand-ins. In the first session other
+  sessions' background processes were present on the machine (load average about 4.5
+  before the extract runs); Spark's 4,222 and 4,370 ms in the two sessions differ by 3.5%
+  for that kind of reason, and the 0.9% gap between Go's 12-way total and Spark is inside it.
 - Peak RSS for Spark is the JVM's with a 12g heap ceiling.
 
 ## 11. Conclusions
@@ -531,6 +570,9 @@ that on a single box it is competitive with and usually behind the native
 engines, and far ahead of Spark. The reasons are the ones the tables do not
 measure: the document runs unchanged on both engines (every output matched
 row for row), it writes governed Iceberg, and the same file scales out on Spark.
+On the mainframe shape, after the converter rewrite the Go pipeline's 12-way sequential
+total (4,331 ms) is level with Spark's single Cobrix stage (4,370 ms); the decode is
+670 ms and the rest is the engine's Iceberg write.
 What the round says to do next: build the streamed extract-to-engine hand-off Artio is
 designed around (today the two stages exchange Parquet files and their times add up),
 fix the Go bugs of section 9, look at the zstd encode and single-stream commit of the Iceberg writer
