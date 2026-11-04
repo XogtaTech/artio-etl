@@ -1,0 +1,12 @@
+{
+  "connections": {
+    "pg": {
+      "url": "jdbc:postgresql://localhost:54329/bench",
+      "driver": "org.postgresql.Driver",
+      "properties": {"user": "bench", "password": "bench"}
+    },
+    "mainframe_landing": {
+      "url": "file:///tmp/rivals5m/ebcdic"
+    }
+  }
+}

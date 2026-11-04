@@ -1,0 +1,84 @@
+{
+  "pipeline": {
+    "blocks": [
+      {
+        "columns": [
+          {
+            "keep": true,
+            "name": "event_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "tags",
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "keep": true,
+            "name": "price",
+            "type": "double"
+          }
+        ],
+        "generator": {
+          "as": [
+            "tag"
+          ],
+          "column": "tags",
+          "dropInput": true,
+          "fn": "explode"
+        },
+        "name": "df_events",
+        "source": {
+          "catalog": "lake",
+          "kind": "iceberg",
+          "table": "bench.events"
+        }
+      }
+    ],
+    "joins": [
+      {
+        "aggregates": [
+          {
+            "alias": "n",
+            "column": "event_id",
+            "fn": "count"
+          },
+          {
+            "alias": "n_events",
+            "column": "event_id",
+            "distinct": true,
+            "fn": "count"
+          },
+          {
+            "alias": "sum_price",
+            "column": "price",
+            "fn": "sum"
+          }
+        ],
+        "filters": [
+          "tag IS NOT NULL"
+        ],
+        "groupBy": [
+          "tag"
+        ],
+        "left": "df_events",
+        "name": "df_tags",
+        "type": "passthrough"
+      }
+    ],
+    "name": "fn_explode_agg",
+    "targets": [
+      {
+        "block": "df_tags",
+        "catalog": "out",
+        "format": "iceberg",
+        "load": {
+          "mode": "overwrite",
+          "strategy": "table"
+        },
+        "table": "out.fn_explode_agg"
+      }
+    ]
+  },
+  "version": "1.7"
+}

@@ -1,0 +1,125 @@
+{
+  "pipeline": {
+    "blocks": [
+      {
+        "columns": [
+          {
+            "keep": true,
+            "name": "event_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "cust_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "amount_cents",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "region",
+            "type": "string"
+          },
+          {
+            "keep": true,
+            "name": "email",
+            "type": "string"
+          },
+          {
+            "keep": true,
+            "name": "qty",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "price",
+            "type": "double"
+          },
+          {
+            "keep": true,
+            "name": "discount",
+            "type": "double"
+          },
+          {
+            "alias": "email_lower",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "fn": "lower"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "region_lower",
+            "keep": true,
+            "name": "region",
+            "transform": {
+              "fn": "lower"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "month",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "month"
+            },
+            "type": "timestamp"
+          }
+        ],
+        "filters": [
+          "event_id \u003e= 1000",
+          "event_id \u003c 4999000",
+          "amount_cents \u003e -40000",
+          "amount_cents \u003c= 45000",
+          "region \u003c\u003e 'MEA'",
+          "region IN ('US','EU','APAC','LATAM','UK','CA')",
+          "updated_at \u003e= '2026-01-15'",
+          "updated_at \u003c '2026-12-01'",
+          "cust_id BETWEEN 10 AND 249990",
+          "qty \u003e= 2"
+        ],
+        "name": "df_events",
+        "source": {
+          "catalog": "lake",
+          "kind": "iceberg",
+          "table": "bench.events"
+        }
+      }
+    ],
+    "joins": [
+      {
+        "filters": [
+          "email LIKE 'User%9@example.com' OR email LIKE '%1@Example.COM' OR email LIKE '%3@Example.COM'",
+          "email RLIKE '^User[0-9]*[1-8]@'",
+          "qty IN (2, 4, 6, 8, 10, 12, 14, 16, 18, 20)",
+          "price BETWEEN 100 AND 1100",
+          "CASE WHEN amount_cents IS NULL THEN 0 WHEN amount_cents \u003c 0 THEN 1 ELSE 2 END \u003c\u003e 1",
+          "discount IS DISTINCT FROM 0.05",
+          "(amount_cents * qty) % 3 = 0"
+        ],
+        "left": "df_events",
+        "name": "df_filtered",
+        "type": "passthrough"
+      }
+    ],
+    "name": "fn_filter_heavy",
+    "targets": [
+      {
+        "block": "df_filtered",
+        "catalog": "out",
+        "format": "iceberg",
+        "load": {
+          "mode": "overwrite",
+          "strategy": "table"
+        },
+        "table": "out.fn_filter_heavy"
+      }
+    ]
+  },
+  "version": "1.7"
+}

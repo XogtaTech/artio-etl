@@ -1,0 +1,434 @@
+{
+  "pipeline": {
+    "blocks": [
+      {
+        "columns": [
+          {
+            "keep": true,
+            "name": "cust_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "amount_cents",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "price",
+            "type": "double"
+          },
+          {
+            "keep": true,
+            "name": "qty",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "flag",
+            "type": "boolean"
+          },
+          {
+            "alias": "email_lower",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "fn": "lower"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "region_upper",
+            "keep": true,
+            "name": "region",
+            "transform": {
+              "fn": "upper"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "domain",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "@"
+                },
+                {
+                  "kind": "literal",
+                  "value": 2
+                }
+              ],
+              "fn": "split_part"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "note_ref",
+            "keep": true,
+            "name": "note",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "ref=([A-Z]+-[0-9]+)"
+                },
+                {
+                  "kind": "literal",
+                  "value": 1
+                }
+              ],
+              "fn": "regexp_extract"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "note_words",
+            "keep": true,
+            "name": "note",
+            "transform": {
+              "fn": "initcap"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "email_len",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "fn": "length"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "email_md5",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "fn": "md5"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "mon",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "month"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "dow",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "dayofweek"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "day",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "date"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "shipped",
+            "keep": true,
+            "name": "ship_date",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "yyyy-MM-dd"
+                }
+              ],
+              "fn": "to_date"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "price_r",
+            "keep": true,
+            "name": "price",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 2
+                }
+              ],
+              "fn": "round"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "amount_abs",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "fn": "abs"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "amount_c",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 0
+                }
+              ],
+              "fn": "coalesce"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "kind",
+            "keep": true,
+            "name": "payload",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "$.k"
+                }
+              ],
+              "fn": "get_json_object"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "n_tags",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "fn": "array_size"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "recency",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "row_number",
+              "window": {
+                "orderBy": [
+                  {
+                    "column": "updated_at",
+                    "desc": true
+                  }
+                ],
+                "partitionBy": [
+                  "cust_id"
+                ]
+              }
+            },
+            "type": "timestamp"
+          }
+        ],
+        "filters": [
+          "amount_cents \u003e -45000",
+          "region \u003c\u003e 'MEA'",
+          "qty \u003e= 2",
+          "updated_at \u003e= '2026-01-15'"
+        ],
+        "name": "df_events",
+        "source": {
+          "catalog": "lake",
+          "kind": "iceberg",
+          "table": "bench.events"
+        }
+      },
+      {
+        "columns": [
+          {
+            "keep": true,
+            "name": "cust_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "home_region",
+            "type": "string"
+          },
+          {
+            "keep": true,
+            "name": "balance",
+            "type": "double"
+          },
+          {
+            "alias": "segment_u",
+            "keep": true,
+            "name": "segment",
+            "transform": {
+              "fn": "upper"
+            },
+            "type": "string"
+          }
+        ],
+        "name": "df_customers",
+        "source": {
+          "catalog": "lake",
+          "kind": "iceberg",
+          "table": "bench.customers"
+        }
+      }
+    ],
+    "joins": [
+      {
+        "filters": [
+          "recency \u003c= 5",
+          "email_lower LIKE '%example.com'",
+          "price_r BETWEEN 10 AND 1200"
+        ],
+        "left": "df_events",
+        "name": "df_kept",
+        "type": "passthrough"
+      },
+      {
+        "aggregates": [
+          {
+            "alias": "n",
+            "column": "cust_id",
+            "fn": "count"
+          },
+          {
+            "alias": "n_cust",
+            "column": "cust_id",
+            "distinct": true,
+            "fn": "count"
+          },
+          {
+            "alias": "sum_abs",
+            "column": "amount_abs",
+            "fn": "sum"
+          },
+          {
+            "alias": "avg_price",
+            "column": "price_r",
+            "fn": "avg"
+          },
+          {
+            "alias": "sd_price",
+            "column": "price_r",
+            "fn": "stddev_samp"
+          },
+          {
+            "alias": "max_abs",
+            "column": "amount_abs",
+            "fn": "max"
+          },
+          {
+            "alias": "max_len",
+            "column": "email_len",
+            "fn": "max"
+          },
+          {
+            "alias": "tags_total",
+            "column": "n_tags",
+            "fn": "sum"
+          },
+          {
+            "alias": "avg_balance",
+            "column": "balance",
+            "fn": "avg"
+          },
+          {
+            "alias": "n_flag",
+            "column": "flag",
+            "fn": "count_if"
+          },
+          {
+            "alias": "max_kind",
+            "column": "kind",
+            "fn": "max"
+          },
+          {
+            "alias": "min_region",
+            "column": "region_upper",
+            "fn": "min"
+          },
+          {
+            "alias": "max_segment",
+            "column": "segment_u",
+            "fn": "max"
+          },
+          {
+            "alias": "max_domain",
+            "column": "domain",
+            "fn": "max"
+          },
+          {
+            "alias": "max_ref",
+            "column": "note_ref",
+            "fn": "max"
+          },
+          {
+            "alias": "max_words",
+            "column": "note_words",
+            "fn": "max"
+          },
+          {
+            "alias": "max_md5",
+            "column": "email_md5",
+            "fn": "max"
+          },
+          {
+            "alias": "min_shipped",
+            "column": "shipped",
+            "fn": "min"
+          },
+          {
+            "alias": "max_dow",
+            "column": "dow",
+            "fn": "max"
+          },
+          {
+            "alias": "max_day",
+            "column": "day",
+            "fn": "max"
+          }
+        ],
+        "groupBy": [
+          "home_region",
+          "mon"
+        ],
+        "having": [
+          "n \u003e 0"
+        ],
+        "left": "df_kept",
+        "name": "df_joined",
+        "right": "df_customers",
+        "type": "inner",
+        "using": [
+          "cust_id"
+        ]
+      }
+    ],
+    "name": "fn_everything",
+    "targets": [
+      {
+        "block": "df_joined",
+        "catalog": "out",
+        "format": "iceberg",
+        "load": {
+          "mode": "overwrite",
+          "strategy": "table"
+        },
+        "table": "out.fn_everything"
+      }
+    ]
+  },
+  "version": "1.7"
+}

@@ -21,21 +21,8 @@ import resource
 import time
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--dir", required=True)
-    ap.add_argument("--threads", type=int, default=12)
-    ap.add_argument("--reps", type=int, default=4)
-    ap.add_argument("--shapes", default="")
-    args = ap.parse_args()
-    os.environ["POLARS_MAX_THREADS"] = str(args.threads)
-    import polars as pl
-
-    ev = sorted(glob.glob(os.path.join(args.dir, "lake", "**", "events", "**", "*.parquet"), recursive=True))
-    cu = sorted(glob.glob(os.path.join(args.dir, "lake", "**", "customers", "**", "*.parquet"), recursive=True))
-    events = pl.scan_parquet(ev)
-    customers = pl.scan_parquet(cu)
-    n = events.select(pl.len()).collect().item()
+def make_plans(pl, events, customers, n):
+    """The Polars plans of the six idiomatic shapes, lazily, over the two scans."""
     custs = max(n // 20, 1)
     C = pl.col
 
@@ -204,6 +191,25 @@ def main() -> None:
         "scalar_wide": scalar_wide, "filter_heavy": filter_heavy, "window_wide": window_wide,
         "aggregate_wide": aggregate_wide, "explode_agg": explode_agg, "join_window_agg": join_window_agg,
     }
+    return plans
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dir", required=True)
+    ap.add_argument("--threads", type=int, default=12)
+    ap.add_argument("--reps", type=int, default=4)
+    ap.add_argument("--shapes", default="")
+    args = ap.parse_args()
+    os.environ["POLARS_MAX_THREADS"] = str(args.threads)
+    import polars as pl
+
+    ev = sorted(glob.glob(os.path.join(args.dir, "lake", "**", "events", "**", "*.parquet"), recursive=True))
+    cu = sorted(glob.glob(os.path.join(args.dir, "lake", "**", "customers", "**", "*.parquet"), recursive=True))
+    events = pl.scan_parquet(ev)
+    customers = pl.scan_parquet(cu)
+    n = events.select(pl.len()).collect().item()
+    plans = make_plans(pl, events, customers, n)
     want = {s for s in args.shapes.split(",") if s}
     out = os.path.join(args.dir, "out-fn", "polars")
     os.makedirs(out, exist_ok=True)

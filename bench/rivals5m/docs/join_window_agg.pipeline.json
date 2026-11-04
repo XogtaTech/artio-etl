@@ -1,0 +1,150 @@
+{
+  "pipeline": {
+    "blocks": [
+      {
+        "columns": [
+          {
+            "keep": true,
+            "name": "cust_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "amount_cents",
+            "type": "bigint"
+          },
+          {
+            "alias": "recency",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "row_number",
+              "window": {
+                "orderBy": [
+                  {
+                    "column": "updated_at",
+                    "desc": true
+                  }
+                ],
+                "partitionBy": [
+                  "cust_id"
+                ]
+              }
+            },
+            "type": "timestamp"
+          }
+        ],
+        "name": "df_events",
+        "source": {
+          "catalog": "lake",
+          "kind": "iceberg",
+          "table": "bench.events"
+        }
+      },
+      {
+        "columns": [
+          {
+            "keep": true,
+            "name": "cust_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "home_region",
+            "type": "string"
+          },
+          {
+            "keep": true,
+            "name": "balance",
+            "type": "double"
+          }
+        ],
+        "name": "df_customers",
+        "source": {
+          "catalog": "lake",
+          "kind": "iceberg",
+          "table": "bench.customers"
+        }
+      }
+    ],
+    "joins": [
+      {
+        "filters": [
+          "recency \u003c= 3"
+        ],
+        "left": "df_events",
+        "name": "df_recent",
+        "type": "passthrough"
+      },
+      {
+        "aggregates": [
+          {
+            "alias": "total_cents",
+            "column": "amount_cents",
+            "fn": "sum"
+          },
+          {
+            "alias": "avg_balance",
+            "column": "balance",
+            "fn": "avg"
+          },
+          {
+            "alias": "events",
+            "column": "cust_id",
+            "fn": "count"
+          },
+          {
+            "alias": "custs",
+            "column": "cust_id",
+            "distinct": true,
+            "fn": "count"
+          },
+          {
+            "alias": "min_cents",
+            "column": "amount_cents",
+            "fn": "min"
+          },
+          {
+            "alias": "max_cents",
+            "column": "amount_cents",
+            "fn": "max"
+          },
+          {
+            "alias": "sd_cents",
+            "column": "amount_cents",
+            "fn": "stddev_samp"
+          },
+          {
+            "alias": "max_balance",
+            "column": "balance",
+            "fn": "max"
+          }
+        ],
+        "groupBy": [
+          "home_region"
+        ],
+        "left": "df_recent",
+        "name": "df_rollup",
+        "right": "df_customers",
+        "type": "inner",
+        "using": [
+          "cust_id"
+        ]
+      }
+    ],
+    "name": "fn_join_window_agg",
+    "targets": [
+      {
+        "block": "df_rollup",
+        "catalog": "out",
+        "format": "iceberg",
+        "load": {
+          "mode": "overwrite",
+          "strategy": "table"
+        },
+        "table": "out.fn_join_window_agg"
+      }
+    ]
+  },
+  "version": "1.7"
+}

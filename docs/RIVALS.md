@@ -1090,6 +1090,23 @@ but they are not strictly "no slower"; the other three are faster.
   copy.
 - Peak RSS: reduce the read-ahead's and the collected frames' footprint.
 
+## Fifth round: four engines at five million rows
+
+4 November 2026. The Go engine, the PySpark engine on Spark 4.2, DuckDB and Polars
+over thirteen shapes at 5M rows, including Spark as a measured engine and the
+first Postgres, EBCDIC, Iceberg-merge and quality-gate shapes. Full write-up:
+`docs/COMPARISON-20261104.md`; raw numbers `docs/rivals-5m-20261104.tsv`;
+harness `scripts/rivals5m_run.sh`, documents `bench/rivals5m/docs/`.
+
+In one paragraph: every output matched the Go engine's row for row (38 output
+comparisons, scd2 across 5,350,000 versions); Polars and DuckDB are fastest on
+every query shape except Postgres ingestion (a tie with Go), the Go engine is
+1.0 to 3.0x DuckDB on ten of eleven shapes and 4.0x on the quality gate, Spark
+in local mode is the slowest on all eleven and pays about 3.5 s of session start,
+and Spark is fastest on the Iceberg merge, which DuckDB and Polars cannot do.
+The Go engine cannot run the EBCDIC document (no file source) and the round found
+three Go bugs, listed in section 9 of the comparison.
+
 ## What it means for the engine
 
 The single-box claim now has a number to beat, and it is not Spark's. The

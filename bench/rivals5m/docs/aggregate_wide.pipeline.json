@@ -1,0 +1,250 @@
+{
+  "pipeline": {
+    "blocks": [
+      {
+        "columns": [
+          {
+            "keep": true,
+            "name": "event_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "cust_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "amount_cents",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "region",
+            "type": "string"
+          },
+          {
+            "keep": true,
+            "name": "qty",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "price",
+            "type": "double"
+          },
+          {
+            "keep": true,
+            "name": "flag",
+            "type": "boolean"
+          },
+          {
+            "keep": true,
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "keep": true,
+            "name": "updated_at",
+            "type": "timestamp"
+          },
+          {
+            "alias": "day",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "date"
+            },
+            "type": "timestamp"
+          }
+        ],
+        "name": "df_events",
+        "source": {
+          "catalog": "lake",
+          "kind": "iceberg",
+          "table": "bench.events"
+        }
+      }
+    ],
+    "joins": [
+      {
+        "aggregates": [
+          {
+            "alias": "n_rows",
+            "column": "event_id",
+            "fn": "count"
+          },
+          {
+            "alias": "n_amount",
+            "column": "amount_cents",
+            "fn": "count"
+          },
+          {
+            "alias": "n_cust",
+            "column": "cust_id",
+            "distinct": true,
+            "fn": "count"
+          },
+          {
+            "alias": "sum_amount",
+            "column": "amount_cents",
+            "fn": "sum"
+          },
+          {
+            "alias": "avg_price",
+            "column": "price",
+            "fn": "avg"
+          },
+          {
+            "alias": "min_amount",
+            "column": "amount_cents",
+            "fn": "min"
+          },
+          {
+            "alias": "max_price",
+            "column": "price",
+            "fn": "max"
+          },
+          {
+            "alias": "sd_price",
+            "column": "price",
+            "fn": "stddev_samp"
+          },
+          {
+            "alias": "var_price",
+            "column": "price",
+            "fn": "var_pop"
+          },
+          {
+            "alias": "med_price",
+            "column": "price",
+            "fn": "median"
+          },
+          {
+            "alias": "p50_price",
+            "args": [
+              {
+                "kind": "literal",
+                "value": 0.5
+              }
+            ],
+            "column": "price",
+            "fn": "percentile_approx"
+          },
+          {
+            "alias": "set_qty",
+            "column": "qty",
+            "fn": "collect_set"
+          },
+          {
+            "alias": "any_region",
+            "column": "region",
+            "fn": "any_value"
+          },
+          {
+            "alias": "price_at_last",
+            "args": [
+              {
+                "kind": "column",
+                "value": "event_id"
+              }
+            ],
+            "column": "price",
+            "fn": "max_by"
+          },
+          {
+            "alias": "cust_at_first",
+            "args": [
+              {
+                "kind": "column",
+                "value": "updated_at"
+              }
+            ],
+            "column": "cust_id",
+            "fn": "min_by"
+          },
+          {
+            "alias": "n_flag",
+            "column": "flag",
+            "fn": "count_if"
+          },
+          {
+            "alias": "codes",
+            "args": [
+              {
+                "kind": "literal",
+                "value": ","
+              }
+            ],
+            "column": "code",
+            "fn": "listagg"
+          },
+          {
+            "alias": "corr_price_amount",
+            "args": [
+              {
+                "kind": "column",
+                "value": "amount_cents"
+              }
+            ],
+            "column": "price",
+            "fn": "corr"
+          },
+          {
+            "alias": "all_flag",
+            "column": "flag",
+            "fn": "bool_and"
+          },
+          {
+            "alias": "any_flag",
+            "column": "flag",
+            "fn": "bool_or"
+          },
+          {
+            "alias": "approx_cust",
+            "column": "cust_id",
+            "fn": "approx_count_distinct"
+          },
+          {
+            "alias": "cov_price_qty",
+            "args": [
+              {
+                "kind": "column",
+                "value": "qty"
+              }
+            ],
+            "column": "price",
+            "fn": "covar_pop"
+          }
+        ],
+        "filters": [
+          "event_id \u003e= 0"
+        ],
+        "groupBy": [
+          "region",
+          "day"
+        ],
+        "having": [
+          "n_cust \u003e 1712"
+        ],
+        "left": "df_events",
+        "name": "df_daily",
+        "type": "passthrough"
+      }
+    ],
+    "name": "fn_aggregate_wide",
+    "targets": [
+      {
+        "block": "df_daily",
+        "catalog": "out",
+        "format": "iceberg",
+        "load": {
+          "mode": "overwrite",
+          "strategy": "table"
+        },
+        "table": "out.fn_aggregate_wide"
+      }
+    ]
+  },
+  "version": "1.7"
+}

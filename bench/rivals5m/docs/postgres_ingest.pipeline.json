@@ -1,0 +1,79 @@
+{
+  "version": "1.7",
+  "pipeline": {
+    "name": "r5m_postgres_ingest",
+    "description": "5M rows from a Postgres table to Parquet-backed Iceberg. source.options are the PySpark engine's partitioned read; the Go engine reads the table over its own SourceReaders and ignores them.",
+    "blocks": [
+      {
+        "name": "df_events",
+        "source": {
+          "kind": "jdbc",
+          "connection": "pg",
+          "mode": "table",
+          "table": "bench.events",
+          "options": {
+            "numPartitions": "8",
+            "partitionColumn": "event_id",
+            "lowerBound": "0",
+            "upperBound": "5000000",
+            "fetchsize": "50000"
+          }
+        },
+        "columns": [
+          {
+            "name": "event_id",
+            "type": "bigint",
+            "keep": true
+          },
+          {
+            "name": "cust_id",
+            "type": "bigint",
+            "keep": true
+          },
+          {
+            "name": "amount_cents",
+            "type": "bigint",
+            "keep": true
+          },
+          {
+            "name": "updated_at",
+            "type": "timestamp",
+            "keep": true
+          },
+          {
+            "name": "region",
+            "type": "string",
+            "keep": true
+          },
+          {
+            "name": "email",
+            "type": "string",
+            "keep": true
+          },
+          {
+            "name": "qty",
+            "type": "bigint",
+            "keep": true
+          },
+          {
+            "name": "price",
+            "type": "double",
+            "keep": true
+          }
+        ]
+      }
+    ],
+    "targets": [
+      {
+        "block": "df_events",
+        "format": "iceberg",
+        "catalog": "out",
+        "table": "out.pg_events",
+        "load": {
+          "mode": "overwrite",
+          "strategy": "table"
+        }
+      }
+    ]
+  }
+}

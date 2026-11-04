@@ -1,0 +1,297 @@
+{
+  "pipeline": {
+    "blocks": [
+      {
+        "columns": [
+          {
+            "keep": true,
+            "name": "event_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "cust_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "amount_cents",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "updated_at",
+            "type": "timestamp"
+          },
+          {
+            "alias": "w_row_number",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "row_number",
+              "window": {
+                "orderBy": [
+                  {
+                    "column": "updated_at"
+                  }
+                ],
+                "partitionBy": [
+                  "cust_id"
+                ]
+              }
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "w_rank",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "rank",
+              "window": {
+                "orderBy": [
+                  {
+                    "column": "updated_at"
+                  }
+                ],
+                "partitionBy": [
+                  "cust_id"
+                ]
+              }
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "w_dense_rank",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "dense_rank",
+              "window": {
+                "orderBy": [
+                  {
+                    "column": "updated_at"
+                  }
+                ],
+                "partitionBy": [
+                  "cust_id"
+                ]
+              }
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "w_percent_rank",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "percent_rank",
+              "window": {
+                "orderBy": [
+                  {
+                    "column": "updated_at"
+                  }
+                ],
+                "partitionBy": [
+                  "cust_id"
+                ]
+              }
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "w_cume_dist",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "cume_dist",
+              "window": {
+                "orderBy": [
+                  {
+                    "column": "updated_at"
+                  }
+                ],
+                "partitionBy": [
+                  "cust_id"
+                ]
+              }
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "w_ntile",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 4
+                }
+              ],
+              "fn": "ntile",
+              "window": {
+                "orderBy": [
+                  {
+                    "column": "updated_at"
+                  }
+                ],
+                "partitionBy": [
+                  "cust_id"
+                ]
+              }
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "w_lag",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 1
+                }
+              ],
+              "fn": "lag",
+              "window": {
+                "orderBy": [
+                  {
+                    "column": "updated_at"
+                  }
+                ],
+                "partitionBy": [
+                  "cust_id"
+                ]
+              }
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "w_lead",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 1
+                },
+                {
+                  "kind": "literal",
+                  "value": 0
+                }
+              ],
+              "fn": "lead",
+              "window": {
+                "orderBy": [
+                  {
+                    "column": "updated_at"
+                  }
+                ],
+                "partitionBy": [
+                  "cust_id"
+                ]
+              }
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "w_first",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "fn": "first_value",
+              "window": {
+                "orderBy": [
+                  {
+                    "column": "updated_at"
+                  }
+                ],
+                "partitionBy": [
+                  "cust_id"
+                ]
+              }
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "w_last",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "fn": "last_value",
+              "window": {
+                "orderBy": [
+                  {
+                    "column": "updated_at"
+                  }
+                ],
+                "partitionBy": [
+                  "cust_id"
+                ]
+              }
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "w_nth",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 2
+                }
+              ],
+              "fn": "nth_value",
+              "window": {
+                "orderBy": [
+                  {
+                    "column": "updated_at"
+                  }
+                ],
+                "partitionBy": [
+                  "cust_id"
+                ]
+              }
+            },
+            "type": "bigint"
+          }
+        ],
+        "name": "df_events",
+        "source": {
+          "catalog": "lake",
+          "kind": "iceberg",
+          "table": "bench.events"
+        }
+      }
+    ],
+    "joins": [
+      {
+        "filters": [
+          "w_row_number = 1 OR (w_ntile = 4 AND amount_cents - w_lag \u003e 49000)"
+        ],
+        "left": "df_events",
+        "name": "df_changed",
+        "type": "passthrough"
+      }
+    ],
+    "name": "fn_window_wide",
+    "targets": [
+      {
+        "block": "df_changed",
+        "catalog": "out",
+        "format": "iceberg",
+        "load": {
+          "mode": "overwrite",
+          "strategy": "table"
+        },
+        "table": "out.fn_window_wide"
+      }
+    ]
+  },
+  "version": "1.7"
+}

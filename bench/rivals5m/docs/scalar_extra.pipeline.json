@@ -1,0 +1,995 @@
+{
+  "pipeline": {
+    "blocks": [
+      {
+        "columns": [
+          {
+            "keep": true,
+            "name": "event_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "email",
+            "type": "string"
+          },
+          {
+            "keep": true,
+            "name": "region",
+            "type": "string"
+          },
+          {
+            "keep": true,
+            "name": "price",
+            "type": "double"
+          },
+          {
+            "keep": true,
+            "name": "qty",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "discount",
+            "type": "double"
+          },
+          {
+            "keep": true,
+            "name": "amount_cents",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "keep": true,
+            "name": "tags",
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "e_reverse",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "fn": "reverse"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_repeat",
+            "keep": true,
+            "name": "region",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 2
+                }
+              ],
+              "fn": "repeat"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_translate",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "aeiou"
+                },
+                {
+                  "kind": "literal",
+                  "value": "AEIOU"
+                }
+              ],
+              "fn": "translate"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_left",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 4
+                }
+              ],
+              "fn": "left"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_right",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 4
+                }
+              ],
+              "fn": "right"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_rpad",
+            "keep": true,
+            "name": "region",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 7
+                },
+                {
+                  "kind": "literal",
+                  "value": "-"
+                }
+              ],
+              "fn": "rpad"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_ltrim",
+            "keep": true,
+            "name": "note",
+            "transform": {
+              "fn": "ltrim"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_rtrim",
+            "keep": true,
+            "name": "note",
+            "transform": {
+              "fn": "rtrim"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_startswith",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "User1"
+                }
+              ],
+              "fn": "startswith"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_endswith",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "COM"
+                }
+              ],
+              "fn": "endswith"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_contains",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "99"
+                }
+              ],
+              "fn": "contains"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_instr",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "@"
+                }
+              ],
+              "fn": "instr"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_char_length",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "fn": "char_length"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_ascii",
+            "keep": true,
+            "name": "region",
+            "transform": {
+              "fn": "ascii"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_substring_index",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "@"
+                },
+                {
+                  "kind": "literal",
+                  "value": 1
+                }
+              ],
+              "fn": "substring_index"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_hex",
+            "keep": true,
+            "name": "region",
+            "transform": {
+              "fn": "hex"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_levenshtein",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "column",
+                  "value": "region"
+                }
+              ],
+              "fn": "levenshtein"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_concat",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "-"
+                },
+                {
+                  "kind": "column",
+                  "value": "region"
+                }
+              ],
+              "fn": "concat"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_base64",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "fn": "base64"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_regexp_count",
+            "keep": true,
+            "name": "note",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "[0-9]"
+                }
+              ],
+              "fn": "regexp_count"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_regexp_like",
+            "keep": true,
+            "name": "note",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "ref=AB-[0-4]"
+                }
+              ],
+              "fn": "regexp_like"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_sha1",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "fn": "sha1"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_date_add",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 10
+                }
+              ],
+              "fn": "date_add"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "e_date_sub",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 10
+                }
+              ],
+              "fn": "date_sub"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "e_quarter",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "quarter"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "e_weekofyear",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "weekofyear"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "e_dayofyear",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "dayofyear"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "e_dayofmonth",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "dayofmonth"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "e_hour",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "hour"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "e_minute",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "minute"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "e_second",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "second"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "e_weekday",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "weekday"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "e_to_timestamp",
+            "keep": true,
+            "name": "ship_date",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "yyyy-MM-dd"
+                }
+              ],
+              "fn": "to_timestamp"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_ceil",
+            "keep": true,
+            "name": "price",
+            "transform": {
+              "fn": "ceil"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "e_floor",
+            "keep": true,
+            "name": "price",
+            "transform": {
+              "fn": "floor"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "e_exp",
+            "keep": true,
+            "name": "discount",
+            "transform": {
+              "fn": "exp"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "e_log10",
+            "keep": true,
+            "name": "qty",
+            "transform": {
+              "fn": "log10"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "e_log2",
+            "keep": true,
+            "name": "qty",
+            "transform": {
+              "fn": "log2"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "e_cbrt",
+            "keep": true,
+            "name": "price",
+            "transform": {
+              "fn": "cbrt"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "e_power",
+            "keep": true,
+            "name": "qty",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 2
+                }
+              ],
+              "fn": "power"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "e_signum",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "fn": "signum"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "e_negative",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "fn": "negative"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "e_atan2",
+            "keep": true,
+            "name": "price",
+            "transform": {
+              "args": [
+                {
+                  "kind": "column",
+                  "value": "qty"
+                }
+              ],
+              "fn": "atan2"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "e_degrees",
+            "keep": true,
+            "name": "discount",
+            "transform": {
+              "fn": "degrees"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "e_cos",
+            "keep": true,
+            "name": "discount",
+            "transform": {
+              "fn": "cos"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "e_tanh",
+            "keep": true,
+            "name": "discount",
+            "transform": {
+              "fn": "tanh"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "e_factorial",
+            "keep": true,
+            "name": "qty",
+            "transform": {
+              "fn": "factorial"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "e_shiftleft",
+            "keep": true,
+            "name": "qty",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 2
+                }
+              ],
+              "fn": "shiftleft"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "e_shiftright",
+            "keep": true,
+            "name": "qty",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 1
+                }
+              ],
+              "fn": "shiftright"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "e_bit_count",
+            "keep": true,
+            "name": "qty",
+            "transform": {
+              "fn": "bit_count"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "e_bin",
+            "keep": true,
+            "name": "qty",
+            "transform": {
+              "fn": "bin"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "e_div",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 7
+                }
+              ],
+              "fn": "div"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "e_mod",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 7
+                }
+              ],
+              "fn": "mod"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "e_try_divide",
+            "keep": true,
+            "name": "price",
+            "transform": {
+              "args": [
+                {
+                  "kind": "column",
+                  "value": "discount"
+                }
+              ],
+              "fn": "try_divide"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "e_ifnull",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "n/a"
+                }
+              ],
+              "fn": "ifnull"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_isnull",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "fn": "isnull"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_isnotnull",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "fn": "isnotnull"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_nullifzero",
+            "keep": true,
+            "name": "discount",
+            "transform": {
+              "fn": "nullifzero"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "e_zeroifnull",
+            "keep": true,
+            "name": "discount",
+            "transform": {
+              "fn": "zeroifnull"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "e_array_distinct",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "fn": "array_distinct"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "e_array_max",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "fn": "array_max"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "e_array_min",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "fn": "array_min"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "e_array_position",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "t3"
+                }
+              ],
+              "fn": "array_position"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "e_array_remove",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "t3"
+                }
+              ],
+              "fn": "array_remove"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "e_array_append",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "zz"
+                }
+              ],
+              "fn": "array_append"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "e_size",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "fn": "size"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "e_cardinality",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "fn": "cardinality"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "e_last_tag",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": -1
+                }
+              ],
+              "fn": "try_element_at"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "e_slice",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 1
+                },
+                {
+                  "kind": "literal",
+                  "value": 2
+                }
+              ],
+              "fn": "slice"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "e_compact",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "fn": "array_compact"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "e_cast_double",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "double"
+                }
+              ],
+              "fn": "cast"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "e_cast_bigint",
+            "keep": true,
+            "name": "price",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "bigint"
+                }
+              ],
+              "fn": "cast"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "e_cast_bool_str",
+            "keep": true,
+            "name": "flag",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "string"
+                }
+              ],
+              "fn": "cast"
+            },
+            "type": "boolean"
+          },
+          {
+            "alias": "e_cast_date",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "date"
+                }
+              ],
+              "fn": "cast"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "e_try_bigint",
+            "keep": true,
+            "name": "code",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "bigint"
+                }
+              ],
+              "fn": "try_cast"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "e_try_int_email",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "int"
+                }
+              ],
+              "fn": "try_cast"
+            },
+            "type": "string"
+          }
+        ],
+        "name": "df_events",
+        "source": {
+          "catalog": "lake",
+          "kind": "iceberg",
+          "table": "bench.events"
+        }
+      }
+    ],
+    "name": "fn_scalar_extra",
+    "targets": [
+      {
+        "block": "df_events",
+        "catalog": "out",
+        "format": "iceberg",
+        "load": {
+          "mode": "overwrite",
+          "strategy": "table"
+        },
+        "table": "out.fn_scalar_extra"
+      }
+    ]
+  },
+  "version": "1.7"
+}

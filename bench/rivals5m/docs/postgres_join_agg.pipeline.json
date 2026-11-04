@@ -1,0 +1,171 @@
+{
+  "version": "1.7",
+  "pipeline": {
+    "name": "r5m_postgres_join_agg",
+    "description": "Postgres events (pushed-down date range and region) joined to the Iceberg customers table, aggregated per region and day.",
+    "blocks": [
+      {
+        "name": "df_events",
+        "source": {
+          "kind": "jdbc",
+          "connection": "pg",
+          "mode": "table",
+          "table": "bench.events",
+          "options": {
+            "numPartitions": "8",
+            "partitionColumn": "event_id",
+            "lowerBound": "0",
+            "upperBound": "5000000",
+            "fetchsize": "50000"
+          }
+        },
+        "columns": [
+          {
+            "name": "event_id",
+            "type": "bigint",
+            "keep": true
+          },
+          {
+            "name": "cust_id",
+            "type": "bigint",
+            "keep": true
+          },
+          {
+            "name": "amount_cents",
+            "type": "bigint",
+            "keep": true
+          },
+          {
+            "name": "region",
+            "type": "string",
+            "keep": true
+          },
+          {
+            "name": "qty",
+            "type": "bigint",
+            "keep": true
+          },
+          {
+            "name": "price",
+            "type": "double",
+            "keep": true
+          },
+          {
+            "name": "updated_at",
+            "type": "timestamp",
+            "keep": true
+          },
+          {
+            "name": "updated_at",
+            "type": "timestamp",
+            "keep": true,
+            "alias": "day",
+            "transform": {
+              "fn": "date"
+            }
+          }
+        ],
+        "filters": [
+          "updated_at >= '2026-03-01'",
+          "updated_at < '2026-06-01'",
+          "region IN ('US','EU','APAC')"
+        ]
+      },
+      {
+        "name": "df_customers",
+        "source": {
+          "kind": "iceberg",
+          "catalog": "lake",
+          "table": "bench.customers"
+        },
+        "columns": [
+          {
+            "name": "cust_id",
+            "type": "bigint",
+            "keep": true
+          },
+          {
+            "name": "home_region",
+            "type": "string",
+            "keep": true
+          },
+          {
+            "name": "balance",
+            "type": "double",
+            "keep": true
+          }
+        ]
+      }
+    ],
+    "joins": [
+      {
+        "name": "df_daily",
+        "left": "df_events",
+        "right": "df_customers",
+        "type": "inner",
+        "using": [
+          "cust_id"
+        ],
+        "groupBy": [
+          "region",
+          "day"
+        ],
+        "aggregates": [
+          {
+            "column": "event_id",
+            "fn": "count",
+            "alias": "n_events"
+          },
+          {
+            "column": "cust_id",
+            "fn": "count",
+            "distinct": true,
+            "alias": "n_cust"
+          },
+          {
+            "column": "amount_cents",
+            "fn": "sum",
+            "alias": "sum_amount"
+          },
+          {
+            "column": "price",
+            "fn": "avg",
+            "alias": "avg_price"
+          },
+          {
+            "column": "amount_cents",
+            "fn": "min",
+            "alias": "min_amount"
+          },
+          {
+            "column": "price",
+            "fn": "max",
+            "alias": "max_price"
+          },
+          {
+            "column": "qty",
+            "fn": "sum",
+            "alias": "sum_qty"
+          },
+          {
+            "column": "balance",
+            "fn": "avg",
+            "alias": "avg_balance"
+          }
+        ]
+      }
+    ],
+    "targets": [
+      {
+        "block": "df_daily",
+        "format": "iceberg",
+        "catalog": "out",
+        "table": "out.pg_daily",
+        "load": {
+          "mode": "overwrite",
+          "strategy": "table"
+        }
+      }
+    ]
+  }
+}

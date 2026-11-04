@@ -1,0 +1,694 @@
+{
+  "pipeline": {
+    "blocks": [
+      {
+        "columns": [
+          {
+            "keep": true,
+            "name": "event_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "cust_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "email",
+            "type": "string"
+          },
+          {
+            "keep": true,
+            "name": "region",
+            "type": "string"
+          },
+          {
+            "keep": true,
+            "name": "created_at",
+            "type": "timestamp"
+          },
+          {
+            "keep": true,
+            "name": "discount",
+            "type": "double"
+          },
+          {
+            "alias": "s_upper",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "fn": "upper"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "s_lower",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "fn": "lower"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "s_trim",
+            "keep": true,
+            "name": "note",
+            "transform": {
+              "fn": "trim"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "s_substring",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 2
+                },
+                {
+                  "kind": "literal",
+                  "value": 5
+                }
+              ],
+              "fn": "substring"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "s_concat_ws",
+            "keep": true,
+            "name": "sep",
+            "transform": {
+              "args": [
+                {
+                  "kind": "column",
+                  "value": "email"
+                },
+                {
+                  "kind": "column",
+                  "value": "region"
+                }
+              ],
+              "fn": "concat_ws"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "s_lpad",
+            "keep": true,
+            "name": "region",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 6
+                },
+                {
+                  "kind": "literal",
+                  "value": "*"
+                }
+              ],
+              "fn": "lpad"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "s_replace",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "Example"
+                },
+                {
+                  "kind": "literal",
+                  "value": "Sample"
+                }
+              ],
+              "fn": "replace"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "s_split_part",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "@"
+                },
+                {
+                  "kind": "literal",
+                  "value": 2
+                }
+              ],
+              "fn": "split_part"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "s_regexp_replace",
+            "keep": true,
+            "name": "note",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "[0-9]+"
+                },
+                {
+                  "kind": "literal",
+                  "value": "#"
+                }
+              ],
+              "fn": "regexp_replace"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "s_regexp_extract",
+            "keep": true,
+            "name": "note",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "ref=([A-Z]+-[0-9]+)"
+                },
+                {
+                  "kind": "literal",
+                  "value": 1
+                }
+              ],
+              "fn": "regexp_extract"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "s_initcap",
+            "keep": true,
+            "name": "note",
+            "transform": {
+              "fn": "initcap"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "s_length",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "fn": "length"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "s_md5",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "fn": "md5"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "s_sha2",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 256
+                }
+              ],
+              "fn": "sha2"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "d_format",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "yyyy-MM-dd HH:mm"
+                }
+              ],
+              "fn": "date_format"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "d_trunc",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "month"
+                }
+              ],
+              "fn": "date_trunc"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "d_datediff",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "args": [
+                {
+                  "kind": "column",
+                  "value": "created_at"
+                }
+              ],
+              "fn": "datediff"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "d_add_months",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 3
+                }
+              ],
+              "fn": "add_months"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "d_unix",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "unix_timestamp"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "d_year",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "year"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "d_month",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "month"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "d_dow",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "dayofweek"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "d_to_date",
+            "keep": true,
+            "name": "ship_date",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "yyyy-MM-dd"
+                }
+              ],
+              "fn": "to_date"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "d_tsadd",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "HOUR"
+                },
+                {
+                  "kind": "literal",
+                  "value": 36
+                }
+              ],
+              "fn": "timestampadd"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "d_last_day",
+            "keep": true,
+            "name": "updated_at",
+            "transform": {
+              "fn": "last_day"
+            },
+            "type": "timestamp"
+          },
+          {
+            "alias": "m_round",
+            "keep": true,
+            "name": "price",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 2
+                }
+              ],
+              "fn": "round"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "m_bround",
+            "keep": true,
+            "name": "price",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 2
+                }
+              ],
+              "fn": "bround"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "m_abs",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "fn": "abs"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "m_pmod",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 7
+                }
+              ],
+              "fn": "pmod"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "m_greatest",
+            "keep": true,
+            "name": "price",
+            "transform": {
+              "args": [
+                {
+                  "kind": "column",
+                  "value": "discount"
+                }
+              ],
+              "fn": "greatest"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "m_least",
+            "keep": true,
+            "name": "price",
+            "transform": {
+              "args": [
+                {
+                  "kind": "column",
+                  "value": "discount"
+                }
+              ],
+              "fn": "least"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "m_ln",
+            "keep": true,
+            "name": "qty",
+            "transform": {
+              "fn": "ln"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "m_sqrt",
+            "keep": true,
+            "name": "price",
+            "transform": {
+              "fn": "sqrt"
+            },
+            "type": "double"
+          },
+          {
+            "alias": "c_coalesce",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 0
+                }
+              ],
+              "fn": "coalesce"
+            },
+            "type": "bigint"
+          },
+          {
+            "alias": "c_nullif",
+            "keep": true,
+            "name": "region",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "US"
+                }
+              ],
+              "fn": "nullif"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "c_nvl2",
+            "keep": true,
+            "name": "email",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "has"
+                },
+                {
+                  "kind": "literal",
+                  "value": "none"
+                }
+              ],
+              "fn": "nvl2"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "c_if",
+            "keep": true,
+            "name": "flag",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "vip"
+                },
+                {
+                  "kind": "literal",
+                  "value": "std"
+                }
+              ],
+              "fn": "if"
+            },
+            "type": "boolean"
+          },
+          {
+            "alias": "j_kind",
+            "keep": true,
+            "name": "payload",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "$.k"
+                }
+              ],
+              "fn": "get_json_object"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "j_nested",
+            "keep": true,
+            "name": "payload",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "$.n.d"
+                }
+              ],
+              "fn": "get_json_object"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "n_contains",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "t3"
+                }
+              ],
+              "fn": "array_contains"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "n_array_size",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "fn": "array_size"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "n_try_element",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": 2
+                }
+              ],
+              "fn": "try_element_at"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "n_join",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": ","
+                }
+              ],
+              "fn": "array_join"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "n_sorted",
+            "keep": true,
+            "name": "tags",
+            "transform": {
+              "fn": "array_sort"
+            },
+            "type": "array\u003cstring\u003e"
+          },
+          {
+            "alias": "k_try_int",
+            "keep": true,
+            "name": "code",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "int"
+                }
+              ],
+              "fn": "try_cast"
+            },
+            "type": "string"
+          },
+          {
+            "alias": "k_str",
+            "keep": true,
+            "name": "amount_cents",
+            "transform": {
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "string"
+                }
+              ],
+              "fn": "cast"
+            },
+            "type": "bigint"
+          }
+        ],
+        "name": "df_events",
+        "source": {
+          "catalog": "lake",
+          "kind": "iceberg",
+          "table": "bench.events"
+        }
+      }
+    ],
+    "name": "fn_scalar_wide",
+    "targets": [
+      {
+        "block": "df_events",
+        "catalog": "out",
+        "format": "iceberg",
+        "load": {
+          "mode": "overwrite",
+          "strategy": "table"
+        },
+        "table": "out.fn_scalar_wide"
+      }
+    ]
+  },
+  "version": "1.7"
+}

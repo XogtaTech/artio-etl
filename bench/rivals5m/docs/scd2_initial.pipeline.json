@@ -1,0 +1,75 @@
+{
+  "version": "1.7",
+  "pipeline": {
+    "name": "r5m_scd2_initial",
+    "blocks": [
+      {
+        "name": "df_in",
+        "source": {
+          "kind": "iceberg",
+          "catalog": "lake",
+          "table": "bench.dim_initial"
+        },
+        "columns": [
+          {
+            "name": "cust_id",
+            "type": "bigint",
+            "keep": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "keep": true
+          },
+          {
+            "name": "city",
+            "type": "string",
+            "keep": true
+          },
+          {
+            "name": "balance",
+            "type": "decimal(12,2)",
+            "keep": true
+          },
+          {
+            "name": "updated_at",
+            "type": "timestamp",
+            "keep": true
+          },
+          {
+            "name": "op",
+            "type": "string",
+            "keep": true
+          }
+        ]
+      }
+    ],
+    "targets": [
+      {
+        "block": "df_in",
+        "format": "iceberg",
+        "catalog": "out",
+        "table": "out.customer_dim",
+        "load": {
+          "mode": "scd2",
+          "keys": [
+            "cust_id"
+          ],
+          "trackedColumns": [
+            "name",
+            "city"
+          ],
+          "effectiveFrom": "updated_at",
+          "deletedFlag": "is_deleted",
+          "deletes": {
+            "detectedBy": "operation",
+            "operationColumn": "op",
+            "codes": [
+              "D"
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

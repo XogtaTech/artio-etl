@@ -1,0 +1,204 @@
+{
+  "version": "1.7",
+  "pipeline": {
+    "name": "r5m_ebcdic_ingest",
+    "description": "5M fixed-length CP037 records (zoned, COMP-3, COMP, PIC 9(8) dates) decoded through a copybook, dates and decimals cast, written out. Column names are the upper-case names Cobrix returns for the copybook's fields (the PySpark engine compares declared names to them exactly); aliases give the output its snake_case names.",
+    "blocks": [
+      {
+        "name": "df_txn",
+        "source": {
+          "kind": "file",
+          "connection": "mainframe_landing",
+          "format": "ebcdic",
+          "path": "txn.dat",
+          "layout": {
+            "kind": "copybook",
+            "ref": "layouts/txn.cpy"
+          }
+        },
+        "columns": [
+          {
+            "name": "TXN_ID",
+            "type": "bigint",
+            "keep": true,
+            "alias": "txn_id"
+          },
+          {
+            "name": "ACCT_NO",
+            "type": "string",
+            "keep": true,
+            "alias": "acct_no"
+          },
+          {
+            "name": "CUST_ID",
+            "type": "bigint",
+            "keep": true,
+            "alias": "cust_id"
+          },
+          {
+            "name": "TXN_DATE",
+            "type": "int",
+            "keep": true,
+            "alias": "txn_date_d",
+            "transform": {
+              "fn": "to_date",
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "yyyyMMdd"
+                }
+              ]
+            }
+          },
+          {
+            "name": "POST_DATE",
+            "type": "int",
+            "keep": true,
+            "alias": "post_date_d",
+            "transform": {
+              "fn": "to_date",
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "yyyyMMdd"
+                }
+              ]
+            }
+          },
+          {
+            "name": "TXN_TYPE",
+            "type": "string",
+            "keep": true,
+            "alias": "txn_type"
+          },
+          {
+            "name": "CHANNEL",
+            "type": "string",
+            "keep": true,
+            "alias": "channel"
+          },
+          {
+            "name": "AMOUNT",
+            "type": "decimal(11,2)",
+            "keep": true,
+            "alias": "amount_d",
+            "transform": {
+              "fn": "cast",
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "decimal(18,2)"
+                }
+              ]
+            }
+          },
+          {
+            "name": "BALANCE",
+            "type": "decimal(13,2)",
+            "keep": true,
+            "alias": "balance_d",
+            "transform": {
+              "fn": "cast",
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "decimal(18,2)"
+                }
+              ]
+            }
+          },
+          {
+            "name": "FEE",
+            "type": "decimal(7,2)",
+            "keep": true,
+            "alias": "fee_d",
+            "transform": {
+              "fn": "cast",
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "decimal(12,2)"
+                }
+              ]
+            }
+          },
+          {
+            "name": "CURRENCY",
+            "type": "string",
+            "keep": true,
+            "alias": "currency"
+          },
+          {
+            "name": "MERCHANT_NAME",
+            "type": "string",
+            "keep": true,
+            "alias": "merchant_name"
+          },
+          {
+            "name": "MERCHANT_CITY",
+            "type": "string",
+            "keep": true,
+            "alias": "merchant_city"
+          },
+          {
+            "name": "MCC",
+            "type": "int",
+            "keep": true,
+            "alias": "mcc"
+          },
+          {
+            "name": "STATUS",
+            "type": "string",
+            "keep": true,
+            "alias": "status"
+          },
+          {
+            "name": "BRANCH_CODE",
+            "type": "int",
+            "keep": true,
+            "alias": "branch_code"
+          },
+          {
+            "name": "TELLER_ID",
+            "type": "string",
+            "keep": true,
+            "alias": "teller_id"
+          },
+          {
+            "name": "RATE",
+            "type": "decimal(7,4)",
+            "keep": true,
+            "alias": "rate_d",
+            "transform": {
+              "fn": "cast",
+              "args": [
+                {
+                  "kind": "literal",
+                  "value": "decimal(10,4)"
+                }
+              ]
+            }
+          },
+          {
+            "name": "SEQ_NO",
+            "type": "bigint",
+            "keep": true,
+            "alias": "seq_no"
+          }
+        ]
+      }
+    ],
+    "targets": [
+      {
+        "block": "df_txn",
+        "format": "iceberg",
+        "catalog": "out",
+        "table": "out.txn_decoded",
+        "load": {
+          "mode": "overwrite",
+          "strategy": "table"
+        }
+      }
+    ]
+  }
+}

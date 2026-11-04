@@ -1,0 +1,74 @@
+{
+  "pipeline": {
+    "blocks": [
+      {
+        "columns": [
+          {
+            "keep": true,
+            "name": "event_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "cust_id",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "amount_cents",
+            "type": "bigint"
+          },
+          {
+            "keep": true,
+            "name": "updated_at",
+            "type": "timestamp"
+          },
+          {
+            "keep": true,
+            "name": "region",
+            "type": "string"
+          },
+          {
+            "keep": true,
+            "name": "email",
+            "type": "string"
+          }
+        ],
+        "name": "df_events",
+        "quality": {
+          "columns": [
+            {
+              "column": "email",
+              "kind": "notNull"
+            }
+          ],
+          "deadLetter": {
+            "catalog": "out",
+            "format": "iceberg",
+            "table": "quarantine.events_rejected"
+          },
+          "onFailure": "quarantine"
+        },
+        "source": {
+          "catalog": "lake",
+          "kind": "iceberg",
+          "table": "bench.events"
+        }
+      }
+    ],
+    "name": "gaps_quality",
+    "targets": [
+      {
+        "block": "df_events",
+        "catalog": "out",
+        "format": "iceberg",
+        "load": {
+          "mode": "overwrite",
+          "strategy": "table"
+        },
+        "table": "out.events_clean"
+      }
+    ]
+  },
+  "version": "1.4"
+}
