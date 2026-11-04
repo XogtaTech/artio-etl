@@ -60,7 +60,7 @@ PR revision outside the repository and pass its path to the installer:
 
 ```sh
 JAVA_HOME=/path/to/jdk-21 setup/build-iceberg-spark42.sh /opt/etl-engine/jars
-ETL_ENGINE_ICEBERG_JAR=/opt/etl-engine/jars/iceberg-spark-runtime-4.2_2.13-fd0d03b.jar \
+ETL_ENGINE_ICEBERG_JAR=/opt/etl-engine/jars/iceberg-spark-runtime-4.2_2.13-ea73769.jar \
   bash setup/install.sh
 ```
 

@@ -35,7 +35,7 @@ dry-run CLI both use it, so a local session starts the same way either side.
 Tests that need a session skip cleanly when no JDK is installed.
 
 Tests that need a real table format are opt-in. No released Iceberg runtime
-targets Spark 4.2 yet, but Apache Iceberg PR #14984 contains the compatibility
+targets Spark 4.2 yet, but apache/iceberg main at ea73769 contains the compatibility
 work. Build its pinned, CI-passing revision outside the repository and load the
 shaded runtime before Spark starts:
 

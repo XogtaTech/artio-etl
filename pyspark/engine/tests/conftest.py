@@ -109,7 +109,7 @@ def iceberg(spark):
     ):
         if spark.version.startswith("4.2"):
             pytest.skip(
-                "Iceberg on Spark 4.2 is opt-in: set {} to the pinned PR #14984 "
+                "Iceberg on Spark 4.2 is opt-in: set {} to the pinned main build (ea73769) "
                 "source build, or set {} when a compatible release exists".format(
                     ICEBERG_JAR_VARIABLE, ICEBERG_PACKAGE_VARIABLE
                 )

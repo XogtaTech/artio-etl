@@ -3,10 +3,11 @@
 set -euo pipefail
 
 REPOSITORY="https://github.com/apache/iceberg.git"
-PULL_REQUEST="14984"
-COMMIT="fd0d03b72b263471935f9acd45ed9bafb5f052b3"
-EXPECTED_SHA256="47354f1357269d13ee41e4b809fd5e7ca4dc1f186deb18145b4848e0aaaf57af"
-ARTIFACT="iceberg-spark-runtime-4.2_2.13-fd0d03b.jar"
+# apache/iceberg main, which has carried the Spark 4.2 module since 2026-09-04;
+# no release does yet. The commit is fetched by hash, not a moving ref.
+COMMIT="ea73769d120dc3819d8cfa2253b6dba4bb394886"
+EXPECTED_SHA256="e09136ccaae285dc44520864315f945ae9cd2e23b765fec5be713302a03e5fbc"
+ARTIFACT="iceberg-spark-runtime-4.2_2.13-ea73769.jar"
 
 if [[ $# -ne 1 ]]; then
   echo "usage: setup/build-iceberg-spark42.sh OUTPUT_DIRECTORY" >&2
@@ -22,10 +23,10 @@ work_directory="$(mktemp -d "${TMPDIR:-/tmp}/etl-engine-iceberg.XXXXXX")"
 trap 'rm -rf "$work_directory"' EXIT
 
 git -C "$work_directory" init --quiet
-git -C "$work_directory" fetch --quiet --depth 1 "$REPOSITORY" "refs/pull/$PULL_REQUEST/head"
+git -C "$work_directory" fetch --quiet --depth 1 "$REPOSITORY" "$COMMIT"
 actual_commit="$(git -C "$work_directory" rev-parse FETCH_HEAD)"
 if [[ "$actual_commit" != "$COMMIT" ]]; then
-  echo "Iceberg PR $PULL_REQUEST moved: expected $COMMIT, found $actual_commit" >&2
+  echo "expected Iceberg commit $COMMIT, fetched $actual_commit" >&2
   exit 1
 fi
 git -C "$work_directory" checkout --quiet --detach "$COMMIT"
@@ -53,7 +54,6 @@ cp "$source_jar" "$destination"
 printf '%s  %s\n' "$actual_sha256" "$(basename "$destination")" > "$destination.sha256"
 cat > "$destination.provenance" <<PROVENANCE
 repository=$REPOSITORY
-pull_request=$PULL_REQUEST
 commit=$COMMIT
 upstream_artifact=$ARTIFACT
 sha256=$actual_sha256

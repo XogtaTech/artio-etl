@@ -162,3 +162,10 @@ carries only its own fields" — would be untrue of its newest member.
   neither runs on this engine today, so the migration is two files and a
   decision about what each source actually does — which is the question this
   record says should have been asked when they were written.
+
+## Update, 2026-11-04
+
+The PySpark engine now implements `detectedBy: operation` (and cdc `deleteMode:
+soft`) with this engine's semantics, found by the Iceberg differential in
+`scripts/engine_diff.py` (docs/PARITY.md section 17). `absence` remains a typed
+refusal there.

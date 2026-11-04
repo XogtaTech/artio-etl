@@ -495,3 +495,180 @@ def test_a_merge_reports_nothing_rather_than_guessing(spark, tmp_path) -> None:
     result = Scd2TargetWriter(SilentSpark(), strategy=MERGE).write(frame, scd2_target("db"))
 
     assert result.rows_written is None
+
+
+# --- SCD2 deletes by operation, against a real table -------------------------
+
+DELETING_DIMENSION_SCHEMA = (
+    "cust_id bigint, email string, acct_type string, updated_dt string, op string, "
+    "effective_to string, is_current boolean, is_deleted boolean"
+)
+DELETING_INCOMING_SCHEMA = "cust_id bigint, email string, acct_type string, updated_dt string, op string"
+
+
+def deleting_target(database, table="dim"):
+    return TargetSpec.parse({
+        "block": "df_cust",
+        "format": "iceberg",
+        "catalog": "spark_catalog",
+        "table": "{}.{}".format(database, table),
+        "load": {
+            "mode": "scd2",
+            "keys": ["cust_id"],
+            "trackedColumns": ["email", "acct_type"],
+            "effectiveFrom": "updated_dt",
+            "deletedFlag": "is_deleted",
+            "deletes": {"detectedBy": "operation", "operationColumn": "op", "codes": ["D"]},
+        },
+    })
+
+
+def deleting_dimension(spark, database):
+    return sorted(
+        (
+            (row.cust_id, row.email, row.updated_dt, row.op, row.effective_to, row.is_current, row.is_deleted)
+            for row in spark.table("{}.dim".format(database)).collect()
+        ),
+        key=str,
+    )
+
+
+def test_a_delete_event_closes_the_open_version_and_marks_it_deleted(spark, warehouse, tmp_path) -> None:
+    seed(spark, "{}.dim".format(warehouse), DELETING_DIMENSION_SCHEMA, [
+        (1, "ada@example.com", "SAVINGS", "2026-07-01", "I", None, True, False),
+        (2, "bob@example.com", "SAVINGS", "2026-07-01", "I", None, True, False),
+    ])
+    incoming = spark.createDataFrame([(1, None, None, "2026-07-31", "D")], DELETING_INCOMING_SCHEMA)
+
+    writer(spark, tmp_path).write(incoming, deleting_target(warehouse))
+
+    # The delete row is not written and opens nothing; the closed version keeps
+    # the values it held and ends where the delete began.
+    assert deleting_dimension(spark, warehouse) == [
+        (1, "ada@example.com", "2026-07-01", "I", "2026-07-31", False, True),
+        (2, "bob@example.com", "2026-07-01", "I", None, True, False),
+    ]
+
+
+def test_a_key_comes_back_as_a_new_version_after_its_delete(spark, warehouse, tmp_path) -> None:
+    seed(spark, "{}.dim".format(warehouse), DELETING_DIMENSION_SCHEMA, [
+        (1, "ada@example.com", "SAVINGS", "2026-07-01", "I", "2026-07-31", False, True),
+    ])
+    incoming = spark.createDataFrame(
+        [(1, "ada@example.com", "SAVINGS", "2026-08-15", "I")], DELETING_INCOMING_SCHEMA
+    )
+
+    writer(spark, tmp_path).write(incoming, deleting_target(warehouse))
+
+    assert deleting_dimension(spark, warehouse) == [
+        (1, "ada@example.com", "2026-07-01", "I", "2026-07-31", False, True),
+        (1, "ada@example.com", "2026-08-15", "I", None, True, False),
+    ]
+
+
+def test_a_delete_for_a_key_with_no_open_version_changes_nothing(spark, warehouse, tmp_path) -> None:
+    seed(spark, "{}.dim".format(warehouse), DELETING_DIMENSION_SCHEMA, [
+        (1, "ada@example.com", "SAVINGS", "2026-07-01", "I", "2026-07-31", False, True),
+    ])
+    incoming = spark.createDataFrame(
+        [(1, None, None, "2026-08-01", "D"), (9, None, None, "2026-08-01", "D")], DELETING_INCOMING_SCHEMA
+    )
+
+    writer(spark, tmp_path).write(incoming, deleting_target(warehouse))
+
+    assert deleting_dimension(spark, warehouse) == [
+        (1, "ada@example.com", "2026-07-01", "I", "2026-07-31", False, True),
+    ]
+
+
+def test_the_merge_statement_records_the_deletion_on_the_closed_version() -> None:
+    from etl_engine.targets.scd2 import merge_statement, resolve_columns
+
+    statement = merge_statement("`t`", "staged", resolve_columns(deleting_target("db").load), ["cust_id", "op"])
+
+    assert "s.`__scd2_action` IN ('close', 'delete')" in statement
+    assert "t.`is_deleted` = (s.`__scd2_action` = 'delete')" in statement
+
+
+def test_the_staged_rows_of_a_delete_close_the_open_version_and_insert_nothing(spark) -> None:
+    from etl_engine.targets.scd2 import resolve_columns
+
+    current = spark.createDataFrame(
+        [(1, "ada@example.com", "SAVINGS", "2026-07-01", "I", None, True, False)],
+        DELETING_DIMENSION_SCHEMA,
+    )
+
+    class Session:
+        def __getattr__(self, name):
+            return getattr(spark, name)
+
+        def table(self, name):
+            return current
+
+    columns = resolve_columns(deleting_target("db").load)
+    incoming = spark.createDataFrame(
+        [(1, None, None, "2026-07-31", "D"), (2, "bob@example.com", "SAVINGS", "2026-07-31", "I")],
+        DELETING_INCOMING_SCHEMA,
+    )
+    view = Scd2TargetWriter(Session())._stage(incoming, columns, "db.dim")
+    staged = sorted((row["cust_id"], row["__scd2_action"]) for row in spark.table(view).collect())
+
+    assert staged == [(1, "delete"), (2, "insert")]
+
+
+# --- CDC soft deletes against a real table ------------------------------------
+
+SOFT_ORDERS_SCHEMA = "order_id bigint, region_cd string, is_deleted boolean"
+
+
+def soft_target(database):
+    document = cdc_target(database).to_dict()
+    document["load"]["deleteMode"] = "soft"
+    return TargetSpec.parse(document)
+
+
+def soft_orders(spark, database):
+    return sorted(
+        (row.order_id, row.region_cd, row.is_deleted)
+        for row in spark.table("{}.orders".format(database)).collect()
+    )
+
+
+def test_a_soft_delete_keeps_the_row_and_sets_the_flag(spark, warehouse, tmp_path) -> None:
+    seed(spark, "{}.orders".format(warehouse), SOFT_ORDERS_SCHEMA, [(1, "NA", False), (2, "EU", False)])
+    events = spark.createDataFrame([(1, None, "D", 5)], EVENTS_SCHEMA)
+
+    cdc_writer(spark, tmp_path).write(events, soft_target(warehouse))
+
+    # The values are the table's own; a delete event from a narrow replica
+    # identity says nothing about them.
+    assert soft_orders(spark, warehouse) == [(1, "NA", True), (2, "EU", False)]
+
+
+def test_an_insert_brings_a_soft_deleted_key_back(spark, warehouse, tmp_path) -> None:
+    seed(spark, "{}.orders".format(warehouse), SOFT_ORDERS_SCHEMA, [(1, "NA", True)])
+    events = spark.createDataFrame([(1, "EU", "I", 6)], EVENTS_SCHEMA)
+
+    cdc_writer(spark, tmp_path).write(events, soft_target(warehouse))
+
+    assert soft_orders(spark, warehouse) == [(1, "EU", False)]
+
+
+def test_a_new_key_is_inserted_live_under_soft_deletes(spark, warehouse, tmp_path) -> None:
+    seed(spark, "{}.orders".format(warehouse), SOFT_ORDERS_SCHEMA, [(1, "NA", False)])
+    events = spark.createDataFrame([(2, "EU", "I", 7)], EVENTS_SCHEMA)
+
+    cdc_writer(spark, tmp_path).write(events, soft_target(warehouse))
+
+    assert soft_orders(spark, warehouse) == [(1, "NA", False), (2, "EU", False)]
+
+
+def test_the_soft_merge_statement_flags_instead_of_deleting() -> None:
+    from etl_engine.targets.cdc import CdcColumns, merge_statement
+
+    columns = CdcColumns(("order_id",), "_op", "_sequence", {"insert": ("I",), "update": ("U",), "delete": ("D",)}, "soft")
+    statement = merge_statement("`t`", "staged", columns, ["order_id", "region_cd"])
+
+    assert "THEN DELETE" not in statement
+    assert "THEN UPDATE SET t.`is_deleted` = true" in statement
+    assert "t.`is_deleted` = false" in statement

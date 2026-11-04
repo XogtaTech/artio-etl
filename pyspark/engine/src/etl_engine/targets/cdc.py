@@ -56,6 +56,9 @@ DELETE = "delete"
 
 OPERATION_COLUMN = "__cdc_operation"
 
+#: The column a soft delete sets, unless the load names another.
+DEFAULT_DELETED_FLAG = "is_deleted"
+
 
 @dataclass(frozen=True, slots=True)
 class CdcColumns:
@@ -64,6 +67,13 @@ class CdcColumns:
     sequence: str
     operations: Mapping[str, Tuple[str, ...]]
     delete_mode: str = "hard"
+    #: `deleteMode: soft` keeps a deleted key's row and sets this column on it
+    #: (snook-etl's name for it, which a cdc load cannot override).
+    deleted_flag: str = DEFAULT_DELETED_FLAG
+
+    @property
+    def soft(self) -> bool:
+        return self.delete_mode == "soft"
 
 
 def resolve_columns(load: LoadSpec) -> CdcColumns:
@@ -73,6 +83,7 @@ def resolve_columns(load: LoadSpec) -> CdcColumns:
         sequence=load.sequence_column or "",
         operations={group: tuple(codes) for group, codes in load.operations.items()},
         delete_mode=str(load.delete_mode) if load.delete_mode else "hard",
+        deleted_flag=load.deleted_flag or DEFAULT_DELETED_FLAG,
     )
 
 
@@ -368,6 +379,9 @@ def rewrite_frame(target: Any, staged: Any, decided: "CdcPlan", columns: CdcColu
     Deleted and updated keys are removed from what is kept, then the winning
     events are added back — which is the same per-key decision the merge makes,
     expressed as a set operation.
+
+    A soft delete keeps the key's row as the table holds it and sets the deleted
+    flag; an insert for a key whose row is soft-deleted brings it back.
     """
     from pyspark.sql import functions as F  # noqa: N812
 
@@ -380,12 +394,24 @@ def rewrite_frame(target: Any, staged: Any, decided: "CdcPlan", columns: CdcColu
         identities = [tuple(row[name] for name in keys) for row in rows]
         return staged.sparkSession.createDataFrame(identities, target.select(*keys).schema)
 
-    replaced = key_frame(list(decided.updates) + list(decided.deletes))
-    kept = target.join(replaced, keys, "left_anti")
+    if columns.soft:
+        replaced = key_frame(list(decided.updates) + list(decided.deletes) + list(decided.inserts))
+        kept = target.join(replaced, keys, "left_anti")
+        flagged = (
+            target.join(key_frame(decided.deletes), keys, "inner")
+            .withColumn(columns.deleted_flag, F.lit(True))
+        )
+        written = list(decided.updates) + list(decided.inserts)
+        result = kept.select(*ordered).unionByName(flagged.select(*ordered))
+    else:
+        replaced = key_frame(list(decided.updates) + list(decided.deletes))
+        kept = target.join(replaced, keys, "left_anti")
+        written = list(decided.updates) + list(decided.inserts)
+        result = kept.select(*ordered)
 
-    written_keys = [tuple(row[name] for name in keys) for row in list(decided.updates) + list(decided.inserts)]
+    written_keys = [tuple(row[name] for name in keys) for row in written]
     if not written_keys:
-        return kept.select(*ordered)
+        return result
 
     condition = None
     for identity in written_keys:
@@ -395,8 +421,10 @@ def rewrite_frame(target: Any, staged: Any, decided: "CdcPlan", columns: CdcColu
             match = part if match is None else (match & part)
         condition = match if condition is None else (condition | match)
 
-    applied = staged.filter(condition).select(*ordered)
-    return kept.select(*ordered).unionByName(applied)
+    applied = staged.filter(condition)
+    if columns.soft:
+        applied = applied.withColumn(columns.deleted_flag, F.lit(False))
+    return result.unionByName(applied.select(*ordered))
 
 
 def merge_statement(table: str, source: str, columns: CdcColumns, insert_columns: Sequence[str]) -> str:
@@ -405,6 +433,10 @@ def merge_statement(table: str, source: str, columns: CdcColumns, insert_columns
     The staged source carries one row per key — the winning event — tagged with
     its category, so the merge decides per key. Only identifiers are
     interpolated; values arrive through the staged dataframe.
+
+    With `deleteMode: soft` a delete sets the deleted flag on the row the table
+    holds and leaves its values; an update, and an insert for a key whose row is
+    soft-deleted, write the values and clear the flag.
     """
     on = " AND ".join("t.{key} = s.{key}".format(key=quote(key)) for key in columns.keys)
     assignments = ", ".join(
@@ -413,6 +445,26 @@ def merge_statement(table: str, source: str, columns: CdcColumns, insert_columns
     projected = ", ".join(quote(name) for name in insert_columns)
     values = ", ".join("s.{}".format(quote(name)) for name in insert_columns)
     operation = quote(OPERATION_COLUMN)
+
+    if columns.soft:
+        flag = quote(columns.deleted_flag)
+        return (
+            "MERGE INTO {table} t\n"
+            "USING {source} s\n"
+            "ON {on}\n"
+            "WHEN MATCHED AND s.{operation} = 'delete' THEN UPDATE SET t.{flag} = true\n"
+            "WHEN MATCHED AND s.{operation} IN ('update', 'insert') THEN UPDATE SET {assignments}, t.{flag} = false\n"
+            "WHEN NOT MATCHED AND s.{operation} = 'insert' THEN INSERT ({projected}, {flag}) VALUES ({values}, false)"
+        ).format(
+            table=table,
+            source=source,
+            on=on,
+            operation=operation,
+            flag=flag,
+            assignments=assignments,
+            projected=projected,
+            values=values,
+        )
 
     return (
         "MERGE INTO {table} t\n"
@@ -547,7 +599,12 @@ class CdcTargetWriter:
         from etl_engine.targets.replace import replace_table
 
         existing = self._spark.table(table)
-        staged = self._spark.table(staged_view).select(*existing.columns)
+        staged = self._spark.table(staged_view)
+        if columns.soft:
+            from pyspark.sql import functions as F  # noqa: N812
+
+            staged = staged.withColumn(columns.deleted_flag, F.lit(False))
+        staged = staged.select(*existing.columns)
         state = rewrite_frame(existing, staged, decided, columns)
         replacement = replace_table(
             self._spark, table, state, self._staging_root, run_token=str(index)
@@ -582,6 +639,12 @@ class CdcTargetWriter:
         except Exception:  # noqa: BLE001 - absent table; the merge reports it
             return []
         wanted = {key_of(row, columns.keys) for row in rows}
+        if columns.soft:
+            # A soft-deleted row is not a live key: an insert may bring it back,
+            # and a delete for it has nothing left to delete.
+            from pyspark.sql import functions as F  # noqa: N812
+
+            target = target.filter(~F.coalesce(F.col(columns.deleted_flag), F.lit(False)))
         present = [
             key_of(row.asDict(), columns.keys)
             for row in target.select(*columns.keys).collect()

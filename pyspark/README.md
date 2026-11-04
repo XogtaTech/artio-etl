@@ -46,8 +46,9 @@ repository's own and were deleted; the history is in git.
 
 | Version | Feature | Here |
 |---|---|---|
-| 1.6 | scd2 `deletedFlag`, `deletes: none` | implemented: the column is written `false` on every version |
-| 1.6 | scd2 `deletes: operation / absence` | **refused** `SCD2_DELETES_UNSUPPORTED` (this engine never closes a version for a deletion; ADR 0003) |
+| 1.6 | scd2 `deletedFlag`, `deletes: none` | implemented: the column is written `false` on every version; cdc `deleteMode: soft` sets `is_deleted` |
+| 1.6 | scd2 `deletes: operation` | implemented: closes the open version at the delete's `effectiveFrom`, sets `deletedFlag`, opens nothing (the differential compares it with snook-etl) |
+| 1.6 | scd2 `deletes: absence` | **refused** `SCD2_DELETES_UNSUPPORTED` |
 | 1.6 | `transform.window` (ranking, navigation, ntile, sum/avg/count/min/max OVER) | implemented, Spark's null ordering and default frames |
 | 1.7 | block `generator` (explode, posexplode, inline, `_outer`) | implemented; generated columns last, `as`, `dropInput`, filters on a generated column after the expansion |
 | 1.7 | block `filters`, `limit` | implemented; the limit counts generated rows when there is a generator |
@@ -112,3 +113,14 @@ pyspark/.venv/bin/python scripts/engine_diff.py
 runs 19 documents through `snook-etl run` and through this engine and compares
 the output tables row for row. See the script's docstring and
 `scripts/engine_diff_known.json` for what is compared and what is listed.
+
+
+## Iceberg runtime for Spark 4.2
+
+No Iceberg release carries a Spark 4.2 module yet. `setup/build-iceberg-spark42.sh DIR`
+builds it from the pinned apache/iceberg main commit (JDK 17 or 21; about 15 minutes) and
+checks its sha256. Put or build the jar in `pyspark/.jars/` (git-ignored), or point
+`ETL_ENGINE_ICEBERG_JAR` at it: the session then loads it with the Iceberg SQL extensions
+and the catalogs file's hadoop catalogs. `scripts/engine_diff.py` and the pyspark step of
+`ci/check.sh` use it from either place; without it the differential falls back to
+Parquet stand-ins and skips the merge scenarios.

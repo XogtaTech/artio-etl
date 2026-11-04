@@ -50,6 +50,8 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import glob
+import hashlib
 import json
 import math
 import os
@@ -102,7 +104,8 @@ def build_go(work: Path, binary: Optional[str]) -> Tuple[str, str]:
 def ensure_corpus(work: Path, rows: int, regenerate: bool) -> Dict[str, Any]:
     corpus = work / "corpus"
     index = corpus / "corpus.json"
-    if regenerate or not index.exists() or json.loads(index.read_text()).get("rows") != rows:
+    if (regenerate or not index.exists() or not (corpus / "merge" / "corpus.json").exists()
+            or json.loads(index.read_text()).get("rows") != rows):
         env = dict(os.environ, SNOOK_DIFF_DIR=str(corpus), SNOOK_DIFF_ROWS=str(rows))
         result = subprocess.run(
             ["go", "test", "./internal/runner/", "-run", "TestDumpDiffCorpus", "-count=1"],
@@ -308,7 +311,7 @@ def locate_table(out_lake: Path, landed: Path, target: Dict[str, Any]) -> Option
 
 
 class CaptureWriter:
-    """Stands in for the Iceberg writer: each target frame goes to Parquet."""
+    """Stands in for the Iceberg writer when there is no runtime: each target frame goes to Parquet."""
 
     def __init__(self, base: Path) -> None:
         self.base = base
@@ -324,7 +327,73 @@ class CaptureWriter:
         return WriteResult()
 
 
-def run_pyspark(spark, entry: Dict[str, Any], document: Dict[str, Any], work: Path) -> Dict[str, Any]:
+class RecordingWriter:
+    """The engine's own target writers, noting which table each target landed in."""
+
+    def __init__(self, registry) -> None:
+        self.registry = registry
+        self.written: Dict[str, str] = {}
+
+    def write(self, frame, target, index: int = 0):
+        from etl_engine.targets.append import qualified_name
+
+        result = self.registry.write(frame, target, index)
+        self.written[target.table] = "table:" + qualified_name(target, index)
+        return result
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+
+
+def register_catalogs(spark, catalogs: Dict[str, str]) -> None:
+    """Add Iceberg hadoop catalogs to a running session, name -> warehouse directory.
+
+    The SQL extensions are fixed when the session starts (make_spark); a catalog
+    is only configuration and Spark builds it on first use, so each document and
+    each merge scenario gets catalogs of its own and none is ever repointed.
+    """
+    from etl_engine.catalogs import spark_configuration
+
+    definitions = {name: {"kind": "iceberg-hadoop", "warehouse": warehouse} for name, warehouse in catalogs.items()}
+    for key, value in spark_configuration(definitions).items():
+        if key != "spark.sql.extensions":
+            spark.conf.set(key, value)
+
+
+def rename_catalogs(document: Dict[str, Any], names: Dict[str, str]) -> Dict[str, Any]:
+    """The document as the PySpark engine runs it: its catalogs under the names registered for it."""
+    document = json.loads(json.dumps(document))
+    for block in document["pipeline"]["blocks"]:
+        source = block["source"]
+        if source.get("catalog") in names:
+            source["catalog"] = names[source["catalog"]]
+        dead = (block.get("quality") or {}).get("deadLetter")
+        if dead and dead.get("catalog") in names:
+            dead["catalog"] = names[dead["catalog"]]
+    for target in document["pipeline"]["targets"]:
+        if target.get("catalog") in names:
+            target["catalog"] = names[target["catalog"]]
+        load = target.get("load") or {}
+        if load.get("overwriteFilter"):
+            # snook-etl wants the placeholder quoted ("d = '${d}'") and refuses it bare;
+            # the PySpark renderer adds the quoting itself and refuses it quoted. The
+            # document the PySpark engine runs is the same filter in its own spelling
+            # (scripts/engine_diff_known.json, "findings").
+            load["overwriteFilter"] = re.sub(r"'(\$\{[A-Za-z_][A-Za-z0-9_]*\})'", r"\1", load["overwriteFilter"])
+    return document
+
+
+def run_pyspark(spark, entry: Dict[str, Any], document: Dict[str, Any], work: Path,
+                runtime: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Run a document on the PySpark engine: parse, validate, plan, execute.
+
+    With an Iceberg runtime (`runtime` is the session's settings) the document runs
+    as written: Iceberg sources are read as Iceberg tables and every target goes
+    through the engine's own writers into a hadoop catalog. Without one, an
+    `iceberg` source is read from its table's Parquet data files and a target is
+    captured to Parquet (the documented fallback; scd2 and cdc cannot run).
+    """
     from etl_engine.errors import EtlEngineError
     from etl_engine.interpreter.execute import execute_plan
     from etl_engine.interpreter.plan import build_plan
@@ -339,12 +408,16 @@ def run_pyspark(spark, entry: Dict[str, Any], document: Dict[str, Any], work: Pa
 
     document = json.loads(json.dumps(document))
     lake = Path(entry["lake"])
-    for block in document["pipeline"]["blocks"]:
-        source = block["source"]
-        if source["kind"] == "iceberg":
-            namespace, _, table = source["table"].partition(".")
-            block["source"] = {"kind": "file", "connection": "lake", "format": "parquet",
-                               "path": "%s/%s/data" % (namespace, table)}
+    base = work / "pyspark" / entry["name"]
+    if runtime is None:
+        for block in document["pipeline"]["blocks"]:
+            source = block["source"]
+            if source["kind"] == "iceberg":
+                namespace, _, table = source["table"].partition(".")
+                block["source"] = {"kind": "file", "connection": "lake", "format": "parquet",
+                                   "path": "%s/%s/data" % (namespace, table)}
+    else:
+        document = rename_catalogs(document, runtime["catalogs"])
     errors = structural_errors(document)
     if errors:
         return {"ok": False, "error": "structural: " + "; ".join("%s %s" % (e.path, e.message) for e in errors[:3])}
@@ -355,9 +428,15 @@ def run_pyspark(spark, entry: Dict[str, Any], document: Dict[str, Any], work: Pa
     report = validate_semantics(pipeline, registry=registry, runtime_parameters=supplied)
     if not report.ok:
         return {"ok": False, "error": "semantic: " + "; ".join("%s %s" % (e.code, e.message) for e in report.errors[:3])}
-    base = work / "pyspark" / entry["name"]
-    shutil.rmtree(base, ignore_errors=True)
-    writer = CaptureWriter(base)
+    if runtime is None:
+        shutil.rmtree(base, ignore_errors=True)
+        writer = CaptureWriter(base)
+    else:
+        from etl_engine.targets import build_target_writer
+
+        writer = RecordingWriter(build_target_writer(
+            spark, create_missing=True, watermarks=runtime.get("watermarks"), parameters=parameters,
+            staging_root=str(work / "staging")))
     connections = MappingConnectionResolver({"lake": Connection("lake", "file://" + str(lake))})
     started = time.time()
     try:
@@ -386,9 +465,11 @@ def is_float_type(dtype: str) -> bool:
     return dtype in ("double", "float")
 
 
-def load_table(spark, path: str):
-    frame = spark.read.parquet(path)
-    return frame
+def load_table(spark, ref: str):
+    """A table to compare: `table:<qualified name>` through its catalog, else Parquet at a path."""
+    if ref.startswith("table:"):
+        return spark.table(ref[len("table:"):])
+    return spark.read.parquet(ref)
 
 
 INTEGERS = ("tinyint", "smallint", "int", "integer", "bigint", "long")
@@ -453,10 +534,37 @@ def compare_tables(
     spark, go_path: str, spark_path: str, limit: int = 5, volatile: Sequence[str] = (),
     modes: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    modes = modes or {}
     left, right = load_table(spark, go_path), load_table(spark, spark_path)
-    lcols, rcols = list(left.columns), list(right.columns)
+    return compare_rows(
+        list(left.columns), dict(left.dtypes), [tuple(r) for r in left.collect()],
+        list(right.columns), dict(right.dtypes), [tuple(r) for r in right.collect()],
+        limit=limit, volatile=volatile, modes=modes,
+    )
+
+
+def compare_rows(
+    lcols: List[str], ltypes: Dict[str, str], lall: List[Tuple[Any, ...]],
+    rcols: List[str], rtypes: Dict[str, str], rall: List[Tuple[Any, ...]],
+    limit: int = 5, volatile: Sequence[str] = (), modes: Optional[Dict[str, str]] = None,
+    order: Sequence[str] = (), ignore: Sequence[str] = (),
+) -> Dict[str, Any]:
+    """Two tables as columns, types and Python rows: every row, every column.
+
+    `order` leads the sort key (a scd2 table is ordered by key and effectiveFrom
+    so a wrong version is reported against the right neighbour); `ignore` names
+    columns left out on both sides, listed in scripts/engine_diff_known.json
+    with the reason.
+    """
+    modes = modes or {}
     out: Dict[str, Any] = {"go_rows": None, "pyspark_rows": None, "match": False, "divergences": []}
+    if ignore:
+        lcols_all, rcols_all = lcols, rcols
+        lkeep = [i for i, c in enumerate(lcols_all) if c not in ignore]
+        rkeep = [i for i, c in enumerate(rcols_all) if c not in ignore]
+        lall = [tuple(row[i] for i in lkeep) for row in lall]
+        rall = [tuple(row[i] for i in rkeep) for row in rall]
+        lcols = [lcols_all[i] for i in lkeep]
+        rcols = [rcols_all[i] for i in rkeep]
     if set(lcols) != set(rcols):
         only_go, only_spark = sorted(set(lcols) - set(rcols)), sorted(set(rcols) - set(lcols))
         out["divergences"].append("columns differ: only in snook-etl %s; only in pyspark %s" % (only_go, only_spark))
@@ -464,7 +572,6 @@ def compare_tables(
     cols = [c for c in lcols if c in set(rcols) and c not in volatile]
     if lcols != rcols and not out["divergences"]:
         out["divergences"].append("column order differs: snook-etl %s; pyspark %s" % (lcols, rcols))
-    ltypes, rtypes = dict(left.dtypes), dict(right.dtypes)
     out["notes"] = []
     for c in cols:
         if normalise_type(ltypes[c]) != normalise_type(rtypes[c]):
@@ -474,14 +581,13 @@ def compare_tables(
                 out["notes"].append("integer width of %s: snook-etl %s, pyspark %s" % (c, ltypes[c], rtypes[c]))
             else:
                 out["divergences"].append("type of %s: snook-etl %s, pyspark %s" % (c, ltypes[c], rtypes[c]))
-    def fetch(frame):
-        rows = []
-        for row in frame.select(*cols).collect():
-            rows.append(tuple(apply_mode(v, modes[c]) if c in modes else v for c, v in zip(cols, row)))
-        return rows
 
-    lrows = fetch(left) if cols else []
-    rrows = fetch(right) if cols else []
+    def fetch(all_rows, names):
+        index = [names.index(c) for c in cols]
+        return [tuple(apply_mode(row[i], modes[c]) if c in modes else row[i] for c, i in zip(cols, index)) for row in all_rows]
+
+    lrows = fetch(lall, lcols) if cols else []
+    rrows = fetch(rall, rcols) if cols else []
     out["go_rows"], out["pyspark_rows"] = len(lrows), len(rrows)
     if len(lrows) != len(rrows):
         out["divergences"].append("row count: snook-etl %d, pyspark %d" % (len(lrows), len(rrows)))
@@ -489,7 +595,9 @@ def compare_tables(
     def canon(rows):
         return [tuple(canonical(v) for v in row) for row in rows]
 
-    ordering = [i for i, c in enumerate(cols) if c not in modes]
+    # The leading sort columns, then the rest in declared order.
+    ordering = [cols.index(c) for c in order if c in cols and c not in modes]
+    ordering += [i for i, c in enumerate(cols) if c not in modes and i not in ordering]
 
     def sort_key(row):
         # Floats are rounded for the sort only, so two engines that differ in the
@@ -525,7 +633,8 @@ def compare_tables(
             for i in differing:
                 per_column[cols[i]] = per_column.get(cols[i], 0) + 1
             if len(examples) < limit:
-                examples.append("sorted row %d: " % index + "; ".join(
+                lead = " ".join("%s=%s" % (cols[i], a[i][:30]) for i in ordering[:len(order)]) if order else "sorted row %d" % index
+                examples.append("%s: " % lead + "; ".join(
                     "%s snook-etl=%r pyspark=%r" % (cols[i], a[i][:80], b[i][:80]) for i in differing[:4]))
         if bad:
             out["divergences"].append("%d of %d rows differ, by column %s" % (bad, len(lc), dict(sorted(per_column.items()))))
@@ -539,22 +648,65 @@ def compare_tables(
 # ---------------------------------------------------------------------------
 
 
-def make_spark(work: Path):
+JAR_GLOB = "iceberg-spark-runtime-4.2_2.13-*.jar"
+#: Where pyspark/setup/build-iceberg-spark42.sh is documented to put the runtime.
+DEFAULT_JAR_DIRECTORY = ROOT / "pyspark" / ".jars"
+
+
+def find_iceberg_jar(explicit: str = "") -> Tuple[str, str]:
+    """The Iceberg Spark runtime to use, and where it was named; ("", reason) when there is none.
+
+    Order: --iceberg-jar, ETL_ENGINE_ICEBERG_JAR, then the documented default
+    directory. A jar that is named and missing is an error and not a silent
+    fallback: a differential that quietly went back to Parquet stand-ins would
+    still print "match".
+    """
+    named = explicit or os.environ.get("ETL_ENGINE_ICEBERG_JAR", "")
+    if named:
+        if not Path(named).is_file():
+            sys.exit("the Iceberg runtime %s does not exist" % named)
+        return named, "named"
+    found = sorted(glob.glob(str(DEFAULT_JAR_DIRECTORY / JAR_GLOB)))
+    if found:
+        return found[-1], "default path"
+    return "", "no jar: set ETL_ENGINE_ICEBERG_JAR or build one with pyspark/setup/build-iceberg-spark42.sh into %s" % DEFAULT_JAR_DIRECTORY
+
+
+def make_spark(work: Path, jar: str = ""):
+    """The comparison's Spark session, built by the engine's own session code.
+
+    With a runtime the session carries spark.jars and the Iceberg SQL extensions
+    (etl_engine.session, from ETL_ENGINE_ICEBERG_JAR); catalogs are added per
+    document with register_catalogs.
+    """
     from etl_engine.spark_env import configure_environment
 
     configure_environment()
-    from pyspark.sql import SparkSession
+    if not jar:
+        from pyspark.sql import SparkSession
 
-    return (
-        SparkSession.builder.master("local[4]").appName("engine-diff")
-        .config("spark.ui.enabled", "false").config("spark.sql.shuffle.partitions", "8")
-        .config("spark.sql.session.timeZone", "UTC").config("spark.driver.memory", "4g")
-        .config("spark.sql.warehouse.dir", str(work / "spark-warehouse")).getOrCreate()
+        return (
+            SparkSession.builder.master("local[4]").appName("engine-diff")
+            .config("spark.ui.enabled", "false").config("spark.sql.shuffle.partitions", "8")
+            .config("spark.sql.session.timeZone", "UTC").config("spark.driver.memory", "4g")
+            .config("spark.sql.warehouse.dir", str(work / "spark-warehouse")).getOrCreate()
+        )
+    from etl_engine.catalogs import spark_configuration
+    from etl_engine.session import build_session
+
+    os.environ["ETL_ENGINE_ICEBERG_JAR"] = jar
+    # One catalog at start-up is what brings the Iceberg extensions in.
+    startup = spark_configuration({"diff_startup": {"kind": "iceberg-hadoop", "warehouse": str(work / "startup-warehouse")}})
+    return build_session(
+        master="local[4]", application="engine-diff", catalogs=startup,
+        configuration={"spark.sql.shuffle.partitions": "8", "spark.driver.memory": "4g",
+                       "spark.sql.warehouse.dir": str(work / "spark-warehouse")},
     )
 
 
 def diff_one(
-    spark, snook: str, entry: Dict[str, Any], work: Path, column_modes: Dict[str, Dict[str, str]]
+    spark, snook: str, entry: Dict[str, Any], work: Path, column_modes: Dict[str, Dict[str, str]],
+    iceberg: bool = False,
 ) -> Dict[str, Any]:
     base = json.loads(Path(entry["document"]).read_text())
     result: Dict[str, Any] = {"name": entry["name"], "group": entry["group"], "notes": entry.get("notes", [])}
@@ -567,7 +719,15 @@ def diff_one(
         # and carry the CLI failure as a finding.
         result["go_cli_failure"] = go["error"]
         go = {"ok": True, "seconds": go.get("seconds"), "tables": dict(inprocess["tables"]), "result": None}
-    ps = run_pyspark(spark, entry, complete_document(json.loads(json.dumps(base)), True), work)
+    runtime = None
+    if iceberg:
+        names = {"lake": "lk_" + slug(entry["name"]), "out": "out_" + slug(entry["name"])}
+        out_root = work / "pyspark" / entry["name"]
+        shutil.rmtree(out_root, ignore_errors=True)
+        out_root.mkdir(parents=True)
+        register_catalogs(spark, {names["lake"]: entry["lake"], names["out"]: str(out_root)})
+        runtime = {"catalogs": names}
+    ps = run_pyspark(spark, entry, complete_document(json.loads(json.dumps(base)), True), work, runtime)
     result["go_seconds"], result["pyspark_seconds"] = go.get("seconds"), ps.get("seconds")
     if not go["ok"] or not ps["ok"]:
         result["match"] = False
@@ -620,6 +780,167 @@ def diff_one(
     return result
 
 
+# ---------------------------------------------------------------------------
+# merges: several batches against one target, the whole table compared after each
+# ---------------------------------------------------------------------------
+
+
+def py_value(value: Any, type_: str) -> Any:
+    """A cell of `difflake -dump` as the Python value Spark would hand back for the type."""
+    if value is None:
+        return None
+    if type_ == "bigint":
+        return int(value)
+    if type_ == "double":
+        return float(value)
+    if type_.startswith("decimal("):
+        return Decimal(value)
+    if type_ == "date":
+        return datetime.date.fromisoformat(value)
+    if type_ == "timestamp":
+        text = value.rstrip("Z")
+        return datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%f" if "." in text else "%Y-%m-%dT%H:%M:%S")
+    return value
+
+
+def go_state(difflake: str, warehouse: Path, table: str) -> Dict[str, Any]:
+    """A table snook-etl wrote, read back by snook-etl's own reader (deletes applied)."""
+    result = run([difflake, "-dump", "-warehouse", str(warehouse), "-table", table])
+    if result.returncode != 0:
+        return {"error": "snook-etl could not read %s back: %s" % (table, result.stderr.strip()[:300])}
+    dumped = json.loads(result.stdout)
+    names = [c["name"] for c in dumped["columns"]]
+    types = {c["name"]: c["type"] for c in dumped["columns"]}
+    rows = [tuple(py_value(v, types[n]) for n, v in zip(names, row)) for row in dumped["rows"]]
+    return {"columns": names, "types": types, "rows": rows}
+
+
+def spark_state(spark, qualified: str) -> Dict[str, Any]:
+    """A table the PySpark engine wrote, read back through Spark."""
+    frame = spark.table(qualified)
+    return {"columns": list(frame.columns), "types": dict(frame.dtypes), "rows": [tuple(r) for r in frame.collect()]}
+
+
+def run_go_batch(snook: str, difflake: str, sc: Dict[str, Any], batch: Dict[str, Any], root: Path) -> Dict[str, Any]:
+    """One batch on snook-etl: `snook-etl run`, or for a cdc load the cdc sink (see diffmerge_test.go)."""
+    started = time.time()
+    if sc["driver"] == "sink":
+        result = run([difflake, "-apply", "-document", batch["document"], "-in-warehouse", sc["lake"],
+                      "-in-table", batch["table"], "-warehouse", str(root / "go-out"), "-batch", str(batch["n"])])
+        ok = result.returncode == 0
+        return {"ok": ok, "seconds": time.time() - started, "error": "" if ok else result.stderr.strip()[:500]}
+    work = root / "go-run"
+    work.mkdir(parents=True, exist_ok=True)
+    (work / "catalogs.json").write_text(json.dumps({
+        "lake": {"kind": "hadoop", "warehouse": sc["lake"], "access": "readwrite"},
+        "out": {"kind": "hadoop", "warehouse": str(root / "go-out"), "access": "readwrite"},
+    }))
+    (work / "connections.json").write_text('{"connections": {}}')
+    command = [snook, "run", "--file", batch["document"], "--connections-file", str(work / "connections.json"),
+               "--catalogs-file", str(work / "catalogs.json"), "--warehouse", str(work / "landed"), "--format", "parquet"]
+    for name, value in (batch.get("params") or {}).items():
+        command += ["--param", "%s=%s" % (name, value)]
+    result = run(command)
+    try:
+        body = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return {"ok": False, "seconds": time.time() - started, "error": (result.stderr or result.stdout).strip()[:500]}
+    if body.get("status") != "succeeded":
+        failure = body.get("error") or body.get("failure") or {}
+        return {"ok": False, "seconds": time.time() - started, "error": "%s: %s" % (failure.get("code"), str(failure.get("message"))[:400])}
+    return {"ok": True, "seconds": time.time() - started, "error": ""}
+
+
+def create_spark_target(spark, qualified_namespace: str, qualified_table: str, columns: List[Dict[str, str]]) -> None:
+    """The governed DDL a scd2 or cdc target needs before its first batch (targets/README.md)."""
+    spark.sql("CREATE NAMESPACE IF NOT EXISTS %s" % qualified_namespace)
+    spark.sql("CREATE TABLE %s (%s) USING iceberg TBLPROPERTIES ('format-version'='2')" % (
+        qualified_table, ", ".join("`%s` %s" % (c["name"], c["type"]) for c in columns)))
+
+
+def diff_merge(
+    spark, snook: str, difflake: str, sc: Dict[str, Any], work: Path, merge_known: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Every batch of one scenario through both engines, comparing the full table after each."""
+    root = work / "merge" / sc["name"]
+    shutil.rmtree(root, ignore_errors=True)
+    root.mkdir(parents=True)
+    out: Dict[str, Any] = {"name": sc["name"], "kind": sc["kind"], "planned": len(sc["batches"]),
+                           "batches": [], "match": True, "divergences": []}
+    # The inputs: every batch's table, written once, read by both engines.
+    shutil.rmtree(sc["lake"], ignore_errors=True)
+    built = run([difflake, "-spec", sc["spec"]])
+    if built.returncode != 0:
+        out.update(match=False, divergences=["difflake: " + built.stderr.strip()[:300]])
+        return out
+    names = {"lake": "lk_" + slug(sc["name"]), "out": "out_" + slug(sc["name"])}
+    spark_out = root / "spark-out"
+    spark_out.mkdir()
+    (root / "go-out").mkdir()
+    register_catalogs(spark, {names["lake"]: sc["lake"], names["out"]: str(spark_out)})
+    namespace, _, table = sc["target"].partition(".")
+    qualified = "`%s`.`%s`.`%s`" % (names["out"], namespace, table)
+    if sc.get("pysparkTable"):
+        create_spark_target(spark, "`%s`.`%s`" % (names["out"], namespace), qualified, sc["pysparkTable"])
+    from etl_engine.targets.cdc import MemoryWatermarkStore
+
+    runtime = {"catalogs": names, "watermarks": MemoryWatermarkStore()}
+    ignore = (merge_known.get("ignore_columns") or {}).get(sc["name"], {})
+    for batch in sc["batches"]:
+        record: Dict[str, Any] = {"n": batch["n"], "input_rows": batch["rows"]}
+        go = run_go_batch(snook, difflake, sc, batch, root)
+        entry = {"name": sc["name"], "lake": sc["lake"], "params": batch.get("params") or {}}
+        document = json.loads(Path(batch["document"]).read_text())
+        ps = run_pyspark(spark, entry, document, work, runtime)
+        record["go_seconds"], record["pyspark_seconds"] = go.get("seconds"), ps.get("seconds")
+        problems = []
+        if not go["ok"]:
+            problems.append("snook-etl refused or failed: " + go["error"])
+        if not ps["ok"]:
+            problems.append("pyspark refused or failed: " + ps["error"])
+        if problems:
+            record.update(match=False, divergences=problems)
+            out["batches"].append(record)
+            out["divergences"].extend("batch %d: %s" % (batch["n"], p) for p in problems)
+            out["match"] = False
+            break  # the tables no longer correspond; later batches would only repeat this
+        left = go_state(difflake, root / "go-out", sc["target"])
+        if "error" in left:
+            record.update(match=False, divergences=[left["error"]])
+            out["batches"].append(record)
+            out["divergences"].append("batch %d: %s" % (batch["n"], left["error"]))
+            out["match"] = False
+            break
+        right = spark_state(spark, qualified)
+        compared = compare_rows(
+            left["columns"], left["types"], left["rows"], right["columns"], right["types"], right["rows"],
+            order=sc.get("order", ()), ignore=tuple(ignore))
+        record.update(match=compared["match"], rows=compared["go_rows"], pyspark_rows=compared["pyspark_rows"],
+                      divergences=compared["divergences"], notes=compared["notes"])
+        if sc["kind"] == "scd2":
+            keys = sc["order"][0]
+            index = left["columns"].index(keys)
+            record["keys"] = len({row[index] for row in left["rows"]})
+        out["batches"].append(record)
+        if not compared["match"]:
+            out["match"] = False
+            out["divergences"].extend("batch %d: %s" % (batch["n"], d) for d in compared["divergences"])
+    return out
+
+
+def render_merge(results: List[Dict[str, Any]]) -> str:
+    lines = ["| scenario | batches | rows after last batch | versions | match | divergence |", "|---|---:|---:|---:|---|---|"]
+    for r in results:
+        done = [b for b in r["batches"] if "rows" in b]
+        last = done[-1] if done else {}
+        versions = "%s over %s keys" % (last.get("rows"), last.get("keys")) if last.get("keys") else "-"
+        lines.append("| %s | %d of %d | %s | %s | %s | %s |" % (
+            r["name"], len(done), r.get("planned", len(r["batches"])), last.get("rows", "-"), versions,
+            "yes" if r["match"] else "NO",
+            "" if r["match"] else (r["divergences"][0] if r["divergences"] else "")[:200].replace("|", "/")))
+    return "\n".join(lines)
+
+
 def render(results: List[Dict[str, Any]]) -> str:
     lines = ["| document | group | rows | match | go s | pyspark s | divergence |", "|---|---|---:|---|---:|---:|---|"]
     for r in results:
@@ -652,6 +973,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--rows", type=int, default=100000, help="events rows in the generated lakes")
     parser.add_argument("--shapes", default="", help="comma-separated document names; default all")
     parser.add_argument("--no-examples", action="store_true", help="skip examples/*.pipeline.json")
+    parser.add_argument("--no-merge", action="store_true", help="skip the multi-batch merge scenarios")
+    parser.add_argument("--merge-only", action="store_true", help="run only the merge scenarios")
+    parser.add_argument("--iceberg-jar", default="",
+                        help="the Iceberg Spark 4.2 runtime (default: ETL_ENGINE_ICEBERG_JAR, then pyspark/.jars/)")
+    parser.add_argument("--require-iceberg", action="store_true", help="fail rather than fall back to Parquet stand-ins")
     parser.add_argument("--example-rows", type=int, default=500, help="synthetic rows added per example source")
     parser.add_argument("--snook-etl", default="", help="a built snook-etl; default builds one")
     parser.add_argument("--regenerate", action="store_true", help="rewrite the corpus even if present")
@@ -662,54 +988,101 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     work = Path(args.work).resolve()
     work.mkdir(parents=True, exist_ok=True)
     wanted = {s.strip() for s in args.shapes.split(",") if s.strip()}
+    jar, jar_note = find_iceberg_jar(args.iceberg_jar)
+    if not jar and args.require_iceberg:
+        sys.exit("--require-iceberg: " + jar_note)
+    if jar:
+        print("Iceberg runtime: %s (%s); sources are read as Iceberg tables and targets written through the engine's writers"
+              % (jar, jar_note))
+    else:
+        print("NO ICEBERG RUNTIME (%s):\n  Iceberg sources are read as their Parquet data files and targets are captured to "
+              "Parquet;\n  the multi-batch merge documents (scd2, cdc, append, overwrite) are SKIPPED." % jar_note)
     snook, difflake = build_go(work / "bin", args.snook_etl or None)
     corpus = ensure_corpus(work, args.rows, args.regenerate)
     entries: List[Dict[str, Any]] = []
-    for shape in corpus["shapes"]:
-        entries.append({
-            "name": shape["name"], "group": shape["group"], "document": shape["document"],
-            "lake": str(Path(shape["catalogs"]).parent / "lake"), "rows": shape["rows"],
-            "inprocess": shape.get("inProcess"),
-        })
-    if not args.no_examples:
-        for path in sorted((ROOT / "examples").glob("*.pipeline.json")):
-            prepared = prepare_example(path, work, difflake, args.example_rows)
-            if prepared is None:
-                continue
-            if "error" in prepared:
-                print("example %s: %s" % (prepared["name"], prepared["error"]), file=sys.stderr)
-                continue
-            entries.append(prepared)
+    if not args.merge_only:
+        for shape in corpus["shapes"]:
+            entries.append({
+                "name": shape["name"], "group": shape["group"], "document": shape["document"],
+                "lake": str(Path(shape["catalogs"]).parent / "lake"), "rows": shape["rows"],
+                "inprocess": shape.get("inProcess"),
+            })
+        if not args.no_examples:
+            for path in sorted((ROOT / "examples").glob("*.pipeline.json")):
+                prepared = prepare_example(path, work, difflake, args.example_rows)
+                if prepared is None:
+                    continue
+                if "error" in prepared:
+                    print("example %s: %s" % (prepared["name"], prepared["error"]), file=sys.stderr)
+                    continue
+                entries.append(prepared)
     if wanted:
         entries = [e for e in entries if e["name"] in wanted]
     known_file = json.loads(KNOWN_PATH.read_text()) if KNOWN_PATH.exists() else {}
-    spark = make_spark(work)
+    spark = make_spark(work, jar)
     spark.sparkContext.setLogLevel("OFF")
     results = []
     for entry in entries:
         print("== %s/%s" % (entry["group"], entry["name"]), flush=True)
-        result = diff_one(spark, snook, entry, work, known_file.get("column_modes", {}))
+        result = diff_one(spark, snook, entry, work, known_file.get("column_modes", {}), iceberg=bool(jar))
         print("   %s" % ("match" if result["match"] else "DIVERGES: " + "; ".join(result["divergences"][:2])), flush=True)
         results.append(result)
+
+    merge_results: List[Dict[str, Any]] = []
+    merge_known = known_file.get("merge", {})
+    scenarios = []
+    if not args.no_merge:
+        scenarios = json.loads((work / "corpus" / "merge" / "corpus.json").read_text())["scenarios"]
+        if wanted:
+            scenarios = [sc for sc in scenarios if sc["name"] in wanted]
+    if scenarios and not jar:
+        print("\nmerge documents SKIPPED (%d scenarios: %s): they need a real Iceberg table to merge into."
+              % (len(scenarios), ", ".join(sc["name"] for sc in scenarios)))
+    elif scenarios:
+        for sc in scenarios:
+            print("== merge/%s (%d batches)" % (sc["name"], len(sc["batches"])), flush=True)
+            result = diff_merge(spark, snook, difflake, sc, work, merge_known)
+            for b in result["batches"]:
+                print("   batch %d: %s rows=%s %s" % (
+                    b["n"], "match" if b["match"] else "DIVERGES", b.get("rows", "-"),
+                    "" if b["match"] else "; ".join(b["divergences"][:2])), flush=True)
+            merge_results.append(result)
     spark.stop()
 
-    print("\n" + render(results))
+    if results:
+        print("\n" + render(results))
+    if merge_results:
+        print("\nmerge scenarios: the whole table compared after every batch\n\n" + render_merge(merge_results))
     known = known_file.get("divergences", {})
     new, fixed = judge(results, known)
+    known_merge = merge_known.get("divergences", {})
+    merge_new, merge_fixed = judge(merge_results, known_merge)
+    report = {"iceberg_jar": jar or None, "documents": results, "merge": merge_results}
     if args.json:
-        Path(args.json).write_text(json.dumps(results, indent=2, default=str) + "\n")
-    (work / "report.json").write_text(json.dumps(results, indent=2, default=str) + "\n")
+        Path(args.json).write_text(json.dumps(report, indent=2, default=str) + "\n")
+    (work / "report.json").write_text(json.dumps(report, indent=2, default=str) + "\n")
     matched = sum(1 for r in results if r["match"])
     listed = sum(1 for r in results if not r["match"] and r["name"] in known)
-    print("\n%d of %d documents match; %d diverge and are listed in scripts/engine_diff_known.json."
-          % (matched, len(results), listed))
+    if results:
+        print("\n%d of %d documents match%s; %d diverge and are listed in scripts/engine_diff_known.json."
+              % (matched, len(results), " (Iceberg sources read as Iceberg tables)" if jar else " (Parquet stand-ins)", listed))
+    if merge_results:
+        print("%d of %d merge scenarios match after every batch; %d diverge and are listed."
+              % (sum(1 for r in merge_results if r["match"]), len(merge_results),
+                 sum(1 for r in merge_results if not r["match"] and r["name"] in known_merge)))
     for name in new:
         print("NEW DIVERGENCE (not in scripts/engine_diff_known.json): %s" % name)
         for line in next(r for r in results if r["name"] == name)["divergences"][:6]:
             print("    " + line)
+    for name in merge_new:
+        print("NEW MERGE DIVERGENCE (not in scripts/engine_diff_known.json): %s" % name)
+        for line in next(r for r in merge_results if r["name"] == name)["divergences"][:8]:
+            print("    " + line)
     for name in fixed:
         print("FIXED: %s now matches; remove it from scripts/engine_diff_known.json" % name)
-    return 1 if new or fixed else 0
+    for name in merge_fixed:
+        print("FIXED: merge scenario %s now matches; remove it from scripts/engine_diff_known.json" % name)
+    return 1 if new or fixed or merge_new or merge_fixed else 0
 
 
 if __name__ == "__main__":

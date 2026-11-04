@@ -57,6 +57,8 @@ def runtime_jar_configuration(
             )
         )
     if iceberg_jar:
+        if not os.path.isfile(iceberg_jar) and environ is None:
+            raise FileNotFoundError("{} names {}, which does not exist".format(ICEBERG_JAR_VARIABLE, iceberg_jar))
         settings["spark.jars"] = iceberg_jar
     return settings
 

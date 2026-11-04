@@ -157,12 +157,20 @@ def test_scd2_deletes_that_never_happen_are_what_this_engine_does() -> None:
     assert ErrorCode.SCD2_DELETES_UNSUPPORTED not in codes(doc("1.6", targets=[scd2({"detectedBy": "none"})]))
 
 
-@pytest.mark.parametrize("deletes", [
-    {"detectedBy": "operation", "operationColumn": "op", "codes": ["D"]},
-    {"detectedBy": "absence", "snapshotAtParameter": "as_of"},
-])
-def test_scd2_deletes_by_event_or_absence_are_refused_by_name(deletes) -> None:
+def test_scd2_deletes_by_operation_are_implemented() -> None:
+    deletes = {"detectedBy": "operation", "operationColumn": "op", "codes": ["D"]}
+    assert ErrorCode.SCD2_DELETES_UNSUPPORTED not in codes(doc("1.6", targets=[scd2(deletes)]))
+
+
+def test_scd2_deletes_by_absence_are_refused_by_name() -> None:
+    deletes = {"detectedBy": "absence", "snapshotAtParameter": "as_of"}
     assert ErrorCode.SCD2_DELETES_UNSUPPORTED in codes(doc("1.6", targets=[scd2(deletes)]))
+
+
+def test_scd2_deletes_by_operation_need_their_column_and_codes() -> None:
+    assert ErrorCode.SCD2_DELETES_UNSUPPORTED in codes(
+        doc("1.6", targets=[scd2({"detectedBy": "operation", "operationColumn": "op", "codes": []})])
+    )
 
 
 # --- guarantees --------------------------------------------------------------

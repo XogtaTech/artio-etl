@@ -35,6 +35,7 @@ import (
 //	<group>/catalogs.json             the hadoop catalog the documents name ("lake")
 //	<group>/lake/...                  Iceberg tables (bench.events, bench.customers)
 //	<group>/docs/<shape>.pipeline.json
+//	merge/...                         the multi-batch merge scenarios (diffmerge_test.go)
 //
 // The documents are written as snook-etl runs them: a target with a table and a
 // load mode, no catalog or format, which land as files. scripts/engine_diff.py
@@ -121,6 +122,7 @@ func TestDumpDiffCorpus(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "corpus.json"), append(raw, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	dumpMergeCorpus(t, dir)
 	t.Logf("wrote %d shapes over %d rows under %s", len(index), n, dir)
 }
 

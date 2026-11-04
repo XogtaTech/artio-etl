@@ -109,7 +109,7 @@ batch leaving history alone, CDC insert/update/delete, replay idempotence. Those
 rules are strategy-independent, so what they prove holds for `merge` as well.
 
 The `merge` **commit** is proven by `test_targets_registry.py` against the pinned
-source build of Apache Iceberg PR #14984 for Spark 4.2. Set
+source build of apache/iceberg main at ea73769 for Spark 4.2. Set
 `ETL_ENGINE_ICEBERG_JAR` to that shaded runtime, or set
 `ETL_ENGINE_ICEBERG_PACKAGE` once a matching release exists. The tests skip when
 neither is configured; no released Iceberg artifact targets Spark 4.2 today.

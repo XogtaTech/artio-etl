@@ -269,26 +269,45 @@ def _check_scd2_deletes(
 ) -> None:
     """The delete half of an scd2 load (contract 1.6, ADR 0003).
 
-    This engine's scd2 never deletes: a version closes only because a newer one
-    supersedes it. That is exactly `detectedBy: none`, which is accepted. An
-    explicit delete event (`operation`) and deletion by absence from a full
-    snapshot (`absence`) are refused by name: running them as `none` would give
-    one document two different histories depending on where it ran, and ADR 0003
-    names this refusal as the PySpark engine's answer.
+    `none` (the source never deletes) and `operation` (a delete event carries a
+    code) are implemented, with the snook-etl semantics the differential run in
+    scripts/engine_diff.py compares: a delete closes the key's open version at
+    its own effectiveFrom, marks it with the deleted flag and opens nothing.
+
+    Deletion by absence from a full snapshot (`absence`) is still refused by
+    name. It closes keys the batch never mentions, at an instant taken from a
+    run parameter, and running it as `none` would give one document two
+    different histories depending on where it ran.
     """
     deletes = load.deletes
     if deletes is None:
         return
     mode = deletes.get("detectedBy")
-    if mode in {"operation", "absence"}:
+    if mode == "absence":
         errors.add(
             ErrorCode.SCD2_DELETES_UNSUPPORTED,
             base + pointer("deletes", "detectedBy"),
-            "scd2 deletes detected by {!r} are not supported on Spark: this engine never closes a "
-            "version because a key was deleted. Declare detectedBy 'none' or run the document "
-            "under snook-etl.".format(mode),
+            "scd2 deletes detected by {!r} are not supported on Spark: this engine does not close "
+            "a version because a key is missing from a snapshot. Declare detectedBy 'operation' or "
+            "'none', or run the document under snook-etl.".format(mode),
             detectedBy=mode,
         )
+    elif mode == "operation":
+        if not deletes.get("operationColumn") or not deletes.get("codes"):
+            errors.add(
+                ErrorCode.SCD2_DELETES_UNSUPPORTED,
+                base + pointer("deletes"),
+                "scd2 deletes detected by 'operation' need an operationColumn and the delete codes.",
+                detectedBy=mode,
+            )
+        elif not load.deleted_flag:
+            errors.add(
+                ErrorCode.SCD2_DELETES_UNSUPPORTED,
+                base + pointer("deletedFlag"),
+                "scd2 deletes detected by 'operation' record the deletion in the deletedFlag column, "
+                "which the load does not name.",
+                detectedBy=mode,
+            )
 
 
 def _check_parameter_names(pipeline: PipelineDefinition, errors: ErrorAccumulator) -> None:

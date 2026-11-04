@@ -14,5 +14,26 @@
       "approx_cust": "approx:0.15"
     }
   },
-  "divergences": {}
+  "divergences": {},
+  "merge": {
+    "_comment": [
+      "Multi-batch merge scenarios (internal/runner/diffmerge_test.go): the whole table is compared after every batch.",
+      "divergences: scenarios that differ, with why; the run fails on an unlisted one and on a listed one that now matches.",
+      "ignore_columns: columns left out of the comparison on both sides, by scenario; the reason is under findings."
+    ],
+    "divergences": {},
+    "ignore_columns": {
+      "cdc_replace_hard": {
+        "_cdc_seq": "see findings"
+      },
+      "cdc_replace_soft": {
+        "_cdc_seq": "see findings"
+      }
+    },
+    "findings": {
+      "cdc _cdc_seq column": "snook-etl keeps the sequence column in a cdc target (only the operation column is dropped); the PySpark cdc writer writes payload columns only and drops both (targets/cdc.py payload_columns, asserted by its tests). Changing it would break existing PySpark target tables, so it is a documented design difference and the column is ignored in the comparison.",
+      "overwriteFilter placeholder": "snook-etl requires the placeholder quoted (d = '${d}') and rejects it bare (UNSUPPORTED_FILTER); the PySpark engine rejects it quoted (A placeholder inside a quoted string is not allowed). One document cannot run on both. The harness runs PySpark with the quotes removed. Needs a contract decision.",
+      "cdc strictness": "PySpark fails an insert for an existing key and an update for a missing one; snook-etl's replace merge upserts both. The corpus feeds only valid streams."
+    }
+  }
 }

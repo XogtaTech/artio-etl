@@ -96,10 +96,16 @@ class Scd2Columns:
     effective_from: str
     effective_to: str
     current_flag: str
-    #: Contract 1.6. The column a deletion would be recorded in. This engine
-    #: closes a version only by superseding it (`deletes.detectedBy: none`), so
-    #: the column is written `false` on every version it writes.
+    #: Contract 1.6. The column a deletion is recorded in: `true` on a version
+    #: closed by a delete event, `false` on every other version.
     deleted_flag: Optional[str] = None
+    #: `deletes.detectedBy: operation` (ADR 0003): the incoming column carrying
+    #: each row's operation code, and the codes that mean "delete". A delete row
+    #: closes the key's open version at its own effectiveFrom, marks it deleted
+    #: and opens nothing; the row itself is not written. Empty when the load
+    #: declares `none`.
+    operation: Optional[str] = None
+    delete_codes: Tuple[str, ...] = ()
 
     @property
     def metadata(self) -> Tuple[str, ...]:
@@ -108,6 +114,8 @@ class Scd2Columns:
 
 
 def resolve_columns(load: LoadSpec) -> Scd2Columns:
+    deletes = load.deletes or {}
+    by_operation = deletes.get("detectedBy") == "operation"
     return Scd2Columns(
         keys=tuple(load.keys),
         tracked=tuple(load.tracked_columns),
@@ -115,6 +123,8 @@ def resolve_columns(load: LoadSpec) -> Scd2Columns:
         effective_to=load.effective_to or DEFAULT_EFFECTIVE_TO,
         current_flag=load.current_flag or DEFAULT_CURRENT_FLAG,
         deleted_flag=load.deleted_flag,
+        operation=deletes.get("operationColumn") if by_operation else None,
+        delete_codes=tuple(deletes.get("codes", ())) if by_operation else (),
     )
 
 
@@ -367,12 +377,25 @@ def merge_statement(table: str, source: str, columns: Scd2Columns, insert_column
     projected = ", ".join(quote(name) for name in insert_columns)
     values = ", ".join("s.{}".format(quote(name)) for name in insert_columns)
 
+    # A delete event closes the open version exactly as a superseding row does,
+    # and also records that it was a deletion. The action literals are fixed
+    # text, so still no data is interpolated.
+    if columns.operation and columns.deleted_flag:
+        actions = "IN ('close', 'delete')"
+        deleted = ", t.{} = (s.{} = 'delete')".format(quote(columns.deleted_flag), quote(ACTION_COLUMN))
+    elif columns.operation:
+        actions = "IN ('close', 'delete')"
+        deleted = ""
+    else:
+        actions = "= 'close'"
+        deleted = ""
+
     return (
         "MERGE INTO {table} t\n"
         "USING {source} s\n"
         "ON s.{merge_key} IS NOT NULL AND {on}\n"
-        "WHEN MATCHED AND s.{action} = 'close' AND t.{flag} = true THEN\n"
-        "  UPDATE SET t.{effective_to} = s.{effective_from}, t.{flag} = false\n"
+        "WHEN MATCHED AND s.{action} " + actions + " AND t.{flag} = true THEN\n"
+        "  UPDATE SET t.{effective_to} = s.{effective_from}, t.{flag} = false" + deleted + "\n"
         "WHEN NOT MATCHED THEN\n"
         "  INSERT ({projected}) VALUES ({values})"
     ).format(
@@ -413,6 +436,15 @@ def rewrite_frame(target: Any, incoming: Any, columns: Scd2Columns) -> Any:
     keys = list(columns.keys)
     flag = columns.current_flag
 
+    # Delete events (`detectedBy: operation`) are taken out of the batch first:
+    # they close an open version and open nothing, and the delete row itself is
+    # never written.
+    deletions = None
+    if columns.operation:
+        is_delete = F.coalesce(F.col(columns.operation).isin(list(columns.delete_codes)), F.lit(False))
+        deletions = incoming.filter(is_delete)
+        incoming = incoming.filter(~is_delete)
+
     current = target.filter(F.col(flag) == True)  # noqa: E712
     history = target.filter((F.col(flag) != True) | F.col(flag).isNull())  # noqa: E712
 
@@ -441,7 +473,24 @@ def rewrite_frame(target: Any, incoming: Any, columns: Scd2Columns) -> Any:
         .withColumn(flag, F.lit(False))
         .drop("__closing_at")
     )
-    untouched = current.join(changed_keys, keys, "left_anti")
+    closed_by_delete = None
+    ended_keys = changed_keys
+    if deletions is not None:
+        closed_by_delete = (
+            current.join(
+                deletions.select(*keys, F.col(columns.effective_from).alias("__closing_at")),
+                keys,
+                "inner",
+            )
+            .drop(columns.effective_to, flag)
+            .withColumn(columns.effective_to, F.col("__closing_at"))
+            .withColumn(flag, F.lit(False))
+            .drop("__closing_at")
+        )
+        if columns.deleted_flag:
+            closed_by_delete = closed_by_delete.withColumn(columns.deleted_flag, F.lit(True))
+        ended_keys = changed_keys.unionByName(deletions.select(*keys)).distinct()
+    untouched = current.join(ended_keys, keys, "left_anti")
 
     # New versions: the changed keys, plus keys the target has never seen.
     unseen = incoming.join(current.select(*keys), keys, "left_anti").select(*keys)
@@ -454,12 +503,15 @@ def rewrite_frame(target: Any, incoming: Any, columns: Scd2Columns) -> Any:
         inserts = inserts.withColumn(columns.deleted_flag, F.lit(False))
 
     ordered = target.columns
-    return (
+    state = (
         history.select(*ordered)
         .unionByName(untouched.select(*ordered))
         .unionByName(closed.select(*ordered))
         .unionByName(inserts.select(*ordered))
     )
+    if closed_by_delete is not None:
+        state = state.unionByName(closed_by_delete.select(*ordered))
+    return state
 
 
 def _effective_type(incoming: Any, columns: Scd2Columns) -> Any:
@@ -586,7 +638,7 @@ class Scd2TargetWriter:
         available = set(dataframe.columns)
         missing = [
             name
-            for name in (*columns.keys, *columns.tracked, columns.effective_from)
+            for name in (*columns.keys, *columns.tracked, columns.effective_from, columns.operation)
             if name and name not in available
         ]
         if missing:
@@ -729,6 +781,12 @@ class Scd2TargetWriter:
 
         keys = list(columns.keys)
         current = self._spark.table(table).filter(F.col(columns.current_flag) == True)  # noqa: E712
+        original = dataframe
+        deleting = None
+        if columns.operation:
+            is_delete = F.coalesce(F.col(columns.operation).isin(list(columns.delete_codes)), F.lit(False))
+            deleting = dataframe.filter(is_delete)
+            dataframe = dataframe.filter(~is_delete)
         matched = current.alias("t").join(dataframe.alias("s"), keys, "inner")
         differs = None
         for name in columns.tracked:
@@ -759,7 +817,20 @@ class Scd2TargetWriter:
             close_rows = close_rows.withColumn(columns.deleted_flag, F.lit(False))
             insert_rows = insert_rows.withColumn(columns.deleted_flag, F.lit(False))
         staged = close_rows.unionByName(insert_rows)
-        view = "scd2_staged_{}".format(abs(hash(tuple(dataframe.columns))) % 10_000_000)
+        if deleting is not None:
+            # A delete is staged only for a key that has an open version: a
+            # replayed delete, or one for a key never seen, changes nothing.
+            delete_rows = deleting.join(current.select(*keys), keys, "left_semi").select(
+                *dataframe.columns,
+                F.lit(None).cast(dataframe.schema[columns.effective_from].dataType).alias(columns.effective_to),
+                F.lit(False).alias(columns.current_flag),
+                F.concat_ws("\x1f", *[F.col(key).cast("string") for key in columns.keys]).alias(MERGE_KEY),
+                F.lit("delete").alias(ACTION_COLUMN),
+            )
+            if columns.deleted_flag:
+                delete_rows = delete_rows.withColumn(columns.deleted_flag, F.lit(False))
+            staged = staged.unionByName(delete_rows)
+        view = "scd2_staged_{}".format(abs(hash(tuple(original.columns))) % 10_000_000)
         staged.createOrReplaceTempView(view)
         return view
 

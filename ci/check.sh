@@ -97,6 +97,21 @@ sys.exit(0 if configure_environment() else 1)' >/dev/null 2>&1; then
 	spark_ready=1
 fi
 if [ -n "$spark_ready" ]; then
+	# The Iceberg Spark 4.2 runtime: ETL_ENGINE_ICEBERG_JAR, else the documented
+	# default directory (pyspark/README.md). With it the PySpark tests run their
+	# real-Iceberg cases and the differential reads and writes Iceberg tables and
+	# runs the multi-batch merge scenarios.
+	if [ -z "${ETL_ENGINE_ICEBERG_JAR:-}" ]; then
+		ETL_ENGINE_ICEBERG_JAR="$(ls "$PWD"/pyspark/.jars/iceberg-spark-runtime-4.2_2.13-*.jar 2>/dev/null | tail -1)"
+		export ETL_ENGINE_ICEBERG_JAR
+	fi
+	if [ -n "$ETL_ENGINE_ICEBERG_JAR" ]; then
+		echo "   Iceberg runtime: $ETL_ENGINE_ICEBERG_JAR"
+	else
+		unset ETL_ENGINE_ICEBERG_JAR
+		echo "   NO ICEBERG RUNTIME (set ETL_ENGINE_ICEBERG_JAR or build pyspark/.jars/ with pyspark/setup/build-iceberg-spark42.sh):"
+		echo "   the differential reads Iceberg inputs as Parquet and SKIPS the merge documents (scd2, cdc, append, overwrite-filter)"
+	fi
 	(cd pyspark && .venv/bin/python -m pytest)
 	echo "== engine differential (snook-etl against the PySpark engine, row for row)"
 	"$py" scripts/engine_diff.py --work "$(mktemp -d)" --rows 100000
@@ -123,10 +138,12 @@ cat <<'GAPS'
     the Iceberg paths against a real catalog in a temp warehouse, but no
     Postgres, MySQL, SQL Server, Snowflake or Databricks is reached from here.
     docs/CONFORMANCE.md is how those are run.
-  - The PySpark engine's Iceberg and Delta writes, SCD2 and CDC merges, and
-    Cobrix reads: no Iceberg runtime exists for Spark 4.2 here, so the
-    differential run reads an Iceberg table through its Parquet data files and
-    captures the PySpark target to Parquet. Governance evidence is skipped
+  - The PySpark engine's Delta writes and Cobrix reads. Its Iceberg writes and
+    SCD2/CDC merges are compared with snook-etl's only when the unreleased
+    Spark 4.2 Iceberg runtime is present (ETL_ENGINE_ICEBERG_JAR or
+    pyspark/.jars/); without it the differential reads an Iceberg table through
+    its Parquet data files, captures the PySpark target to Parquet and skips the
+    merge documents, as the step says when it runs. Governance evidence is skipped
     where the private xogtatech-governance-bindings package is absent. When
     pyspark/.venv or a JDK is missing the whole PySpark step is skipped.
   - A live Spark. The cross-engine comparison IS gated, against answers a real

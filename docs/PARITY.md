@@ -778,8 +778,8 @@ repository's `schemas/pipeline.schema.json`, so the sentences about a decision
   caveat above was the same bug in the other direction.
 - What it does with 1.6 to 1.10 is the table in `pyspark/README.md`: generators,
   `limit`, `filters`, windows, aggregate arguments and DISTINCT natively;
-  a `cdc` source, `maintenance`, `withinGroup` and scd2 deletes by event or
-  absence refused by name, with this engine's codes.
+  a `cdc` source, `maintenance`, `withinGroup` and scd2 deletes by absence
+  refused by name (deletes by event are implemented since the Iceberg differential below), with this engine's codes.
 - `scripts/engine_diff.py` is the proof that the two agree: 19 documents, run
   through both, compared row for row. The divergences it found are written up in
   the findings section of `scripts/engine_diff_known.json`'s entries and below.
@@ -839,3 +839,62 @@ a decoding error. Regression tests: `TestLiteralTyping`,
 `TestExamplesValidateAndLineageRuns` (cmd/snook-etl). The UI golden was
 regenerated with `snook-etl lineage --dir examples` and came out byte-identical
 to the hand-spliced one.
+
+### The differential with a real Iceberg runtime, 2026-11-04
+
+Until now the PySpark side of the differential ran without an Iceberg runtime:
+an Iceberg source was read as its Parquet files and a target was captured to
+Parquet, so merges were never compared. An Iceberg Spark 4.2 runtime built from
+apache/iceberg main (commit `ea73769`, sha256 `e09136cc...3e5fbc`; the Spark 4.2
+module merged on 2026-09-04 and no release carries it yet, `pyspark/setup/build-iceberg-spark42.sh`)
+now removes that. With the jar (`ETL_ENGINE_ICEBERG_JAR`, or `pyspark/.jars/`)
+the PySpark engine runs every document as written, through its own writers into
+a hadoop catalog; without it the Parquet stand-ins remain the documented
+fallback and the merge scenarios are skipped, saying so.
+
+Smoke: a v2 table created, written, row-deleted (merge-on-read) and `MERGE`d on
+Spark 4.2.0 gives the expected rows.
+
+**The 19 documents, Iceberg sources read as Iceberg tables: 19 of 19 match**,
+the same as with the stand-ins (Spark reads snook-etl's hadoop-catalog tables).
+
+**Merge scenarios** (`internal/runner/diffmerge_test.go`; one `snook-etl run`
+and one PySpark run per batch, separate warehouses; the whole table compared
+after every batch, snook-etl's table read back by snook-etl, Spark's by Spark):
+
+| scenario | batches | rows after last | versions | match | divergence |
+|---|---:|---:|---:|---|---|
+| scd2_historized (updates, untracked-only change, unchanged re-send, deletes, delete of an already-deleted key, re-insert, third life) | 6 | 82 | 82 over 49 keys | yes | none (after the fix below) |
+| cdc_replace_hard (insert, update, delete, re-insert) | 5 | 31 | - | yes | `_cdc_seq` not compared (below) |
+| cdc_replace_soft | 5 | 39 | - | yes | `_cdc_seq` not compared (below) |
+| append_events (a batch repeating earlier events) | 4 | 115 | - | yes | none |
+| overwrite_table | 5 | 14 | - | yes | none |
+| overwrite_filter (`business_date`, a day replaced twice) | 5 | 34 | - | yes | none (quoting, below) |
+
+Fixed in the PySpark engine, because snook-etl's model is the one compaction
+relies on:
+
+- **scd2 deletes by operation were refused** (ADR 0003 left them for a later
+  decision). Implemented in both strategies: a delete event closes the key's open
+  version at its own `effectiveFrom`, sets the deleted flag, opens nothing, and
+  is not written; one for a key with no open version changes nothing. `absence`
+  stays refused by name. (`targets/scd2.py`, `validation/semantic.py`.)
+- **`deleteMode: soft` was parsed and ignored**, every delete being a hard
+  delete. Implemented: the row stays, `is_deleted` is set and the other values
+  are the table's; an insert brings a soft-deleted key back.
+
+Differences left, written down and not fixed:
+
+- **`_cdc_seq`.** snook-etl keeps the sequence column in a cdc table, the PySpark
+  writer drops it (its tests assert that, and changing it would break tables
+  that already exist). The column is ignored in the comparison.
+- **`overwriteFilter` quoting.** snook-etl needs `d = '${d}'` and rejects the
+  bare placeholder; PySpark rejects the quoted form. No document runs on both;
+  the harness removes the quotes for the PySpark run. A contract decision.
+- **cdc strictness.** PySpark fails an insert for an existing key and an update
+  for a missing one; snook-etl upserts. The corpus feeds only valid streams.
+- **`snook-etl run` refuses a cdc load** (`CDC_REQUIRES_SERVE`), so the cdc
+  scenarios hand each batch to the cdc sink `serve` uses (`difflake -apply`),
+  not to `run`.
+- The PySpark scd2 and cdc writers need the target table to exist; the harness
+  creates it with governed DDL before batch 1.

@@ -20,6 +20,19 @@
 // JSON strings so no precision is lost on the way in (a timestamp with no zone
 // is UTC). Each table is written by
 // one append, which is what lets the other side read its data files directly.
+//
+// Two more modes serve the multi-batch merge differential:
+//
+//	difflake -dump  -warehouse DIR -table ns.t
+//	difflake -apply -document doc.json -in-warehouse DIR -in-table ns.t -warehouse OUT -batch N
+//
+// -dump reads a table back through snook-etl's own reader (deletes applied) and
+// prints {"columns": [{"name", "type"}], "rows": [[...]]} in the encoding the
+// input spec uses, so a table written by snook-etl can be compared with one
+// written by Spark without either engine reading its own output. -apply is the
+// cdc sink: `snook-etl run` refuses a cdc load (CDC_REQUIRES_SERVE) and a
+// stream needs a live source, so a batch of changes read from an input table is
+// handed to the same targets.CDCSink that `serve` hands its batches to.
 package main
 
 import (
@@ -41,7 +54,11 @@ import (
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
 
+	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/frame"
 	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/snook-etl/internal/targets"
 )
 
 type column struct {
@@ -62,7 +79,27 @@ type spec struct {
 
 func main() {
 	path := flag.String("spec", "", "JSON description of the tables")
+	dump := flag.Bool("dump", false, "print a table's rows as JSON (with -warehouse and -table)")
+	apply := flag.Bool("apply", false, "apply a batch of changes to a cdc target (see the package comment)")
+	warehouse := flag.String("warehouse", "", "the hadoop catalog warehouse -dump reads and -apply writes")
+	tableName := flag.String("table", "", "namespace.table for -dump")
+	document := flag.String("document", "", "pipeline document whose first target -apply writes")
+	inWarehouse := flag.String("in-warehouse", "", "warehouse holding the batch's input table")
+	inTable := flag.String("in-table", "", "namespace.table of the batch of changes")
+	batch := flag.Int64("batch", 0, "the batch number, used as the stream offset")
 	flag.Parse()
+	switch {
+	case *dump:
+		if err := dumpTable(*warehouse, *tableName); err != nil {
+			fatal(err)
+		}
+		return
+	case *apply:
+		if err := applyBatch(*document, *inWarehouse, *inTable, *warehouse, *batch); err != nil {
+			fatal(err)
+		}
+		return
+	}
 	raw, err := os.ReadFile(*path)
 	if err != nil {
 		fatal(err)
@@ -248,4 +285,183 @@ func appendCell(b array.Builder, typ string, cell any) error {
 
 func integer(cell any) (int64, error) {
 	return strconv.ParseInt(fmt.Sprint(cell), 10, 64)
+}
+
+// openCatalog opens a hadoop catalog over a directory.
+func openCatalog(ctx context.Context, warehouse string) (icecatalog.Catalog, error) {
+	if warehouse == "" {
+		return nil, fmt.Errorf("-warehouse is required")
+	}
+	cats := sources.Catalogs{"c": {Kind: "hadoop", Warehouse: warehouse, Access: "readwrite"}}
+	cat, _, err := cats.OpenForWrite(ctx, "c")
+	return cat, err
+}
+
+// dumpTable prints a table in the spec's encoding. Deletes are applied by the
+// scan, so a table a merge left with equality deletes reads as its current rows.
+func dumpTable(warehouse, name string) error {
+	ctx := context.Background()
+	cat, err := openCatalog(ctx, warehouse)
+	if err != nil {
+		return err
+	}
+	tbl, err := cat.LoadTable(ctx, icetable.Identifier(strings.Split(name, ".")))
+	if err != nil {
+		return fmt.Errorf("loading %s: %w", name, err)
+	}
+	f, err := sources.ScanTable(ctx, tbl, iceberg.AlwaysTrue{})
+	if err != nil {
+		return err
+	}
+	cols := make([]column, len(f.Fields))
+	for i, fl := range f.Fields {
+		t, err := typeName(fl)
+		if err != nil {
+			return err
+		}
+		cols[i] = column{Name: fl.Name, Type: t}
+	}
+	rows := make([][]any, 0, f.NumRows())
+	for r := 0; r < f.NumRows(); r++ {
+		row := make([]any, len(f.Fields))
+		for i, v := range f.Row(r) {
+			row[i] = cell(v)
+		}
+		rows = append(rows, row)
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"columns": cols, "rows": rows})
+}
+
+func typeName(fl frame.Field) (string, error) {
+	switch fl.Kind {
+	case frame.KindInt:
+		return "bigint", nil
+	case frame.KindFloat:
+		return "double", nil
+	case frame.KindString:
+		return "string", nil
+	case frame.KindBool:
+		return "boolean", nil
+	case frame.KindDate:
+		return "date", nil
+	case frame.KindTimestamp:
+		return "timestamp", nil
+	case frame.KindDecimal:
+		return fmt.Sprintf("decimal(%d,%d)", fl.Precision(), fl.Scale()), nil
+	}
+	return "", fmt.Errorf("column %s: %s cannot be dumped", fl.Name, fl.Kind)
+}
+
+func cell(v frame.Value) any {
+	if v.Null {
+		return nil
+	}
+	switch v.Kind {
+	case frame.KindInt:
+		return v.I
+	case frame.KindFloat:
+		return v.F
+	case frame.KindString:
+		return v.S
+	case frame.KindBool:
+		return v.B
+	case frame.KindDate:
+		return v.T.UTC().Format("2006-01-02")
+	case frame.KindTimestamp:
+		return v.T.UTC().Format("2006-01-02T15:04:05.999999Z")
+	case frame.KindDecimal:
+		return decimalText(v.I, int(v.Scale))
+	}
+	return nil
+}
+
+func decimalText(unscaled int64, scale int) string {
+	neg := unscaled < 0
+	digits := strconv.FormatInt(unscaled, 10)
+	if neg {
+		digits = digits[1:]
+	}
+	if scale > 0 {
+		for len(digits) <= scale {
+			digits = "0" + digits
+		}
+		digits = digits[:len(digits)-scale] + "." + digits[len(digits)-scale:]
+	}
+	if neg {
+		digits = "-" + digits
+	}
+	return digits
+}
+
+// seqOffset is the stream position of a batch: its number. The sink wants an
+// offset it can write beside the rows; a driver of this name is registered so
+// the offset can be read back from the table.
+type seqOffset int64
+
+func (seqOffset) Driver() string                  { return "diff" }
+func (p seqOffset) Payload() string               { return strconv.FormatInt(int64(p), 10) }
+func (p seqOffset) Compare(o cdc.Offset) int      { return int(p - o.(seqOffset)) }
+func (p seqOffset) Covers(o cdc.Offset) bool      { return p >= o.(seqOffset) }
+func (p seqOffset) Merge(o cdc.Offset) cdc.Offset { return max(p, o.(seqOffset)) }
+
+type seqDriver struct{}
+
+func (seqDriver) Name() string { return "diff" }
+func (seqDriver) ParseOffset(s string) (cdc.Offset, error) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return seqOffset(n), err
+}
+func (seqDriver) Open(cdc.Config) (cdc.Connector, error) {
+	return nil, fmt.Errorf("difflake applies batches; it does not read a source")
+}
+
+func init() { cdc.Register(seqDriver{}) }
+
+// applyBatch merges one batch of changes into the document's first target.
+func applyBatch(document, inWarehouse, inTable, warehouse string, batch int64) error {
+	ctx := context.Background()
+	raw, err := os.ReadFile(document)
+	if err != nil {
+		return err
+	}
+	// Only the target is read: the document as a whole is a cdc load over a
+	// batch source, which the contract's cross-checks would refuse to load.
+	var doc struct {
+		Pipeline struct {
+			Blocks  []struct{ Name string } `json:"blocks"`
+			Targets []contract.Target       `json:"targets"`
+		} `json:"pipeline"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("%s: %w", document, err)
+	}
+	if len(doc.Pipeline.Targets) == 0 {
+		return fmt.Errorf("%s has no target", document)
+	}
+	target := doc.Pipeline.Targets[0]
+	in, err := openCatalog(ctx, inWarehouse)
+	if err != nil {
+		return err
+	}
+	itbl, err := in.LoadTable(ctx, icetable.Identifier(strings.Split(inTable, ".")))
+	if err != nil {
+		return fmt.Errorf("loading %s: %w", inTable, err)
+	}
+	changes, err := sources.ScanTable(ctx, itbl, iceberg.AlwaysTrue{})
+	if err != nil {
+		return err
+	}
+	out, err := openCatalog(ctx, warehouse)
+	if err != nil {
+		return err
+	}
+	sink, err := targets.OpenCDCSink(ctx, out, target, doc.Pipeline.Blocks[0].Name, changes.Fields)
+	if err != nil {
+		return err
+	}
+	res, err := sink.Apply(ctx, changes, false, seqOffset(batch))
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(res)
 }
