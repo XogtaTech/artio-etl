@@ -225,17 +225,20 @@ type Source struct {
 	// commit time; BeforePrefix names the columns that hold an update's old
 	// image, or BeforeRow says the old image is a row of its own (Ops.UpdateBefore
 	// are its codes); BaseTable is read for the snapshot (default: Table).
-	ChangeTable  string     `json:"changeTable,omitempty"`
-	Layout       string     `json:"layout,omitempty"`
-	OpColumn     string     `json:"opColumn,omitempty"`
-	Ops          *ChangeOps `json:"ops,omitempty"`
-	SeqColumn    string     `json:"seqColumn,omitempty"`
-	TxColumn     string     `json:"txColumn,omitempty"`
-	OrderColumn  string     `json:"orderColumn,omitempty"`
-	TsColumn     string     `json:"tsColumn,omitempty"`
-	BeforePrefix string     `json:"beforePrefix,omitempty"`
-	BeforeRow    bool       `json:"beforeRow,omitempty"`
-	BaseTable    string     `json:"baseTable,omitempty"`
+	ChangeTable string `json:"changeTable,omitempty"`
+	Layout      string `json:"layout,omitempty"`
+	// FileLayout is a file source's layout object (the same JSON key as Layout,
+	// which the changetable driver spells as a string); see file_layout.go.
+	FileLayout   *FileLayout `json:"-"`
+	OpColumn     string      `json:"opColumn,omitempty"`
+	Ops          *ChangeOps  `json:"ops,omitempty"`
+	SeqColumn    string      `json:"seqColumn,omitempty"`
+	TxColumn     string      `json:"txColumn,omitempty"`
+	OrderColumn  string      `json:"orderColumn,omitempty"`
+	TsColumn     string      `json:"tsColumn,omitempty"`
+	BeforePrefix string      `json:"beforePrefix,omitempty"`
+	BeforeRow    bool        `json:"beforeRow,omitempty"`
+	BaseTable    string      `json:"baseTable,omitempty"`
 
 	// PDB belongs to the oracle cdc driver (which also takes PollInterval
 	// above): the pluggable database holding the table, for a connection to
@@ -572,6 +575,9 @@ func (d *Document) Validate() error {
 			if b.Source.Format == "" {
 				return errAt("MISSING_FORMAT", ptr+"/source/format", "a file source needs a format")
 			}
+			if err := b.Source.validateFileLayout(ptr + "/source"); err != nil {
+				return err
+			}
 		case "iceberg", "delta":
 			if b.Source.Table == "" {
 				return errAt("MISSING_TABLE", ptr+"/source/table",
@@ -584,6 +590,10 @@ func (d *Document) Validate() error {
 		default:
 			return errAt("UNSUPPORTED_SOURCE", ptr+"/source/kind",
 				"%q is not a source kind", b.Source.Kind)
+		}
+		if b.Source.FileLayout != nil && b.Source.Kind != "file" {
+			return errAt("INVALID_LAYOUT", ptr+"/source/layout",
+				"a layout object belongs to a file source, not a %s source", b.Source.Kind)
 		}
 		if b.Source.SnapshotID != "" && b.Source.Kind != "iceberg" {
 			return errAt("UNSUPPORTED_SNAPSHOT", ptr+"/source/snapshotId",

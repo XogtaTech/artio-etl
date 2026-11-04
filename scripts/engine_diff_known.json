@@ -14,9 +14,5 @@
       "approx_cust": "approx:0.15"
     }
   },
-  "divergences": {
-    "scalar_wide": "Go finding G1: snook-etl run reads a JSON integer literal as a double, so try_element_at(tags, 2) fails with DATATYPE_MISMATCH. Spark and the PySpark engine read 2 as an integer. Run in-process with Go integers, all 49 columns match.",
-    "scalar_extra": "Go finding G1: the same, for date_add(updated_at, 10): 'needs an integer number of days, found double'. Run in-process, all 80 columns match.",
-    "window_aggregates": "Go finding G1: lead(amount_cents, 1, -1) over a window answers 0 where the default applies (714 rows), because the default arrives as the double -1.0 and an integer column stores 0 for it (a default of 7 also gave 0). Spark answers -1, and so does snook-etl run in-process with the literal as a Go integer."
-  }
+  "divergences": {}
 }

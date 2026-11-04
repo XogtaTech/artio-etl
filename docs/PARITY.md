@@ -800,8 +800,9 @@ In the PySpark engine, all fixed in this change:
    or aliases the contract lists as functions) were not callable, and the
    registry omitted `array_sort`, `div`, `mod`, `like`, `ilike` and the shifts.
 
-In this engine, reported and not fixed (they are listed in
-`scripts/engine_diff_known.json`):
+In this engine, found by the differential and since fixed (2026-11-04; the
+entries are gone from `scripts/engine_diff_known.json` and all 19 documents
+match):
 
 - **G1. A JSON integer literal reaches the transforms as a `float64`.** Documents
   are decoded from JSON, where `2` and `2.0` are one type, so a function or
@@ -821,3 +822,20 @@ In this engine, reported and not fixed (they are listed in
   entries this change added to `ui/src/state/lineage.examples.golden.json` were
   taken from a run over just the two new examples. The differential run reads the
   example through an Iceberg stand-in for that source, so it is not affected.
+
+Fixed. G1: `contract.Arg` now decodes its literal with `json.Decoder.UseNumber`
+(`internal/contract/literal.go`): a number written without a fraction or exponent
+is an `int64` and any other is a `float64`, as Spark types a SQL literal, also
+inside arrays and objects; an integer beyond int64 becomes a double. Every
+document reaches the engine through `contract.Parse`, so `run`, `validate`,
+`plan`, `lineage`, `serve`, `replay` and `maintain` all get it. G2: `Source`
+keeps the changetable string in `Layout` and gains `FileLayout` (`kind`, `ref`)
+for the object, with custom `UnmarshalJSON`/`MarshalJSON` for the one key and
+the schema's rules per format (`internal/contract/file_layout.go`); `validate`
+on an example that needs the PySpark engine now answers the routing refusal, not
+a decoding error. Regression tests: `TestLiteralTyping`,
+`TestFileLayoutDecodesAndValidates` (contract),
+`TestCLIBoundaryKeepsIntegerLiteralsIntegers` (runner),
+`TestExamplesValidateAndLineageRuns` (cmd/snook-etl). The UI golden was
+regenerated with `snook-etl lineage --dir examples` and came out byte-identical
+to the hand-spliced one.

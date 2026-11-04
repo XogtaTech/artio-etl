@@ -82,10 +82,10 @@ func TestDumpDiffCorpus(t *testing.T) {
 		Rows     int                 `json:"rows"`
 		Tables   map[string][]string `json:"tables"`
 		// InProcess is the same document run through Run with its literals as
-		// Go values, as the benchmarks run it. A document read back from JSON has
-		// every number as a float64, which `snook-etl run` therefore sees too;
-		// the difference is a finding (docs/PARITY.md) and this keeps the
-		// comparison going past it.
+		// Go values, as the benchmarks run it. A document read back through the
+		// loader (as `snook-etl run` reads it) must give the same answer; the
+		// two once differed because the loader read an integer as a double
+		// (docs/PARITY.md section 17, G1).
 		InProcess inProcess `json:"inProcess"`
 	}
 	var index []entry
