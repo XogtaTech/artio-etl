@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/snook-etl/internal/cdc/changetable"
+	"github.com/xogtatech/snook-etl/internal/cdc/oracle"
 	"github.com/xogtatech/snook-etl/internal/contract"
 )
 
@@ -30,6 +32,30 @@ func CDCSourceOptions(s contract.Source) cdc.Options {
 	set(cdc.OptOnBadRecord, s.OnBadRecord)
 	set(cdc.OptOnNewColumn, s.OnNewColumn)
 	set(cdc.OptConsumerGroup, s.ConsumerGroup)
+	if s.Driver == oracle.DriverName {
+		set(oracle.OptPDB, s.PDB)
+		set(oracle.OptHeartbeat, s.HeartbeatInterval)
+	}
+	if s.Driver == changetable.DriverName {
+		set(changetable.OptChangeTable, s.ChangeTable)
+		set(changetable.OptLayout, s.Layout)
+		set(changetable.OptOpColumn, s.OpColumn)
+		set(changetable.OptSeqColumn, s.SeqColumn)
+		set(changetable.OptTxColumn, s.TxColumn)
+		set(changetable.OptOrderColumn, s.OrderColumn)
+		set(changetable.OptTsColumn, s.TsColumn)
+		set(changetable.OptBeforePrefix, s.BeforePrefix)
+		set(changetable.OptBaseTable, s.BaseTable)
+		if s.BeforeRow {
+			set(changetable.OptBeforeRow, "true")
+		}
+		if ops := s.Ops; ops != nil {
+			set(changetable.OptOpsInsert, changetable.EncodeCodes(ops.Insert))
+			set(changetable.OptOpsUpdate, changetable.EncodeCodes(ops.Update))
+			set(changetable.OptOpsDelete, changetable.EncodeCodes(ops.Delete))
+			set(changetable.OptOpsBefore, changetable.EncodeCodes(ops.UpdateBefore))
+		}
+	}
 	if a := s.StartAt; a != nil {
 		set(cdc.OptStartLSN, a.LSN)
 		set(cdc.OptStartGTID, a.GTID)

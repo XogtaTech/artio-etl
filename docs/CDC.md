@@ -5,12 +5,26 @@ one, and keeps an Iceberg table equal to the source: a snapshot of what is
 there, then every change after it, with no gap and no duplicate, and a restart
 at any instant (including `kill -9`) resumes from the table itself.
 
-Five drivers ship: `postgres`, `mysql`, `sqlserver`, `mongodb` and `kafka`.
-This page says what each guarantees, how to set each up, and, in the
-verification matrix, which claims have been run against a real server and
-which have not. **The SQL Server driver has never been run against a live
-server** (its live suite exists and has never executed; see
-[Verification](#verification-matrix)).
+Nine drivers ship: `postgres`, `mysql`, `oracle` and `mongodb` (read from the
+database's own log), `sqlserver`, `changetable`, `snowflake` and `databricks`
+(polled: the database keeps the changes in a table or a feed and the driver
+reads them on an interval) and `kafka` (a transport that carries a log someone
+else wrote). This page says what each guarantees, how to set each up, and, in
+the [verification matrix](#verification-matrix), which claims have been run
+against a real server and which have not.
+
+**Four drivers have never been run against a live system of their own kind.**
+`sqlserver`: the only SQL Server image is `linux/amd64`, the Macs this was built
+on are arm64 and Rosetta is not installed, so its live suite has never
+executed. `snowflake`: there was no account. `databricks`: there was no
+workspace access. `changetable`: it is proved on Postgres 16, with triggers
+filling the change tables in the layouts it reads, but DB2 and Teradata
+themselves were not run (no arm64 images), so the `db2-sqlrep` preset is
+checked against a hand-written fixture and not against ASN Capture. For the
+first three, "unit" in the matrix is all the evidence there is, and for
+snowflake and databricks it is tests over a fake `database/sql` driver, which
+prove what the driver does with an answer and the SQL text it sends, not that
+the server sends that answer.
 
 Contents: [What CDC is here](#what-cdc-is-here) ·
 [Declaring it](#declaring-it) · [Exactly-once](#exactly-once) ·
@@ -39,7 +53,7 @@ Each change also offers three columns to the projection and the target:
 | column | meaning |
 |---|---|
 | `_cdc_op` | `I`, `U` or `D` |
-| `_cdc_seq` | the change's log position as one number. It never decreases along the changes of one key, which is all a sequence column needs. Postgres (LSN), MySQL (transactions executed, or binlog file and position), MongoDB (cluster time and increment) and SQL Server (the commit LSN packed into 63 bits) are one total order of the table; **Kafka's is the record's offset inside its partition**, ordered only within a partition, which is where one key lives. |
+| `_cdc_seq` | the change's log position as one number. It never decreases along the changes of one key, which is all a sequence column needs. Postgres (LSN), MySQL (transactions executed, or binlog file and position), Oracle (the commit SCN), MongoDB (cluster time and increment) and SQL Server (the commit LSN packed into 63 bits) are one total order of the table; the polled drivers use their own mark (a change table's sequence, a Delta table version, a timestamp for Snowflake); **Kafka's is the record's offset inside its partition**, ordered only within a partition, which is where one key lives. |
 | `_cdc_ts` | the source transaction's commit time (Kafka: the Debezium source timestamp, else the envelope's, else the record's) |
 
 ## Declaring it
@@ -92,6 +106,18 @@ One source block per driver:
 { "kind": "cdc", "connection": "mg",  "driver": "mongodb",
   "table": "shop.orders", "fullDocument": "whenAvailable" }
 
+{ "kind": "cdc", "connection": "ora", "driver": "oracle",
+  "table": "APP.ORDERS", "pdb": "FREEPDB1", "pollInterval": "1s", "heartbeatInterval": "1m" }
+
+{ "kind": "cdc", "connection": "ct",  "driver": "changetable", "layout": "db2-sqlrep",
+  "table": "SHOP.ORDERS", "pollInterval": "1s" }
+
+{ "kind": "cdc", "connection": "sf",  "driver": "snowflake",
+  "table": "SHOP.ORDERS", "pollInterval": "10s" }
+
+{ "kind": "cdc", "connection": "dbx", "driver": "databricks",
+  "table": "main.shop.orders", "pollInterval": "10s" }
+
 { "kind": "cdc", "connection": "rp",  "driver": "kafka",
   "topic": "shop.public.orders", "format": "debezium", "onBadRecord": "fail",
   "consumerGroup": "snook-orders", "snapshot": "never", "startAt": { "position": "earliest" } }
@@ -104,6 +130,9 @@ Driver fields and who may carry them:
 | `publication`, `slot` | postgres (both required) | none |
 | `serverId` | mysql | derived from block and table, stable across restarts |
 | `captureInstance`, `pollInterval` | sqlserver | the table's only (else newest) instance; `1s`, at least `50ms` |
+| `pollInterval` | oracle (`1s`, at least `50ms`), changetable (`1s`), snowflake and databricks (`10s`, at least `1s`: each poll is a billed warehouse query) | per driver |
+| `pdb`, `heartbeatInterval` | oracle: the pluggable database that holds the table; how often an idle stream commits the SCN it has mined to (at least `1s`, `0` for never) | none; `1m` |
+| `changeTable`, `layout`, `opColumn`, `seqColumn`, `txColumn`, `orderColumn`, `tsColumn`, `beforePrefix`, `beforeRow`, `baseTable`, `ops` | changetable (see its section) | per layout |
 | `fullDocument` | mongodb: `updateLookup`, `whenAvailable`, `required` | `updateLookup` |
 | `topic`, `format`, `onBadRecord`, `consumerGroup` | kafka (`topic` required; `format` `debezium` or `json`; `onBadRecord` `fail` or `skip`; `consumerGroup` optional) | `debezium`, `fail`, none |
 | `startAt.gtid`, `startAt.binlog` | mysql | |
@@ -115,7 +144,7 @@ set into `cdc.Config.Options`, a `map[string]string` keyed by the contract's
 own field names (`startAt.gtid` and so on), and a driver reads the keys it
 knows through accessors that return `CDC_OPTION_MISSING` or
 `CDC_OPTION_INVALID` naming the driver and the option. A map and not a struct
-per driver, so the core, the runner and the five drivers share no type beyond
+per driver, so the core, the runner and the nine drivers share no type beyond
 the map: a driver builds and tests without the contract package, and a new
 driver's option is added by naming it, not by growing a type every other driver
 is compiled against. Only `publication` and `slot` stay as `Config` fields, and
@@ -212,8 +241,12 @@ Within one connector (one table, collection or topic of one block):
 |---|---|
 | postgres | transactions in commit order (the slot's order), statements in order inside a transaction. A batch never holds part of a transaction. |
 | mysql | transactions in binary log order, statements in order inside a transaction; a batch never holds part of one. The offset is the executed GTID set (without GTIDs, a file and position: a weaker guarantee, because a position names a place in one server's log). |
+| oracle | transactions in commit-SCN order (`COMMITTED_DATA_ONLY`), statements in redo order inside a transaction; a batch never holds part of a transaction, and transactions that committed at one SCN are one group. A rolled-back transaction never appears. |
 | sqlserver | transactions in commit-LSN order, rows within a transaction in `__$seqval` order; a batch never holds part of a transaction. Latency is bounded below by the capture job's own latency (5 s by default) plus `pollInterval`. |
 | mongodb | oplog order by cluster time; the events of one multi-document transaction share a cluster time and arrive together. The offset is a resume token. |
+| changetable | rows in the change table's sequence order (an integer, a timestamp or a binary value; a transaction's rows share the transaction column); a batch never splits a transaction group. Only as good as the capture that fills the table: a sequence assigned before commit lets a slow transaction commit a row below the mark. |
+| snowflake | per key only. `CHANGES` exposes no transaction boundaries and no per-row commit time, so a batch ends on a poll boundary and `_cdc_ts` is the poll's timestamp. |
+| databricks | per Delta commit version: the rows of one `_commit_version` are one transaction and a batch never splits one; update pre and post images are paired by key. |
 | kafka | per partition, offset order; across partitions, none. The target equals the source per key only when each key's changes are in one partition, which holds when the producer keys records by primary key (Debezium does). A producer that spreads one key over partitions can have a later change overtaken by an earlier one, and the connector cannot detect it. Reads are read-committed. |
 
 What a reader of the target can observe is the source's state as of a
@@ -221,7 +254,9 @@ transaction boundary (Kafka: a record boundary), never the middle of one.
 
 ## Drivers
 
-Each section: prerequisites, the setup commands, what is refused and the code it
+The sections are in one order: the log-based drivers (postgres, mysql, oracle,
+mongodb), the polled ones (sqlserver, changetable, snowflake, databricks), then
+the transport (kafka). Each section: prerequisites, the setup commands, what is refused and the code it
 is refused with, type mapping, the snapshot, known limits. Every refusal names
 the statement that fixes it where there is one.
 
@@ -319,51 +354,237 @@ the table's DDL is followed by parsing it; the parser handles the common
 `ALTER`s and refuses the rest. `serverId` collides if two engines pick the
 same one.
 
-### SQL Server
+### Oracle
 
-**Never run against a live server.** The driver has unit tests (LSN handling,
-transaction grouping, the catalog checks and their messages, type mapping and
-value conversion) and a five-test live suite
-(`internal/runner/cdc_mssql_live_test.go`) that has never executed: the only
-SQL Server image is `linux/amd64` and the Macs this was built on are arm64.
-Treat the driver as unverified until that suite has passed once.
+**Run against Oracle Free 23ai** (`gvenzl/oracle-free:23-slim`, a container
+database with the pluggable database `FREEPDB1`, in ARCHIVELOG mode); 19c and 21c
+are what the mechanism was written for and have not been run. The wire library is
+[go-ora](https://github.com/sijms/go-ora) (pure Go: no Oracle client, no
+GoldenGate, no triggers, no change table).
 
-**Prerequisites.** SQL Server with built-in CDC (the live suite targets 2022; Azure SQL has CDC too and no Agent), the Agent
-running, CDC enabled on the database and the table, snapshot isolation on.
+**How it reads.** LogMiner, driven with SQL. Oracle 19c removed
+`CONTINUOUS_MINE`, so LogMiner does not follow the log by itself: each *cycle*
+the connector names the redo logs that cover the SCNs it has not read
+(`V$ARCHIVED_LOG` for what is archived and still on disk, `V$LOG`/`V$LOGFILE`
+for what is not archived yet; `DBMS_LOGMNR.ADD_LOGFILE`), starts a session over
+the range (`DBMS_LOGMNR.START_LOGMNR` with `DICT_FROM_ONLINE_CATALOG`,
+`COMMITTED_DATA_ONLY`, `NO_ROWID_IN_STMT`, `NO_SQL_DELIMITER`), reads
+`V$LOGMNR_CONTENTS` filtered to the one table (`SEG_OWNER`, `TABLE_NAME` and the
+pluggable database's `SRC_CON_ID`; insert, update, delete and DDL), ends the
+session and waits `pollInterval` (default 1 s). `COMMITTED_DATA_ONLY` is what makes
+a transaction arrive whole and in commit order, and never a rolled-back one
+(a `ROLLBACK TO SAVEPOINT` inside a committed transaction is applied as Oracle
+logged it: the statements and their undo, in order). The values come from
+`SQL_REDO`, the SQL text LogMiner rebuilds; `internal/cdc/oracle/redo.go` parses
+it (quoted identifiers, `''`, `TO_DATE`, `TO_TIMESTAMP`, `TO_TIMESTAMP_TZ`,
+`HEXTORAW`, `UNISTR` with surrogate pairs, `EMPTY_CLOB`, `||`, statements Oracle
+splits over several rows at 4000 bytes). An update's new row is its **before
+image** (the `where` clause, which carries every column when the table logs
+every column) with the `set` list laid over it.
+
+**Offsets.** The commit SCN of the last transaction handed over:
+`oracle:2149537`. Lag is a difference of SCNs, unit `scn` (Oracle advances the SCN
+with every commit and on its own clock: an order, not a size). Transactions that
+committed at the same SCN are one group, so a batch is never cut between them
+(a restart skips what is at or below the offset). `_cdc_seq` is the commit SCN.
+A transaction that **began before the stream's position and had not committed**
+would lose its early statements across a restart, because LogMiner only returns
+what it reads; the stream therefore reads each cycle from just before the
+oldest transaction that holds a lock on the table (`V$TRANSACTION` joined to
+`V$LOCKED_OBJECT`), and while one is open the offset carries that floor:
+`oracle:2193217@2193106`. The order of the reads matters: the SCN, then the open
+transactions, then the SCN the cycle ends at; reading the transactions after the end
+SCN leaves a window, one round trip wide, in which a transaction commits and is cleaned
+up while being neither listed nor before the end (the burst test below lost 8 of 1,600
+transactions that way before the order was fixed). Compare and Covers look at the commit SCN alone; a
+resumed stream starts mining at the floor and drops what is at or below the
+commit SCN. A very long transaction is re-mined every cycle until it commits,
+which costs the database; it is not buffered in the engine.
+
+**The idle heartbeat.** The offset above moves only when a transaction on the
+table commits, and a restart mines from it, so a table nobody writes would leave
+the offset at its last commit while the database keeps archiving redo; once the
+archived logs that hold that SCN are deleted the stream cannot resume
+(`CDC_POSITION_UNAVAILABLE`) although it lost nothing. So a mining cycle that
+finds no change for the table, with nothing waiting in the batcher and **no
+transaction open that began at or before the position**, commits its end SCN as
+the offset, at most once per `heartbeatInterval` (default 1 minute, at least 1 s,
+`0` for never). It is a commit of its own with no data and no snapshot (a table
+property, `CDCSink.CommitOffset`), and it carries the floor the cycle computed
+(`oracle:<end>@<floor>`), so a transaction that began after the position and is
+still open keeps its statements: the offset is exactly what a batch's would be.
+A transaction older than the position blocks it, which is the open-transaction
+floor doing its job (a stream pinned by a day-long transaction is pinned by the
+transaction, and its redo, not by idleness).
+
+**Prerequisites.** All of them are checked at startup and refused with the
+statement that fixes them.
 
 ```sql
-ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON;     -- else the snapshot runs SERIALIZABLE and blocks writers
-EXEC sys.sp_cdc_enable_db;                                   -- as db_owner, in that database
-EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders',
-     @role_name = NULL, @supports_net_changes = 0;           -- creates the capture instance dbo_orders
--- Linux container: MSSQL_AGENT_ENABLED=true (or mssql-conf set sqlagent.enabled true)
+-- as SYSDBA, once per database
+SHUTDOWN IMMEDIATE
+STARTUP MOUNT
+ALTER DATABASE ARCHIVELOG;                      -- CDC_ARCHIVELOG
+ALTER DATABASE OPEN;
+ALTER DATABASE ADD SUPPLEMENTAL LOG DATA;       -- CDC_SUPPLEMENTAL_LOGGING (minimal, database level)
+
+-- a container database is mined from CDB$ROOT with a common user (CDC_CONTAINER)
+CREATE USER c##snook IDENTIFIED BY "<password>" CONTAINER = ALL;
+GRANT CREATE SESSION, SET CONTAINER, LOGMINING TO c##snook CONTAINER = ALL;
+GRANT SELECT_CATALOG_ROLE, EXECUTE_CATALOG_ROLE TO c##snook CONTAINER = ALL;   -- the V$ views and DBMS_LOGMNR
+GRANT SELECT ANY TRANSACTION, FLASHBACK ANY TABLE, SELECT ANY TABLE TO c##snook CONTAINER = ALL;  -- or SELECT and FLASHBACK on the table
+ALTER USER c##snook SET CONTAINER_DATA = ALL CONTAINER = CURRENT;  -- else V$PDBS and V$TRANSACTION show root only
+
+-- per table, as its owner or a DBA
+ALTER TABLE app.orders ADD SUPPLEMENTAL LOG DATA (ALL) COLUMNS;   -- CDC_SUPPLEMENTAL_LOGGING
 ```
 
-**Refusals.** `CDC_NOT_ENABLED` (the message has the `EXEC`), `CDC_TABLE_NOT_ENABLED`
-(with the `sp_cdc_enable_table` to run), `CDC_AGENT_NOT_RUNNING`, `CDC_CAPTURE_JOB`,
-`CDC_CAPTURE_NOT_STARTED`, `CDC_CAPTURE_INSTANCE_NOT_FOUND`, `CDC_CAPTURE_COLUMNS`
-(the instance does not capture a projected column; the message has the
-`sp_cdc_enable_table` for a new one), `CDC_CAPTURE_STALE` (a column was added or
-dropped after the instance was made: create a second instance, the stream
-switches to it), `CDC_TYPE_CHANGED`, `CDC_NO_KEY`, `CDC_PRIVILEGE`,
-`CDC_UNSUPPORTED_TYPE`, `CDC_BAD_VALUE`, `CDC_POSITION_UNAVAILABLE` (the change
-tables were cleaned up past the offset).
+The narrowest login that was run (no catalog roles, no `ANY` privilege;
+`TestLiveOracleTheDocumentedLeastPrivilegeUserStreams`) is `CREATE SESSION`,
+`SET CONTAINER` and `LOGMINING`, `EXECUTE` on `SYS.DBMS_LOGMNR`, `SELECT` on
+`SYS.V_$DATABASE`, `V_$LOG`, `V_$LOGFILE`, `V_$ARCHIVED_LOG`, `V_$TRANSACTION`,
+`V_$LOCKED_OBJECT`, `V_$LOGMNR_CONTENTS`, `V_$PDBS` and `V_$THREAD`, `CONTAINER_DATA = ALL`,
+and `SELECT` and `FLASHBACK` on the table; `SELECT ANY TRANSACTION`, which older LogMiner
+documentation lists, was not needed on 23ai. A missing grant is refused with its `GRANT`.
 
-**Type mapping.** Exact numerics and money are read as text and parsed
-(never through a float); `uniqueidentifier` and `xml` as text; binary as base64
-when the column is declared `string`; a type with no faithful mapping is
-`CDC_UNSUPPORTED_TYPE` naming the column unless it is declared a string.
+Why every column: without it an update names only the columns it changed and a
+delete only the key, and the target holds whole rows. Primary key logging covers
+the merge key and is still refused (the message says so). Database-level
+`SUPPLEMENTAL_LOG_DATA_ALL` is accepted in its place.
 
-**Snapshot.** One transaction under `SNAPSHOT` isolation; the stream starts at
-the capture job's high-water LSN read before it, so there is no gap and the
-overlap is applied twice (see the caveat above).
+```json
+{"kind": "cdc", "connection": "ora", "driver": "oracle", "table": "APP.ORDERS",
+ "pdb": "FREEPDB1", "pollInterval": "500ms", "heartbeatInterval": "1m"}
+```
 
-**Known limits.** The capture job is asynchronous: end-to-end latency is the
-job's own (5 s by default, `sp_cdc_change_job @pollinginterval`) plus
-`pollInterval`. The offset is the 10-byte commit LSN, and `Distance` is the
-difference of two LSNs read as numbers, so lag is reported in `lsn` units (an
-order, not a size). Change tables are cleaned on a retention clock regardless
-of what the consumer has read.
+with a connection `{"url": "oracle://<host>:1521/FREE", "properties": {"user": "c##snook", "password": "..."}}`
+(the service of CDB$ROOT; `jdbc:oracle:thin:@//host:1521/FREE` is read too).
+`pdb` names the pluggable database that holds the table; leave it out for a
+non-container database. Names are folded to upper case as Oracle folds them,
+unless quoted (`"\"MixedCase\""`); a column the block names keeps the block's
+spelling, and one added later takes its case (lower when the block's are).
+
+**Snapshot.** Read the current SCN from `V$DATABASE`, read the table
+`AS OF SCN :scn` (a flashback query: one consistent instant however long the
+copy takes and however much is written meanwhile, no lock, nothing held on the
+writers), and mine from the next commit. No gap: every commit above the SCN is
+mined. No overlap: every commit at or below it is in the rows. A table altered
+in the last second or two cannot be read as of the present (ORA-01466); the
+snapshot retries each second for 30 s. A copy that outlasts the undo is
+`CDC_SNAPSHOT_TOO_OLD` (raise `UNDO_RETENTION`).
+
+**Schema changes.** The DDL of the table appears in the log (`OPERATION_CODE`
+5), in commit order with its rows. `ADD COLUMN` flows through: the block's
+`onNewColumn` decides whether it reaches the target (a column the block does
+not name takes the block's case). A type change is `CDC_TYPE_CHANGED`
+(`VARCHAR2(50)` widened to `(100)` is not one; a `NUMBER` whose scale moves is),
+a dropped key `CDC_KEY_DROPPED`, a dropped projected column `CDC_COLUMN_DROPPED`,
+`DROP TABLE` `CDC_TABLE_DROPPED`, a rename `CDC_TABLE_RENAMED`, `TRUNCATE` a
+truncate change (`CDC_TRUNCATE_UNSUPPORTED` into a historized target).
+LogMiner mines with the **online catalog**, which only knows the table's current
+definition: redo written before an `ALTER TABLE` is printed with positional
+columns (`"COL 1"`, `"COL 2"`) and the stored bytes as `HEXTORAW`. The connector
+reads those by position (`SEGMENT_COLUMN_ID`) and decodes Oracle's stored
+formats itself (`NUMBER`'s base-100 mantissa, the seven-byte `DATE`, the
+11- and 13-byte timestamps, transformed `BINARY_DOUBLE`, UTF-16 national text),
+so a row written a second before an `ALTER` is not lost. A column added with a
+`DEFAULT` reads as null in the changes written before it, as the redo has no
+value for it.
+
+**Types.**
+
+| Oracle | engine | note |
+|---|---|---|
+| `NUMBER(p,0)`, p <= 18 | bigint | read as text and parsed, never through a float |
+| `NUMBER(p,s)`, s > 0, p <= 18 | decimal(p,s) | |
+| `NUMBER(p>18)`, `NUMBER`, `NUMBER(*,0)`, `INTEGER` | string | every digit kept (as the other drivers do beyond 18) |
+| `FLOAT`, `BINARY_FLOAT`, `BINARY_DOUBLE` | double | |
+| `VARCHAR2`, `NVARCHAR2`, `CHAR`, `NCHAR`, `ROWID` | string | `CHAR` keeps its padding; Oracle's empty string is null |
+| `DATE`, `TIMESTAMP(n)`, `TIMESTAMP(n) WITH TIME ZONE`, `... WITH LOCAL TIME ZONE` | timestamp (UTC) | a zone is normalized to the instant; a `DATE` is its wall clock read as UTC; the session is pinned to ISO formats and `TIME_ZONE = '+00:00'` |
+| `RAW` | string (base64) | only when declared `string` |
+| `CLOB`, `NCLOB`, `BLOB`, `LONG`, `XMLTYPE`, `INTERVAL`, spatial | refused | `CDC_UNSUPPORTED_TYPE` when the block projects it; left out (with a warning) when the block names its columns and does not |
+
+A LOB is refused because LogMiner does not log its bytes in the change: an
+insert shows `EMPTY_CLOB()`, the content arrives as a separate statement, and an
+update that does not touch the column does not carry it. The declared type of
+the block wins over the column's, as on every read.
+
+**Refusals** (each names the statement that fixes it): `CDC_ARCHIVELOG`,
+`CDC_SUPPLEMENTAL_LOGGING` (database or table; the table's message says why
+primary-key logging is not enough), `CDC_PRIVILEGE` (names the `GRANT`s: `LOGMINING`,
+`EXECUTE` on `DBMS_LOGMNR`, `SELECT` on each `V_$` view it could not read, `SET CONTAINER`,
+`SELECT` and `FLASHBACK` on the table), `CDC_CONTAINER` (the connection is to a
+pluggable database and not CDB$ROOT, or the named one is missing, closed, or invisible
+without `CONTAINER_DATA`), `CDC_TABLE_NOT_FOUND`, `CDC_NO_KEY`, `CDC_COLUMN_NOT_FOUND`,
+`CDC_GENERATED_COLUMN` (a projected virtual column: the redo never has it),
+`CDC_UNSUPPORTED_TYPE`, `CDC_BEFORE_IMAGE_MISSING` (an update or delete that carries no
+value for a column: the table stopped logging every column), `CDC_TYPE_CHANGED`,
+`CDC_KEY_DROPPED`, `CDC_COLUMN_DROPPED`, `CDC_POSITION_UNAVAILABLE` (the archived logs
+holding the position were deleted: before the stream started, or between a listing and the
+read), `CDC_SNAPSHOT_TOO_OLD`, `CDC_CHARSET` (a database character set other than
+AL32UTF8, UTF8, US7ASCII or WE8ISO8859P1, met only while reading redo that predates an `ALTER`).
+
+**Known limits.**
+
+- **A position needs its redo.** Archived logs are the database's to keep (RMAN
+  retention, the recovery area); the connector reads what is there. The idle
+  heartbeat keeps a running stream's committed offset near the head of the log,
+  so retention shorter than the heartbeat interval plus a restart is what can
+  still strand one, and a stream that is **stopped** for longer than the logs are
+  kept cannot resume, as no stream could. A transaction left open on the table
+  for longer than the retention pins the floor and strands it the same way.
+  Replay with `snapshot: "when-needed"` re-reads the table in those cases.
+- **Each cycle costs a `START_LOGMNR`, and that cost is the log size, not the change
+  volume** (see Throughput below). Small online logs switch often under load; the
+  numbers here were taken with 512 MB groups.
+- **A very large single transaction is held in memory** until it commits, and a
+  long-open one is re-mined every cycle (the floor above).
+- **One table per block, from one redo thread's perspective.** Every thread of a RAC
+  database is mined, but only a single instance has been run; a commit on one thread
+  can become readable after a later commit on another, which the connector does not
+  correct for (it warns at startup).
+- **Dates before year 1** lose their era in `SQL_REDO`; none were seen.
+- **Wide tables.** A statement over 4000 bytes arrives in several rows and is joined;
+  a row of many large columns costs the before image twice (it is in the `where`).
+- **Compressed or encrypted tablespaces:** TDE needs the wallet open for LogMiner to
+  read; not tried.
+- **Only 23ai Free was run.** 19c and 21c LogMiner differ in details (no `CDB`
+  column before 12c, `V$LOGMNR_CONTENTS.SRC_CON_ID` from 12c); 12c+ is assumed.
+
+**Latency and what a cycle costs.** A change is visible no sooner than its commit
+plus one cycle: `pollInterval` (default 1 s; an idle table is polled at twice that
+after ten empty cycles) plus what a cycle costs the database. A cycle is `ADD_LOGFILE`,
+`START_LOGMNR`, one pass of LogMiner over the redo from the cycle's first SCN to now
+(the read of `V$LOGMNR_CONTENTS`, where the time goes) and `END_LOGMNR`. Measured
+on this machine, median of 11, on an idle database, from one second ago: **30 ms with
+the image's 10 MB redo logs (listing and adding 8, START 9, read 12, END 2) and
+121-132 ms with 512 MB logs (2, 3, 115-126, 1)**: an idle cycle cost four times
+as much with the bigger files (the two were measured at different times, the log
+size is the difference that was changed). From the first SCN of a log that was part-way through
+(sequence 52 of 512 MB, after the bench's 1M changes): **2.6 s and 3.7 s**, which is
+what a stream that is behind pays per cycle for the redo it has to read, and why
+a stream that was down for a while catches up at LogMiner's read speed and not the
+engine's. These costs are the database's; the engine's own work per change (parse,
+decode, collapse, merge) is what the throughput below includes.
+
+**Throughput.** One Mac (arm64), Oracle Free 23ai in a Colima VM with three 512 MB
+redo groups, the engine a real subprocess on the host, `pollInterval` and the
+batch interval 100 ms, a 100,000-row table, 1M changes (40% inserts, 40% updates,
+20% deletes, 1,000 per transaction, one session) into a `merge-on-read` target,
+equal to the source at the end (the bench is `SNOOK_CDC_ORACLE_BENCH=1`,
+`internal/runner/cdc_oracle_bench_test.go`):
+
+| workload | written at | end to end | batches | latency p50 / p99 | peak RSS |
+|---|---|---|---|---|---|
+| burst, 999,400 changes | 118k/s (8.5 s) | 58.8k changes/s (17.0 s after the first write) | 101 | 750 ms / 3.4 s | 144 MB |
+| paced, 99,400 changes in 24 s | 4.1k/s | 3.9k/s | 55 | 596 ms / 2.9 s | 135 MB |
+
+The burst is a queue: Oracle took the writes in 8.5 s and the engine drained them
+over the next 8.5 s; the p99 is how long the last of them waited. The paced p99 is higher than a
+cycle's cost explains and its cause was not isolated. Latency is source commit to table commit of a
+batch's oldest transaction, so it includes the cycle and the batch interval.
+These are the numbers of a single run on a laptop; the 10 MB default logs were not
+benchmarked under load (they switch every few thousand changes).
 
 ### MongoDB
 
@@ -420,6 +641,672 @@ and the oplog is a capped collection: a stream stopped longer than the oplog
 window cannot resume (`CDC_POSITION_UNAVAILABLE`; `snapshot: when-needed` reads
 again). Throughput is bounded by MongoDB's own transactional write rate in the
 measurement below, not by the engine.
+
+### SQL Server
+
+**Never run against a live server.** The driver has unit tests (LSN handling,
+transaction grouping, the catalog checks and their messages, type mapping and
+value conversion) and a five-test live suite
+(`internal/runner/cdc_mssql_live_test.go`) that has never executed: the only
+SQL Server image is `linux/amd64` and the Macs this was built on are arm64.
+Treat the driver as unverified until that suite has passed once.
+
+**Prerequisites.** SQL Server with built-in CDC (the live suite targets 2022; Azure SQL has CDC too and no Agent), the Agent
+running, CDC enabled on the database and the table, snapshot isolation on.
+
+```sql
+ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON;     -- else the snapshot runs SERIALIZABLE and blocks writers
+EXEC sys.sp_cdc_enable_db;                                   -- as db_owner, in that database
+EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders',
+     @role_name = NULL, @supports_net_changes = 0;           -- creates the capture instance dbo_orders
+-- Linux container: MSSQL_AGENT_ENABLED=true (or mssql-conf set sqlagent.enabled true)
+```
+
+**Refusals.** `CDC_NOT_ENABLED` (the message has the `EXEC`), `CDC_TABLE_NOT_ENABLED`
+(with the `sp_cdc_enable_table` to run), `CDC_AGENT_NOT_RUNNING`, `CDC_CAPTURE_JOB`,
+`CDC_CAPTURE_NOT_STARTED`, `CDC_CAPTURE_INSTANCE_NOT_FOUND`, `CDC_CAPTURE_COLUMNS`
+(the instance does not capture a projected column; the message has the
+`sp_cdc_enable_table` for a new one), `CDC_CAPTURE_STALE` (a column was added or
+dropped after the instance was made: create a second instance, the stream
+switches to it), `CDC_TYPE_CHANGED`, `CDC_NO_KEY`, `CDC_PRIVILEGE`,
+`CDC_UNSUPPORTED_TYPE`, `CDC_BAD_VALUE`, `CDC_POSITION_UNAVAILABLE` (the change
+tables were cleaned up past the offset).
+
+**Type mapping.** Exact numerics and money are read as text and parsed
+(never through a float); `uniqueidentifier` and `xml` as text; binary as base64
+when the column is declared `string`; a type with no faithful mapping is
+`CDC_UNSUPPORTED_TYPE` naming the column unless it is declared a string.
+
+**Snapshot.** One transaction under `SNAPSHOT` isolation; the stream starts at
+the capture job's high-water LSN read before it, so there is no gap and the
+overlap is applied twice (see the caveat above).
+
+**Known limits.** The capture job is asynchronous: end-to-end latency is the
+job's own (5 s by default, `sp_cdc_change_job @pollinginterval`) plus
+`pollInterval`. The offset is the 10-byte commit LSN, and `Distance` is the
+difference of two LSNs read as numbers, so lag is reported in `lsn` units (an
+order, not a size). Change tables are cleaned on a retention clock regardless
+of what the consumer has read.
+
+### Change table (generic polled, DB2 and Teradata)
+
+**What it is for.** DB2 LUW, DB2 for z/OS and Teradata do not expose their log
+through SQL. What works, and what Debezium's DB2 connector does, is the change
+table the database's own replication capture maintains (DB2 SQL Replication's
+ASN Capture writes CD tables), or the table a trigger the customer owns writes (a
+Teradata journal, a home-grown audit table). Driver `changetable` polls any such
+table over any connection the engine can open and delivers it like every other
+driver: snapshot, then changes, batches that end on transaction boundaries, an
+offset in the target.
+
+**Proved on Postgres, not on DB2 or Teradata.** There are no arm64 DB2 or
+Teradata images, so neither database has been run. The driver is
+source-agnostic, so the live suite
+(`internal/runner/cdc_changetable_live_test.go`, gated on `SNOOK_CDC_CT_URL`)
+proves it on Postgres 16 with trigger-maintained change tables in the layouts
+below, including one shaped like a DB2 CD table. What that does not prove: that a
+real ASN Capture writes the columns the `db2-sqlrep` preset expects (the preset
+is written from the SQL Replication documentation), that `ASN.IBMSNAP_REGISTER`
+has the columns the register check reads, or that Teradata's triggers behave like
+the template below. **Connectivity is the `odbcsql` build.** DB2 and Teradata have no pure-Go
+driver worth running, so they are reached through ODBC
+(`github.com/alexbrainman/odbc`, the same library and tag as `snook-extract`).
+That is CGO plus a unixODBC (or Windows) driver manager and the database's own
+ODBC driver on the host, so it is a build flavour, not the default; see
+[Build flavours](#build-flavours). In the default build `odbc://`, `db2://` and
+`teradata://` are refused (`CDC_UNSUPPORTED_CONNECTION`, naming `-tags odbcsql`).
+In the tagged build they open:
+
+```text
+db2://user:pw@host:50000/DBNAME   DRIVER={IBM DB2 ODBC DRIVER};HOSTNAME=host;PORT=50000;DATABASE=DBNAME;PROTOCOL=TCPIP;UID=user;PWD=pw
+teradata://user:pw@host/DATABASE  DRIVER={Teradata Database ODBC Driver 20.00};DBCNAME=host;DATABASE=DATABASE;UID=user;PWD=pw
+odbc://user:pw@/MYDSN             DSN=MYDSN;UID=user;PWD=pw
+```
+
+`?driver=` names another driver, and any other query parameter is appended as
+a connection keyword. The dialect: double-quoted identifiers with an embedded
+quote doubled; **DB2 folds the table name the document types to upper case**
+(`shop.orders` reads `"SHOP"."ORDERS"`, as an unquoted name would), names the
+driver reads from the catalog are quoted as the catalog spells them; Teradata
+keeps the spelling it is given. Parameters are `?`. The ODBC driver begins
+transactions at the connection's default isolation only, so the snapshot read
+of the base table is **not** at a snapshot level on DB2 and Teradata: the stream
+logs that it is not, and the overlap it can produce is applied idempotently
+(see the race below). **None of this has run against a DB2 or a Teradata**: the
+tagged build compiles and vets, and the connection string and the quoting are
+unit tested; whether the vendors' drivers accept those strings and statements is
+unverified.
+
+**Prerequisites.** A change table with, per change, one row holding: an
+operation code, a commit sequence that is monotonic in commit order (an integer,
+a timestamp, or a binary value), the row's columns, and optionally a transaction
+id, a commit time, a row order within the sequence, and the old image of an
+update. A login that can read it and the base table. The target names the merge
+keys; the change table has no primary key to read.
+
+**The two layouts.**
+
+`db2-sqlrep` presets the SQL Replication CD table convention. Every preset is
+overridable by naming the field.
+
+| field | preset | |
+|---|---|---|
+| `opColumn` | `IBMSNAP_OPERATION` | `I`, `U`, `D` |
+| `seqColumn` | `IBMSNAP_COMMITSEQ` | the offset; a binary value, compared as an unsigned number |
+| `txColumn` | `IBMSNAP_COMMITSEQ` | every row of a transaction shares it |
+| `orderColumn` | `IBMSNAP_INTENTSEQ` | the order of rows inside a transaction |
+| `tsColumn` | `IBMSNAP_LOGMARKER` | the source commit time; feeds `_cdc_ts` and scd2 effective dates |
+| `beforePrefix` | from `ASN.IBMSNAP_REGISTER.BEFORE_IMG_PREFIX` | `X` when the registration keeps before images |
+| `changeTable` | from `ASN.IBMSNAP_REGISTER` (`PHYS_CHANGE_OWNER.PHYS_CHANGE_TABLE`) | name it to skip the lookup, for a capture schema other than `ASN` |
+
+Columns whose names start `IBMSNAP_` are the capture's housekeeping and are not
+the table's. A key-changing update arrives as a `D` row and an `I` row (SQL
+Replication's default), which the engine's per-key collapse turns into the old
+key's delete and the new key's insert.
+
+```json
+{"kind": "cdc", "connection": "db2", "driver": "changetable", "layout": "db2-sqlrep",
+ "table": "APP.ORDERS", "pollInterval": "1s"}
+```
+
+`generic` takes every column from the document.
+
+```json
+{"kind": "cdc", "connection": "td", "driver": "changetable", "layout": "generic",
+ "table": "shop.orders", "changeTable": "shop.orders_j", "baseTable": "shop.orders",
+ "opColumn": "op", "ops": {"insert": ["I"], "update": ["U"], "delete": ["D"]},
+ "seqColumn": "seq", "txColumn": "tx", "tsColumn": "ts", "beforePrefix": "x_",
+ "pollInterval": "1s"}
+```
+
+An update's old image is optional. With it (`beforePrefix`: the old values sit in
+the update row in columns named prefix + column; or `beforeRow: true`: the old
+image is a row of its own, written before the new image, with its code in
+`ops.updateBefore`) a key-changing update is an update with an old key. Without
+it an update is assumed to keep its key, and one that does not leaves the old row
+in the target: write such an update as a delete and an insert, as SQL Replication
+does. Operation codes are compared as text, so a numeric code is written as a
+string (`"ops": {"insert": ["2"], "update": ["4"], "delete": ["1"], "updateBefore": ["3"]}`).
+
+```json
+{"kind": "cdc", "connection": "ms", "driver": "changetable", "layout": "generic",
+ "table": "dbo.orders", "changeTable": "dbo.orders_j", "opColumn": "op",
+ "ops": {"insert": ["2"], "update": ["4"], "delete": ["1"], "updateBefore": ["3"]},
+ "seqColumn": "seq", "orderColumn": "seq", "beforeRow": true}
+```
+
+**Offset.** The sequence column's value of the last transaction handed over,
+written `changetable:<seq>`: digits for an integer (`changetable:48211`), `0x` and
+hex for a binary value (`changetable:0x00000000000000000113`), an RFC 3339
+timestamp for a timestamp. The comparator is chosen at startup from the column's
+type (integer or `numeric` with scale 0, timestamp, binary; any other type is
+`CDC_UNSUPPORTED_TYPE`), and an offset of another kind than the column's is
+`CDC_BAD_OFFSET`. Lag is in `rows` (the rows past the committed offset, counted
+with one indexed `COUNT(*)` per sample), or in `seconds` when the sequence is a
+timestamp. A table with nothing in it starts at the lowest value of its kind.
+
+**Transactions and batches.** A transaction is the rows that share a
+`txColumn` value. With no `txColumn`, one row is one transaction, and rows that
+share a sequence value are kept together because the offset is that value and a
+batch cut between them would let a restart skip the rest. A batch ends only
+between transactions (and by rows or time, as everywhere). The rows of one
+transaction must be consecutive in sequence order; a transaction whose rows have
+another's between them is `CDC_PROTOCOL` naming it, rather than a guess. A poll
+is one statement (`WHERE seq > offset ORDER BY seq, orderColumn`), so it sees
+every transaction that committed before it began whole; the last one in a result
+is complete.
+
+**The sequence must be assigned in commit order.** This is the one thing the
+driver cannot check and everything rests on. A poll that reads up to sequence
+100 will never come back for a row numbered 98 that committed later. ASN
+Capture's `IBMSNAP_COMMITSEQ` is the commit order of the log, so a DB2 CD table
+has it. A trigger that draws `nextval()` in the middle of a transaction does not:
+transaction A draws 98, transaction B draws 99 and commits, a poll reads 99, A
+commits. The templates below take a lock before they draw the sequence and keep
+it to the end of the transaction, which serialises the writers of that table and
+makes sequence order commit order; it is the price of a trigger-maintained
+journal and it is stated, not hidden.
+
+**Snapshot, and the race.** In one transaction at the strongest snapshot
+isolation the database gives (`REPEATABLE READ`; `SNAPSHOT` on SQL Server when
+the database allows it; `SERIALIZABLE` with a warning that writers may block when
+it does not), the first statement reads `MAX(seqColumn)` of the change table and
+the next reads the base table (`baseTable`, default `table`). The stream then
+starts after the mark. For a change table that is filled in the same transaction
+as the base table (a trigger), the one snapshot fixes both reads at one instant,
+the rows read are exactly the effect of the change rows up to the mark, and a
+change that commits later has a higher sequence. For one that is filled after the
+base table commits (ASN Capture reads the log asynchronously) the base table can
+show a change whose change row is not written yet: the mark is read first, so
+that change row's sequence is above it, it arrives on the stream, and the merge
+applies it over a row that already holds it. The overlap is idempotent per key,
+and a key can pass through an older value and back to the newest within the
+replay before the target converges. What the design does not cover is a sequence
+assigned before commit (above), whose gap the snapshot cannot see either.
+
+**Refusals.** `CDC_NOT_REGISTERED` (`db2-sqlrep`: no row for the table in
+`ASN.IBMSNAP_REGISTER`, or the register table is missing; the message has the
+ASNCLP steps), `CDC_CAPTURE_NOT_RUNNING` (the registration's `STATE` is not `A`,
+or its `SYNCHTIME` has not advanced for ten minutes by the database's own clock;
+Capture advances it every commit interval, 30 s by default; the message has the
+`asncap` command), `CDC_TABLE_NOT_FOUND` (the change table or the base table),
+`CDC_COLUMN_NOT_FOUND` (a declared column or merge key is not a column of the
+change table, or a layout column is missing; the message lists the columns, and
+names the right spelling when only the case differs), `CDC_UNSUPPORTED_TYPE`,
+`CDC_BAD_VALUE` (an operation code the document does not map, a sequence value
+that is not a whole number), `CDC_NO_KEY`, `CDC_OPTION_MISSING` and
+`CDC_OPTION_INVALID` (layout fields), `CDC_UNSUPPORTED_CONNECTION`,
+`CDC_POSITION_UNAVAILABLE` (below), `CDC_TYPE_CHANGED`, `CDC_COLUMN_DROPPED`,
+`CDC_KEY_DROPPED`.
+
+**Retention.** A purge that removed the rows past the offset is
+`CDC_POSITION_UNAVAILABLE`, detected on resume when the lowest sequence still held
+is above `offset + 1`. That is exact for an integer sequence without gaps. An
+identity column or a sequence with a cache, or a transaction that rolls back after
+drawing a number, leaves gaps; a gap sitting exactly at the offset, with
+everything before it purged, is then a false refusal (snapshot `when-needed`
+recovers it). A timestamp or binary sequence has no "next", so the driver cannot
+tell a pruned range from a quiet one and does not try: purge the change table only
+behind the committed offset (`cdc status` prints it), or keep the retention longer
+than the longest outage you want to survive.
+
+**Schema.** The columns are the change table's, less the control columns, the
+`IBMSNAP_` housekeeping columns and the before-image columns. The block's declared
+types win over the database's, as on a table read. Every poll
+is `SELECT *`, so its result carries the table's columns as of that read, and a
+poll that finds them different (a column added or dropped, a type changed) is
+repeated, from the same position, after the columns are read again; no row is
+read with a stale shape. A column added is a new schema
+version and reaches the target as a nullable column (`onNewColumn: add`, the
+default; `ignore` leaves the projection as declared); rows written before it read
+as null. A projected column dropped is `CDC_COLUMN_DROPPED` (a merge key:
+`CDC_KEY_DROPPED`), a type change `CDC_TYPE_CHANGED`. The base table is read for
+the snapshot with the same column names. A change table is not a captured copy of
+the table's DDL: add the column to the base table, the change table and the
+trigger together, in that order, or rows written in between lack it.
+
+**Type mapping.** From the database's type name: integers to `bigint`,
+`numeric(p,s)` and money to `decimal` when `p` and `s` are known (otherwise text),
+floats to `double`, `date`, timestamps, booleans, and every character, `uuid`,
+`json`, `xml` and time type to `string`. Binary types need a `string`
+declaration (their text is the driver's string of the bytes) or are
+`CDC_UNSUPPORTED_TYPE` naming the column.
+
+**Known limits.** Latency is the capture's own latency (ASN Capture commits every
+30 s by default: `COMMIT_INTERVAL`) plus `pollInterval` (default 1 s). The
+driver never prunes the change table and does not tell the database what it has
+consumed. The commit time is `tsColumn`, else the sequence when it is a
+timestamp, else the time the row was read. Every poll is one query on the
+production database. A replay from a time needs `tsColumn` or a timestamp
+sequence.
+
+**The trigger templates.** All three keep the journal in the transaction of the
+change and serialise writers with a lock they hold to the end of it. The first is
+the one the live suite runs (`generic` layout, `beforePrefix: "x_"`). The other
+two are written from the products' documentation and have **not been run**.
+
+Postgres (run):
+
+```sql
+CREATE TABLE orders   (id bigint PRIMARY KEY, customer text, amount bigint);
+CREATE SEQUENCE orders_s;
+CREATE TABLE orders_j (seq bigint PRIMARY KEY, tx bigint NOT NULL, op text NOT NULL,
+                       id bigint, customer text, amount bigint,
+                       x_id bigint, x_customer text, x_amount bigint);   -- x_: the old image of an update
+
+CREATE FUNCTION orders_f() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(4242);              -- held to the end of the transaction:
+                                                    -- sequence order = commit order
+  IF TG_OP = 'INSERT' THEN
+    INSERT INTO orders_j (seq, tx, op, id, customer, amount)
+    VALUES (nextval('orders_s'), txid_current(), 'I', NEW.id, NEW.customer, NEW.amount);
+  ELSIF TG_OP = 'UPDATE' THEN
+    INSERT INTO orders_j VALUES (nextval('orders_s'), txid_current(), 'U', NEW.id, NEW.customer, NEW.amount,
+                                 OLD.id, OLD.customer, OLD.amount);
+  ELSE
+    INSERT INTO orders_j (seq, tx, op, id, customer, amount)
+    VALUES (nextval('orders_s'), txid_current(), 'D', OLD.id, OLD.customer, OLD.amount);
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER orders_t AFTER INSERT OR UPDATE OR DELETE ON orders
+  FOR EACH ROW EXECUTE FUNCTION orders_f();
+```
+
+MySQL / InnoDB (not run). `LAST_INSERT_ID(expr)` draws the number from a counter
+row; the row lock it takes lasts to the end of the transaction and plays the
+advisory lock's part. There is no cheap transaction id, so the journal has no
+`tx` column: omit `txColumn`, and each row is its own transaction (stated above;
+the rows of one source transaction are then not atomic in the target).
+
+```sql
+CREATE TABLE ct_counter (id TINYINT PRIMARY KEY, n BIGINT NOT NULL);
+INSERT INTO ct_counter VALUES (1, 0);
+CREATE TABLE orders_j (seq BIGINT PRIMARY KEY, op CHAR(1) NOT NULL,
+                       id BIGINT, customer VARCHAR(100), amount BIGINT,
+                       x_id BIGINT, x_customer VARCHAR(100), x_amount BIGINT);
+
+DELIMITER //
+CREATE TRIGGER orders_ai AFTER INSERT ON orders FOR EACH ROW BEGIN
+  UPDATE ct_counter SET n = LAST_INSERT_ID(n + 1) WHERE id = 1;
+  INSERT INTO orders_j (seq, op, id, customer, amount)
+  VALUES (LAST_INSERT_ID(), 'I', NEW.id, NEW.customer, NEW.amount);
+END//
+CREATE TRIGGER orders_au AFTER UPDATE ON orders FOR EACH ROW BEGIN
+  UPDATE ct_counter SET n = LAST_INSERT_ID(n + 1) WHERE id = 1;
+  INSERT INTO orders_j VALUES (LAST_INSERT_ID(), 'U', NEW.id, NEW.customer, NEW.amount,
+                               OLD.id, OLD.customer, OLD.amount);
+END//
+CREATE TRIGGER orders_ad AFTER DELETE ON orders FOR EACH ROW BEGIN
+  UPDATE ct_counter SET n = LAST_INSERT_ID(n + 1) WHERE id = 1;
+  INSERT INTO orders_j (seq, op, id, customer, amount)
+  VALUES (LAST_INSERT_ID(), 'D', OLD.id, OLD.customer, OLD.amount);
+END//
+DELIMITER ;
+```
+
+Teradata (not run; written from the Teradata SQL reference). A Teradata identity
+column is unique but not ordered, so it cannot be the sequence; the counter row's
+lock is used instead. Teradata has no transaction id function, so again no
+`txColumn`. Verify on a test system that the triggered `UPDATE` of the counter
+row serialises two concurrent sessions (it should: the row stays write-locked to
+the end of the transaction) before trusting it.
+
+```sql
+CREATE TABLE shop.ct_counter (id BYTEINT NOT NULL, n BIGINT NOT NULL) UNIQUE PRIMARY INDEX (id);
+INSERT INTO shop.ct_counter VALUES (1, 0);
+CREATE TABLE shop.orders_j (seq BIGINT NOT NULL, op CHAR(1) NOT NULL, ts TIMESTAMP(6) NOT NULL,
+                            id BIGINT, customer VARCHAR(100), amount BIGINT,
+                            x_id BIGINT, x_customer VARCHAR(100), x_amount BIGINT)
+  PRIMARY INDEX (seq);
+
+REPLACE TRIGGER shop.orders_ai AFTER INSERT ON shop.orders
+  REFERENCING NEW AS n FOR EACH ROW
+  ( UPDATE shop.ct_counter SET n = n + 1 WHERE id = 1;
+    INSERT INTO shop.orders_j (seq, op, ts, id, customer, amount)
+      SELECT c.n, 'I', CURRENT_TIMESTAMP(6), n.id, n.customer, n.amount FROM shop.ct_counter c WHERE c.id = 1; );
+REPLACE TRIGGER shop.orders_au AFTER UPDATE ON shop.orders
+  REFERENCING OLD AS o NEW AS n FOR EACH ROW
+  ( UPDATE shop.ct_counter SET n = n + 1 WHERE id = 1;
+    INSERT INTO shop.orders_j
+      SELECT c.n, 'U', CURRENT_TIMESTAMP(6), n.id, n.customer, n.amount, o.id, o.customer, o.amount
+      FROM shop.ct_counter c WHERE c.id = 1; );
+REPLACE TRIGGER shop.orders_ad AFTER DELETE ON shop.orders
+  REFERENCING OLD AS o FOR EACH ROW
+  ( UPDATE shop.ct_counter SET n = n + 1 WHERE id = 1;
+    INSERT INTO shop.orders_j (seq, op, ts, id, customer, amount)
+      SELECT c.n, 'D', CURRENT_TIMESTAMP(6), o.id, o.customer, o.amount FROM shop.ct_counter c WHERE c.id = 1; );
+```
+
+**DB2 without SQL Replication.** The `generic` layout reads a journal a DB2
+trigger fills as well as the Postgres one above (a `CREATE TRIGGER ... AFTER
+INSERT ... FOR EACH ROW MODE DB2SQL`, with the sequence from a counter row
+updated in the trigger, as for MySQL). The `db2-sqlrep` preset is for the CD
+tables ASN Capture writes; register the table first:
+
+```
+ASNCLP SESSION SET TO SQL REPLICATION;
+SET SERVER CAPTURE TO DB sample;  SET CAPTURE SCHEMA SOURCE ASN;
+CREATE REGISTRATION (APP.ORDERS) DIFFERENTIAL REFRESH STAGE APP.CDORDERS (OPTIONS INCLUDE BEFORE IMAGE PREFIX X);
+-- then, on the DB2 server:
+asncap capture_server=sample capture_schema=ASN
+```
+
+(The exact ASNCLP spelling varies by DB2 version; the refusal prints this form.)
+
+### Snowflake
+
+**Never run against a live account.** There was no Snowflake account when this
+driver was written. It has unit tests over a fake `database/sql` driver
+(CHANGES row pairing, offsets, retention, the refusals, type mapping, and the
+exact SQL text of every statement) and a live suite
+(`internal/runner/cdc_snowflake_live_test.go`, gated on
+`SNOOK_CDC_SNOWFLAKE_DSN`) that compiles, skips, and **has never executed**.
+Nothing here proves Snowflake accepts the statements the driver sends or
+answers the way the fake does. Treat the driver as unverified until that suite
+has passed once against a trial account; the first run is a test of the driver.
+
+**Why `CHANGES` and not a stream.** Snowflake has two ways to read a table's
+change history. A `STREAM` keeps its own offset inside Snowflake, and the
+offset advances when a DML statement consumes the stream, in Snowflake's
+transaction. The engine's offset of record is in the Iceberg snapshot, a
+different system, and the two cannot be made atomic: a crash between the
+stream advancing and the Iceberg commit loses changes, a crash the other way
+delivers them twice, and in neither case can the stream be asked again. The
+`CHANGES` clause reads the net change of a table between two points of its time
+travel that the caller names, and changes nothing in Snowflake, so the
+offset can live in the Iceberg table and a restart replays from it. This is
+the same reason the driver is polled: there is nothing to subscribe to.
+
+**Prerequisites.** Change tracking on the table, a time-travel retention that
+covers the longest outage you want to survive, and a warehouse.
+
+```sql
+ALTER TABLE db.public.orders SET CHANGE_TRACKING = TRUE;            -- else CDC_CHANGE_TRACKING_OFF
+ALTER TABLE db.public.orders SET DATA_RETENTION_TIME_IN_DAYS = 7;   -- default is 1; 0 keeps nothing
+GRANT USAGE ON WAREHOUSE etl_wh TO ROLE etl;                        -- plus USAGE on the database and schema, SELECT on the table
+```
+
+```json
+{"kind": "cdc", "connection": "sf", "driver": "snowflake", "table": "public.orders",
+ "pollInterval": "30s", "onNewColumn": "add"}
+```
+
+The connection is `snowflake://user:password@account.snowflakecomputing.com/DATABASE/SCHEMA?warehouse=ETL_WH&role=ETL`,
+the same URL a table read uses; the database comes from its path, so `table` is
+`schema.table` and a three-part name is refused. A name written in lower case is
+looked up as written and then in upper case, the way Snowflake folds an
+unquoted name; the columns the document names keep the document's spelling.
+Only tables are followed (not views, dynamic tables or external tables).
+
+**What a poll is.** The driver reads the server's `CURRENT_TIMESTAMP()` as `to`,
+then runs
+
+```sql
+SELECT <columns>, METADATA$ACTION, METADATA$ISUPDATE, METADATA$ROW_ID
+FROM "DB"."PUBLIC"."ORDERS" CHANGES(INFORMATION => DEFAULT)
+AT(TIMESTAMP => <from>) END(TIMESTAMP => <to>)
+```
+
+and the next poll starts at `to`. (`from` and `to` are written into the
+statement as `TO_TIMESTAMP_TZ` literals, not binds: the time-travel clauses are
+not documented to take binds, and the values are server timestamps the driver
+produced. `to` is read by its own statement immediately before, on the same
+pool, and not in a multi-statement batch.) `INFORMATION => DEFAULT` is the
+**net** change of each row over the window: a row inserted and then updated
+inside one window arrives as one insert of its final state, and a row inserted
+and deleted inside one window does not arrive. An update arrives as a `DELETE`
+and an `INSERT` with `METADATA$ISUPDATE` true sharing a `METADATA$ROW_ID`; the
+driver pairs them into one update with a before and an after image (a key
+change carries the old key, and two updates that swap keys are split into a
+delete and an insert so the collapse stays right). A half pair is
+`CDC_PROTOCOL`.
+
+**Ordering and batches: the caveat.** Snowflake does not expose transaction
+boundaries or a commit time per row through `CHANGES`. So, unlike every other
+driver here: a batch boundary is a **poll boundary**, not a transaction
+boundary (everything one poll returns is one unit; a source transaction whose
+commit falls after `to` arrives whole in the next poll); **ordering is per key
+only**, and the rows of a poll are not in commit order; nothing is grouped by
+transaction, so a reader of the target can see half of a multi-statement source
+transaction if its rows straddle a poll; and every change's `CommitTime` is the
+poll's `to`, not the time the row was written, so latency metrics measure from
+the poll. Because only the net state of a key over a window is delivered, a
+`scd2` target gets one version per key per poll, not one per source statement.
+
+**Offset and lag.** The offset is the `to` of the last poll handed over, as RFC
+3339 with nanoseconds in UTC: `snowflake:2026-11-03T10:15:30.123456789Z`. Lag
+is in `seconds` (now minus the offset, from the server's clock). A quiet table
+never advances the committed offset (nothing is committed), so a stream stopped
+for longer than the table's `DATA_RETENTION_TIME_IN_DAYS` cannot resume even if
+nothing changed: the retention must cover the longest outage. Whether the
+`AT`/`END` pair tiles exactly at its boundary (a change stamped exactly on a
+poll's `to`) is Snowflake's to say and unverified here; if both ends are
+inclusive such a change is delivered twice, which the merge makes idempotent
+and an `scd2` target would show as a repeated version.
+
+**Snapshot.** `t0` is `SELECT CURRENT_TIMESTAMP()`; the table is read
+`AT(TIMESTAMP => t0)`, which Snowflake serves from time travel as the table was
+at that instant however long the read takes and however much is written
+meanwhile; the stream then starts at `t0`, so its first poll is `CHANGES` from
+`t0`. No gap; a change stamped exactly `t0` can be in both and is applied twice.
+
+**Cost: `pollInterval`.** Default **10 s**, minimum 1 s. Every poll is a query
+on the warehouse (the `CHANGES` select, plus catalog reads on the same
+warehouse), and Snowflake bills a warehouse for the seconds it runs, at least
+60 s each time it resumes. Polling every 10 s therefore keeps a warehouse with
+the usual `AUTO_SUSPEND = 60` running around the clock; at 5 minutes it
+resumes about 12 times an hour, each time billed its 60 s minimum plus the
+auto-suspend wait, roughly 12 to 24 billed minutes an hour, a fifth to a half
+of running continuously. The trade is latency against credits:
+end-to-end latency is up to `pollInterval` plus the query, and a lower value
+buys freshness with warehouse time. Use a small dedicated warehouse; pick the
+interval that matches how fresh the target must be, not the one that feels
+live; a `pollInterval` of 1 s is allowed and expensive.
+
+**Schema.** The columns are the table's, read from `INFORMATION_SCHEMA.COLUMNS`
+on every poll. A new column becomes a new schema version and, with
+`onNewColumn: "add"`, a nullable column of the target (rows not touched since
+keep null in it; nothing is back-filled); `ignore` leaves it out. A column
+changing type (`NUMBER(p,s)` precision or scale included, a `VARCHAR`
+lengthening not) is `CDC_TYPE_CHANGED`; a dropped key is `CDC_KEY_DROPPED`; a
+dropped column the block projects is `CDC_COLUMN_DROPPED`; a dropped table is
+`CDC_TABLE_DROPPED`. The stream stops on each rather than write a mixed column.
+
+**Refusals.** `CDC_NO_WAREHOUSE` (the session has no warehouse: add
+`?warehouse=` or set the user's default; checked before anything else),
+`CDC_CHANGE_TRACKING_OFF` (the message has the exact `ALTER TABLE`),
+`CDC_POSITION_UNAVAILABLE` (the offset is older than the table's time travel,
+or retention is 0; the message names `DATA_RETENTION_TIME_IN_DAYS` and the
+`ALTER TABLE`), `CDC_TABLE_NOT_FOUND` (missing, a view, or not visible to the
+role), `CDC_PRIVILEGE`, `CDC_NO_KEY` and `CDC_COLUMN_NOT_FOUND` (merge keys),
+`CDC_TYPE_CHANGED`, `CDC_KEY_DROPPED`, `CDC_UNSUPPORTED_TYPE`, `CDC_BAD_VALUE`,
+`CDC_PROTOCOL`. `startAt.lsn` is refused (`INVALID_START_AT`): a position here is
+a time, and `startAt.timestamp` or `replay --from` take one.
+
+**Type mapping.** `NUMBER`: scale 0 and precision up to 18 is `bigint`; scale
+above 0 and precision up to 18 is `decimal(p,s)`; a precision above 18 is read
+as text (so a bare `NUMBER`/`INTEGER`, which is `NUMBER(38,0)`, is a string
+unless the column is declared `bigint` or `decimal`; the declared type wins, as
+on a table read). Exact numerics are read through `TO_VARCHAR`, never a float.
+`VARCHAR` string, `BOOLEAN`, `DATE`, `FLOAT` double, `TIME` string
+(`HH24:MI:SS.FF9`). `TIMESTAMP_NTZ` is a wall clock read as UTC;
+`TIMESTAMP_LTZ` and `TIMESTAMP_TZ` are instants converted to UTC.
+`VARIANT`, `OBJECT` and `ARRAY` are read as JSON text (`TO_JSON`), `BINARY` as
+base64, `GEOGRAPHY`/`GEOMETRY` as text: each only when the column is declared
+`string`, otherwise `CDC_UNSUPPORTED_TYPE` naming the column (or the column is
+left out, with a warning, when the block projects others and not it).
+
+**Known limits.** Polled, so latency is the poll interval; no transaction
+boundaries (above); a quiet table does not advance the offset; retention-bound
+resume; one warehouse query's worth of cost per poll; a table must be a plain
+table with change tracking on (the table, not a view: views need change
+tracking on every underlying table and are not followed); a transient error
+reconnects with backoff from the last position handed over.
+
+### Databricks
+
+**Never run against a live workspace.** There was no workspace access when this
+driver was written (the only workspace the project has is the platform demo's
+Azure one, behind a vault). It has unit tests over a fake `database/sql` driver
+(pre and post image pairing, version grouping, offsets, retention, the
+refusals, type mapping, and the exact SQL text of every statement) and a live
+suite (`internal/runner/cdc_databricks_live_test.go`, gated on
+`SNOOK_CDC_DATABRICKS_DSN`) that compiles, skips, and **has never executed**. The
+Delta error-class names the driver classifies (`DELTA_MISSING_CHANGE_DATA`,
+`DELTA_LOG_FILE_NOT_FOUND`, ...) and the shape of `DESCRIBE HISTORY` and
+`SHOW TBLPROPERTIES` output are from the Databricks documentation, not from a
+server. Treat the driver as unverified until that suite has passed once; the
+first run is a test of the driver.
+
+**Mechanism.** Delta's change data feed. A Delta table is a log of numbered
+commits (versions); with `delta.enableChangeDataFeed = true` each commit also
+records, per changed row, `insert`, `update_preimage`, `update_postimage` or
+`delete`. Each poll reads the newest version with `DESCRIBE HISTORY ... LIMIT 1`,
+then, if the table moved,
+
+```sql
+SELECT <columns>, _change_type, _commit_version, _commit_timestamp
+FROM table_changes('main.sales.orders', <from + 1>, <to>) ORDER BY _commit_version
+```
+
+with both bounds written as literal versions (a retry reads the same range;
+no parameter markers, which `table_changes` may not take). A range longer than
+1000 versions is read as several queries. **A commit version is a transaction**:
+the rows of one `_commit_version` are one transaction, a batch never splits one
+(a commit larger than the batch size is a batch of its own), and `CommitTime`
+is `_commit_timestamp`. Inside a commit the feed has no order, so a commit is
+emitted deletes, then updates, then inserts, which leaves a key that a commit
+both removed and wrote existing.
+
+**Update pairing.** The two images of an update are paired by key inside the
+commit. A commit that changed one key in several rows pairs them first to first
+(Delta enforces no primary key; a table that holds a key twice makes "last
+write wins" a guess, and the merge key must be unique at every commit). A row
+moved to another key has two images with different keys: when exactly one
+unmatched pair is left in the commit it is that row's update (old key deleted,
+new key written); when several are left they cannot be told apart, so the old
+keys are deleted and the new rows written, which is the same final state.
+
+**Offset.** The last table version handed over: `databricks:42`. `Covers` is
+`>=`. Lag is counted in `versions`, commits that changed no rows (`OPTIMIZE`,
+`VACUUM`) included. `startAt.lsn` takes a version number and `startAt.timestamp`
+starts after the last commit before that time (the table's history is read once
+to find it). A version that changed no rows moves no offset by itself; the
+caught-up mark moves, and a restart re-reads those empty versions harmlessly.
+
+**Prerequisites.**
+
+```sql
+ALTER TABLE main.sales.orders SET TBLPROPERTIES (delta.enableChangeDataFeed = true);  -- else CDC_CDF_DISABLED
+GRANT USE CATALOG ON CATALOG main TO `<principal>`;
+GRANT USE SCHEMA  ON SCHEMA  main.sales TO `<principal>`;
+GRANT SELECT      ON TABLE   main.sales.orders TO `<principal>`;   -- also needed by DESCRIBE HISTORY
+-- and CAN USE on the SQL warehouse whose httpPath the connection names
+```
+
+The connection is the engine's `databricks://` URL (token as the password, or
+an Entra access token for the Azure Databricks resource) with the SQL
+warehouse's `httpPath`; the table is the Unity Catalog three-part name
+`catalog.schema.table`. The feed records changes from the version that enables
+it, so the stream can only start at or after that version. Delta enforces no
+primary key: the target's `load.keys` are the merge key (`CDC_NO_KEY` when none).
+
+```json
+{ "kind": "cdc", "connection": "dbx", "driver": "databricks",
+  "table": "main.sales.orders", "pollInterval": "30s", "onNewColumn": "add" }
+```
+
+**Refusals.** `CDC_NOT_THREE_PART_NAME` (a two-part name, from the document
+and from the driver; the message says to qualify it with the catalog),
+`CDC_NO_WAREHOUSE` (the connection has no `httpPath`; the message has the
+URL form), `CDC_CDF_DISABLED` (the message has the exact `ALTER TABLE ... SET
+TBLPROPERTIES`; also raised when the warehouse reports missing change data for
+a table whose feed is off), `CDC_POSITION_UNAVAILABLE` (the table's log or
+change files for the version after the offset are gone: named
+`delta.logRetentionDuration` (30 days by default), `delta.deletedFileRetentionDuration`
+(7 days) and `VACUUM`, with the statement that lengthens them; or the offset is
+ahead of a recreated table's versions), `CDC_SNAPSHOT_TOO_OLD` (a `VACUUM`
+removed files of the snapshot's version while it was copied), `CDC_TABLE_NOT_FOUND`
+(not a Delta table, or not visible), `CDC_PRIVILEGE` (the `GRANT`s above),
+`CDC_TYPE_CHANGED`, `CDC_COLUMN_DROPPED`, `CDC_KEY_DROPPED`, `CDC_DDL_UNSUPPORTED`
+(the feed cannot be read across a rename or drop), `CDC_UNSUPPORTED_TYPE`,
+`CDC_BAD_VALUE`, `CDC_NULL_KEY`.
+
+**Snapshot.** The table is described, its newest version `v0` read, then
+`SELECT ... FROM table VERSION AS OF v0`; the stream starts at `v0 + 1`. A Delta
+version is immutable, so the rows and the changes after them are the table's
+history with no gap and no overlap, and no lock is taken. The description comes
+before the version so that every column it names exists at `v0`.
+
+**Schema.** Each poll that finds the table moved describes it again
+(`DESCRIBE TABLE`, one metadata query) *after* reading the newest version, so
+every column added up to that version is in the select list. A new column
+flows through with a new schema version unless `onNewColumn` is `ignore`;
+rows from before the column was added read it as null. A dropped column, a
+dropped key or a changed type (including a widened decimal) stops the stream
+(`CDC_COLUMN_DROPPED`, `CDC_KEY_DROPPED`, `CDC_TYPE_CHANGED`). **Column mapping**
+(`delta.columnMapping.mode = name`) is what lets Delta rename and drop columns:
+a rename reads as a drop and an add and stops the stream, and `table_changes`
+itself refuses to read across a rename or drop, which is `CDC_DDL_UNSUPPORTED`;
+the way on is a replay into an empty target. **Schema evolution** that only adds
+columns (`ALTER TABLE ADD COLUMNS`, `mergeSchema`) is followed. Type widening
+is a type change.
+
+**Type mapping.** Every value is read so the driver returns one thing per type:
+`DECIMAL` as text and parsed (never through a float), exact when the precision is
+18 or less and a string otherwise (the same rule as a table read);
+`TINYINT`/`SMALLINT`/`INT`/`BIGINT` as integers; `FLOAT`/`DOUBLE` as floats
+(a `FLOAT` is widened by the driver, so its digits are those of the widened
+value); `BOOLEAN`; `DATE`; `TIMESTAMP` as an instant in UTC; `TIMESTAMP_NTZ`
+(no zone) read as text and its wall-clock taken as UTC; `STRING`, `VARCHAR`,
+`CHAR`. `BINARY` is read as `base64(...)` and `ARRAY`, `MAP` and `STRUCT` as
+`to_json(...)`, both only when the block declares the column a string;
+undeclared they are `CDC_UNSUPPORTED_TYPE` naming the column, as is any other
+type (`INTERVAL`, `VARIANT`, ...), which a declared string reads as its text
+form. A declared type wins over the table's. A column of an unsupported type
+that the block does not project is left out with a warning.
+
+**Cost and latency.** Every poll is a query on a SQL warehouse: one when the
+table has not moved (the history probe), three or more when it has (probe,
+describe, range). A poll wakes a warehouse that auto-stopped and keeps it
+running while polls continue, so a stream defeats auto-stop; the default
+`pollInterval` is 10 s (minimum 1 s) and a minute is usually enough where
+seconds of latency do not matter. A serverless warehouse starts in seconds, a
+classic one in minutes, and the first poll waits for it. A change is visible no
+sooner than its commit plus up to one poll plus the query's own latency.
+
+**Known limits.** No transaction spans tables or statements in Delta, so a
+"transaction" is one commit of one statement. Row order inside a commit is
+lost (see above). Changes appear only for commits made with the feed on.
+Retention is on the table's clock (`delta.logRetentionDuration`,
+`delta.deletedFileRetentionDuration`) regardless of what the consumer has read,
+and `VACUUM` ends a stopped stream's resumability after its retention; `Ack` only
+advances what a reconnect resumes from. Views, foreign tables and Delta Sharing
+tables have no feed. A column default or generated column is read as stored.
+Row tracking, deletion vectors and liquid clustering do not change what
+`table_changes` returns, but none was tried.
 
 ### Kafka
 
@@ -515,6 +1402,25 @@ stopped. It prints, per block, `driver`, `table`, the committed `offset`,
 `snapshot` (`in-progress` or `complete`), `lastCommit`, `rows` and a `note`.
 It cannot say lag, which needs the source; `/metrics` does.
 
+### Build flavours
+
+The default `snook-etl` is pure Go, static and CGO-free. One flavour adds the
+ODBC dialect:
+
+```sh
+go build ./cmd/snook-etl                      # default: no ODBC, CGO-free
+go build -tags odbcsql ./cmd/snook-etl        # adds odbc://, db2://, teradata://
+```
+
+`-tags odbcsql` needs CGO, a C compiler, the unixODBC headers (on macOS with
+Homebrew's unixodbc, `CGO_CFLAGS=-I/opt/homebrew/include
+CGO_LDFLAGS=-L/opt/homebrew/lib`), and at run time the driver manager and the
+database's ODBC driver. Only the `changetable` cdc driver and a JDBC-style table
+read use it. `ci/check.sh` vets the tagged flavour when it finds `sql.h`, and
+says it skipped when it does not. Without the tag the three schemes are
+`CDC_UNSUPPORTED_CONNECTION` (cdc) or `CONNECTION_UNAVAILABLE` (a table read),
+each naming the tag.
+
 ### Metrics
 
 `GET /metrics` on `--progress-addr` is JSON: `pipeline`, `uptime`, and per block:
@@ -569,7 +1475,10 @@ set in the throughput runs below was 117 to 329 MB.
 
 ## Error catalogue
 
-Every `CDC_*` code is a constant in `internal/cdc/errors.go`, with its meaning; a test fails the build if any other string literal in the engine spells one. 65 codes. A typed error stops the stream and is not retried: it is a fact about the source or the target that waiting will not change. (The last four are raised by `internal/contract`, which `internal/cdc` imports and so cannot be imported by; a contract test checks they are in the catalogue.)
+Every `CDC_*` code is a constant in `internal/cdc/errors.go`, with its meaning, and a test fails the build if any other string literal in the engine spells one. **This table is generated from that file**: `TestDocCatalogueMatches` in `internal/cdc` fails when the two disagree, and `SNOOK_REGEN_CDC_DOC=1 go test ./internal/cdc -run TestDocCatalogueMatches` rewrites it. A typed error stops the stream and is not retried: each is a fact about the source or the target that waiting will not change. The message of each names the statement that fixes it where there is one.
+
+<!-- cdc-codes:begin (generated from internal/cdc/errors.go; see errors_doc_test.go) -->
+74 codes.
 
 | code | meaning |
 |---|---|
@@ -638,57 +1547,74 @@ Every `CDC_*` code is a constant in `internal/cdc/errors.go`, with its meaning; 
 | `CDC_STREAM_JOIN` | a join or aggregate reads a cdc block |
 | `CDC_TARGET` | a cdc block's target is not an Iceberg merge target, or the block has none or two |
 | `CDC_UNSUPPORTED_BLOCK` | a block feature a change stream cannot apply (filters, limit, generator, when, quality, window) |
+| `CDC_CDF_DISABLED` | the Delta table does not have delta.enableChangeDataFeed = true; the message has the ALTER TABLE (databricks) |
+| `CDC_NO_WAREHOUSE` | the connection names no SQL warehouse (httpPath), which every poll of the change feed is a query on (databricks); a snowflake connection with no warehouse, which every poll needs (snowflake) |
+| `CDC_NOT_THREE_PART_NAME` | the table is not a Unity Catalog three-part name catalog.schema.table; the message has the fix (databricks) |
+| `CDC_CHANGE_TRACKING_OFF` | CHANGE_TRACKING is not on for the table, which the CHANGES clause needs; the message has the ALTER TABLE (snowflake) |
+| `CDC_CAPTURE_NOT_RUNNING` | the replication capture that fills the change table is not running (changetable, db2-sqlrep layout); the message has the asncap command |
+| `CDC_NOT_REGISTERED` | the source table is not registered with the replication capture, or the register table is missing, so its change table cannot be found (changetable, db2-sqlrep layout); the message has the ASNCLP steps |
+| `CDC_ARCHIVELOG` | the database is not in ARCHIVELOG mode, so LogMiner has no archived redo to read; the message has the statements (oracle) |
+| `CDC_SUPPLEMENTAL_LOGGING` | minimal supplemental logging is off, or the table does not log every column, so an update or delete does not carry the whole row; the message has the ALTER (oracle) |
+| `CDC_CONTAINER` | the connection is not to CDB$ROOT of a container database, or the named pluggable database is missing or closed; the message has the common-user setup (oracle) |
+<!-- cdc-codes:end -->
 
 ## Verification matrix
 
-**live** means the scenario ran against a real server of that kind in this
-session's final pass (container names and commands in the table below); **unit**
-means only tests without a server cover it (decoders, collapse, the sink, the
-catalog checks); **not run** means no test of it has executed. SQL Server's
-column is "not run" throughout for the live scenarios because its live suite has
-never executed: no amd64 SQL Server image runs on the arm64 Macs used. Its
-"unit" cells are the only evidence it has.
+**live** means the scenario ran against a real server of that kind (container names and commands in the headers of the live test files and in the table of the last full pass below); **unit** means only tests without that server cover it (decoders, collapse, the sink, the catalog checks, a fake `database/sql` driver for snowflake and databricks); **not run (reason)** means no test of it has executed, and a bare "not run" is not used. `sqlserver`, `snowflake` and `databricks` have no live cell at all, for the reasons in the cells and in the introduction; `changetable` is live on Postgres 16 only.
 
-| scenario | postgres | mysql | sqlserver | mongodb | kafka |
-|---|---|---|---|---|---|
-| snapshot, then stream; target equals source; no gap, no duplicate | live | live | not run (live test written) | live | live (no snapshot phase: from earliest) |
-| a transaction lands whole in one batch; a reader never sees part | live | live | not run (live test written) | live | n/a (no transaction boundaries) |
-| column added mid-stream flows; type change refused | live | live | unit (catalog: stale instance, type change); live test written | n/a (no schema); a wrong-typed field is live | live (new column) |
-| historized (scd2) target keeps closed and open versions | live | live | not run | not run | not run (sink: unit) |
-| key-changing update, deletes, per-key collapse | unit (collapse); updates and deletes live, key change not | live | unit (decoder: key-change pair) | unit (decoder: before-image and changed key); updates and deletes live | live (Debezium workload with deletes and re-inserts) |
-| table without a primary key merges on the declared key | not run | live | unit (`CDC_NO_KEY`) | n/a | n/a |
-| startup refusal with the fix named (replica identity, row image, images, catalog) | live (2 tests) | live (row image) | unit (catalog checks, the exact `EXEC`s) | live (images, `fullDocument`) | unit (options, columns) |
-| resume from the table's own offset, replay | live | live (status, `startAt` GTID) | not run | live (restart, status) | live (6 crash-and-resume rounds, no gap or duplicate per partition) |
-| `kill -9` mid-stream, restart, exactly once | live | live | not run (live test written) | live | live |
-| position gone: refused or re-snapshotted | not run (slot lost) | live (purged binlog) | not run (live test written) | not run (needs a 990 MB oplog roll, `SNOOK_CDC_MONGO_ROLL=1`) | live (retention trim) |
-| snapshot and stream agree on every type | not run | live | unit (type mapping, value conversion) | unit (every BSON type); a wrong-typed field is live | unit (logical-type conversions) |
-| aborted Kafka transaction never reaches the target; open one holds back what follows | n/a | n/a | n/a | n/a | live (2 tests) |
-| bad record: stop, or skip and count | n/a | n/a | n/a | n/a | live |
-| collection dropped: typed stop after what preceded it is committed | n/a | n/a | n/a | live | n/a |
-| contract fields reach the driver (`fullDocument`, `serverId`, ...) | live (publication and slot are what every test streams through) | unit | unit | live (`required` without images is refused) | live (topic, format, `onBadRecord`, `onNewColumn` drive the live tests) |
-| untyped column refused before anything connects | n/a | n/a | n/a | unit | unit |
-| backpressure bound | by construction; no dedicated test | same | same | same | same |
-| truncate | unit (collapse, sink) | unit | not run | unit | n/a |
-| throughput and latency | live (bench) | live (bench) | not run | live (bench) | live (bench) |
+| scenario | postgres | mysql | oracle | mongodb | sqlserver | changetable | snowflake | databricks | kafka |
+|---|---|---|---|---|---|---|---|---|---|
+| snapshot, then stream; target equals source; no gap, no duplicate | live | live | live | live | not run (amd64 image, no Rosetta) | live (Postgres 16 triggers) | not run (no account) | not run (no workspace) | live (no snapshot phase: from earliest) |
+| a multi-statement transaction lands whole in one batch | live | live | live | live | not run (amd64 image, no Rosetta) | live | not run (no account; and by design: a batch is a poll) | unit (a Delta commit is one transaction); live not run (no workspace) | not run (n/a: a batch ends on a record boundary) |
+| `kill -9` mid-stream, restart, exactly once | live | live | live | live | not run (amd64 image, no Rosetta) | live | not run (no account) | not run (no workspace) | live |
+| schema: a column added mid-stream flows | live | live | live | not run (n/a: schemaless) | unit | live | unit | unit | live |
+| schema: a type change is refused | live | live | live | live (`CDC_TYPE_MISMATCH`: schemaless) | unit | live | unit | unit | not run (n/a: declared types; an undecodable record stops or is skipped, live) |
+| historized (scd2) target keeps closed and open versions | live | live | live | unit (sink only) | not run (amd64 image, no Rosetta) | live | not run (no account) | not run (no workspace) | unit (sink only) |
+| retention or position unavailable is refused, not skipped | not run (slot loss not tested) | live (purged binlog) | live (archived logs deleted) | not run (needs a 990 MB oplog roll, `SNOOK_CDC_MONGO_ROLL=1`) | not run (amd64 image, no Rosetta) | live (rows pruned) | unit | unit | live (retention trim) |
+| `cdc status` and resume from the table's own offset | live | live | live | live | not run (amd64 image, no Rosetta) | live | unit (live test written) | unit | live |
+| throughput (changes/s, [Throughput](#throughput)) | live: 164k-180k | live: 181k | live: 58.8k burst | live: 3.3k-3.7k (capped by MongoDB) | not run (never ran) | live: 316k-339k backlog | not run (no account) | not run (no workspace) | live: 80k-104k |
+
+Reading the matrix:
+
+- The **scd2** cells that say "sink only" rest on the sink's historized tests (`internal/targets/cdcsink_test.go`), which no driver feeds; they say the target logic is right and nothing about the driver.
+- The **snapshot** is a phase of every driver but Kafka, which has no snapshot (a topic is read from `earliest`).
+- `changetable`'s live column was run with three layouts on Postgres 16 (generic, generic-rows, db2-shaped); the db2 layout is checked against a table shaped like DB2 SQL Replication's CD table, **not against ASN Capture**.
+
+What each driver's own suite covers beyond those nine rows, with the same live / unit / not run meaning:
+
+- **postgres.** live: startup refusals (replica identity, publication; 2 tests), a transaction never seen in part, updates and deletes, truncate through the sink (unit). not run: a table without a primary key merging on the declared key, snapshot and stream agreeing on every type, a lost slot.
+- **mysql.** live: row-image refusal, `startAt` GTID, a table without a primary key on the declared key, snapshot and stream agreeing on every type, key-changing updates. unit: truncate, collapse.
+- **oracle.** live (`gvenzl/oracle-free:23-slim`, ARCHIVELOG, a CDB with `FREEPDB1`, connected to CDB$ROOT as a common user; `internal/runner/cdc_oracle_live_test.go`): 200,000 rows copied while two writers insert, update and delete; a burst of 1,600 small transactions from four sessions loses none (which found and fixed the probe-order race under Offsets); a 2,000-change transaction is one batch; `ROLLBACK TO SAVEPOINT` and rolled-back transactions never appear; `ADD COLUMN` with a row written just before it, type change, dropped key, dropped projected column, rename, drop and truncate each with its code or effect; 15 columns across the Oracle types the same through the snapshot and through redo; the startup refusals (not logging every column, primary-key logging only, missing privileges with the `GRANT`s, connected to the PDB); a transaction open across the kill; the documented least-privilege user; **the idle heartbeat** (an idle stream's committed offset advances with no write to the table, and an open transaction keeps its floor in it). unit: ARCHIVELOG off and minimal supplemental logging off (they need a restart of the database), redo parser fixtures, offsets, the heartbeat decision, key-changing update decode, a table without a primary key.
+- **mongodb.** live: images and `fullDocument` refusals, restart and status, collection dropped (typed stop after what preceded it is committed), updates and deletes. unit: every BSON type, before-image and changed key decode, untyped column refused before anything connects. not run: a changed non-`_id` key without pre-images.
+- **sqlserver.** unit only: the catalog checks with the exact `EXEC`s, `CDC_NO_KEY`, LSN handling, transaction grouping, the decoder's key-change pair, type mapping and value conversion. Its five-test live suite (`internal/runner/cdc_mssql_live_test.go`) compiles, skips and has never executed. The driver is unverified until it has passed once.
+- **changetable** (live on Postgres 16): update as two rows and key-changing updates (generic-rows: 400 updates, 100 key moves, deletes); `onNewColumn ignore`, a projected column dropped, a 2,000-change transaction as one batch; the db2 layout's `CDC_CAPTURE_NOT_RUNNING` (state `I`, and a `SYNCHTIME` two hours old), `CDC_NOT_REGISTERED` and `CDC_COLUMN_NOT_FOUND`; the CD table and before-image prefix resolved from a register table whose columns are **written from the SQL Replication documentation, not read from a DB2**. unit: layout presets, operation mapping, sequence comparators (integer, binary, timestamp), offset round trip, the ODBC connection strings and DB2 and Teradata quoting. not run: DB2 and Teradata themselves, their types, and the trigger templates for them in the driver section (the Postgres one is what the live suite runs).
+- **snowflake** (unit over a fake `database/sql` driver; live test in `internal/runner/cdc_snowflake_live_test.go`, gated on `SNOOK_CDC_SNOWFLAKE_DSN`, never executed): the snapshot reads `AT` t0 and the first poll starts at t0; `CHANGES` row pairing (update, key change, interleaved rows, key swap, key reuse); the refusals (`CDC_NO_WAREHOUSE`, `CDC_CHANGE_TRACKING_OFF` with the exact `ALTER TABLE`, retention 0, not found); the SQL text of every statement; type mapping. Truncate: not applicable, `CHANGES` reports one as deletes.
+- **databricks** (unit over a fake `database/sql` driver; live test in `internal/runner/cdc_databricks_live_test.go`, gated on `SNOOK_CDC_DATABRICKS_DSN` and `SNOOK_CDC_DATABRICKS_SCHEMA`, never executed): describe, then the version, then `VERSION AS OF` that version, with the first range starting at the next; `_commit_version` grouping; images in either order, a lone key change, a swap, several rows per key, delete then insert in one commit; `CDC_CDF_DISABLED`, `CDC_NO_WAREHOUSE`, `CDC_NOT_THREE_PART_NAME`, privilege with the `GRANT`s; retention classification naming `delta.logRetentionDuration` and `VACUUM`. Truncate: expected to appear as deletes plus inserts, unverified. The Delta error-class names it classifies are unverified against a server.
+- **kafka.** live (Redpanda): an aborted transaction never reaches the target and an open one holds back what follows (2 tests); a bad record stops or is skipped and counted; a Debezium workload with deletes and re-inserts; 6 crash-and-resume rounds with no gap or duplicate per partition; the contract fields (`topic`, `format`, `onBadRecord`, `onNewColumn`) drive every live test. unit: options and columns refused, logical-type conversions.
+- **Every driver:** the backpressure bound is by construction, with no dedicated test; the startup refusal naming its fix is live for postgres, mysql, oracle and mongodb, and unit for sqlserver, snowflake, databricks and kafka.
 
 ### What the last full pass ran
 
-All of the following were run after the Options refactor, each against its own
-container, with `go test ./...` and `sh ci/check.sh` green with the environment
-unset:
+The first three rows were run in the consolidation that wrote this section, against their own containers, with `go test ./...` and `sh ci/check.sh` green with the live environments unset. The rest are the previous full pass (after the Options refactor), not re-run since.
 
 | suite | command | result |
 |---|---|---|
 | postgres | `SNOOK_CDC_PG_URL=postgresql://postgres:pw@127.0.0.1:55433/cdc go test ./internal/runner -run Live` | 8 passed |
-| mysql | `SNOOK_CDC_MYSQL_URL=mysql://root:pw@127.0.0.1:3307/cdc go test ./internal/runner -run LiveMySQL` | 11 passed |
-| mongodb | `SNOOK_CDC_MONGO_URL='mongodb://127.0.0.1:37017/?directConnection=true' go test ./internal/cdc/mongo -run Live` | 8 passed, 1 skipped (oplog roll) |
-| kafka (Redpanda) | `SNOOK_CDC_KAFKA_BROKERS=127.0.0.1:19092 SNOOK_CDC_KAFKA_RPK=<container> go test ./internal/cdc/kafka -run Live` | 9 passed |
-| sqlserver | `SNOOK_CDC_MSSQL_URL=... go test ./internal/runner -run LiveMSSQL` | **not run** |
+| oracle | `SNOOK_CDC_ORACLE_DSN='oracle://c%23%23snookcdc:...@127.0.0.1:52176/FREE' SNOOK_CDC_ORACLE_CONTAINER=<container> go test ./internal/runner -run LiveOracle -timeout 40m` | 19 passed, 1 skipped (the bench), including the idle-heartbeat test |
+| changetable | `SNOOK_CDC_CT_URL=postgresql://postgres:pw@127.0.0.1:55471/ct go test ./internal/runner -run LiveCT` | 10 passed, 1 skipped (the bench) |
+| mysql | `SNOOK_CDC_MYSQL_URL=mysql://root:pw@127.0.0.1:3307/cdc go test ./internal/runner -run LiveMySQL` | 11 passed (previous pass) |
+| mongodb | `SNOOK_CDC_MONGO_URL='mongodb://127.0.0.1:37017/?directConnection=true' go test ./internal/cdc/mongo -run Live` | 8 passed, 1 skipped (oplog roll) (previous pass) |
+| kafka (Redpanda) | `SNOOK_CDC_KAFKA_BROKERS=127.0.0.1:19092 SNOOK_CDC_KAFKA_RPK=<container> go test ./internal/cdc/kafka -run Live` | 9 passed (previous pass) |
+| sqlserver | `SNOOK_CDC_MSSQL_URL=... go test ./internal/runner -run LiveMSSQL` | **not run** (amd64 image, no Rosetta) |
+| snowflake | `SNOOK_CDC_SNOWFLAKE_DSN=snowflake://... go test ./internal/runner -run LiveSnowflake -timeout 40m` | **not run** (no account) |
+| databricks | `SNOOK_CDC_DATABRICKS_DSN=... go test ./internal/runner -run LiveDatabricks` | **not run** (no workspace access) |
 
 The containers are started as the live-test headers say (Postgres 16 with
 `wal_level=logical`; MySQL 8.4 with `--binlog-format=ROW --binlog-row-image=FULL
 --gtid-mode=ON --enforce-gtid-consistency=ON --binlog-row-metadata=FULL`;
-MongoDB 7 `--replSet rs0` then `rs.initiate`; Redpanda in `dev-container` mode).
+MongoDB 7 `--replSet rs0` then `rs.initiate`; Redpanda in `dev-container` mode;
+`gvenzl/oracle-free:23-slim` set up as the header of
+`cdc_oracle_live_test.go` says; plain `postgres:16` for the changetable suite).
 
 ## Throughput
 
@@ -697,17 +1623,29 @@ real subprocess on the host (so RSS is the engine's), Iceberg on local disk.
 1M changes (40% inserts, 40% updates, 20% deletes) in transactions of 1000
 unless noted, into a `cdc` target pinned to `strategy: merge-on-read`, with the
 target compared to the source at the end of every run (all of them equal).
-Latency is source commit to table commit of a batch's oldest transaction.
+Latency is source commit to table commit of a batch's oldest transaction. Each
+driver's figure comes from its own bench; they are one machine and one method,
+and not one run, so read a row against its own caveats before comparing it with
+another.
 
-| driver | workload | reported by the build runs | re-measured on this tree | p50 / p99 | peak RSS |
+| driver | workload | build-run figure | re-measured on this tree | p50 / p99 | peak RSS |
 |---|---|---|---|---|---|
 | postgres | burst, 1M changes | 164k changes/s | 180k/s (260k/s written) | 636 ms / 1.3 s | 153 MB |
 | postgres | paced 5k/s for 20 s | | 4.9k/s | 993 ms / 997 ms | 117 MB |
 | mysql | burst, 1M changes | 181k changes/s | 182k/s (240k/s written) | 12 ms / 1.0 s | 154 MB |
 | mysql | paced 5k/s for 20 s | | 4.6k/s | 988 ms / 998 ms | 126 MB |
+| oracle | burst, 999,400 changes, 100,000-row table, three 512 MB redo groups | 58.8k changes/s (118k/s written; 17.0 s after the first write) | not re-measured | 750 ms / 3.4 s | 144 MB |
+| oracle | paced, 99,400 changes in 24 s | 3.9k/s (4.1k/s written) | not re-measured | 596 ms / 2.9 s | 135 MB |
+| mongodb | 1M changes in transactions of 1000 | 3.3k changes/s, capped by MongoDB's own transactional write rate | 3.7k/s (4m32s for 1M) | 1.34 s / 1.37 s | 125 MB |
+| sqlserver | | not measured: never run | | | |
+| changetable (generic) | backlog: 999,400 rows written while the engine was stopped, then drained | 316k changes/s (3.2 s) | not re-measured | 102 ms / 1.0 s | 200 MB |
+| changetable (db2 layout) | the same | 339k changes/s (2.9 s) | not re-measured | 3.8 s / 5.8 s | 198 MB |
+| changetable (generic) | paced 5k/s for 20 s | 4.9k/s | not re-measured | 1.02 s / 1.04 s | 135 MB |
+| changetable (db2 layout) | paced 5k/s for 20 s | 4.7k/s | not re-measured | 1.02 s / 1.07 s | 140 MB |
+| snowflake | | not measured: no account | | | |
+| databricks | | not measured: no workspace access | | | |
 | kafka | 200k records, Debezium with schema wrapper | 104k records/s | 80k/s | 330-370 ms / 700-730 ms | 228-240 MB |
 | kafka | 1M-record burst, no wrapper | 45k records/s, limited by the merge | 35-38k/s | 6.2-6.8 s / 23.6-25 s | 329 MB |
-| mongodb | 1M changes in transactions of 1000 | 3.3k changes/s, capped by MongoDB's own transactional write rate | 3.7k/s (4m32s for 1M) | 1.34 s / 1.37 s | 125 MB |
 
 Caveats, all of which matter:
 
@@ -721,15 +1659,37 @@ Caveats, all of which matter:
   11 while the Kafka runs were made) and after the Kafka reader was rewritten to
   read-committed; Kafka is where it is lower than the reported figure, and the
   cause was not isolated (machine load and the new fetch path are both
-  candidates). Use the reported figures as the claim and the re-measured ones as
-  a check that the order of magnitude holds.
+  candidates). Use the build-run figures as the claim and the re-measured ones as
+  a check that the order of magnitude holds. The oracle and changetable rows
+  were measured once, when those drivers were built.
 - **Paced latency is the batch interval**, not the pipeline: with a 1 s
-  `--batch-interval` a batch waits up to a second for more transactions.
+  `--batch-interval` a batch waits up to a second for more transactions (the
+  oracle and changetable paced runs used a 100 ms poll; with the default 1 s
+  poll end to end is up to 2 s).
 - **Burst latency is queueing**: 1M changes arrive faster than they merge, and
-  the p99 is how long the last of them waited.
+  the p99 is how long the last of them waited. Oracle took its writes in 8.5 s
+  and the engine drained them over the next 8.5 s.
 - **Mongo's figure is Mongo's**: the source writes about 3.3k transactional
   changes/s on this machine, and the engine keeps up with it.
-- The **SQL Server driver has no number** because it has never run.
+- **Oracle's cost is the database's**: every mining cycle pays a `START_LOGMNR`
+  that reads the redo file holding the first unread SCN from its start (30 ms on
+  the image's 10 MB logs, 121-132 ms on 512 MB logs when idle, 2.6-3.7 s when
+  the stream is part-way through a large log). The 10 MB default logs were not
+  benchmarked under load. The paced p99 is higher than a cycle's cost explains
+  and its cause was not isolated. One run, one laptop.
+- **Changetable's source is a local Postgres whose triggers write the journal at
+  about 190k rows/s**: the backlog figure is the driver's ceiling (one
+  `SELECT *` of a million rows in sequence order, assembled into 1000-row
+  transactions, batched by 10k rows, merged), not DB2's or Teradata's, which
+  have their own and lower rate; against a real ASN Capture, latency adds the
+  capture's own commit interval (30 s by default). The two layouts' backlog
+  latency differs by what each can see: the db2 layout has a commit time
+  (`IBMSNAP_LOGMARKER`), so its latency includes how long the row sat in the
+  backlog (about 5 s); the generic journal here has none, so its latency counts
+  from the poll that read the row.
+- **sqlserver, snowflake and databricks have no number** because they have
+  never run (reasons in the introduction). Snowflake's and Databricks's would
+  anyway be dominated by the warehouse and the poll interval, not the engine.
 
 ## Not built
 
@@ -748,6 +1708,11 @@ Caveats, all of which matter:
   gates and window functions on the block (`CDC_UNSUPPORTED_BLOCK`).
 - **More than one target per cdc block**, and a document that mixes cdc and
   batch blocks.
-- **Drivers.** Oracle, DB2, Teradata, Snowflake and Databricks are next.
-- **A live-verified SQL Server driver.** See above.
+- **Live verification** of the SQL Server, Snowflake and Databricks drivers, and
+  of DB2 and Teradata through the `changetable` driver and the `odbcsql` build.
+  See the introduction for why each has not run.
+- **A native log reader for DB2 and Teradata.** Neither exposes its log through
+  SQL; the `changetable` driver reads what their replication capture or a
+  trigger writes.
+
 

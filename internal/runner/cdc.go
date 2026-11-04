@@ -31,11 +31,15 @@ import (
 	"time"
 
 	"github.com/xogtatech/snook-etl/internal/cdc"
-	_ "github.com/xogtatech/snook-etl/internal/cdc/kafka"     // registers the driver
-	_ "github.com/xogtatech/snook-etl/internal/cdc/mongo"     // registers the driver
-	_ "github.com/xogtatech/snook-etl/internal/cdc/mysql"     // registers the driver
-	_ "github.com/xogtatech/snook-etl/internal/cdc/postgres"  // registers the driver
-	_ "github.com/xogtatech/snook-etl/internal/cdc/sqlserver" // registers the driver
+	_ "github.com/xogtatech/snook-etl/internal/cdc/changetable" // registers the driver
+	_ "github.com/xogtatech/snook-etl/internal/cdc/databricks"  // registers the driver
+	_ "github.com/xogtatech/snook-etl/internal/cdc/kafka"       // registers the driver
+	_ "github.com/xogtatech/snook-etl/internal/cdc/mongo"       // registers the driver
+	_ "github.com/xogtatech/snook-etl/internal/cdc/mysql"       // registers the driver
+	_ "github.com/xogtatech/snook-etl/internal/cdc/oracle"      // registers the driver
+	_ "github.com/xogtatech/snook-etl/internal/cdc/postgres"    // registers the driver
+	_ "github.com/xogtatech/snook-etl/internal/cdc/snowflake"   // registers the driver
+	_ "github.com/xogtatech/snook-etl/internal/cdc/sqlserver"   // registers the driver
 	"github.com/xogtatech/snook-etl/internal/contract"
 	"github.com/xogtatech/snook-etl/internal/frame"
 	"github.com/xogtatech/snook-etl/internal/progress"
@@ -556,6 +560,19 @@ loop:
 // apply commits one batch: collapse, project, merge with the offset, ack.
 func (cb *cdcBlock) apply(ctx context.Context, b cdc.ChangeBatch) error {
 	t0 := time.Now()
+	if b.Txs == 0 && len(b.Changes) == 0 {
+		// A position-only batch (a driver's idle heartbeat): no transaction, so
+		// no data and no snapshot, just the offset in a commit of its own.
+		if err := cb.sink.CommitOffset(ctx, b.End); err != nil {
+			return err
+		}
+		cb.committed = b.End
+		if err := cb.conn.Ack(ctx, b.End); err != nil {
+			return err
+		}
+		cb.m.setOffset(b.End)
+		return nil
+	}
 	col, err := cdc.Collapse(b.Changes)
 	if err != nil {
 		return err

@@ -291,11 +291,14 @@ The two that do not are `customer_scd2` and `orders_cdc`.
 ## Change data capture
 
 `snook-etl serve` keeps an Iceberg table equal to a source by reading its
-change log: Postgres (logical replication), MySQL (the binary log), SQL Server
-(built-in CDC tables), MongoDB (change streams) or a Kafka topic of Debezium or
-plain JSON records. A snapshot, then every change after it with no gap and no
-duplicate; the offset is committed in the same Iceberg commit as the rows, so a
-restart, including `kill -9`, resumes from the table.
+change log. Nine drivers: Postgres (logical replication), MySQL (the binary
+log), Oracle (LogMiner) and MongoDB (change streams) read the database's own
+log; SQL Server (built-in CDC tables), a change table (DB2 SQL Replication, a
+Teradata journal, a trigger-maintained audit table), Snowflake (change
+tracking) and Databricks (the Delta change data feed) are polled; Kafka reads a
+topic of Debezium or plain JSON records. A snapshot, then every change after it
+with no gap and no duplicate; the offset is committed in the same Iceberg
+commit as the rows, so a restart, including `kill -9`, resumes from the table.
 
 ```bash
 ./snook-etl serve    orders.cdc.json --connections-file c.json --catalogs-file k.json
@@ -303,10 +306,18 @@ restart, including `kill -9`, resumes from the table.
 ./snook-etl cdc status orders.cdc.json --catalogs-file k.json   # offset, driver, lagUnit
 ```
 
-The SQL Server driver has never been run against a live server; the other four
-have, and `docs/CDC.md` says scenario by scenario what was verified and what was
-not. That page also holds the exactly-once mechanism and its caveats, the
-setup commands per driver, operations and the error catalogue.
+Postgres, MySQL, Oracle, MongoDB and Kafka have been run against live servers,
+and the change-table driver against Postgres 16. **SQL Server (no arm64 image),
+Snowflake (no account) and Databricks (no workspace) have never been run
+live**, and DB2 and Teradata themselves have not been run through the change-table
+driver; `docs/CDC.md` says scenario by scenario, driver by driver, what was
+verified and what was not. That page also holds the exactly-once mechanism and
+its caveats, the setup commands per driver, operations and the error catalogue.
+
+DB2 and Teradata connections (`db2://`, `teradata://`, `odbc://`) need the ODBC
+build flavour, `go build -tags odbcsql ./cmd/snook-etl` (CGO, unixODBC and the
+database's ODBC driver); the default build stays pure Go and CGO-free and
+refuses those schemes by name.
 
 ## What a target asks for
 

@@ -573,9 +573,28 @@
             "required": [
               "table"
             ],
-            "properties": {
-              "table": {
-                "pattern": "^[^.]+\\.[^.]+$"
+            "if": {
+              "properties": {
+                "driver": {
+                  "const": "databricks"
+                }
+              },
+              "required": [
+                "driver"
+              ]
+            },
+            "then": {
+              "properties": {
+                "table": {
+                  "pattern": "^[^.]+\\.[^.]+\\.[^.]+$"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "table": {
+                  "pattern": "^[^.]+\\.[^.]+$"
+                }
               }
             }
           }
@@ -668,12 +687,18 @@
           }
         },
         {
-          "description": "captureInstance and pollInterval belong to a sqlserver source.",
+          "description": "captureInstance belongs to a sqlserver source; pollInterval to a sqlserver, databricks, changetable, snowflake or oracle source.",
           "if": {
             "properties": {
               "driver": {
                 "not": {
-                  "const": "sqlserver"
+                  "enum": [
+                    "sqlserver",
+                    "databricks",
+                    "changetable",
+                    "snowflake",
+                    "oracle"
+                  ]
                 }
               }
             },
@@ -694,6 +719,222 @@
                     "pollInterval"
                   ]
                 }
+              ]
+            }
+          }
+        },
+        {
+          "description": "heartbeatInterval belongs to an oracle source.",
+          "if": {
+            "properties": {
+              "driver": {
+                "not": {
+                  "const": "oracle"
+                }
+              }
+            },
+            "required": [
+              "driver"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "heartbeatInterval"
+              ]
+            }
+          }
+        },
+        {
+          "description": "pdb belongs to an oracle source.",
+          "if": {
+            "properties": {
+              "driver": {
+                "not": {
+                  "const": "oracle"
+                }
+              }
+            },
+            "required": [
+              "driver"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "pdb"
+              ]
+            }
+          }
+        },
+        {
+          "description": "captureInstance belongs to a sqlserver source, not a databricks one.",
+          "if": {
+            "properties": {
+              "driver": {
+                "const": "databricks"
+              }
+            },
+            "required": [
+              "driver"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "captureInstance"
+              ]
+            }
+          }
+        },
+        {
+          "description": "captureInstance belongs to a sqlserver source, not a changetable one.",
+          "if": {
+            "properties": {
+              "driver": {
+                "const": "changetable"
+              }
+            },
+            "required": [
+              "driver"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "captureInstance"
+              ]
+            }
+          }
+        },
+        {
+          "description": "captureInstance belongs to a sqlserver source, not a snowflake one.",
+          "if": {
+            "properties": {
+              "driver": {
+                "const": "snowflake"
+              }
+            },
+            "required": [
+              "driver"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "captureInstance"
+              ]
+            }
+          }
+        },
+        {
+          "description": "changeTable, layout, opColumn, ops, seqColumn, txColumn, orderColumn, tsColumn, beforePrefix, beforeRow and baseTable belong to a changetable source.",
+          "if": {
+            "properties": {
+              "driver": {
+                "not": {
+                  "const": "changetable"
+                }
+              }
+            },
+            "required": [
+              "driver"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "changeTable"
+                  ]
+                },
+                {
+                  "required": [
+                    "layout"
+                  ]
+                },
+                {
+                  "required": [
+                    "opColumn"
+                  ]
+                },
+                {
+                  "required": [
+                    "ops"
+                  ]
+                },
+                {
+                  "required": [
+                    "seqColumn"
+                  ]
+                },
+                {
+                  "required": [
+                    "txColumn"
+                  ]
+                },
+                {
+                  "required": [
+                    "orderColumn"
+                  ]
+                },
+                {
+                  "required": [
+                    "tsColumn"
+                  ]
+                },
+                {
+                  "required": [
+                    "beforePrefix"
+                  ]
+                },
+                {
+                  "required": [
+                    "beforeRow"
+                  ]
+                },
+                {
+                  "required": [
+                    "baseTable"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "description": "a changetable source names its layout; a generic one also names the change table, its operation and sequence columns and its operation codes.",
+          "if": {
+            "properties": {
+              "driver": {
+                "const": "changetable"
+              }
+            },
+            "required": [
+              "driver"
+            ]
+          },
+          "then": {
+            "required": [
+              "layout"
+            ],
+            "if": {
+              "properties": {
+                "layout": {
+                  "const": "generic"
+                }
+              },
+              "required": [
+                "layout"
+              ]
+            },
+            "then": {
+              "required": [
+                "changeTable",
+                "opColumn",
+                "seqColumn",
+                "ops"
               ]
             }
           }
@@ -823,7 +1064,11 @@
             "mongodb",
             "kafka",
             "sqlserver",
-            "mysql"
+            "snowflake",
+            "mysql",
+            "databricks",
+            "changetable",
+            "oracle"
           ]
         },
         "serverId": {
@@ -919,7 +1164,99 @@
         },
         "pollInterval": {
           "type": "string",
-          "description": "sqlserver only: how often the change tables are polled, a duration like 500ms or 2s (at least 50ms; default 1s). Latency is bounded below by the capture job's own latency (sp_cdc_change_job @pollinginterval, 5s by default) plus this."
+          "description": "sqlserver only: how often the change tables are polled, a duration like 500ms or 2s (at least 50ms; default 1s). Latency is bounded below by the capture job's own latency (sp_cdc_change_job @pollinginterval, 5s by default) plus this. databricks: how often the Delta change feed is polled, a duration of at least 1s (default 10s); each poll is a query on the SQL warehouse, which wakes it if it auto-stopped. snowflake: how often CHANGES is polled, a duration of at least 1s (default 10s); each poll is a query on the warehouse, which Snowflake bills by the second it runs, so the default is not 1s. oracle: how long a LogMiner mining cycle waits after the last one finished, a duration of at least 50ms (default 1s); latency is this plus what a cycle costs (START_LOGMNR reads the redo log file that holds the first unread SCN from its start, so it grows with the log size)."
+        },
+        "pdb": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_$#]{0,127}$",
+          "description": "oracle only: the pluggable database that holds the table, for a connection to CDB$ROOT of a container database made with a common user (the form this driver mines in). Leave it out for a non-container database or a table in CDB$ROOT itself."
+        },
+        "heartbeatInterval": {
+          "type": "string",
+          "description": "oracle only: how often a stream with nothing to read commits the SCN its idle mining cycles reached, so the archived redo it no longer needs can be deleted without stranding it (CDC_POSITION_UNAVAILABLE on restart). A duration of at least 1s (default 1m), or 0 for never. Not committed while a transaction older than the stream's position is open on the table."
+        },
+        "changeTable": {
+          "type": "string",
+          "minLength": 1,
+          "description": "changetable only: the table the changes are read from, schema.table (DB2 SQL Replication's CD table, a Teradata journal, a trigger-maintained audit table). Optional for layout db2-sqlrep: it is then looked up in ASN.IBMSNAP_REGISTER."
+        },
+        "layout": {
+          "enum": [
+            "db2-sqlrep",
+            "generic"
+          ],
+          "description": "changetable only: db2-sqlrep presets the SQL Replication CD table convention (IBMSNAP_OPERATION I/U/D, IBMSNAP_COMMITSEQ, IBMSNAP_INTENTSEQ, IBMSNAP_LOGMARKER); generic takes opColumn, ops and seqColumn from the document."
+        },
+        "opColumn": {
+          "type": "string",
+          "minLength": 1,
+          "description": "changetable only: the column holding each row's operation code."
+        },
+        "ops": {
+          "type": "object",
+          "properties": {
+            "insert": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "update": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "delete": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "updateBefore": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "the codes of a row that is an update's old image (with beforeRow)."
+            }
+          },
+          "additionalProperties": false,
+          "description": "changetable only: which operation codes mean insert, update and delete. Codes are compared as text; write a numeric code as a string."
+        },
+        "seqColumn": {
+          "type": "string",
+          "minLength": 1,
+          "description": "changetable only: the monotonic commit sequence (an integer, a timestamp or a binary value). It is the stream's offset."
+        },
+        "txColumn": {
+          "type": "string",
+          "minLength": 1,
+          "description": "changetable only: the column whose value groups the rows of one transaction. Without it the rows that share a sequence value are one transaction (one row is one transaction)."
+        },
+        "orderColumn": {
+          "type": "string",
+          "minLength": 1,
+          "description": "changetable only: orders rows that share a seqColumn value (IBMSNAP_INTENTSEQ for db2-sqlrep)."
+        },
+        "tsColumn": {
+          "type": "string",
+          "minLength": 1,
+          "description": "changetable only: the commit time of a row, for _cdc_ts and scd2 effective dates (IBMSNAP_LOGMARKER for db2-sqlrep). Default: the sequence when it is a timestamp, otherwise the time the row was read."
+        },
+        "beforePrefix": {
+          "type": "string",
+          "minLength": 1,
+          "description": "changetable only: the prefix of the columns that hold an update's old image (X for DB2 SQL Replication's before-image columns)."
+        },
+        "beforeRow": {
+          "type": "boolean",
+          "description": "changetable only: an update's old image is a row of its own, written before the new image, with an operation code in ops.updateBefore."
+        },
+        "baseTable": {
+          "type": "string",
+          "minLength": 1,
+          "description": "changetable only: the table read for the snapshot, schema.table. Default: table."
         },
         "onNewColumn": {
           "enum": [

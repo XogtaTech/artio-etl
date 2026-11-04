@@ -35,7 +35,7 @@ func CodeOf(err error) string {
 	return ""
 }
 
-// The catalogue. Every CDC_* code the core, the five drivers, the runner and
+// The catalogue. Every CDC_* code the core, the nine drivers, the runner and
 // the sink raise is a constant here and nowhere else; errors_test.go fails the
 // build of any other CDC_ string literal. Code is the stable, user-facing
 // identifier: the Meaning is the one line docs/CDC.md prints for it.
@@ -205,4 +205,59 @@ var Catalogue = []CodeInfo{
 	{ErrStreamJoin, "a join or aggregate reads a cdc block"},
 	{ErrTarget, "a cdc block's target is not an Iceberg merge target, or the block has none or two"},
 	{ErrUnsupportedBlock, "a block feature a change stream cannot apply (filters, limit, generator, when, quality, window)"},
+}
+
+// The databricks driver's codes.
+const (
+	ErrCDFDisabled  = "CDC_CDF_DISABLED"
+	ErrNoWarehouse  = "CDC_NO_WAREHOUSE"
+	ErrNotThreePart = "CDC_NOT_THREE_PART_NAME"
+)
+
+func init() {
+	Catalogue = append(Catalogue,
+		CodeInfo{ErrCDFDisabled, "the Delta table does not have delta.enableChangeDataFeed = true; the message has the ALTER TABLE (databricks)"},
+		CodeInfo{ErrNoWarehouse, "the connection names no SQL warehouse (httpPath), which every poll of the change feed is a query on (databricks); a snowflake connection with no warehouse, which every poll needs (snowflake)"},
+		CodeInfo{ErrNotThreePart, "the table is not a Unity Catalog three-part name catalog.schema.table; the message has the fix (databricks)"},
+	)
+}
+
+// The snowflake driver's codes. CDC_NO_WAREHOUSE is shared with the databricks
+// driver (ErrNoWarehouse, above): a connection with nothing to run the poll on.
+const (
+	ErrChangeTrackingOff = "CDC_CHANGE_TRACKING_OFF"
+)
+
+func init() {
+	Catalogue = append(Catalogue,
+		CodeInfo{ErrChangeTrackingOff, "CHANGE_TRACKING is not on for the table, which the CHANGES clause needs; the message has the ALTER TABLE (snowflake)"},
+	)
+}
+
+// The changetable driver's codes.
+const (
+	ErrCaptureNotRunning = "CDC_CAPTURE_NOT_RUNNING"
+	ErrNotRegistered     = "CDC_NOT_REGISTERED"
+)
+
+func init() {
+	Catalogue = append(Catalogue,
+		CodeInfo{ErrCaptureNotRunning, "the replication capture that fills the change table is not running (changetable, db2-sqlrep layout); the message has the asncap command"},
+		CodeInfo{ErrNotRegistered, "the source table is not registered with the replication capture, or the register table is missing, so its change table cannot be found (changetable, db2-sqlrep layout); the message has the ASNCLP steps"},
+	)
+}
+
+// The oracle driver's codes.
+const (
+	ErrArchivelog          = "CDC_ARCHIVELOG"
+	ErrSupplementalLogging = "CDC_SUPPLEMENTAL_LOGGING"
+	ErrContainer           = "CDC_CONTAINER"
+)
+
+func init() {
+	Catalogue = append(Catalogue,
+		CodeInfo{ErrArchivelog, "the database is not in ARCHIVELOG mode, so LogMiner has no archived redo to read; the message has the statements (oracle)"},
+		CodeInfo{ErrSupplementalLogging, "minimal supplemental logging is off, or the table does not log every column, so an update or delete does not carry the whole row; the message has the ALTER (oracle)"},
+		CodeInfo{ErrContainer, "the connection is not to CDB$ROOT of a container database, or the named pluggable database is missing or closed; the message has the common-user setup (oracle)"},
+	)
 }

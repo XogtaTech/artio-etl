@@ -215,6 +215,38 @@ type Source struct {
 	CaptureInstance string `json:"captureInstance,omitempty"`
 	PollInterval    string `json:"pollInterval,omitempty"`
 
+	// The changetable cdc driver (a generic polled change table: DB2 SQL
+	// Replication CD tables, Teradata journals, trigger-maintained audit
+	// tables) takes PollInterval above and these. ChangeTable is the table
+	// the changes are read from; Layout is "db2-sqlrep" (the ASN CD table
+	// convention is preset) or "generic" (OpColumn, Ops and SeqColumn say what
+	// the columns are); TxColumn groups the rows of one transaction;
+	// OrderColumn orders rows that share a SeqColumn value; TsColumn is the
+	// commit time; BeforePrefix names the columns that hold an update's old
+	// image, or BeforeRow says the old image is a row of its own (Ops.UpdateBefore
+	// are its codes); BaseTable is read for the snapshot (default: Table).
+	ChangeTable  string     `json:"changeTable,omitempty"`
+	Layout       string     `json:"layout,omitempty"`
+	OpColumn     string     `json:"opColumn,omitempty"`
+	Ops          *ChangeOps `json:"ops,omitempty"`
+	SeqColumn    string     `json:"seqColumn,omitempty"`
+	TxColumn     string     `json:"txColumn,omitempty"`
+	OrderColumn  string     `json:"orderColumn,omitempty"`
+	TsColumn     string     `json:"tsColumn,omitempty"`
+	BeforePrefix string     `json:"beforePrefix,omitempty"`
+	BeforeRow    bool       `json:"beforeRow,omitempty"`
+	BaseTable    string     `json:"baseTable,omitempty"`
+
+	// PDB belongs to the oracle cdc driver (which also takes PollInterval
+	// above): the pluggable database holding the table, for a connection to
+	// CDB$ROOT of a container database.
+	PDB string `json:"pdb,omitempty"`
+	// HeartbeatInterval belongs to the oracle cdc driver: how often a stream
+	// with nothing to read commits the SCN it has mined to, so archived-log
+	// retention cannot strand it. A duration of at least 1s (default 1m), or
+	// "0" for never.
+	HeartbeatInterval string `json:"heartbeatInterval,omitempty"`
+
 	// ServerID belongs to the mysql cdc driver: the replica id it registers
 	// with.
 	ServerID uint32 `json:"serverId,omitempty"`

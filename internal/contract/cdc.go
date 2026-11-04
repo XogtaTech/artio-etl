@@ -52,7 +52,7 @@ func (b Block) validateCDC(ptr, version string) error {
 		if err := b.validateKafka(ptr); err != nil {
 			return err
 		}
-	} else if schema, table, ok := strings.Cut(s.Table, "."); !ok || schema == "" || table == "" || strings.Contains(table, ".") {
+	} else if schema, table, ok := strings.Cut(s.Table, "."); !ok || schema == "" || table == "" || (strings.Contains(table, ".") && s.Driver != "databricks") {
 		return errAt("MISSING_TABLE", sp+"/table", "a cdc source names its table as schema.table, not %q", s.Table)
 	} else if kafkaFieldsSet(s) {
 		return errAt("INVALID_KAFKA_FIELD", sp, "topic, format, onBadRecord and consumerGroup belong to a kafka source, not %q", s.Driver)
@@ -71,6 +71,18 @@ func (b Block) validateCDC(ptr, version string) error {
 		return errAt("INVALID_SERVER_ID", sp+"/serverId", "serverId belongs to a mysql source, not %q", s.Driver)
 	}
 	if err := validateSQLServer(s, sp); err != nil {
+		return err
+	}
+	if err := validateChangeTable(s, sp); err != nil {
+		return err
+	}
+	if err := validateOracle(s, sp); err != nil {
+		return err
+	}
+	if err := validateDatabricks(s, sp); err != nil {
+		return err
+	}
+	if err := validateSnowflake(s, sp); err != nil {
 		return err
 	}
 	if s.Driver == "mongodb" {
@@ -227,7 +239,7 @@ func (l Load) validateCDC(ptr string) error {
 // driver is given them.
 func validateSQLServer(s Source, sp string) error {
 	if s.Driver != "sqlserver" {
-		if s.CaptureInstance != "" || s.PollInterval != "" {
+		if s.CaptureInstance != "" || (s.PollInterval != "" && s.Driver != "databricks" && s.Driver != "changetable" && s.Driver != "snowflake" && s.Driver != "oracle") {
 			return errAt("INVALID_SQLSERVER_FIELD", sp, "captureInstance and pollInterval belong to a sqlserver source, not %q", s.Driver)
 		}
 		return nil
@@ -239,6 +251,48 @@ func validateSQLServer(s Source, sp string) error {
 	}
 	if strings.ContainsAny(s.CaptureInstance, "[]'\";") {
 		return errAt("INVALID_CAPTURE_INSTANCE", sp+"/captureInstance", "%q is not a capture instance name", s.CaptureInstance)
+	}
+	return nil
+}
+
+// validateDatabricks checks the databricks driver's own rules: a Unity Catalog
+// three-part table name, and a poll interval of at least a second (every poll
+// is a query on a SQL warehouse).
+func validateDatabricks(s Source, sp string) error {
+	if s.Driver != "databricks" {
+		return nil
+	}
+	parts := strings.Split(s.Table, ".")
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return errAt("MISSING_TABLE", sp+"/table",
+			"a databricks cdc source names its table as the Unity Catalog three-part name catalog.schema.table, not %q; "+
+				"qualify it with its catalog (SELECT current_catalog() names the session's)", s.Table)
+	}
+	if s.PollInterval != "" {
+		if d, err := time.ParseDuration(s.PollInterval); err != nil || d < time.Second {
+			return errAt("INVALID_POLL_INTERVAL", sp+"/pollInterval",
+				"%q is not a duration of at least 1s, like \"10s\" or \"1m\"; each poll is a query on the SQL warehouse", s.PollInterval)
+		}
+	}
+	return nil
+}
+
+// validateSnowflake checks the snowflake driver's own rules: a poll interval of
+// at least a second (every poll is a query on a warehouse, which Snowflake
+// bills by the second), and no startAt lsn, since a position in a Snowflake
+// table's history is a time.
+func validateSnowflake(s Source, sp string) error {
+	if s.Driver != "snowflake" {
+		return nil
+	}
+	if s.PollInterval != "" {
+		if d, err := time.ParseDuration(s.PollInterval); err != nil || d < time.Second {
+			return errAt("INVALID_POLL_INTERVAL", sp+"/pollInterval",
+				"%q is not a duration of at least 1s, like \"10s\" or \"5m\"; each poll is a query on the warehouse, which Snowflake bills by the second", s.PollInterval)
+		}
+	}
+	if s.StartAt != nil && s.StartAt.LSN != "" {
+		return errAt("INVALID_START_AT", sp+"/startAt/lsn", "a snowflake source is positioned by time: startAt names a timestamp, not an lsn")
 	}
 	return nil
 }
