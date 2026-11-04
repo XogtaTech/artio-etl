@@ -59,6 +59,7 @@ def build_target_writer(
     watermarks: Any = None,
     merge_strategy: str = "merge",
     staging_root: Optional[str] = None,
+    parameters: Optional[Any] = None,
 ) -> TargetWriterRegistry:
     """Register every writer the engine implements today.
 
@@ -70,7 +71,7 @@ def build_target_writer(
     from etl_engine.targets.cdc import CdcTargetWriter
     from etl_engine.targets.scd2 import Scd2TargetWriter
 
-    append = AppendTargetWriter(spark, create_missing=create_missing)
+    append = AppendTargetWriter(spark, create_missing=create_missing, parameters=parameters)
     registry = TargetWriterRegistry()
     registry.register(LoadMode.APPEND, append)
     registry.register(LoadMode.OVERWRITE, append)

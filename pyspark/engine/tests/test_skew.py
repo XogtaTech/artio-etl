@@ -8,8 +8,9 @@ from etl_engine.skew import SkewReportError, analyze_event_log
 
 MIB = 1024 * 1024
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+SNOOK_ROOT = Path(__file__).resolve().parents[3]
 REPORT_SCHEMA = json.loads(
-    (REPOSITORY_ROOT / "schemas/skew-report.schema.json").read_text(encoding="utf-8")
+    (SNOOK_ROOT / "schemas/skew-report.schema.json").read_text(encoding="utf-8")
 )
 
 

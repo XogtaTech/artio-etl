@@ -20,6 +20,25 @@
         "iceberg://polaris_prod/gold.region_snapshot"
       ],
       "job": "orders_cdc_load"
+    },
+    {
+      "inputs": [
+        "jdbc:oracle_crm/(query)",
+        "file:lake/"
+      ],
+      "outputs": [
+        "iceberg://lake/gold.revenue_by_region"
+      ],
+      "job": "revenue_by_region_rollup"
+    },
+    {
+      "inputs": [
+        "iceberg://lake/bronze.orders"
+      ],
+      "outputs": [
+        "delta://lake/silver.orders"
+      ],
+      "job": "zone_to_zone_load"
     }
   ]
 }

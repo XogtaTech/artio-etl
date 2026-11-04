@@ -43,6 +43,8 @@ ROWS = [
 
 DEAD_LETTER = {"format": "iceberg", "catalog": "polaris_prod", "table": "quarantine.rejects"}
 
+CURATED_REGISTRY = Path(__file__).resolve().parent / "golden/curated-registry.json"
+
 
 def quality(columns=None, rows=None, on_failure="fail"):
     document = {"deadLetter": DEAD_LETTER, "onFailure": on_failure}
@@ -399,7 +401,7 @@ def run_pipeline(spark, tmp_path, quality_document, registry=None):
     result = execute_plan(
         build_plan(pipeline), pipeline, reader, writer,
         registry if registry is not None else json.loads(
-            (Path(__file__).resolve().parents[2] / "schemas/transform-registry.json").read_text()
+            (CURATED_REGISTRY).read_text()
         ),
         quality=build_evaluator(spark, "native"),
         run_id="01924f1e-6d7b-7c3a-9f21-000000000001",
@@ -458,7 +460,7 @@ def test_the_rejects_reach_the_dead_letter_table_before_the_failure(spark, tmp_p
     with pytest.raises(ResolutionError):
         execute_plan(
             build_plan(pipeline), pipeline, reader, writer,
-            json.loads((Path(__file__).resolve().parents[2] / "schemas/transform-registry.json").read_text()),
+            json.loads((CURATED_REGISTRY).read_text()),
             quality=build_evaluator(spark, "native"),
         )
 
@@ -511,6 +513,10 @@ def test_a_rejected_row_carries_its_run_and_reason(spark, tmp_path) -> None:
     rejected = dict(writer.writes)["gold.rejects"][0].asDict()
     assert rejected["_dq_dataframe"] == "df_customers"
     assert rejected["_dq_run_id"] == "01924f1e-6d7b-7c3a-9f21-000000000001"
+    # And the reason: the rules it broke, which ADR 0005 promises and the Go
+    # engine writes. It was dropped with the other verdict columns until the
+    # differential run compared the two dead-letter tables.
+    assert rejected["_dq_failures"].startswith("email")  # a string: the names, comma-joined
 
 
 def test_rules_without_an_evaluator_refuse_to_run(spark, tmp_path) -> None:

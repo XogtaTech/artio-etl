@@ -1,7 +1,7 @@
 # Local stack: the control plane, and the end-to-end check that exercises it.
 #
-#   docker compose -f setup/docker-compose.yml up --build api
-#   docker compose -f setup/docker-compose.yml run --rm e2e
+#   docker compose -f pyspark/setup/docker-compose.yml up --build api
+#   docker compose -f pyspark/setup/docker-compose.yml run --rm e2e
 #
 # `e2e` builds the same image as `api`, so the check runs against exactly the
 # artifact a deployment would ship — not a separately assembled test rig.
@@ -9,8 +9,8 @@
 services:
   api:
     build:
-      context: ..
-      dockerfile: setup/Dockerfile
+      context: ../..
+      dockerfile: pyspark/setup/Dockerfile
       args:
         # Named here rather than pinned in the Dockerfile: the correct Iceberg
         # runtime depends on the installed Spark, and no release targets every
@@ -32,8 +32,8 @@ services:
 
   e2e:
     build:
-      context: ..
-      dockerfile: setup/Dockerfile
+      context: ../..
+      dockerfile: pyspark/setup/Dockerfile
     command: ["e2e"]
     environment:
       CONTROL_PLANE_ENGINE_TOKEN: ${CONTROL_PLANE_ENGINE_TOKEN:-local-engine-token}

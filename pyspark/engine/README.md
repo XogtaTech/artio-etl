@@ -54,7 +54,7 @@ available; package and local-JAR modes are mutually exclusive.
 Dry-run an example against its fixture bundle:
 
 ```bash
-PYTHONPATH=engine/src .venv/bin/python -m etl_engine.cli dry-run \
+PYTHONPATH=pyspark/engine/src pyspark/.venv/bin/python -m etl_engine.cli dry-run \
   --file examples/customer_dim_load.pipeline.json \
   --fixtures examples/fixtures/customer_dim_load
 ```
@@ -64,11 +64,11 @@ representative rows or keep the generated empty row files for analysis-only
 checks:
 
 ```bash
-PYTHONPATH=engine/src .venv/bin/python -m etl_engine.cli scaffold-fixtures \
+PYTHONPATH=pyspark/engine/src pyspark/.venv/bin/python -m etl_engine.cli scaffold-fixtures \
   --file pipelines/customer.json \
   --output-dir fixtures/customer
 
-PYTHONPATH=engine/src .venv/bin/python -m etl_engine.cli dry-run \
+PYTHONPATH=pyspark/engine/src pyspark/.venv/bin/python -m etl_engine.cli dry-run \
   --file pipelines/customer.json \
   --fixtures fixtures/customer \
   --master 'local[2]'
@@ -105,16 +105,20 @@ hints for partition keys, dominant-key salting, adaptive skew splitting, UDFs,
 and external I/O. It is diagnostic: adding executors is not presented as a cure
 for uneven partitions.
 
-Most tests run without Spark: the transform registry is generated from a
-committed catalog snapshot (`schemas/fixtures/registry/spark-catalog.json`), so
-the golden check needs no JVM. Regenerate the registry and that snapshot after a
-Spark upgrade or an overlay change:
+Most tests run without Spark: the curated-tier registry (the overlay allowlist
+applied to Spark's catalog) is generated from a committed catalog snapshot
+(`schemas/fixtures/registry/spark-catalog.json`) and pinned as a golden,
+`engine/tests/golden/curated-registry.json`, so the check needs no JVM. It is
+**not** a shipped registry: the engine reads `schemas/transform-registry.spark.json`
+plus the contract's aggregates (`etl_engine.repository.load_default_registry`),
+and `schemas/transform-registry.json` is generated from the Go engine. Regenerate
+the golden and the snapshot after a Spark upgrade or an overlay change:
 
 ```bash
-JAVA_HOME=... PYTHONPATH=engine/src .venv/bin/python -m etl_engine.registry.generate
+JAVA_HOME=... PYTHONPATH=pyspark/engine/src pyspark/.venv/bin/python -m etl_engine.registry.generate
 ```
 
-`test_golden_registry_is_reproducible` fails if the committed registry is stale.
+`test_golden_registry_is_reproducible` fails if the golden is stale.
 
 ## Commands
 

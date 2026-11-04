@@ -3,8 +3,8 @@
 `snook-etl` — a second execution engine for the xogtatech pipeline contract, in
 pure Go, with no JVM.
 
-It is **not** a replacement for the PySpark engine and does not modify it. Both
-read the same pipeline document; they differ only in how they execute it. The
+It is **not** a replacement for the PySpark engine (which lives in this
+repository, in [`pyspark/`](pyspark/)). Both read the same pipeline document; they differ only in how they execute it. The
 PySpark engine remains the reference implementation, and it owns
 governed-table writes and CDC at cluster scale; this engine follows change
 logs on one box (see [Change data capture](#change-data-capture)).
@@ -529,6 +529,37 @@ shapes. The
 single-box target the roadmap should be read against, and what remains, is
 written there.
 
+## Two engines, one document
+
+[`pyspark/`](pyspark/) is the PySpark engine, brought in from its own repository
+(a subtree of `etl-engine`, commit `0203da0`) so that one repository holds one
+schema. Both engines validate against `schemas/pipeline.schema.json` at version
+1.10 and run the same document:
+
+```bash
+pyspark/.venv/bin/python scripts/engine_diff.py
+```
+
+writes the five daily shapes and the eight function-heavy shapes of
+`internal/runner/gaps_*_test.go` (plus two for generators and aggregates over a
+window) as documents over a 100,000-row generated lake, adds the shared
+`examples/`, runs each through `snook-etl run` and through the PySpark engine,
+and compares the output tables row for row after sorting, floats to 1e-9. A
+document either matches or is listed, with its exact divergence, in
+`scripts/engine_diff_known.json`; the run fails on one that is not listed and on
+a listed one that has gone. The PySpark side reads an Iceberg table through its
+Parquet data files and captures its target instead of committing it (no Iceberg
+runtime exists for Spark 4.2 on a dev machine); everything between is the engine.
+
+What each engine does with a feature the other has: the PySpark engine
+refuses a `cdc` source (`CDC_REQUIRES_SERVE`), target `maintenance`, and scd2
+deletes by event or absence, by name and with this engine's codes; it implements
+the rest of versions 1.6 to 1.10 natively. Its table is in
+[`pyspark/README.md`](pyspark/README.md). Its registry is Spark's own catalog;
+`schemas/transform-registry.json`, generated from this engine's function table,
+is what the editor offers. The engine's design documents are in
+[`docs/pyspark/`](docs/pyspark/).
+
 ## Checks
 
 ```bash
@@ -536,7 +567,9 @@ ci/check.sh
 ```
 
 gofmt, vet, build and `go test -race` over every module in the repository,
-plus what the repository has beyond Go. It prints, on success, the list of
+plus what the repository has beyond Go: the PySpark engine's tests and the
+differential run against it, when `pyspark/.venv` and a JDK are present (skipped
+with a message otherwise). It prints, on success, the list of
 things it does not cover — the live databases, the cloud accounts, the
 fuzzers beyond their seed corpus. A gate that quietly covers less than the
 reader assumes is how a guarantee turns back into a habit.
@@ -574,6 +607,8 @@ engine reads, so the designer cannot emit a document the engine would reject.
 | `internal/runner` | eager execution, and the capability check that refuses what it cannot honour |
 | `internal/memory` | the `--memory` ceiling, and the spill directory joins and merges write through |
 | `internal/observe` | the run's last-run gauges, and the Pushgateway push |
+| `pyspark/` | the PySpark engine, which reads the same schema; see "Two engines, one document" |
+| `cmd/difflake` | writes small Iceberg tables from JSON, for the differential run's example inputs |
 
 Decisions with reasoning behind them are in `docs/adr/`: catalog access and
 cloud writes (0001), how a merge is encoded and why history survives compaction

@@ -26,8 +26,13 @@ from etl_engine.transforms.aggregate import index_aggregates, resolve_aggregate
 from etl_engine.validation.schema import structural_errors
 from etl_engine.validation.semantic import validate_semantics
 
+# The curated tier (overlay + Spark catalog snapshot), pinned as a golden: the
+# registry these tests were written against. The shipped registries are in
+# schemas/ (see etl_engine/repository.py).
+CURATED_REGISTRY = Path(__file__).resolve().parent / "golden/curated-registry.json"
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-REGISTRY = json.loads((REPOSITORY_ROOT / "schemas/transform-registry.json").read_text())
+SNOOK_ROOT = Path(__file__).resolve().parents[3]
+REGISTRY = json.loads((CURATED_REGISTRY).read_text())
 
 
 # --- builders ---------------------------------------------------------------
@@ -304,7 +309,7 @@ def test_the_shipped_rollup_example_validates() -> None:
     that the example no longer satisfies fails here.
     """
     payload = json.loads(
-        (REPOSITORY_ROOT / "examples/revenue_by_region_rollup.pipeline.json").read_text()
+        (SNOOK_ROOT / "examples/revenue_by_region_rollup.pipeline.json").read_text()
     )
     assert structural_errors(payload) == []
     report = check(payload)

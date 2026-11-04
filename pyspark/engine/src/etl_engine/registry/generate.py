@@ -1,7 +1,8 @@
 """Deterministic transform-registry generation.
 
 Reads the Spark function catalog, keeps only what the overlay allowlists, and
-emits `schemas/transform-registry.json`. Re-running against the same catalog and
+emits the curated-tier registry (`pyspark/engine/tests/golden/curated-registry.json` by
+default; the shipped registries in `schemas/` are generated elsewhere). Re-running against the same catalog and
 overlay must produce a byte-identical file, so every ordering and every string is
 normalised here rather than left to dictionary or catalog order.
 
@@ -308,7 +309,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     repository_root = Path(__file__).resolve().parents[4]
     parser = argparse.ArgumentParser(description="Regenerate the transform registry from Spark")
     parser.add_argument("--overlay", type=Path, default=repository_root / "schemas/transform-registry.overlay.json")
-    parser.add_argument("--output", type=Path, default=repository_root / "schemas/transform-registry.json")
+    # Never schemas/transform-registry.json: that file is generated from the Go
+    # engine's function table (scripts/gen_ui_registry.py) and this generator's
+    # curated tier is a different registry. See etl_engine/repository.py.
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=repository_root / "pyspark/engine/tests/golden/curated-registry.json",
+    )
     parser.add_argument(
         "--catalog-snapshot",
         type=Path,

@@ -22,7 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1]  # pyspark/
+REPO = ROOT.parent  # the repository: schemas/ and examples/ are shared with snook-etl
 sys.path.insert(0, str(ROOT / "engine" / "src"))
 
 OK = "ok"
@@ -79,18 +80,25 @@ def check_pyspark() -> Check:
 def check_contracts() -> Check:
     """The schemas and the registry both sides validate against."""
     required = [
-        ROOT / "schemas/pipeline.schema.json",
-        ROOT / "schemas/transform-registry.json",
-        ROOT / "schemas/run-manifest.schema.json",
+        REPO / "schemas/pipeline.schema.json",
+        REPO / "schemas/transform-registry.spark.json",
+        REPO / "schemas/transform-registry.json",
+        REPO / "schemas/run-manifest.schema.json",
     ]
     missing = [path.name for path in required if not path.exists()]
     if missing:
         return Check("contracts", MISSING, "absent: {}".format(", ".join(missing)))
-    registry = json.loads((ROOT / "schemas/transform-registry.json").read_text())
+    from etl_engine.repository import load_default_registry
+
+    registry = load_default_registry()
+    schema = json.loads((REPO / "schemas/pipeline.schema.json").read_text())
     return Check(
         "contracts",
         OK,
-        "{} transforms, schema v{}".format(len(registry["functions"]), registry["version"]),
+        "{} transforms, {} aggregates, {}".format(
+            len(registry["functions"]), len(registry["aggregates"]),
+            schema["properties"]["version"]["pattern"],
+        ),
         data={"transforms": len(registry["functions"])},
     )
 
@@ -141,9 +149,11 @@ def check_examples() -> Check:
     from etl_engine.validation.schema import structural_errors
     from etl_engine.validation.semantic import validate_semantics
 
-    registry = json.loads((ROOT / "schemas/transform-registry.json").read_text())
+    from etl_engine.repository import load_default_registry
+
+    registry = load_default_registry()
     failures: List[str] = []
-    for path in sorted((ROOT / "examples").glob("*.pipeline.json")):
+    for path in sorted((REPO / "examples").glob("*.pipeline.json")):
         document = json.loads(path.read_text())
         problems = structural_errors(document)
         if not problems:

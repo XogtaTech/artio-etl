@@ -141,7 +141,11 @@
           ],
           "trackedColumns": [
             "region_cd"
-          ]
+          ],
+          "deletedFlag": "is_deleted",
+          "deletes": {
+            "detectedBy": "none"
+          }
         }
       },
       {

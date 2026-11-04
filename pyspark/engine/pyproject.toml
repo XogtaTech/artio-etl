@@ -7,11 +7,12 @@ dependencies = [
   "pyspark==4.2.*",
   "jsonschema>=4",
   "requests>=2",
-  "xogtatech-governance-bindings==1.1.0",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-spark"]
+# Private package; only the Raaga evidence file (--raaga-context) needs it.
+governance = ["xogtatech-governance-bindings==1.1.0"]
 
 [project.scripts]
 etl-engine = "etl_engine.main:main"

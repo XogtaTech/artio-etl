@@ -14,7 +14,8 @@
 
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # pyspark/
+REPO="$(cd "$ROOT/.." && pwd)"
 PYTHON="${ETL_ENGINE_PYTHON_BIN:-python3}"
 WORK="$(mktemp -d)"
 API_PORT="${API_PORT:-8000}"
@@ -32,13 +33,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-cd "$ROOT"
-export PYTHONPATH="${PYTHONPATH:-$ROOT/engine/src:$ROOT/services/api/src}"
+cd "$REPO"
+export PYTHONPATH="${PYTHONPATH:-$ROOT/engine/src:$REPO/services/api/src}"
 
 # --- 1. the environment ------------------------------------------------------
 
 step "environment"
-"$PYTHON" setup/doctor.py >/dev/null || fail "doctor reported a required check failing"
+"$PYTHON" pyspark/setup/doctor.py >/dev/null || fail "doctor reported a required check failing"
 pass "doctor: every required check passes"
 
 # --- 2. the contracts --------------------------------------------------------
@@ -224,7 +225,7 @@ STAGE
   --conf "spark.sql.warehouse.dir=$WORK/warehouse" > "$WORK/run.log" 2>&1) \
   || fail "the run failed (see $WORK/run.log)"
 
-"$PYTHON" - "$WORK/manifests" "$ROOT/schemas/run-manifest.schema.json" <<'MANIFEST' || fail "the run manifest is wrong"
+"$PYTHON" - "$WORK/manifests" "$REPO/schemas/run-manifest.schema.json" <<'MANIFEST' || fail "the run manifest is wrong"
 import glob, json, sys
 from jsonschema import Draft202012Validator
 

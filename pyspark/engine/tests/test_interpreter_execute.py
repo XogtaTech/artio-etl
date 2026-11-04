@@ -27,12 +27,17 @@ from etl_engine.parameters import TypedValue
 from etl_engine.sources.connections import Connection, MappingConnectionResolver
 from etl_engine.sources.files import FileSourceReader
 
+# The curated tier (overlay + Spark catalog snapshot), pinned as a golden: the
+# registry these tests were written against. The shipped registries are in
+# schemas/ (see etl_engine/repository.py).
+CURATED_REGISTRY = Path(__file__).resolve().parent / "golden/curated-registry.json"
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-REGISTRY = json.loads((REPOSITORY_ROOT / "schemas/transform-registry.json").read_text())
+SNOOK_ROOT = Path(__file__).resolve().parents[3]
+REGISTRY = json.loads((CURATED_REGISTRY).read_text())
 
 
 def load(name="customer_dim_load"):
-    return json.loads((REPOSITORY_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
+    return json.loads((SNOOK_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
 
 
 # --- fakes ------------------------------------------------------------------
@@ -59,7 +64,10 @@ class FakeFrame:
     def select(self, *expressions):
         # Projection is covered by the transforms tests; here it only has to
         # keep the column list plausible for the join checks.
-        return FakeFrame([str(expression) for expression in expressions], self.name)
+        selected = FakeFrame([str(expression) for expression in expressions], self.name)
+        # A reordering select after a join must not lose what the join recorded.
+        selected.joined = self.joined
+        return selected
 
     def join(self, other, on, how):
         keys = list(on)

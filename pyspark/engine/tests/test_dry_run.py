@@ -23,9 +23,14 @@ from etl_engine.errors import ErrorCode, ResolutionError
 from etl_engine.models import parse_pipeline
 from etl_engine.parameters import TypedValue
 
+# The curated tier (overlay + Spark catalog snapshot), pinned as a golden: the
+# registry these tests were written against. The shipped registries are in
+# schemas/ (see etl_engine/repository.py).
+CURATED_REGISTRY = Path(__file__).resolve().parent / "golden/curated-registry.json"
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-REGISTRY = json.loads((REPOSITORY_ROOT / "schemas/transform-registry.json").read_text())
-EXAMPLES = REPOSITORY_ROOT / "examples"
+SNOOK_ROOT = Path(__file__).resolve().parents[3]
+REGISTRY = json.loads((CURATED_REGISTRY).read_text())
+EXAMPLES = SNOOK_ROOT / "examples"
 FIXTURES = EXAMPLES / "fixtures"
 
 EXAMPLE_NAMES = ["customer_dim_load", "orders_cdc_load", "zone_to_zone_load"]

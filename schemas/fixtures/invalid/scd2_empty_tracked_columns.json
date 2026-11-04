@@ -140,7 +140,11 @@
             "order_id"
           ],
           "trackedColumns": [],
-          "effectiveFrom": "order_date"
+          "effectiveFrom": "order_date",
+          "deletedFlag": "is_deleted",
+          "deletes": {
+            "detectedBy": "none"
+          }
         }
       },
       {

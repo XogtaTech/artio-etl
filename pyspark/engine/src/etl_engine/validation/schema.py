@@ -23,9 +23,10 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError as JsonSchemaError
 from jsonschema.exceptions import best_match
 
+from etl_engine.repository import pipeline_schema_path
 from etl_engine.errors import ErrorCode, Stage, StructuralValidationError, ValidationError
 
-DEFAULT_SCHEMA_PATH = Path(__file__).resolve().parents[4] / "schemas/pipeline.schema.json"
+DEFAULT_SCHEMA_PATH = pipeline_schema_path()
 
 # Keywords whose failure is better described by a purpose-built message than by
 # the validator's default phrasing.

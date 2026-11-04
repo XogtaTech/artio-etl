@@ -19,7 +19,7 @@ development, where the opposite default is the useful one.
 from __future__ import annotations
 
 import re
-from typing import Any, Optional, Tuple
+from typing import Any, Mapping, Optional, Tuple
 
 from etl_engine.errors import (
     ErrorCode,
@@ -30,6 +30,7 @@ from etl_engine.errors import (
 )
 from etl_engine.interpreter.execute import WriteResult
 from etl_engine.models import LoadMode, TargetFormat, TargetSpec
+from etl_engine.parameters import render_sql
 from etl_engine.targets.iceberg import (
     committed_snapshot_evidence,
     supports_snapshot_metadata,
@@ -114,9 +115,18 @@ def check_supported(target: TargetSpec, index: int = 0) -> None:
 class AppendTargetWriter:
     """Writes append and overwrite targets through the table format."""
 
-    def __init__(self, spark: Any, create_missing: bool = False) -> None:
+    def __init__(
+        self, spark: Any, create_missing: bool = False, parameters: Optional[Mapping[str, Any]] = None
+    ) -> None:
         self._spark = spark
         self._create_missing = create_missing
+        self._parameters = parameters or {}
+
+    def _rendered_filter(self, target: TargetSpec, index: int) -> str:
+        return render_sql(
+            target.load.overwrite_filter, self._parameters,
+            pointer("pipeline", "targets", index, "load", "overwriteFilter"),
+        )
 
     def write(self, dataframe: Any, target: TargetSpec, index: int = 0) -> WriteResult:
         check_supported(target, index)
@@ -137,6 +147,8 @@ class AppendTargetWriter:
                 )
             ])
 
+        from pyspark.sql import functions as F  # noqa: N812 - lazy, as elsewhere
+
         writer = dataframe.writeTo(name)
         try:
             if not exists:
@@ -145,6 +157,13 @@ class AppendTargetWriter:
             elif target.load.mode is LoadMode.APPEND:
                 writer.append()
                 action = "append"
+            elif target.load.overwrite_filter:
+                # Only the rows the predicate names are replaced: the day's rows,
+                # not the table. The predicate is SQL text with ${name} expanded
+                # from the run's typed parameters as escaped literals, exactly as
+                # a join filter is.
+                writer.overwrite(F.expr(self._rendered_filter(target, index)))
+                action = "overwrite-filter"
             else:
                 # Full-table replace, committed by the table format rather than by
                 # deleting files and hoping the next read sees the new ones.

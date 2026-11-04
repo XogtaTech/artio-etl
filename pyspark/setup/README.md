@@ -1,4 +1,17 @@
-# setup/
+# pyspark/setup/
+
+> **After the integration into snooketl.** `engine` install, `doctor.py` and the
+> Spark/Iceberg build scripts are current: paths resolve the repository's own
+> `schemas/` and `examples/`, and the engine reads the same pipeline schema as
+> `snook-etl`. The control-plane half is **not ported**: `e2e.sh`, the `api`
+> role, the compose file's `api` service and the UI build were written for the
+> archive's `services/api/src` and `ui/`, which were deleted from `pyspark/`
+> because the repository's top-level `services/` and `ui/` are the maintained
+> copies and differ from them. Their paths are updated to the new layout, but
+> they were not run, and `services/api` here is not laid out as `src/control_plane`.
+> Treat them as a starting point, not as a working lifecycle check.
+> Run from the repository root: `bash pyspark/setup/install.sh`,
+> `python pyspark/setup/doctor.py`.
 
 **Environment-aware installer.** Run it wherever the platform should live; it detects where it's running and downloads/installs everything needed for that environment:
 

@@ -763,3 +763,61 @@ Versions are compared as strings, which is the existing idiom (`d.Version <
 "1.4"`). That is correct while the ladder stays single-digit and the schema
 constrains it to `^1\.[0-7]$`. At 1.10 it would break, because `"1.10" <
 "1.4"` lexically — worth changing before that rung.
+
+
+## 17. The PySpark engine is in this repository, 2026-11-04
+
+Everything above that says "the PySpark engine" and a version range, a missing
+field or a sibling's schema describes the engine as it stood when this was
+written, from outside. It now sits in `pyspark/` of this repository (a subtree
+of the former `etl-engine` repository, commit `0203da0`) and reads this
+repository's `schemas/pipeline.schema.json`, so the sentences about a decision
+"for both engines together" are decisions for one schema.
+
+- It reads versions 1.0 to 1.10, comparing them as numbers. The `^1\.[0-7]$`
+  caveat above was the same bug in the other direction.
+- What it does with 1.6 to 1.10 is the table in `pyspark/README.md`: generators,
+  `limit`, `filters`, windows, aggregate arguments and DISTINCT natively;
+  a `cdc` source, `maintenance`, `withinGroup` and scd2 deletes by event or
+  absence refused by name, with this engine's codes.
+- `scripts/engine_diff.py` is the proof that the two agree: 19 documents, run
+  through both, compared row for row. The divergences it found are written up in
+  the findings section of `scripts/engine_diff_known.json`'s entries and below.
+
+### What the differential run found
+
+In the PySpark engine, all fixed in this change:
+
+1. A dead-letter row dropped the rules it broke (`_dq_failures`), against ADR
+   0005 and against this engine's table.
+2. A join with `using` returned the keys first (Spark's USING order) where the
+   contract, the engine's own static column model and this engine return the left
+   input's columns in place, then the right's non-key columns. A positional
+   write would have scrambled columns.
+3. `date_trunc(fmt, ts)`, `date_part` and `locate` received the owning column
+   as their first argument.
+4. `cast`, `try_cast`, `timestampadd`, `timestampdiff` and `sha256` (SQL syntax
+   or aliases the contract lists as functions) were not callable, and the
+   registry omitted `array_sort`, `div`, `mod`, `like`, `ilike` and the shifts.
+
+In this engine, reported and not fixed (they are listed in
+`scripts/engine_diff_known.json`):
+
+- **G1. A JSON integer literal reaches the transforms as a `float64`.** Documents
+  are decoded from JSON, where `2` and `2.0` are one type, so a function or
+  window default typed integer sees a double. `try_element_at(tags, 2)` and
+  `date_add(ts, 10)` fail with DATATYPE_MISMATCH, and `lead(x, 1, -1)` answers
+  `0` where the default applies, whatever the default is (`-1` and `7` both gave
+  `0`): a silent wrong answer.
+  The same documents run in-process with Go integers, as the benchmarks run them,
+  and match Spark exactly, which is why the benchmark suite never saw it.
+- **G2. `snook-etl validate` rejects `examples/customer_dim_load.pipeline.json`.**
+  `Source.Layout` is a string (the changetable cdc driver's `layout`, added with
+  the cdc work), and a file source's `layout` is an object (`{"kind": "copybook",
+  "ref": ...}`) in the shared schema, so every document with an EBCDIC source
+  fails to parse: `cannot unmarshal object into Go struct field
+  Source.pipeline.blocks.source.layout of type string`. It also stops
+  `snook-etl lineage --dir examples`, which regenerates the UI's golden; the two
+  entries this change added to `ui/src/state/lineage.examples.golden.json` were
+  taken from a run over just the two new examples. The differential run reads the
+  example through an Iceberg stand-in for that source, so it is not affected.

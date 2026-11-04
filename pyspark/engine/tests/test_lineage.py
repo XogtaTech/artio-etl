@@ -33,12 +33,13 @@ from etl_engine.models import parse_pipeline
 from etl_engine.sources.connections import Connection
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-SPEC_ROOT = REPOSITORY_ROOT / "schemas/openlineage"
+SNOOK_ROOT = Path(__file__).resolve().parents[3]
+SPEC_ROOT = SNOOK_ROOT / "schemas/openlineage"
 
 
 def load(name: str = "customer_dim_load"):
     return parse_pipeline(
-        json.loads((REPOSITORY_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
+        json.loads((SNOOK_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
     )
 
 
@@ -173,7 +174,7 @@ def test_join_keys_are_recorded_as_indirect_influence() -> None:
 def test_lineage_composes_through_chained_joins() -> None:
     # An intermediate dataframe is not a dataset anyone can query, so lineage
     # that stopped at one would answer no useful question.
-    document = json.loads((REPOSITORY_ROOT / "examples/customer_dim_load.pipeline.json").read_text())
+    document = json.loads((SNOOK_ROOT / "examples/customer_dim_load.pipeline.json").read_text())
     document["pipeline"]["joins"].append({
         "name": "df_final", "left": "df_cust_acct", "right": "df_customers",
         "type": "left", "using": ["cust_id"],
@@ -188,7 +189,7 @@ def test_lineage_composes_through_chained_joins() -> None:
 
 
 def test_a_semi_join_contributes_no_columns_from_its_right_side() -> None:
-    document = json.loads((REPOSITORY_ROOT / "examples/customer_dim_load.pipeline.json").read_text())
+    document = json.loads((SNOOK_ROOT / "examples/customer_dim_load.pipeline.json").read_text())
     document["pipeline"]["joins"][0]["type"] = "semi"
 
     origins, _ = column_origins(parse_pipeline(document))
@@ -240,7 +241,7 @@ def test_a_target_is_named_by_its_catalog_and_table() -> None:
 
 
 def test_a_quality_dead_letter_table_is_a_lineage_output(validator) -> None:
-    document = json.loads((REPOSITORY_ROOT / "examples/customer_dim_load.pipeline.json").read_text())
+    document = json.loads((SNOOK_ROOT / "examples/customer_dim_load.pipeline.json").read_text())
     document["pipeline"]["targets"][0]["quality"] = {
         "deadLetter": {
             "format": "iceberg",

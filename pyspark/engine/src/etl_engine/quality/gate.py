@@ -37,9 +37,16 @@ def internal_columns(quality: QualitySpec) -> Tuple[str, ...]:
     )
 
 
-def strip(frame: Any, quality: QualitySpec) -> Any:
-    """Remove the verdict columns, leaving the dataframe the pipeline declared."""
-    return frame.drop(*internal_columns(quality))
+def strip(frame: Any, quality: QualitySpec, keep: Tuple[str, ...] = ()) -> Any:
+    """Remove the verdict columns, leaving the dataframe the pipeline declared.
+
+    `keep` names internal columns to leave in place. A rejected row keeps
+    `_dq_failures`, the rules it broke: ADR 0005 says a dead-letter row carries
+    them, and the Go engine writes them. Dropping it, as this did until the
+    differential run (scripts/engine_diff.py) compared the two tables, left an
+    operator a row and no reason.
+    """
+    return frame.drop(*[name for name in internal_columns(quality) if name not in keep])
 
 
 def split(frame: Any, quality: QualitySpec) -> Tuple[Any, Any]:
@@ -80,6 +87,11 @@ def annotate_rejected(
     """Add the context that makes a rejected row diagnosable."""
     from pyspark.sql import functions as F  # noqa: N812
 
+    if ROW_FAILURES_COLUMN in frame.columns:
+        # The rules a row broke, as the Go engine writes them: one string, the
+        # names joined by commas. Both engines append to the same dead-letter
+        # tables, so the column has one type.
+        frame = frame.withColumn(ROW_FAILURES_COLUMN, F.concat_ws(",", F.col(ROW_FAILURES_COLUMN)))
     stamped = frame.withColumn(REJECTED_FROM, F.lit(dataframe))
     stamped = stamped.withColumn(REJECTED_BY, F.lit(run_id) if run_id else F.lit(None).cast("string"))
     return stamped.withColumn(

@@ -14,8 +14,9 @@ import pytest
 from etl_engine.cli import EXIT_INVALID, EXIT_OK, EXIT_USAGE, main
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = REPOSITORY_ROOT / "examples/customer_dim_load.pipeline.json"
-CDC_EXAMPLE = REPOSITORY_ROOT / "examples/orders_cdc_load.pipeline.json"
+SNOOK_ROOT = Path(__file__).resolve().parents[3]
+EXAMPLE = SNOOK_ROOT / "examples/customer_dim_load.pipeline.json"
+CDC_EXAMPLE = SNOOK_ROOT / "examples/orders_cdc_load.pipeline.json"
 
 
 def run(*argv):
@@ -31,7 +32,7 @@ def write(tmp_path: Path, document, name: str = "pipeline.json") -> Path:
 
 
 def example(name: str = "customer_dim_load"):
-    return json.loads((REPOSITORY_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
+    return json.loads((SNOOK_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
 
 
 def pricing(tmp_path: Path) -> Path:
@@ -341,7 +342,7 @@ def test_evidence_output_requires_raaga_context(tmp_path: Path) -> None:
 
 # --- dry-run ----------------------------------------------------------------
 
-FIXTURES = REPOSITORY_ROOT / "examples/fixtures/customer_dim_load"
+FIXTURES = SNOOK_ROOT / "examples/fixtures/customer_dim_load"
 
 
 def test_dry_run_requires_a_fixtures_directory() -> None:

@@ -14,13 +14,18 @@ from etl_engine.errors import ErrorAccumulator, ErrorCode, Stage
 from etl_engine.models import ArgumentKind, TransformArgument, parse_pipeline
 from etl_engine.validation.semantic import _check_argument_value, validate_semantics
 
+# The curated tier (overlay + Spark catalog snapshot), pinned as a golden: the
+# registry these tests were written against. The shipped registries are in
+# schemas/ (see etl_engine/repository.py).
+CURATED_REGISTRY = Path(__file__).resolve().parent / "golden/curated-registry.json"
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-EXAMPLES = sorted((REPOSITORY_ROOT / "examples").glob("*.pipeline.json"))
-REGISTRY = json.loads((REPOSITORY_ROOT / "schemas/transform-registry.json").read_text())
+SNOOK_ROOT = Path(__file__).resolve().parents[3]
+EXAMPLES = sorted((SNOOK_ROOT / "examples").glob("*.pipeline.json"))
+REGISTRY = json.loads((CURATED_REGISTRY).read_text())
 
 
 def load(name: str = "customer_dim_load"):
-    return json.loads((REPOSITORY_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
+    return json.loads((SNOOK_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
 
 
 def report(document, **kwargs):

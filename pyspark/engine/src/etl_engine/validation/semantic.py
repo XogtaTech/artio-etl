@@ -17,6 +17,7 @@ from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from etl_engine.errors import ErrorAccumulator, ErrorCode, Stage, ValidationError, pointer
 from etl_engine.models import (
+    GENERATOR_FUNCTIONS,
     BlockSpec,
     DatabaseMode,
     DatabaseSource,
@@ -25,12 +26,17 @@ from etl_engine.models import (
     GuardKind,
     GuardSpec,
     JoinSpec,
+    SourceKind,
     JoinType,
     LoadMode,
     PipelineDefinition,
     TargetFormat,
 )
 from etl_engine.guards import coerce_operand
+from etl_engine.guarantees import KNOWN_GUARANTEES, static_guarantee_failure
+from etl_engine.transforms.aggregate import argument_problems
+from etl_engine.transforms.window import is_window_function, problems as window_problems
+from etl_engine.version import SUPPORTED_VERSIONS, is_supported, version_before
 from etl_engine.sources.options import block_option_errors
 from etl_engine.sources.sql import read_only_errors
 
@@ -62,6 +68,8 @@ def validate_semantics(
     errors = ErrorAccumulator(Stage.SEMANTIC)
     warnings = ErrorAccumulator(Stage.SEMANTIC)
 
+    _check_version(pipeline, errors)
+    _check_contract_features(pipeline, errors)
     _check_parameter_names(pipeline, errors)
     producers = _check_unique_dataframe_names(pipeline, errors)
     _check_references(pipeline, producers, errors)
@@ -85,6 +93,202 @@ def validate_semantics(
         warnings=warnings.sorted_errors(),
         columns=columns,
     )
+
+
+# --- contract versions 1.6 to 1.10 --------------------------------------------
+#
+# What each version unlocks is either implemented natively in Spark (block
+# `generator`, `limit`, `filters`, aggregate `args` and `distinct`, window
+# functions, overwrite `overwriteFilter`, target `guarantees`) or refused here by
+# name with the code the Go engine uses for the same document. Never accepted and
+# ignored: a document that means one thing on one engine and another on the
+# other is the failure the shared schema exists to prevent.
+
+def _check_version(pipeline: PipelineDefinition, errors: ErrorAccumulator) -> None:
+    if not is_supported(pipeline.version):
+        errors.add(
+            ErrorCode.UNSUPPORTED_VERSION,
+            pointer("version"),
+            "Version {!r} is not one this engine reads; it reads {} to {}.".format(
+                pipeline.version, SUPPORTED_VERSIONS[0], SUPPORTED_VERSIONS[-1]
+            ),
+            supported=list(SUPPORTED_VERSIONS),
+        )
+
+
+def _undeclared(
+    pipeline: PipelineDefinition, errors: ErrorAccumulator, minimum: str, path: str, what: str
+) -> None:
+    if version_before(pipeline.version, minimum):
+        errors.add(
+            ErrorCode.UNDECLARED_FEATURE,
+            path,
+            "{} needs version {}; this document declares {}.".format(what, minimum, pipeline.version),
+            requires=minimum,
+            declared=pipeline.version,
+        )
+
+
+def _check_contract_features(pipeline: PipelineDefinition, errors: ErrorAccumulator) -> None:
+    cdc_blocks = set()
+    for index, block in enumerate(pipeline.blocks):
+        base = pointer("pipeline", "blocks", index)
+        if block.source.kind is SourceKind.CDC:
+            cdc_blocks.add(block.name)
+            _undeclared(pipeline, errors, "1.9", base + pointer("source"), "A cdc source")
+            errors.add(
+                ErrorCode.CDC_REQUIRES_SERVE,
+                base + pointer("source"),
+                "A cdc block runs under snook-etl serve, not on Spark: block {!r} reads a log of "
+                "changes and its offsets are committed with the sink by a resident stream, which "
+                "this batch engine is not.".format(block.name),
+                block=block.name,
+            )
+        if block.limit is not None:
+            _undeclared(pipeline, errors, "1.7", base + pointer("limit"), "A block limit")
+            if block.limit <= 0:
+                errors.add(
+                    ErrorCode.INVALID_LIMIT,
+                    base + pointer("limit"),
+                    "A limit reads a positive number of rows; {} reads nothing.".format(block.limit),
+                    limit=block.limit,
+                )
+        for position, column in enumerate(block.columns):
+            for code, message, details in window_problems(column):
+                errors.add(
+                    code,
+                    base + pointer("columns", position, "transform"),
+                    message,
+                    **details,
+                )
+        generator = block.generator
+        if generator is not None:
+            gbase = base + pointer("generator")
+            _undeclared(pipeline, errors, "1.7", gbase, "A generator")
+            if generator.function not in GENERATOR_FUNCTIONS:
+                errors.add(
+                    ErrorCode.UNKNOWN_GENERATOR,
+                    gbase + pointer("fn"),
+                    "{!r} is not a generator; {} are.".format(
+                        generator.function, ", ".join(GENERATOR_FUNCTIONS)
+                    ),
+                    function=generator.function,
+                )
+            kept = [column for column in block.columns if column.keep]
+            if block.columns and generator.column not in {column.output_name for column in kept}:
+                errors.add(
+                    ErrorCode.COLUMN_NOT_FOUND,
+                    gbase + pointer("column"),
+                    "{!r} is not a projected column of block {!r}.".format(generator.column, block.name),
+                    column=generator.column,
+                    dataframe=block.name,
+                )
+            if len(set(generator.aliases)) != len(generator.aliases):
+                errors.add(
+                    ErrorCode.DUPLICATE_OUTPUT_COLUMN,
+                    gbase + pointer("as"),
+                    "The generator names two generated columns alike.",
+                )
+            windowed = [column for column in block.columns if column.transform and column.transform.window]
+            if windowed:
+                # Spark evaluates a window in the same SELECT over the expanded
+                # rows. This engine projects first and expands after, so the pair
+                # would answer a different question than Spark's; the Go engine
+                # refuses it for the mirror-image reason. Refused on both.
+                errors.add(
+                    ErrorCode.GENERATOR_WITH_WINDOW,
+                    gbase,
+                    "{!r} is a window function in the same block as a generator; Spark computes "
+                    "it over the expanded rows and this engine does not.".format(windowed[0].output_name),
+                    column=windowed[0].output_name,
+                )
+
+    for join_index, join in enumerate(pipeline.joins):
+        for position, aggregate in enumerate(join.aggregates):
+            abase = pointer("pipeline", "joins", join_index, "aggregates", position)
+            if aggregate.arguments:
+                _undeclared(pipeline, errors, "1.7", abase + pointer("args"), "Aggregate arguments")
+            if aggregate.distinct or aggregate.within_group:
+                _undeclared(
+                    pipeline, errors, "1.7", abase + pointer("distinct"),
+                    "DISTINCT and WITHIN GROUP on an aggregate",
+                )
+            for code, message, details in argument_problems(aggregate):
+                errors.add(code, abase, message, **details)
+
+    for index, target in enumerate(pipeline.targets):
+        base = pointer("pipeline", "targets", index)
+        load = target.load
+        if target.maintenance is not None:
+            _undeclared(pipeline, errors, "1.10", base + pointer("maintenance"), "Target maintenance")
+            if target.block in cdc_blocks:
+                # The cdc block is already refused; naming the pair would only
+                # repeat it. Maintenance of a table fed by a stream belongs to
+                # that stream.
+                pass
+            else:
+                errors.add(
+                    ErrorCode.MAINTENANCE_NEEDS_CDC,
+                    base + pointer("maintenance"),
+                    "Maintenance runs between the batches of a resident cdc stream and this target "
+                    "is not fed by one. On Spark, maintain an Iceberg table with its procedures "
+                    "(rewrite_data_files, expire_snapshots, rewrite_position_delete_files).",
+                )
+        seen_guarantees = set()
+        for position, name in enumerate(target.guarantees):
+            gpath = base + pointer("guarantees", position)
+            if name not in KNOWN_GUARANTEES:
+                errors.add(
+                    ErrorCode.UNKNOWN_GUARANTEE, gpath,
+                    "Guarantee {!r} is not one this engine can answer for; it knows {}.".format(
+                        name, ", ".join(KNOWN_GUARANTEES)
+                    ),
+                    guarantee=name,
+                )
+            elif name in seen_guarantees:
+                errors.add(
+                    ErrorCode.UNKNOWN_GUARANTEE, gpath,
+                    "Guarantee {!r} is asked for twice.".format(name), guarantee=name,
+                )
+            seen_guarantees.add(name)
+            reason = static_guarantee_failure(name, load)
+            if reason is not None:
+                errors.add(
+                    ErrorCode.GUARANTEE_NOT_MET, gpath,
+                    "Target {!r} asks for {!r} and the pipeline does not deliver it: {}".format(
+                        target.block, name, reason
+                    ),
+                    guarantee=name,
+                )
+        if load.mode is LoadMode.SCD2:
+            _check_scd2_deletes(pipeline, load, base + pointer("load"), errors)
+
+
+def _check_scd2_deletes(
+    pipeline: PipelineDefinition, load, base: str, errors: ErrorAccumulator
+) -> None:
+    """The delete half of an scd2 load (contract 1.6, ADR 0003).
+
+    This engine's scd2 never deletes: a version closes only because a newer one
+    supersedes it. That is exactly `detectedBy: none`, which is accepted. An
+    explicit delete event (`operation`) and deletion by absence from a full
+    snapshot (`absence`) are refused by name: running them as `none` would give
+    one document two different histories depending on where it ran, and ADR 0003
+    names this refusal as the PySpark engine's answer.
+    """
+    deletes = load.deletes
+    if deletes is None:
+        return
+    mode = deletes.get("detectedBy")
+    if mode in {"operation", "absence"}:
+        errors.add(
+            ErrorCode.SCD2_DELETES_UNSUPPORTED,
+            base + pointer("deletes", "detectedBy"),
+            "scd2 deletes detected by {!r} are not supported on Spark: this engine never closes a "
+            "version because a key was deleted. Declare detectedBy 'none' or run the document "
+            "under snook-etl.".format(mode),
+            detectedBy=mode,
+        )
 
 
 def _check_parameter_names(pipeline: PipelineDefinition, errors: ErrorAccumulator) -> None:
@@ -298,6 +502,25 @@ def _block_columns(block: BlockSpec, index: int, errors: ErrorAccumulator) -> Op
             )
         seen.add(name)
         kept.append(name)
+    generator = block.generator
+    if generator is not None:
+        if generator.drop_input:
+            kept = [name for name in kept if name != generator.column]
+        if not generator.aliases:
+            # Spark's default names depend on whether the column is an array or a
+            # map (col; key, value) or a struct (inline: its fields), which the
+            # document does not say. Unknown until the source is read.
+            return None
+        for name in generator.aliases:
+            if name in kept:
+                errors.add(
+                    ErrorCode.DUPLICATE_OUTPUT_COLUMN,
+                    pointer("pipeline", "blocks", index, "generator", "as"),
+                    "The generator produces {!r}, which is already a column of block {!r}; "
+                    "name the generated columns with `as`.".format(name, block.name),
+                    column=name,
+                )
+        kept.extend(generator.aliases)
     return tuple(kept)
 
 
@@ -667,6 +890,11 @@ def _check_transforms(
             path = pointer(
                 "pipeline", "blocks", block_index, "columns", column_index, "transform", "fn"
             )
+            if is_window_function(column.transform.function):
+                # A window function is not a scalar one and is not in `functions`;
+                # whether it is used correctly (clause, ordering, arguments) is
+                # answered by window_problems in _check_contract_features.
+                continue
             function = known.get(column.transform.function)
             if function is None:
                 errors.add(
@@ -849,7 +1077,7 @@ def _check_transform_arguments(transform, function, path: str, errors: ErrorAccu
             continue
         argument_path = "{}/args/{}".format(path.rsplit("/", 1)[0], index)
         allowed = specification["kind"]
-        if allowed != "literal-or-column" and str(argument.kind) != allowed:
+        if allowed not in ("literal-or-column", "any") and str(argument.kind) != allowed:
             errors.add(
                 ErrorCode.TRANSFORM_ARGUMENT_KIND,
                 argument_path,

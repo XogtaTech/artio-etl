@@ -36,7 +36,8 @@ from etl_engine.models import parse_pipeline
 from etl_engine.parameters import TypedValue
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-SCHEMA = json.loads((REPOSITORY_ROOT / "schemas/run-manifest.schema.json").read_text())
+SNOOK_ROOT = Path(__file__).resolve().parents[3]
+SCHEMA = json.loads((SNOOK_ROOT / "schemas/run-manifest.schema.json").read_text())
 VALIDATOR = Draft202012Validator(SCHEMA)
 
 START = datetime(2026, 7, 30, 10, 0, 0, tzinfo=timezone.utc)
@@ -47,7 +48,7 @@ SHA = "abc123def4567890abc123def4567890abc123de"
 
 def pipeline(name="customer_dim_load"):
     return parse_pipeline(
-        json.loads((REPOSITORY_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
+        json.loads((SNOOK_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
     )
 
 

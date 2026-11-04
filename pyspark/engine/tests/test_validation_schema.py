@@ -13,8 +13,9 @@ from etl_engine.errors import ErrorCode, StructuralValidationError
 from etl_engine.validation.schema import structural_errors, validate_structure
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-EXAMPLES = sorted((REPOSITORY_ROOT / "examples").glob("*.pipeline.json"))
-FIXTURES = sorted((REPOSITORY_ROOT / "schemas/fixtures/invalid").glob("*.json"))
+SNOOK_ROOT = Path(__file__).resolve().parents[3]
+EXAMPLES = sorted((SNOOK_ROOT / "examples").glob("*.pipeline.json"))
+FIXTURES = sorted((SNOOK_ROOT / "schemas/fixtures/invalid").glob("*.json"))
 
 
 def load(path: Path):
@@ -42,7 +43,7 @@ def test_every_invalid_fixture_produces_an_envelope(path: Path) -> None:
 def test_one_defect_is_reported_once() -> None:
     # A missing copybook ref fails several sub-schemas inside the file branch;
     # the author should see one error, at the layout.
-    errors = structural_errors(load(REPOSITORY_ROOT / "schemas/fixtures/invalid/ebcdic_without_copybook_ref.json"))
+    errors = structural_errors(load(SNOOK_ROOT / "schemas/fixtures/invalid/ebcdic_without_copybook_ref.json"))
 
     assert len(errors) == 1
     assert errors[0].path == "/pipeline/blocks/1/source/layout"
@@ -50,14 +51,14 @@ def test_one_defect_is_reported_once() -> None:
 
 
 def test_missing_field_is_named() -> None:
-    errors = structural_errors(load(REPOSITORY_ROOT / "schemas/fixtures/invalid/csv_without_columns.json"))
+    errors = structural_errors(load(SNOOK_ROOT / "schemas/fixtures/invalid/csv_without_columns.json"))
 
     assert errors[0].message == "Required field 'columns' is missing."
     assert errors[0].details["field"] == "columns"
 
 
 def test_enum_failure_reports_the_accepted_values() -> None:
-    errors = structural_errors(load(REPOSITORY_ROOT / "schemas/fixtures/invalid/cdc_unknown_delete_mode.json"))
+    errors = structural_errors(load(SNOOK_ROOT / "schemas/fixtures/invalid/cdc_unknown_delete_mode.json"))
 
     assert errors[0].path == "/pipeline/targets/0/load/deleteMode"
     assert errors[0].details["expected"] == ["hard", "soft"]

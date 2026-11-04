@@ -25,8 +25,13 @@ from etl_engine.transforms.apply import (
     verify_referenced_columns,
 )
 
+# The curated tier (overlay + Spark catalog snapshot), pinned as a golden: the
+# registry these tests were written against. The shipped registries are in
+# schemas/ (see etl_engine/repository.py).
+CURATED_REGISTRY = Path(__file__).resolve().parent / "golden/curated-registry.json"
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-REGISTRY = json.loads((REPOSITORY_ROOT / "schemas/transform-registry.json").read_text())
+SNOOK_ROOT = Path(__file__).resolve().parents[3]
+REGISTRY = json.loads((CURATED_REGISTRY).read_text())
 FUNCTIONS = index_registry(REGISTRY)
 
 

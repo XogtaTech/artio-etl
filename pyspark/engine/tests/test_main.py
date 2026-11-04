@@ -18,8 +18,9 @@ from etl_engine.cli import EXIT_INVALID, EXIT_OK, EXIT_USAGE
 from etl_engine.main import main
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+SNOOK_ROOT = Path(__file__).resolve().parents[3]
 SOURCE_ROOT = REPOSITORY_ROOT / "engine/src"
-EXAMPLE = REPOSITORY_ROOT / "examples/customer_dim_load.pipeline.json"
+EXAMPLE = SNOOK_ROOT / "examples/customer_dim_load.pipeline.json"
 
 
 def launch(*argv, timeout=180):
@@ -226,7 +227,7 @@ def test_a_run_executes_sources_and_records_what_it_did(tmp_path: Path) -> None:
     assert len(written) == 1, "the running manifest is replaced in place, not duplicated"
     manifest = json.loads(written[0].read_text())
 
-    schema = json.loads((REPOSITORY_ROOT / "schemas/run-manifest.schema.json").read_text())
+    schema = json.loads((SNOOK_ROOT / "schemas/run-manifest.schema.json").read_text())
     assert not list(Draft202012Validator(schema).iter_errors(manifest))
     assert manifest["status"] == "failed"
     assert manifest["pipeline"]["commitSha"] == "local"

@@ -19,6 +19,7 @@ module stays cheap for callers that only want the pure helpers.
 
 from __future__ import annotations
 
+import re
 from typing import Any, List, Mapping, Sequence, Tuple
 
 from etl_engine.errors import (
@@ -75,25 +76,76 @@ def _column_module():
     return F
 
 
+_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+def _quote(identifier: str) -> str:
+    """A Spark identifier, quoted: a backtick inside it is doubled."""
+    return "`{}`".format(identifier.replace("`", "``"))
+
+
+def _sql_literal(value: Any) -> str:
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    return "'{}'".format(str(value).replace("\\", "\\\\").replace("'", "\\'"))
+
+
 def aggregate_expression(
     aggregate: AggregateSpec,
     aggregates: Mapping[str, Mapping[str, Any]],
     path: str = "",
 ) -> Any:
-    """The Column expression for one aggregate, aliased to its output name."""
+    """The Column expression for one aggregate, aliased to its output name.
+
+    The owning column is the first argument; contract 1.7 adds the rest as tagged
+    values, so a literal is `F.lit` and a column is `F.col` and nothing reaches
+    Spark as text. The one exception is DISTINCT: the DataFrame API has no
+    generic distinct call, so that form is spelled as a SQL expression whose
+    every part is controlled — the function name must match the registry and an
+    identifier pattern, columns are backtick-quoted, literals are escaped.
+    """
     F = _column_module()
     resolve_aggregate(aggregate.function, aggregates, path + pointer("fn"))
-    # The owning column is the implicit and only argument, so no tagged argument
-    # is assembled here and no literal can reach the expression as text.
-    return F.call_function(aggregate.function, F.col(aggregate.column)).alias(
-        aggregate.output_name
-    )
+    problems = argument_problems(aggregate)
+    if problems:
+        code, message, details = problems[0]
+        raise RegistryValidationError([ValidationError(code, path, message, details)])
+    name = canonical_aggregate(aggregate.function)
+    owner = F.col(aggregate.column)
+    arguments = [
+        F.col(str(argument.value)) if str(argument.kind) == "column" else F.lit(argument.value)
+        for argument in aggregate.arguments
+    ]
+    if aggregate.distinct:
+        if not _NAME.match(aggregate.function):
+            raise RegistryValidationError([ValidationError(
+                ErrorCode.UNKNOWN_AGGREGATE, path + pointer("fn"),
+                "Aggregate name is not a plain identifier.", {"aggregate": aggregate.function},
+            )])
+        parts = [_quote(aggregate.column)] + [
+            _quote(str(argument.value)) if str(argument.kind) == "column"
+            else _sql_literal(argument.value)
+            for argument in aggregate.arguments
+        ]
+        expression = F.expr("{}(DISTINCT {})".format(aggregate.function, ", ".join(parts)))
+    else:
+        expression = F.call_function(aggregate.function, owner, *arguments)
+    return expression.alias(aggregate.output_name)
 
 
 def referenced_columns(join: JoinSpec) -> Tuple[str, ...]:
     """Every pre-grouping column this node's grouping reads: keys and owners."""
     names: List[str] = list(join.group_by)
-    names.extend(aggregate.column for aggregate in join.aggregates)
+    for aggregate in join.aggregates:
+        names.append(aggregate.column)
+        names.extend(
+            str(argument.value) for argument in aggregate.arguments
+            if str(argument.kind) == "column"
+        )
     seen = set()
     return tuple(name for name in names if not (name in seen or seen.add(name)))
 
@@ -128,6 +180,18 @@ def verify_grouping(join: JoinSpec, available: Sequence[str], path: str) -> None
                 ),
                 {"column": aggregate.column, "dataframe": join.name},
             ))
+
+    for position, aggregate in enumerate(join.aggregates):
+        for argument_position, argument in enumerate(aggregate.arguments):
+            if str(argument.kind) == "column" and str(argument.value) not in present:
+                errors.append(ValidationError(
+                    ErrorCode.COLUMN_NOT_FOUND,
+                    path + pointer("aggregates", position, "args", argument_position),
+                    "Aggregate {}({!r}, ...) on {!r} names a column the node does not produce.".format(
+                        aggregate.function, aggregate.column, join.name
+                    ),
+                    {"column": str(argument.value), "dataframe": join.name},
+                ))
 
     seen: dict = {}
     for position, name in enumerate(join.grouped_output()):
@@ -166,3 +230,113 @@ def apply_grouping(
         for position, aggregate in enumerate(join.aggregates)
     ]
     return frame.groupBy(*[frame[key] for key in join.group_by]).agg(*expressions)
+
+
+# --- contract 1.7: arguments and DISTINCT ------------------------------------
+
+#: Spark's alternative names for aggregates; the arguments mean the same thing.
+ALIASES = {"approx_percentile": "percentile_approx", "array_agg": "collect_list", "string_agg": "listagg"}
+
+#: DISTINCT is refused for these, as the Go engine refuses it. Spark rejects
+#: `mode` outright; for min and max the flag changes nothing; for the rest the
+#: answer depends on which of several equal inputs is kept, which Spark leaves
+#: to its shuffle, so a differential run could never settle it.
+DISTINCT_REFUSED = frozenset(
+    {"mode", "min", "max", "first", "last", "any_value", "max_by", "min_by"}
+)
+
+TWO_COLUMN = frozenset({"corr", "covar_pop", "covar_samp"})
+BY_COLUMN = frozenset({"max_by", "min_by"})
+NULLS_FLAG = frozenset({"first", "last", "any_value"})
+DELIMITED = frozenset({"listagg"})
+PERCENTILE = frozenset({"percentile_approx"})
+
+#: Spark's default accuracy for percentile_approx.
+DEFAULT_ACCURACY = 10000
+
+
+def canonical_aggregate(name: str) -> str:
+    return ALIASES.get(name, name)
+
+
+def argument_problems(aggregate: AggregateSpec) -> List[Tuple[ErrorCode, str, dict]]:
+    """What is wrong with this aggregate's arguments, without a dataframe.
+
+    Mirrors internal/aggregate (checkSpec): the same function takes the same
+    arguments and fails with the same code. What needs the column's type
+    (corr on a string, count_if on an integer) is Spark's own analysis, which
+    the executor maps onto DATATYPE_MISMATCH.
+    """
+    name = canonical_aggregate(aggregate.function)
+    arguments = aggregate.arguments
+    problems: List[Tuple[ErrorCode, str, dict]] = []
+
+    def need(code: ErrorCode, message: str) -> None:
+        problems.append((code, message, {"aggregate": aggregate.function}))
+
+    if aggregate.within_group:
+        need(
+            ErrorCode.WITHIN_GROUP_UNSUPPORTED,
+            "{}(...) WITHIN GROUP (ORDER BY {}) is not supported: the group's input has no "
+            "defined order here.".format(aggregate.function, ", ".join(aggregate.within_group)),
+        )
+    if aggregate.distinct and name in DISTINCT_REFUSED:
+        need(ErrorCode.DISTINCT_UNSUPPORTED, "{} does not take DISTINCT.".format(aggregate.function))
+
+    def is_column(argument: Any) -> bool:
+        return str(argument.kind) == "column"
+
+    if name in PERCENTILE:
+        if not arguments:
+            need(ErrorCode.WRONG_NUM_ARGS,
+                 "{} needs a percentage argument in [0,1].".format(aggregate.function))
+        elif len(arguments) > 2:
+            need(ErrorCode.WRONG_NUM_ARGS,
+                 "{} takes a percentage and an optional accuracy, got {}.".format(
+                     aggregate.function, len(arguments)))
+        for argument in arguments:
+            if is_column(argument):
+                need(ErrorCode.NON_FOLDABLE_INPUT,
+                     "{} takes literal arguments.".format(aggregate.function))
+                return problems
+        if arguments:
+            percentage = arguments[0].value
+            if isinstance(percentage, bool) or not isinstance(percentage, (int, float)) \
+                    or not 0 <= percentage <= 1:
+                need(ErrorCode.DATATYPE_MISMATCH,
+                     "{} percentage must be a number in [0,1].".format(aggregate.function))
+        if len(arguments) > 1:
+            accuracy = arguments[1].value
+            if isinstance(accuracy, bool) or not isinstance(accuracy, (int, float)) or accuracy < 1:
+                need(ErrorCode.DATATYPE_MISMATCH,
+                     "{} accuracy must be a number of at least 1.".format(aggregate.function))
+    elif name == "count":
+        if any(not is_column(argument) for argument in arguments):
+            need(ErrorCode.INVALID_ARGUMENT, "count takes only column names after its first column.")
+    elif name in NULLS_FLAG:
+        if len(arguments) > 1:
+            need(ErrorCode.WRONG_NUM_ARGS,
+                 "{} takes a column and an optional ignoreNulls.".format(aggregate.function))
+        elif arguments and (is_column(arguments[0]) or not isinstance(arguments[0].value, bool)):
+            need(ErrorCode.INVALID_ARGUMENT,
+                 "The second argument of {} must be a boolean literal.".format(aggregate.function))
+    elif name in BY_COLUMN or name in TWO_COLUMN:
+        if len(arguments) != 1:
+            need(ErrorCode.WRONG_NUM_ARGS,
+                 "{} takes the value column and one {} column.".format(
+                     aggregate.function, "ordering" if name in BY_COLUMN else "second"))
+        elif not is_column(arguments[0]):
+            need(ErrorCode.INVALID_ARGUMENT,
+                 "The second argument of {} must name a column.".format(aggregate.function))
+    elif name in DELIMITED:
+        if len(arguments) > 1:
+            need(ErrorCode.WRONG_NUM_ARGS,
+                 "listagg takes a column and an optional delimiter.")
+        elif arguments:
+            if is_column(arguments[0]):
+                need(ErrorCode.NON_FOLDABLE_INPUT, "The delimiter of listagg must be a literal.")
+            elif not isinstance(arguments[0].value, str):
+                need(ErrorCode.DATATYPE_MISMATCH, "The delimiter of listagg must be a string literal.")
+    elif arguments:
+        need(ErrorCode.WRONG_NUM_ARGS, "{} takes no arguments.".format(aggregate.function))
+    return problems

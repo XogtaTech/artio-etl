@@ -34,6 +34,7 @@ from etl_engine.interpreter.render import render_plan_json, render_plan_text
 from etl_engine.models import parse_pipeline
 from etl_engine.parameters import ParameterError, parse_parameters
 from etl_engine.lineage_sinks import DEFAULT_MUTATION as DEFAULT_LINEAGE_MUTATION
+from etl_engine.repository import load_default_registry
 from etl_engine.validation.schema import structural_errors
 from etl_engine.validation.semantic import validate_semantics
 
@@ -41,11 +42,17 @@ EXIT_OK = 0
 EXIT_INVALID = 1
 EXIT_USAGE = 2
 
-DEFAULT_REGISTRY = Path(__file__).resolve().parents[3] / "schemas/transform-registry.json"
 
 #: Bearer token for a lineage endpoint. From the environment, never a flag: a
 #: credential on a command line lands in shell history and process listings.
 LINEAGE_TOKEN_VARIABLE = "ETL_ENGINE_LINEAGE_TOKEN"
+
+
+def _load_registry(explicit: Optional[str]) -> Mapping[str, Any]:
+    """The `--registry` file, else the repository's Spark registry (see repository.py)."""
+    if explicit:
+        return json.loads(Path(explicit).read_text(encoding="utf-8"))
+    return load_default_registry()
 
 
 def _read_json(path: Path, stream: TextIO) -> Mapping[str, Any]:
@@ -82,10 +89,7 @@ def _load_and_validate(arguments, out: TextIO, err: TextIO):
 
     pipeline = parse_pipeline(document)
 
-    registry = None
-    registry_path = Path(arguments.registry) if arguments.registry else DEFAULT_REGISTRY
-    if registry_path.exists():
-        registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    registry = _load_registry(arguments.registry)
 
     runtime_parameters = None
     if getattr(arguments, "parameters_file", None):
@@ -252,8 +256,7 @@ def command_dry_run(arguments, out: TextIO, err: TextIO) -> int:
 
     from etl_engine.dry_run import build_local_session, dry_run
 
-    registry_path = Path(arguments.registry) if arguments.registry else DEFAULT_REGISTRY
-    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    registry = _load_registry(arguments.registry)
 
     parameters = {}
     if getattr(arguments, "parameters_file", None):
@@ -476,8 +479,7 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
         return EXIT_INVALID
 
     pipeline = parse_pipeline(document)
-    registry_path = Path(arguments.registry) if arguments.registry else DEFAULT_REGISTRY
-    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    registry = _load_registry(arguments.registry)
 
     supplied = dict(
         _read_json(Path(arguments.parameters_file), err) if arguments.parameters_file else {}
@@ -547,6 +549,7 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
                 spark,
                 create_missing=arguments.create_missing_tables,
                 merge_strategy=arguments.merge_strategy,
+                parameters=parameters,
                 # CDC watermarks live beside the manifests: both are run state
                 # the engine owns and the control plane reads.
                 watermarks=(
@@ -854,7 +857,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     def common(subparser) -> None:
         subparser.add_argument("--file", required=True, help="pipeline JSON to read")
-        subparser.add_argument("--registry", help="transform registry (defaults to the repository copy)")
+        subparser.add_argument("--registry", help="transform registry (defaults to schemas/transform-registry.spark.json plus the contract aggregates)")
         subparser.add_argument("--json", action="store_true", dest="as_json")
 
     validate = commands.add_parser("validate", help="Structural, semantic and registry checks")
@@ -931,7 +934,7 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--file", help="pipeline JSON to read from disk")
     source.add_argument("--pipeline", help="pipeline path in the Bitbucket repository")
     run.add_argument("--ref", default="main", help="git ref to resolve to a commit (default main)")
-    run.add_argument("--registry", help="transform registry (defaults to the repository copy)")
+    run.add_argument("--registry", help="transform registry (defaults to schemas/transform-registry.spark.json plus the contract aggregates)")
     run.add_argument("--json", action="store_true", dest="as_json")
     run.add_argument("--parameters-file", help="runtime parameter values as a JSON object")
     run.add_argument("--connections-file", help="connection definitions; mount as a secret")

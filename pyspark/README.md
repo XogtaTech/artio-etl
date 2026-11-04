@@ -1,48 +1,114 @@
-# etl-engine (working name) — BY XOGTATECH
+# pyspark/ — the PySpark engine
 
-A visual, metadata-driven ETL platform. Pipelines are designed on a block canvas in a web UI, captured as **JSON pipeline definitions**, versioned in **Bitbucket**, and executed by a generic **PySpark engine** (Spark 4.2) that interprets the JSON — no per-pipeline code, ever.
+The reference engine for the pipeline document: a generic **PySpark** interpreter
+(Spark 4.2) that reads the same JSON document `snook-etl` runs, with no
+per-pipeline code. It was a separate repository (`etl-engine`) until
+commit `0203da0`, brought in here as a subtree so that **one repository holds one
+schema and the same document runs on both engines**. The README at the
+repository root has the picture ("Two engines, one document").
 
 ```
  UI (design)  ──save──▶  Bitbucket (JSON, source of truth)  ──fetch──▶  Engine (execute)
-     ▲                                                                      │
-     └────────────── schema discovery via on-demand Spark driver ◀──────────┘
+                                                                        snook-etl  |  pyspark/engine
 ```
 
 ## Repository map
 
 | Area | What it is |
 |---|---|
-| [`docs/`](docs/) | Design & development spec, future design docs |
-| [`schemas/`](schemas/) | The pipeline JSON Schema + transform registry — the shared contract between UI and engine |
-| [`examples/`](examples/) | Sample pipeline JSONs that validate against the schema |
-| [`ui/`](ui/) | React + Vite web app — block canvas, xogtatech house style |
-| [`services/api/`](services/api/) | Control-plane API — connections, schema discovery, Bitbucket commits |
-| [`engine/`](engine/) | PySpark interpreter — fetch → validate → plan → execute |
-| [`setup/`](setup/) | Environment-aware installer — provisions everything based on where it runs |
+| [`engine/`](engine/) | PySpark interpreter: fetch, validate, plan, execute (`src/etl_engine`, `tests`) |
+| [`setup/`](setup/) | Spark 4.2 and Iceberg build scripts, `doctor.py`, installer, Docker (see its README for what is and is not ported) |
+| [`../docs/pyspark/`](../docs/pyspark/) | The engine's design documents: SPEC, IMPLEMENTATION_BLUEPRINT, COST_CONTROLS, ADRs 0001-0008 |
+| [`../schemas/`](../schemas/) | **The** pipeline schema and registries, shared with `snook-etl` and the UI. There is no copy under `pyspark/` |
+| [`../examples/`](../examples/) | The sample documents and their dry-run fixtures, shared likewise |
+| [`../scripts/engine_diff.py`](../scripts/engine_diff.py) | Runs a document through both engines and compares the tables row for row |
 
-## Key decisions (July 2026)
+`ui/` and `services/` that came in with the subtree were older copies of the
+repository's own and were deleted; the history is in git.
 
-- UI follows the Palate/Raaga design system; every canvas block is a named dataframe.
-- Design metadata is JSON; the engine uses it as its feed. Validated on both sides against `schemas/pipeline.schema.json`.
-- Schema discovery is backend-driven: Cobrix for copybooks/EBCDIC, JDBC/ODBC for databases, via an **on-demand** Spark driver (no long-running metadata service).
-- Any dataframe used more than once is cached automatically by the engine.
-- Targets: Iceberg/Delta; CDC Iceberg-first; Polaris & Unity Catalog supported; SCD2 merge built in.
-- No secrets in pipeline JSON — connections are named references resolved by the engine.
-- **Raaga is the orchestrator**: the engine runs as a Raaga job; run parameters arrive as Raaga additional metadata (`${name}` substitution). ODBC only where JDBC isn't supported. Multi-target supported from v1 (`targets` is an array).
+## What it reads
 
-Start with [`docs/SPEC.md`](docs/SPEC.md).
-Implement from [`docs/IMPLEMENTATION_BLUEPRINT.md`](docs/IMPLEMENTATION_BLUEPRINT.md), which freezes the v1 contracts, algorithms, and file-by-file order.
+* **Schema:** `schemas/pipeline.schema.json`, versions **1.0 to 1.10**. Versions
+  compare as numbers (`1.10` is newer than `1.9`). `etl_engine/repository.py`
+  is the one place that knows where the schema and registries are
+  (`ETL_ENGINE_SCHEMAS` overrides the directory for a container).
+* **Registry:** `schemas/transform-registry.spark.json` (Spark's own function
+  catalog) plus the contract's aggregate vocabulary from
+  `schemas/transform-registry.json` and the dozen functions the contract lists that
+  Spark runs and the catalog harvest omitted (`load_default_registry`). The
+  other registry, `transform-registry.json`, is generated from the Go engine's
+  function table and is what the editor offers; a document that passes it runs on
+  both engines. A document that uses a Spark function outside it runs here only.
+  What this engine leaves out on purpose (nondeterministic and session-dependent
+  functions, anything that takes a lambda) is explained in ADR 0002.
+
+## Contract 1.6 to 1.10
+
+| Version | Feature | Here |
+|---|---|---|
+| 1.6 | scd2 `deletedFlag`, `deletes: none` | implemented: the column is written `false` on every version |
+| 1.6 | scd2 `deletes: operation / absence` | **refused** `SCD2_DELETES_UNSUPPORTED` (this engine never closes a version for a deletion; ADR 0003) |
+| 1.6 | `transform.window` (ranking, navigation, ntile, sum/avg/count/min/max OVER) | implemented, Spark's null ordering and default frames |
+| 1.7 | block `generator` (explode, posexplode, inline, `_outer`) | implemented; generated columns last, `as`, `dropInput`, filters on a generated column after the expansion |
+| 1.7 | block `filters`, `limit` | implemented; the limit counts generated rows when there is a generator |
+| 1.7 | aggregate `args`, `distinct`, the 13 new aggregates | implemented |
+| 1.7 | aggregate `withinGroup` | **refused** `WITHIN_GROUP_UNSUPPORTED` |
+| 1.7 | overwrite `overwriteFilter` | implemented (`DataFrameWriterV2.overwrite`) |
+| 1.8 | target `guarantees` | implemented: `replayable`, `no-delete-files` from the load; `exact-numbers` from the schema, before the first write |
+| 1.9 | `cdc` source | **refused** `CDC_REQUIRES_SERVE`: a cdc block runs under `snook-etl serve`, not on Spark |
+| 1.10 | target `maintenance` | **refused** `MAINTENANCE_NEEDS_CDC` (or with its stream, `CDC_REQUIRES_SERVE`); maintain Iceberg tables with Iceberg's procedures |
+
+A generator and a window function in one block are refused on both engines
+(`GENERATOR_WITH_WINDOW`).
+
+## Key decisions
+
+- Every canvas block is a named dataframe; any dataframe used more than once is cached.
+- Design metadata is JSON, validated on both sides against the shared schema.
+- Schema discovery is backend-driven: Cobrix for copybooks/EBCDIC, JDBC/ODBC, via an on-demand Spark driver.
+- Targets: Iceberg/Delta; CDC Iceberg-first; Polaris and Unity Catalog; SCD2 merge built in.
+- No secrets in pipeline JSON: connections are named references resolved by the engine.
+- Raaga orchestrates: run parameters arrive as additional metadata (`${name}`).
+
+Start with [`../docs/pyspark/SPEC.md`](../docs/pyspark/SPEC.md); implement from
+[`../docs/pyspark/IMPLEMENTATION_BLUEPRINT.md`](../docs/pyspark/IMPLEMENTATION_BLUEPRINT.md).
 
 ## Local development
 
-The governance binding is bundled with the source-only delivery and is not
-fetched from PyPI. From the delivery root, install it and the engine in order:
+The tests run from this directory. The environment is a dedicated venv with the
+Homebrew (or any local) Spark on `PYTHONPATH` rather than a pip-installed
+`pyspark`, so the engine is tested against the Spark you actually run:
 
-```bash
-./bootstrap-python.sh etl-engine
-etl-engine/engine/.venv/bin/python -m pytest etl-engine/engine/tests
+```sh
+python3 -m venv pyspark/.venv
+pyspark/.venv/bin/pip install pytest jsonschema requests
+# make the local Spark importable: a .pth in the venv's site-packages
+P=/opt/homebrew/opt/apache-spark/libexec/python
+printf '%s\n%s\n' "$P" "$(ls $P/lib/py4j-*-src.zip | head -1)" \
+  > pyspark/.venv/lib/python3*/site-packages/local-spark.pth
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17
+cd pyspark && .venv/bin/python -m pytest
 ```
 
-For a manual install from `etl-engine/engine`, install
-`../../xogtatech-platform-shared/governance-contract/generated/python` before
-running `python -m pip install -e '.[dev]'`.
+(`pip install pyspark==4.2.*` works too.) `ci/check.sh` runs these tests and the
+differential run when the venv and a JDK are present.
+
+### Governance bindings
+
+`xogtatech-governance-bindings==1.1.0` (the Raaga evidence file, `--raaga-context`)
+is a private package that is on no index and was on no machine this was
+integrated on. It is an optional extra (`pip install .[governance]`); without it
+the engine runs everything else, `etl_engine.governance` raises
+`GovernanceUnavailable` naming the package when evidence is asked for, and
+`engine/tests/test_governance.py` skips with that reason. Nothing stands in for
+its types: the evidence file is Raaga's contract, not ours to guess.
+
+## Differential testing
+
+```sh
+pyspark/.venv/bin/python scripts/engine_diff.py
+```
+
+runs 19 documents through `snook-etl run` and through this engine and compares
+the output tables row for row. See the script's docstring and
+`scripts/engine_diff_known.json` for what is compared and what is listed.

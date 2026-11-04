@@ -1,5 +1,5 @@
 {
-  "version": "1.0",
+  "version": "1.6",
   "pipeline": {
     "name": "customer_dim_load",
     "description": "Customer SCD2 dimension load — JDBC CRM joined with mainframe accounts",
@@ -58,7 +58,9 @@
           "mode": "scd2",
           "keys": ["cust_id"],
           "trackedColumns": ["email", "acct_type"],
-          "effectiveFrom": "updated_dt"
+          "effectiveFrom": "updated_dt",
+          "deletedFlag": "is_deleted",
+          "deletes": { "detectedBy": "none" }
         }
       }
     ]

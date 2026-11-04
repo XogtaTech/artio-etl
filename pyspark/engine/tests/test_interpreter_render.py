@@ -16,11 +16,12 @@ from etl_engine.interpreter.render import (
 from etl_engine.models import parse_pipeline
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+SNOOK_ROOT = Path(__file__).resolve().parents[3]
 GOLDEN = Path(__file__).parent / "golden"
 
 
 def load(name: str = "customer_dim_load"):
-    return json.loads((REPOSITORY_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
+    return json.loads((SNOOK_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
 
 
 def plan_for(name: str = "customer_dim_load"):

@@ -25,11 +25,16 @@ from etl_engine.registry.generate import (
     short_version,
 )
 
+# The curated tier (overlay + Spark catalog snapshot), pinned as a golden: the
+# registry these tests were written against. The shipped registries are in
+# schemas/ (see etl_engine/repository.py).
+CURATED_REGISTRY = Path(__file__).resolve().parent / "golden/curated-registry.json"
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-OVERLAY_PATH = REPOSITORY_ROOT / "schemas/transform-registry.overlay.json"
-REGISTRY_PATH = REPOSITORY_ROOT / "schemas/transform-registry.json"
-REGISTRY_SCHEMA_PATH = REPOSITORY_ROOT / "schemas/transform-registry.schema.json"
-SNAPSHOT_PATH = REPOSITORY_ROOT / "schemas/fixtures/registry/spark-catalog.json"
+SNOOK_ROOT = Path(__file__).resolve().parents[3]
+OVERLAY_PATH = SNOOK_ROOT / "schemas/transform-registry.overlay.json"
+REGISTRY_PATH = CURATED_REGISTRY
+REGISTRY_SCHEMA_PATH = SNOOK_ROOT / "schemas/transform-registry.schema.json"
+SNAPSHOT_PATH = SNOOK_ROOT / "schemas/fixtures/registry/spark-catalog.json"
 
 
 def load(path: Path):
@@ -60,8 +65,8 @@ def test_golden_registry_is_reproducible(catalog, overlay, snapshot) -> None:
     generated = render(build_registry(catalog, overlay, snapshot["sparkVersion"]))
 
     assert generated == REGISTRY_PATH.read_text(encoding="utf-8"), (
-        "schemas/transform-registry.json is stale; regenerate with "
-        "python -m etl_engine.registry.generate"
+        "golden/curated-registry.json is stale; regenerate with "
+        "python -m etl_engine.registry.generate --output engine/tests/golden/curated-registry.json"
     )
 
 

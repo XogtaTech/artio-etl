@@ -1,12 +1,12 @@
 # Contributing & development tracking
 
-Every piece of development on this product is tracked in **Jira** and versioned in **Bitbucket** — the full Atlassian pair, so issue linking is native. Two repos live in the workspace: this product repo, and the runtime repo of pipeline JSONs the engine executes (per docs/SPEC.md §7). Don't confuse the two.
+Every piece of development on this product is tracked in **Jira** and versioned in **Bitbucket** — the full Atlassian pair, so issue linking is native. Two repos live in the workspace: this product repo, and the runtime repo of pipeline JSONs the engine executes (per docs/pyspark/SPEC.md §7). Don't confuse the two. This engine now lives in `pyspark/` of the snooketl repository, beside `snook-etl`; the schema it reads is the one in `../schemas/`, so a contract change is a change to both engines.
 
 ## Jira
 
-- One **epic per milestone** (M1–M6 from docs/SPEC.md §10); stories/tasks hang off their epic.
+- One **epic per milestone** (M1–M6 from docs/pyspark/SPEC.md §10); stories/tasks hang off their epic.
 - Nothing gets built without an issue. Small fix → task; anything with design impact → story linked to the spec section it changes.
-- Bulk-import starter issues from `docs/jira-import.csv` (Jira → Settings → System → External System Import → CSV).
+- Bulk-import starter issues from `docs/pyspark/jira-import.csv` (Jira → Settings → System → External System Import → CSV).
 
 ## Bitbucket
 

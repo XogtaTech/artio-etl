@@ -83,6 +83,27 @@ echo "== performance floors"
 go test ./internal/joins/ -run 'StaysLinear' -count=1 -v | grep -E 'ratio|--- (PASS|FAIL|SKIP)'
 
 
+echo "== pyspark engine"
+# The PySpark engine reads the same schema (pyspark/README.md). Its tests and the
+# differential run need a venv with Spark importable and a JDK; a machine
+# without them says so and goes on, as the ODBC vet does.
+py=pyspark/.venv/bin/python
+spark_ready=""
+if [ -x "$py" ] && PYTHONPATH=pyspark/engine/src "$py" -c '
+import sys
+import pyspark
+from etl_engine.spark_env import configure_environment
+sys.exit(0 if configure_environment() else 1)' >/dev/null 2>&1; then
+	spark_ready=1
+fi
+if [ -n "$spark_ready" ]; then
+	(cd pyspark && .venv/bin/python -m pytest)
+	echo "== engine differential (snook-etl against the PySpark engine, row for row)"
+	"$py" scripts/engine_diff.py --work "$(mktemp -d)" --rows 100000
+else
+	echo "   SKIPPED: pyspark/.venv with Spark importable and a JDK are required (pyspark/README.md, Local development); the PySpark tests and the differential run were not run"
+fi
+
 if [ -d ui/node_modules ]; then
 	echo "== ui"
 	npm test --prefix ui
@@ -102,6 +123,12 @@ cat <<'GAPS'
     the Iceberg paths against a real catalog in a temp warehouse, but no
     Postgres, MySQL, SQL Server, Snowflake or Databricks is reached from here.
     docs/CONFORMANCE.md is how those are run.
+  - The PySpark engine's Iceberg and Delta writes, SCD2 and CDC merges, and
+    Cobrix reads: no Iceberg runtime exists for Spark 4.2 here, so the
+    differential run reads an Iceberg table through its Parquet data files and
+    captures the PySpark target to Parquet. Governance evidence is skipped
+    where the private xogtatech-governance-bindings package is absent. When
+    pyspark/.venv or a JDK is missing the whole PySpark step is skipped.
   - A live Spark. The cross-engine comparison IS gated, against answers a real
     Spark 4.2.0 gave for testdata/conformance/cases.json; what is not gated is
     that those pinned answers are still what Spark says. Re-pin them with

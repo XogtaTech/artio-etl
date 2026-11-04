@@ -50,6 +50,7 @@ from etl_engine.models import (
 from etl_engine.parameters import TypedValue, render_sql
 from etl_engine.sources.base import ArtifactMap, verify_discovered_schema
 from etl_engine.transforms.aggregate import apply_grouping
+from etl_engine.guarantees import check_exact_numbers
 from etl_engine.transforms.apply import apply_block
 
 #: Spark's name for each join type. Semi and anti joins keep only left columns.
@@ -336,7 +337,7 @@ def execute_plan(
 
             if node.kind == BLOCK:
                 index, block = blocks[node.name]
-                frame = _execute_block(block, index, reader, registry, artifacts)
+                frame = _execute_block(block, index, reader, registry, artifacts, parameters)
             elif node.kind == JOIN:
                 index, join = joins[node.name]
                 frame = _execute_join(join, index, frames, parameters, registry)
@@ -355,6 +356,13 @@ def execute_plan(
             frames[node.name] = frame
             settle(node.name, node.kind, SUCCEEDED, started, cached=node.cache)
             current = None
+
+        # Guarantees that need the dataframes' schema are answered once they exist
+        # and before the first write: a target that cannot keep its promise is
+        # refused while the lake is still as it was (contract 1.8).
+        for index, target in enumerate(pipeline.targets):
+            if target.guarantees and not plan.targets[index].skipped and target.block in frames:
+                check_exact_numbers(frames[target.block], target, index)
 
         for index, target in enumerate(pipeline.targets):
             started = clock()
@@ -445,6 +453,7 @@ def _enforce_quality(
     """
     from etl_engine.models import FailureAction
     from etl_engine.quality import build_evaluator
+    from etl_engine.quality.rules import ROW_FAILURES_COLUMN
     from etl_engine.quality.gate import (
         annotate_rejected,
         apply_policy,
@@ -471,7 +480,9 @@ def _enforce_quality(
 
     rejected_count = rejected.count()
     if rejected_count:
-        stamped = annotate_rejected(strip(rejected, specification), dataframe, run_id)
+        stamped = annotate_rejected(
+            strip(rejected, specification, keep=(ROW_FAILURES_COLUMN,)), dataframe, run_id
+        )
         _write(writer, stamped, dead_letter_target(specification, dataframe), index)
 
     report = with_rejected_count(report, rejected_count)
@@ -490,11 +501,12 @@ def _execute_block(
     reader: SourceReader,
     registry: Mapping[str, Any],
     artifacts: ArtifactMap,
+    parameters: Optional[Mapping[str, TypedValue]] = None,
 ) -> Any:
-    """Read, check the discovered schema, then project and transform."""
+    """Read, check the discovered schema, then filter, project, transform and expand."""
     frame = reader.read(block, artifacts)
     verify_discovered_schema(block, list(frame.columns), index)
-    return apply_block(frame, block, registry, index)
+    return apply_block(frame, block, registry, index, parameters)
 
 
 def _execute_join(
@@ -520,6 +532,15 @@ def _execute_join(
                 frame = left.crossJoin(right)
             else:
                 frame = left.join(right, on=list(join.using), how=JOIN_HOW[join.type])
+                if join.type not in LEFT_ONLY_JOINS:
+                    # Spark puts the USING keys first. The contract (and the
+                    # engine's own static column model, and snook-etl) is the
+                    # left input's columns in their order, then the right's
+                    # non-key columns: the order a positional write sees.
+                    keys = set(join.using)
+                    frame = frame.select(
+                        *left.columns, *[name for name in right.columns if name not in keys]
+                    )
         except Exception as failure:  # noqa: BLE001 - re-raised as a typed error
             # Spark resolves a join as it is built, so an incompatible key type
             # surfaces here rather than at the write.

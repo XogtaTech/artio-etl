@@ -32,6 +32,9 @@ class SourceKind(StrEnum):
     FILE = "file"
     ICEBERG = "iceberg"
     DELTA = "delta"
+    #: Contract 1.9. Read as a log of changes by a resident stream; this engine
+    #: parses it so it can refuse it by name rather than fail on an unknown tag.
+    CDC = "cdc"
 
 
 class DatabaseMode(StrEnum):
@@ -194,21 +197,63 @@ class TransformArgument:
 
 
 @dataclass(frozen=True, slots=True)
+class WindowOrder:
+    column: str
+    desc: bool = False
+
+    def to_dict(self) -> dict:
+        result: dict = {"column": self.column}
+        if self.desc:
+            result["desc"] = True
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class WindowSpec:
+    """An OVER clause (contract 1.6): `partitionBy` and `orderBy` over source columns."""
+
+    order_by: Tuple[WindowOrder, ...] = ()
+    partition_by: Tuple[str, ...] = ()
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "WindowSpec":
+        return WindowSpec(
+            order_by=tuple(
+                WindowOrder(item["column"], bool(item.get("desc", False)))
+                for item in document.get("orderBy", ())
+            ),
+            partition_by=tuple(document.get("partitionBy", ())),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        if self.partition_by:
+            result["partitionBy"] = list(self.partition_by)
+        result["orderBy"] = [item.to_dict() for item in self.order_by]
+        return result
+
+
+@dataclass(frozen=True, slots=True)
 class TransformSpec:
     function: str
     arguments: Tuple[TransformArgument, ...] = ()
+    window: Optional[WindowSpec] = None
 
     @staticmethod
     def parse(document: Mapping[str, JsonValue]) -> "TransformSpec":
+        window = document.get("window")
         return TransformSpec(
             function=document["fn"],
             arguments=tuple(TransformArgument.parse(item) for item in document.get("args", ())),
+            window=WindowSpec.parse(window) if window is not None else None,
         )
 
     def to_dict(self) -> dict:
         result: dict = {"fn": self.function}
         if self.arguments:
             result["args"] = [argument.to_dict() for argument in self.arguments]
+        if self.window is not None:
+            result["window"] = self.window.to_dict()
         return result
 
 
@@ -358,9 +403,42 @@ class TableSource:
         return result
 
 
+@dataclass(frozen=True, slots=True)
+class CdcSource:
+    """A table read as a log of changes (contract 1.9).
+
+    Only the identity is modelled. Everything else (slots, offsets, snapshot
+    modes, ...) belongs to the resident stream under `snook-etl serve`, and this
+    engine refuses the block before it would read any of it
+    (CDC_REQUIRES_SERVE).
+    """
+
+    kind: SourceKind
+    connection: str
+    driver: str
+    settings: Mapping[str, JsonValue] = field(default_factory=dict)
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "CdcSource":
+        rest = {key: value for key, value in document.items() if key not in {"kind", "connection", "driver"}}
+        return CdcSource(
+            kind=SourceKind.CDC,
+            connection=document["connection"],
+            driver=document["driver"],
+            settings=_freeze(rest),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {"kind": "cdc", "connection": self.connection, "driver": self.driver}
+        result.update(_thaw(self.settings))
+        return result
+
+
 def parse_source(document: Mapping[str, JsonValue]):
     """Dispatch on the discriminator, matching the schema's if/then encoding."""
     kind = SourceKind(document["kind"])
+    if kind is SourceKind.CDC:
+        return CdcSource.parse(document)
     if kind is SourceKind.FILE:
         return FileSource.parse(document)
     if kind in {SourceKind.ICEBERG, SourceKind.DELTA}:
@@ -419,6 +497,43 @@ class GuardSpec:
         return "{} {} {}".format(self.subject, str(self.operator), json.dumps(_thaw(self.value)))
 
 
+#: Spark's row-expanding generators a block may declare (contract 1.7).
+GENERATOR_FUNCTIONS = (
+    "explode", "explode_outer", "posexplode", "posexplode_outer", "inline", "inline_outer",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class GeneratorSpec:
+    """`explode`/`posexplode`/`inline` (and `_outer`) over one projected column."""
+
+    function: str
+    column: str
+    aliases: Tuple[str, ...] = ()
+    drop_input: bool = False
+
+    @property
+    def outer(self) -> bool:
+        return self.function.endswith("_outer")
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "GeneratorSpec":
+        return GeneratorSpec(
+            function=document["fn"],
+            column=document["column"],
+            aliases=tuple(document.get("as", ())),
+            drop_input=bool(document.get("dropInput", False)),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {"fn": self.function, "column": self.column}
+        if self.aliases:
+            result["as"] = list(self.aliases)
+        if self.drop_input:
+            result["dropInput"] = True
+        return result
+
+
 @dataclass(frozen=True, slots=True)
 class BlockSpec:
     name: str
@@ -427,6 +542,13 @@ class BlockSpec:
     cache: Optional[bool] = None
     quality: Optional["QualitySpec"] = None
     when: Optional[GuardSpec] = None
+    #: Contract 1.7. Predicates over the block's source columns (before the
+    #: projection), and a cap on the rows it yields. With a generator the cap
+    #: counts generated rows and filters naming a generated column run after the
+    #: expansion; see `transforms.block`.
+    filters: Tuple[str, ...] = ()
+    limit: Optional[int] = None
+    generator: Optional[GeneratorSpec] = None
 
     @staticmethod
     def parse(document: Mapping[str, JsonValue]) -> "BlockSpec":
@@ -437,10 +559,21 @@ class BlockSpec:
             cache=document.get("cache"),
             quality=QualitySpec.parse(document["quality"]) if "quality" in document else None,
             when=GuardSpec.parse(document["when"]) if "when" in document else None,
+            filters=tuple(document.get("filters", ())),
+            limit=document.get("limit"),
+            generator=(
+                GeneratorSpec.parse(document["generator"]) if "generator" in document else None
+            ),
         )
 
     def to_dict(self) -> dict:
         result: dict = {"name": self.name, "source": self.source.to_dict()}
+        if self.filters:
+            result["filters"] = list(self.filters)
+        if self.limit is not None:
+            result["limit"] = self.limit
+        if self.generator is not None:
+            result["generator"] = self.generator.to_dict()
         if self.columns:
             result["columns"] = [column.to_dict() for column in self.columns]
         if self.cache is not None:
@@ -460,11 +593,20 @@ class AggregateSpec:
     transform owns its column (blueprint §3.3). There are therefore no `args`
     here: an aggregate that needed a second argument — `percentile`, `corr` —
     is outside this model rather than half-expressed by it (ADR 0008).
+
+    Contract 1.7 made that room: `arguments` carries what follows the owning
+    column, and `distinct` is `fn(DISTINCT column)`.
     """
 
     column: str
     function: str
     alias: Optional[str] = None
+    #: Contract 1.7: arguments beyond the owning column (a percentage, the second
+    #: column of corr/max_by, a listagg delimiter, ignoreNulls), `DISTINCT`, and
+    #: `WITHIN GROUP`, which is declarable so that its refusal is typed.
+    arguments: Tuple[TransformArgument, ...] = ()
+    distinct: bool = False
+    within_group: Tuple[str, ...] = ()
 
     @property
     def output_name(self) -> str:
@@ -482,12 +624,21 @@ class AggregateSpec:
             column=document["column"],
             function=document["fn"],
             alias=document.get("alias"),
+            arguments=tuple(TransformArgument.parse(item) for item in document.get("args", ())),
+            distinct=bool(document.get("distinct", False)),
+            within_group=tuple(document.get("withinGroup", ())),
         )
 
     def to_dict(self) -> dict:
         result: dict = {"column": self.column, "fn": self.function}
         if self.alias is not None:
             result["alias"] = self.alias
+        if self.arguments:
+            result["args"] = [argument.to_dict() for argument in self.arguments]
+        if self.distinct:
+            result["distinct"] = True
+        if self.within_group:
+            result["withinGroup"] = list(self.within_group)
         return result
 
 
@@ -598,6 +749,13 @@ class LoadSpec:
     sequence_column: Optional[str] = None
     operations: Mapping[str, Tuple[str, ...]] = field(default_factory=dict)
     delete_mode: Optional[DeleteMode] = None
+    #: overwrite (contract 1.6+): only the rows this predicate names are replaced.
+    overwrite_filter: Optional[str] = None
+    #: scd2 (contract 1.6): the target column a deletion is recorded in, and how a
+    #: deletion reaches the load. Parsed so that what this engine cannot do is
+    #: refused by name instead of ignored.
+    deleted_flag: Optional[str] = None
+    deletes: Optional[Mapping[str, JsonValue]] = None
 
     @staticmethod
     def parse(document: Mapping[str, JsonValue]) -> "LoadSpec":
@@ -617,6 +775,9 @@ class LoadSpec:
                 {key: tuple(value) for key, value in operations.items()}
             ) if operations is not None else MappingProxyType({}),
             delete_mode=DeleteMode(document["deleteMode"]) if "deleteMode" in document else None,
+            overwrite_filter=document.get("overwriteFilter"),
+            deleted_flag=document.get("deletedFlag"),
+            deletes=_freeze(document["deletes"]) if "deletes" in document else None,
         )
 
     def to_dict(self) -> dict:
@@ -641,6 +802,12 @@ class LoadSpec:
             result["operations"] = {key: list(value) for key, value in self.operations.items()}
         if self.delete_mode is not None:
             result["deleteMode"] = str(self.delete_mode)
+        if self.overwrite_filter is not None:
+            result["overwriteFilter"] = self.overwrite_filter
+        if self.deleted_flag is not None:
+            result["deletedFlag"] = self.deleted_flag
+        if self.deletes is not None:
+            result["deletes"] = _thaw(self.deletes)
         return result
 
 
@@ -778,6 +945,11 @@ class TargetSpec:
     load: LoadSpec
     quality: Optional[QualitySpec] = None
     when: Optional[GuardSpec] = None
+    #: Contract 1.8: properties the target must have, answered before a write.
+    guarantees: Tuple[str, ...] = ()
+    #: Contract 1.10: table maintenance between the batches of a resident cdc
+    #: stream. Kept verbatim; this engine refuses it (see validation/semantic.py).
+    maintenance: Optional[Mapping[str, JsonValue]] = None
 
     @staticmethod
     def parse(document: Mapping[str, JsonValue]) -> "TargetSpec":
@@ -789,6 +961,8 @@ class TargetSpec:
             load=LoadSpec.parse(document["load"]),
             quality=QualitySpec.parse(document["quality"]) if "quality" in document else None,
             when=GuardSpec.parse(document["when"]) if "when" in document else None,
+            guarantees=tuple(document.get("guarantees", ())),
+            maintenance=_freeze(document["maintenance"]) if "maintenance" in document else None,
         )
 
     def to_dict(self) -> dict:
@@ -803,6 +977,10 @@ class TargetSpec:
             result["quality"] = self.quality.to_dict()
         if self.when is not None:
             result["when"] = self.when.to_dict()
+        if self.guarantees:
+            result["guarantees"] = list(self.guarantees)
+        if self.maintenance is not None:
+            result["maintenance"] = _thaw(self.maintenance)
         return result
 
 

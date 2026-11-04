@@ -30,13 +30,16 @@ RUN pip install --quiet --upgrade pip \
       "pyspark==4.2.*" "jsonschema>=4" "requests>=2" \
       "fastapi>=0.115" "uvicorn>=0.30" "pydantic>=2"
 
+# The build context is the repository root (`docker build -f pyspark/setup/Dockerfile .`):
+# the schemas and examples are the ones snook-etl reads too, and the engine
+# resolves them as <root>/schemas from where it sits at <root>/pyspark/engine/src.
 COPY schemas/ ./schemas/
 COPY examples/ ./examples/
-COPY engine/ ./engine/
+COPY pyspark/engine/ ./pyspark/engine/
 COPY services/api/ ./services/api/
-COPY setup/ ./setup/
+COPY pyspark/setup/ ./pyspark/setup/
 
-ENV PYTHONPATH=/opt/etl-engine/engine/src:/opt/etl-engine/services/api/src \
+ENV PYTHONPATH=/opt/etl-engine/pyspark/engine/src:/opt/etl-engine/services/api/src \
     PYSPARK_PYTHON=/opt/venv/bin/python \
     PYSPARK_DRIVER_PYTHON=/opt/venv/bin/python \
     JAVA_HOME=/opt/java/openjdk
@@ -62,9 +65,9 @@ print("resolved:", packages)
 session.stop()
 PY
 
-RUN python3 setup/doctor.py
+RUN python3 pyspark/setup/doctor.py
 
-COPY setup/entrypoint.sh /usr/local/bin/entrypoint
+COPY pyspark/setup/entrypoint.sh /usr/local/bin/entrypoint
 RUN chmod +x /usr/local/bin/entrypoint
 
 EXPOSE 8000

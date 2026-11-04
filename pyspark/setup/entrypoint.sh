@@ -20,10 +20,10 @@ case "$role" in
     exec python3 -m etl_engine.main "$@"
     ;;
   doctor)
-    exec python3 setup/doctor.py "$@"
+    exec python3 pyspark/setup/doctor.py "$@"
     ;;
   e2e)
-    exec bash setup/e2e.sh "$@"
+    exec bash pyspark/setup/e2e.sh "$@"
     ;;
   *)
     # Anything else is run verbatim, so `docker run … bash` still works.

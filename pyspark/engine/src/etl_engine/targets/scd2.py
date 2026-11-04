@@ -96,10 +96,15 @@ class Scd2Columns:
     effective_from: str
     effective_to: str
     current_flag: str
+    #: Contract 1.6. The column a deletion would be recorded in. This engine
+    #: closes a version only by superseding it (`deletes.detectedBy: none`), so
+    #: the column is written `false` on every version it writes.
+    deleted_flag: Optional[str] = None
 
     @property
     def metadata(self) -> Tuple[str, ...]:
-        return (self.effective_to, self.current_flag)
+        base = (self.effective_to, self.current_flag)
+        return base + ((self.deleted_flag,) if self.deleted_flag else ())
 
 
 def resolve_columns(load: LoadSpec) -> Scd2Columns:
@@ -109,6 +114,7 @@ def resolve_columns(load: LoadSpec) -> Scd2Columns:
         effective_from=load.effective_from or "",
         effective_to=load.effective_to or DEFAULT_EFFECTIVE_TO,
         current_flag=load.current_flag or DEFAULT_CURRENT_FLAG,
+        deleted_flag=load.deleted_flag,
     )
 
 
@@ -444,6 +450,8 @@ def rewrite_frame(target: Any, incoming: Any, columns: Scd2Columns) -> Any:
         inserting.withColumn(columns.effective_to, F.lit(None).cast(_effective_type(incoming, columns)))
         .withColumn(flag, F.lit(True))
     )
+    if columns.deleted_flag:
+        inserts = inserts.withColumn(columns.deleted_flag, F.lit(False))
 
     ordered = target.columns
     return (
@@ -747,6 +755,9 @@ class Scd2TargetWriter:
             F.lit("insert").alias(ACTION_COLUMN),
         )
 
+        if columns.deleted_flag:
+            close_rows = close_rows.withColumn(columns.deleted_flag, F.lit(False))
+            insert_rows = insert_rows.withColumn(columns.deleted_flag, F.lit(False))
         staged = close_rows.unionByName(insert_rows)
         view = "scd2_staged_{}".format(abs(hash(tuple(dataframe.columns))) % 10_000_000)
         staged.createOrReplaceTempView(view)

@@ -15,7 +15,8 @@
 
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # pyspark/
+REPO="$(cd "$ROOT/.." && pwd)"                             # schemas/, examples/, ui/, services/ live here
 VENV="${ETL_ENGINE_VENV:-$ROOT/.venv}"
 ENV_FILE="${ETL_ENGINE_ENV_FILE:-$ROOT/setup/engine.env}"
 WITH_UI="${ETL_ENGINE_WITH_UI:-1}"
@@ -101,7 +102,7 @@ fi
 
 if [[ "$WITH_UI" == "1" ]] && command -v npm >/dev/null; then
   say "building the UI bundle"
-  (cd "$ROOT/ui" && npm install --silent && npm run build --silent)
+  (cd "$REPO/ui" && npm install --silent && npm run build --silent)
 elif [[ "$WITH_UI" == "1" ]]; then
   say "npm not found — skipping the UI bundle (set ETL_ENGINE_WITH_UI=0 to silence)"
 fi
@@ -114,7 +115,7 @@ cat > "$ENV_FILE" <<ENV
 export JAVA_HOME="$JAVA_HOME_DETECTED"
 export PYSPARK_PYTHON="$VENV/bin/python"
 export PYSPARK_DRIVER_PYTHON="$VENV/bin/python"
-export PYTHONPATH="$ROOT/engine/src:$ROOT/services/api/src"
+export PYTHONPATH="$ROOT/engine/src:$REPO/services/api/src"
 export ETL_ENGINE_PACKAGES="$PACKAGES"
 export ETL_ENGINE_ICEBERG_JAR="$ICEBERG_JAR"
 # Set before serving the control plane; run ingestion stays closed without it.
@@ -130,7 +131,7 @@ cat <<DONE
 Installed. Load the environment and check it:
 
   source $ENV_FILE
-  $VENV/bin/python -m etl_engine.main validate --file examples/customer_dim_load.pipeline.json
+  $VENV/bin/python -m etl_engine.main validate --file $REPO/examples/customer_dim_load.pipeline.json
   $VENV/bin/python setup/doctor.py
 
 DONE

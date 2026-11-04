@@ -5,6 +5,13 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
+pytest.importorskip(
+    "xogtatech_governance",
+    reason="xogtatech-governance-bindings is private and not installed; see test_governance_optional.py",
+)
+
 from etl_engine.errors import ErrorCode, RuntimeExecutionError, ValidationError
 from etl_engine.governance import RaagaContext, load_context, write_evidence
 from etl_engine.interpreter.execute import ExecutionResult, StageResult
@@ -13,6 +20,7 @@ from etl_engine.manifest import RunContext, build_manifest
 from etl_engine.models import parse_pipeline
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+SNOOK_ROOT = Path(__file__).resolve().parents[3]
 RUN_ID = "01924f1e-6d7b-7c3a-9f21-6b1f2c3d4e5f"
 START = datetime(2026, 8, 1, 10, 0, tzinfo=timezone.utc)
 END = START + timedelta(minutes=1)
@@ -20,7 +28,7 @@ END = START + timedelta(minutes=1)
 
 def pipeline():
     document = json.loads(
-        (REPOSITORY_ROOT / "examples/customer_dim_load.pipeline.json").read_text()
+        (SNOOK_ROOT / "examples/customer_dim_load.pipeline.json").read_text()
     )
     return parse_pipeline(document)
 
