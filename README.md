@@ -5,8 +5,9 @@ pure Go, with no JVM.
 
 It is **not** a replacement for the PySpark engine and does not modify it. Both
 read the same pipeline document; they differ only in how they execute it. The
-PySpark engine remains the reference implementation, and it owns CDC and
-governed-table writes at cluster scale.
+PySpark engine remains the reference implementation, and it owns
+governed-table writes and CDC at cluster scale; this engine follows change
+logs on one box (see [Change data capture](#change-data-capture)).
 
 Where the two have diverged, this file says so rather than implying parity.
 Quality gates and SCD2 are implemented here, and the historized merge below
@@ -286,6 +287,26 @@ same pipeline documents the PySpark engine runs:
 
 Against the 25 real pipeline documents in the e2e suite: **25 validate, 23 run**.
 The two that do not are `customer_scd2` and `orders_cdc`.
+
+## Change data capture
+
+`snook-etl serve` keeps an Iceberg table equal to a source by reading its
+change log: Postgres (logical replication), MySQL (the binary log), SQL Server
+(built-in CDC tables), MongoDB (change streams) or a Kafka topic of Debezium or
+plain JSON records. A snapshot, then every change after it with no gap and no
+duplicate; the offset is committed in the same Iceberg commit as the rows, so a
+restart, including `kill -9`, resumes from the table.
+
+```bash
+./snook-etl serve    orders.cdc.json --connections-file c.json --catalogs-file k.json
+./snook-etl replay   orders.cdc.json --from 0/16B3748 ...
+./snook-etl cdc status orders.cdc.json --catalogs-file k.json   # offset, driver, lagUnit
+```
+
+The SQL Server driver has never been run against a live server; the other four
+have, and `docs/CDC.md` says scenario by scenario what was verified and what was
+not. That page also holds the exactly-once mechanism and its caveats, the
+setup commands per driver, operations and the error catalogue.
 
 ## What a target asks for
 
