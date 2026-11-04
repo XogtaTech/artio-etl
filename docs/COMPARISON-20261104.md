@@ -44,7 +44,7 @@ equivalents (`scripts/rivals5m_duckdb.py`, `scripts/rivals5m_polars.py`,
 - Cobrix `spark-cobol_2.13` 2.11.2 (EBCDIC), PostgreSQL JDBC 42.7.14, fetched from Maven Central by `scripts/rivals5m_run.sh prep` into `pyspark/.jars/r5m/`.
 - DuckDB 2.0.0 (postgres and iceberg extensions as installed by `INSTALL`), Polars 2.1.0, connectorx 0.4.6 (Polars' `read_database_uri`, partitioned), pyarrow 26.0.1, Python 3.14, all in `.bench-venv`. Threads 12 for both.
 - Postgres 16.15 in a container, `shared_buffers` 1 GB, reached through Colima's port forward on localhost. Table `bench.events`, 5M rows, primary key and an index on `updated_at`, `VACUUM ANALYZE`d, 729 MB with indexes.
-- EBCDIC decode for the stand-in: `mainframeconv` (sibling repository, commit `858619b`, on `gomainframe`), built from source.
+- EBCDIC decode in the Go column: `snook-extract unload` (the Artio ingestion front end, `../snook/snook-extract`, snook repository at `49d7b86` plus uncommitted working-tree changes, built with the default build, no `odbc` tag; decoding by `gomainframe` v1.0.3). Its Parquet is the input of the engine stage. The reference decode used only to gate correctness is `mainframeconv` (sibling repository, commit `858619b`, on `gomainframe`), also built from source.
 
 ## 3. Method and fairness notes
 
@@ -93,9 +93,24 @@ on). Polars: `read_database_uri` through connectorx with `partition_on=event_id`
 `partition_num=8`; connectorx has no predicate pushdown, so the WHERE is written
 into the query by hand. Not verified by plan inspection for Spark.
 
-**EBCDIC.** DuckDB and Polars have no EBCDIC reader. The only fair stand-in is a
-labelled two-step pipeline (section 6). The Go engine cannot run the document
-either (section 7).
+**EBCDIC.** In Artio, decoding a copybook-described mainframe file is the job of
+the extract stage (`snook-extract`), which writes Parquet and a chain-of-custody
+manifest; the engine (`snook-etl`) consumes that Parquet and owns the
+transformation. The Go column of ebcdic_ingest is therefore that designed
+two-stage pipeline, measured as two stages: `snook-extract unload -copybook`, then
+the engine reading the extract's output (section 5, "ebcdic_ingest"). Spark runs
+the same business document in one stage, with Cobrix as the source. DuckDB and
+Polars have no EBCDIC reader; their cells are the labelled stand-ins of section 5
+(a Go decode, then their load, cast and write).
+
+**The hand-off is files today, designed as a stream.** In Artio the extract hands
+rows to the engine as a stream. The code today hands off through Parquet files:
+there is no pipe or Arrow IPC between `snook-extract` and `snook-etl`, and the
+measurement here runs the two stages one after the other. The two stage times are
+therefore reported side by side and their sum is labelled "sequential today". A
+streamed pipeline's wall time would be bounded by the slower stage rather than the
+sum; that is a statement about the design, not a measured number, and nothing in
+this document presents it as one.
 
 **Correctness gate.** Before a shape's times count, each engine's output is
 compared with the Go engine's, read by DuckDB (Iceberg tables through
@@ -108,14 +123,20 @@ times Spark's default 5% relative standard deviation) and the observed error is
 reported. Polars has no md5/sha2, so those two columns of scalar_wide are excluded
 from its comparison; it has no counterpart for scalar_extra and everything. For
 ebcdic_ingest the reference is DuckDB's second step over mainframeconv's decode
-(an independent decoder from Cobrix), because Go cannot run it. For scd2 the
+(a decoder independent of both Cobrix and snook-extract). Spark's output, the Go
+engine's output over snook-extract's Parquet and DuckDB's reference are each compared
+with it, and snook-extract's decoded rows are also compared with mainframeconv's
+directly (5,000,000 rows, all 21 columns, set difference empty both ways). For scd2 the
 whole table is compared, every version: 5,350,000 rows.
 
 ## 4. Headline: median ms, ratio to the fastest
 
 Go's postgres cells are 8 readers. Bold is the fastest engine that matched.
-Ratios are against that. For ebcdic_ingest only Spark reads EBCDIC through the
-document; see section 6 for the stand-ins. Go's scd2 phases write 700k rows in
+Ratios are against that. For ebcdic_ingest the Go cell is the designed two-stage
+pipeline, snook-extract then the engine, its two measured stage times side by side
+and their sum ("sequential today": the hand-off is Parquet files, so the stages do
+not overlap); the ratio is computed on that sum. Spark runs the same document in one
+stage through Cobrix. DuckDB and Polars have no EBCDIC reader (stand-ins in section 5). Go's scd2 phases write 700k rows in
 the merge (the closed versions and the new ones), Spark's count is the whole table;
 the times are the work of the phase.
 
@@ -130,7 +151,8 @@ the times are the work of the phase.
 | join_window_agg | 109 (2.1x) | 793 (15.2x) | 90 (1.7x) | **52 (1.0x)** |
 | everything | 709 (1.4x) | 4,438 (8.6x) | **517 (1.0x)** | n/a |
 | quality_gate | 976 (8.0x) | 1,285 (10.5x) | 244 (2.0x) | **122 (1.0x)** |
-| ebcdic_ingest | n/a | **4,222 (1.0x)** | n/a | n/a |
+| ebcdic_ingest | Go: extract 3,130 ms + engine 3,488 ms = 6,618 sequential today (12-way decode; two-stage by design; 1.6x) | **4,222 (1.0x)** | n/a | n/a |
+| ebcdic_ingest, default decode | Go: extract 15,620 ms + engine 3,176 ms = 18,796 sequential today (single-core decode; two-stage by design; 4.5x) | 4,222 | n/a | n/a |
 | postgres_ingest | **1,427 (1.0x)** | 1,976 (1.4x) | 1,432 (1.0x) | 1,525 (1.1x) |
 | postgres_join_agg | 478 (3.0x) | 679 (4.3x) | **158 (1.0x)** | 229 (1.4x) |
 | scd2_initial | 6,242 (1.2x) | **5,083 (1.0x)** | n/a | n/a |
@@ -139,8 +161,9 @@ the times are the work of the phase.
 **Reading the table.** Fastest per row: Polars 6 of the 9 it ran (scalar_wide,
 filter_heavy, aggregate_wide, explode_agg, join_window_agg, quality_gate), DuckDB 4
 (scalar_extra, window_wide, everything, postgres_join_agg), Go 1 (postgres_ingest,
-1,427 ms against DuckDB's 1,432, which is a tie), Spark 2 (both scd2 phases) and,
-alone, ebcdic_ingest. Against DuckDB, Go is within 1.4x on six of the eleven shapes
+1,427 ms against DuckDB's 1,432, which is a tie), Spark 3 (both scd2 phases and
+ebcdic_ingest, where Go's two measured stages sum to 1.6x Spark's single Cobrix stage
+with a 12-way decode and 4.5x with the default one). Against DuckDB, Go is within 1.4x on six of the eleven shapes
 both ran (scalar_wide 1.4, scalar_extra 1.15, aggregate_wide 1.1, join_window_agg 1.2,
 everything 1.4, postgres_ingest 1.0), 1.9 to 2.2x on filter_heavy, window_wide and
 explode_agg, 3.0x on postgres_join_agg and 4.0x on quality_gate. Against Polars,
@@ -174,6 +197,12 @@ Peak RSS is the whole process. `matches Go` is the correctness gate.
 | postgres_join_agg (r8 readers) | 478 | 467-478 | 10,460,251 | 395 | reference |
 | scd2_initial | 6,242 | 6,094-6,264 | 801,025 | 929 | reference |
 | scd2_merge | 7,617 | 7,609-7,695 | 72,207 | 929 | reference |
+| ebcdic_ingest, extract stage, default decode (snook-extract) | 15,620 | 15,600-15,750 | 320,102 | 100 | not gated alone (see below) |
+| ebcdic_ingest, extract stage, 12-way decode (snook-extract) | 3,130 | 3,110-3,150 | 1,597,444 | 264-309 | not gated alone (see below) |
+| ebcdic_ingest, engine stage, 1 input file | 3,176 | 3,136-3,257 | 1,574,307 | 1,949 | MATCH |
+| ebcdic_ingest, engine stage, 12 input files | 3,488 | 3,484-3,538 | 1,433,486 | 3,439 | MATCH |
+| ebcdic_ingest, extract + engine, default decode (sequential today) | 18,796 | extract 15,620 + engine 3,176 | 266,014 | 1,949 | MATCH |
+| ebcdic_ingest, extract + engine, 12-way decode (sequential today) | 6,618 | extract 3,130 + engine 3,488 | 755,515 | 3,439 | MATCH |
 
 **Spark 4.2 (local[12])**
 
@@ -249,7 +278,14 @@ Peak RSS is the whole process. `matches Go` is the correctness gate.
 
 scalar_wide 156, scalar_extra 57, filter_heavy 57, window_wide 57, aggregate_wide 140, explode_agg 59, join_window_agg 56, everything 56, quality_gate 57, postgres_ingest 164, postgres_join_agg 83, ebcdic_ingest_step2 56
 
-**ebcdic two-step**
+**ebcdic_ingest, Go: the Artio two-stage pipeline (stage times measured one after the other)**
+
+| pipeline | extract ms (snook-extract) | engine ms (snook-etl) | sequential today ms |
+|---|---:|---:|---:|
+| snook-extract default decode, then engine over its single file | 15,620 | 3,176 | 18,796 |
+| snook-extract `-decode-workers 12`, then engine over its 12 files | 3,130 | 3,488 | 6,618 |
+
+**ebcdic stand-ins for DuckDB and Polars (a Go decode, then their load, cast and write)**
 
 | pipeline | decode ms | load+cast+write ms | total ms |
 |---|---:|---:|---:|
@@ -265,7 +301,7 @@ given when the data allows, so it measures what the JVM took, not what the work 
 
 ## 6. The correctness matrix
 
-All 38 output comparisons (engine by shape by output table) match; there is no divergence to report.
+All 39 output comparisons (engine by shape by output table; the Go EBCDIC engine stage is the 39th) match; there is no divergence to report.
 
 | shape | Spark | DuckDB | Polars |
 |---|---|---|---|
@@ -278,7 +314,7 @@ All 38 output comparisons (engine by shape by output table) match; there is no d
 | join_window_agg (8) | match | match | match |
 | everything (56) | match | match | not run |
 | quality_gate (4.75M clean, 250k rejected) | match both tables | match | match |
-| ebcdic_ingest (vs DuckDB over mainframeconv) | match (18 columns) | reference | match |
+| ebcdic_ingest (vs DuckDB over mainframeconv; the Go engine stage over snook-extract's Parquet also matches the reference and Spark, 18 columns) | match (18 columns) | reference | match |
 | postgres_ingest | match | match | match |
 | postgres_join_agg (276 groups) | match | match | match |
 | scd2_merge (5,350,000 versions) | match | cannot merge | cannot merge |
@@ -328,26 +364,48 @@ scan and write one Parquet file each. Spark 1.3 s (the PySpark engine writes the
 dead letter as an Iceberg table; Go lands it as a Parquet file because of a bug,
 section 9).
 
-**ebcdic_ingest.** Only the PySpark engine can run this document, through Cobrix:
-4.2 s warm, 10.1 s one-shot, 5.4 GB. The estate's Go decoder (`mainframeconv`,
-not `snook-etl`) decodes the same file to Parquet in 13.5 s on one shard
-and 2.4 s on twelve, at 81 and 239 MB; adding the casts and the write in
-DuckDB or Polars gives these labelled two-step totals (they are not engine
-numbers; the document cannot run on either):
+**ebcdic_ingest.** The Go column is the Artio pipeline as designed, in two
+stages. The extract stage, `snook-extract unload -copybook bench/rivals5m/layouts/txn.cpy
+-data txn.dat -encoding ebcdic -record-format fixed [-decode-workers N]`, decodes the
+820 MB file (CP037 text, zoned and COMP-3 decimals, COMP, PIC 9(8) dates) to Parquet and
+writes a manifest with sha256 digests and the lineage of the run: 15.6 s at 100 MB
+peak RSS with its default single-core decode, 3.13 s at 264-309 MB with
+`-decode-workers 12` (12 Parquet shards). The engine stage runs
+`ebcdic_ingest_engine.pipeline.json`: the same document as the Cobrix one with its source
+changed to the extract's Parquet and its two date columns read as text for `to_date`
+(the engine, like Spark, refuses `to_date` on an integer). The engine reads Parquet only
+through an Iceberg catalog, so the extract's files are registered as the table
+`lake.bench.txn_extract` before the engine runs, the way the round registers its
+lake (`TestRivals5mRegister`; zero copy, 30 ms, outside both timings). The engine then
+casts the dates and decimals and writes the same Iceberg target the Spark run writes:
+3.18 s over the single file (1.9 GB RSS) and 3.49 s over the 12 shards (3.4 GB).
 
-| pipeline | decode ms | load+cast+write ms | total ms |
-|---|---:|---:|---:|
-| mainframeconv (1 shard) + DuckDB | 13,480 | 397 | 13,877 |
-| mainframeconv (1 shard) + Polars | 13,480 | 272 | 13,752 |
-| mainframeconv (12 shards) + DuckDB | 2,430 | 397 | 2,827 |
-| mainframeconv (12 shards) + Polars | 2,430 | 272 | 2,702 |
+Side by side, the two stage times are 3,130 ms (extract, 12-way) and 3,488 ms
+(engine); summed, because the hand-off is files today and the stages run one after the
+other, 6,618 ms, "sequential today", 1.6x Spark's 4,222 ms; with the default decode
+18,796 ms, 4.5x. The designed hand-off is a stream, and a streamed pipeline's wall time
+would be bounded by the slower stage (here the two stages are about equal) rather than
+the sum. That is the design's property, not a measurement: there is no pipe or Arrow IPC
+between the two binaries today and none was built for this round.
 
-With twelve shards the Go decoder plus DuckDB is the fastest way to turn this
-file into cast Parquet that was measured (2.7 to 2.8 s against Spark's 4.2 s warm
-and 10.1 s one-shot), at a fraction of the memory. It is a different program
-from the pipeline, with the document's lineage, guarantees and catalog write
-absent. Decoding is not the bottleneck in either case at this size; the 820 MB
-file is in the page cache after the first read.
+What it means for a buyer. The Artio ingestion front end owns EBCDIC decoding and
+tokenization and the engine owns transformation; the manifest, its digests and its
+lineage are part of the pipeline (`snook-extract verify` re-checks them), which a
+Cobrix read inside a Spark job does not produce. Spark runs the same document in one
+stage, one JVM job, 4.2 s warm, 10.1 s one-shot, 5.4 GB; the Go pipeline is two
+static binaries with no JVM, at 100 to 300 MB for the decode and 2 to 3.4 GB for the
+engine, and in exchange costs 1.6x Spark's warm time sequentially (more on its
+default single-core decode) on this box. Spark's one-shot time includes about 3.5 s
+of session start that the Go binaries do not pay.
+
+DuckDB and Polars have no EBCDIC reader. Their cells are stand-ins that are not
+engine numbers: a Go decoder (`mainframeconv`) then their own load, cast and write
+(table above), 2.7 to 2.8 s with twelve shards and 13.8 s with one.¹ The 5M-row
+Parquet is in the page cache after the first read in every case; decoding is not the
+bottleneck at this size.
+
+¹ `mainframeconv` is a decoder used for these stand-ins and as the independent
+reference of the correctness gate; the Go column does not use it.
 
 **postgres_ingest.** Level: Go (8 readers) 1,427 ms, DuckDB 1,432, Polars 1,525,
 Spark 1,976, Go with one reader 1,797. Everything is bound by the Postgres
@@ -395,14 +453,17 @@ on the 5M-row-output and wide shapes the operator time itself is 2 to 5x Go's.
 
 None silently worked around.
 
-1. **The Go engine cannot run the EBCDIC document at all.** `snook-etl run` on
-   `ebcdic_ingest.pipeline.json` answers `UNSUPPORTED_FEATURE: this engine
-   cannot honour source kind "file" at /pipeline/blocks/0 - run this pipeline
-   on the PySpark engine`. `supportedSourceKinds` in `internal/runner/capability.go`
-   is `jdbc`, `odbc`, `iceberg`, `cdc`. The copybook decoder is a separate
-   repository (`mainframego`/`mainframeconv`), not wired in; only the contract
-   parses the layout (`internal/contract/file_layout.go`). The brief assumed a
-   Go file source; the Go column of ebcdic_ingest is therefore "not supported".
+1. **EBCDIC decoding lives in the extract stage, not in the engine (a product
+   layout fact, not a bug).** `snook-etl run` on the single-stage
+   `ebcdic_ingest.pipeline.json` answers `UNSUPPORTED_FEATURE ... source kind "file"`
+   (`supportedSourceKinds` in `internal/runner/capability.go` is `jdbc`, `odbc`,
+   `iceberg`, `cdc`) because in Artio `snook-extract` decodes the copybook-described
+   file and the engine consumes its Parquet. The round measures that pipeline
+   (`ebcdic_ingest_engine.pipeline.json` after `snook-extract unload`). Two
+   consequences to know: the engine reads Parquet only through an Iceberg catalog, so
+   the extract's output is registered as a table first; and the extract-to-engine
+   hand-off is Parquet files today, not the stream Artio is designed around, so the
+   two stage times add up in this measurement.
 2. **`runner.Options.Ctx` nil panics for an Iceberg target.** The field is
    documented "nil means context.Background", but `Run` hands it to iceberg-go
    (`table.newRollingDataWriter`), which panics `cannot create context from nil
@@ -444,8 +505,13 @@ None silently worked around.
   particular might improve with a look.
 - The scd2 comparison for Spark requires its target table to exist; it was created
   before the timed run. Go creates its own.
-- The two-step EBCDIC totals use a different decoder (`mainframeconv`) from the
-  Go engine's missing one, and carry no casting in the Go step.
+- The Go EBCDIC figure is two stages run back to back, each timed in its own process
+  (stage one by `/usr/bin/time -l` around `snook-extract`, stage two by the in-process
+  runner), with the table registration between them untimed. Each is one warm-up and
+  three timed runs, median reported. The streamed hand-off Artio is designed around is
+  not built, so no streamed wall time was measured. The DuckDB and Polars EBCDIC cells
+  use a different decoder (`mainframeconv`) and are stand-ins. Other sessions' background
+  processes were present on the machine (load average about 4.5 before the extract runs).
 - Peak RSS for Spark is the JVM's with a 12g heap ceiling.
 
 ## 11. Conclusions
@@ -465,15 +531,16 @@ that on a single box it is competitive with and usually behind the native
 engines, and far ahead of Spark. The reasons are the ones the tables do not
 measure: the document runs unchanged on both engines (every output matched
 row for row), it writes governed Iceberg, and the same file scales out on Spark.
-What the round says to do next: wire a file/EBCDIC source into `snook-etl` (the
-decoder exists and decodes 5M records in 2.4 s), fix the three Go bugs of
-section 9, look at the zstd encode and single-stream commit of the Iceberg writer
+What the round says to do next: build the streamed extract-to-engine hand-off Artio is
+designed around (today the two stages exchange Parquet files and their times add up),
+fix the Go bugs of section 9, look at the zstd encode and single-stream commit of the Iceberg writer
 (4 s on wide outputs, most of quality_gate), and look at Spark's aggregate_wide.
 
 ## 12. Reproducing
 
     scripts/rivals5m_run.sh prep     # lake, scd2 inputs, EBCDIC file, jars, Postgres container
     scripts/rivals5m_run.sh run      # all shapes; SHAPES="..." for some
+    scripts/rivals5m_run.sh run --snook-extract /path/to/snook-extract   # adds the EBCDIC extract+engine pipeline (or SNOOK_EXTRACT=...; skipped with a message when absent)
     scripts/rivals5m_run.sh profile quality_gate
     .bench-venv/bin/python scripts/rivals5m_report.py --results /tmp/rivals5m/results --out docs/rivals-5m-20261104.tsv
     scripts/rivals5m_run.sh clean    # removes the container and volume by name
@@ -491,7 +558,8 @@ Documents: [scalar_wide](../bench/rivals5m/docs/scalar_wide.pipeline.json),
 [join_window_agg](../bench/rivals5m/docs/join_window_agg.pipeline.json),
 [everything](../bench/rivals5m/docs/everything.pipeline.json),
 [quality_gate](../bench/rivals5m/docs/quality_gate.pipeline.json),
-[ebcdic_ingest](../bench/rivals5m/docs/ebcdic_ingest.pipeline.json),
+[ebcdic_ingest](../bench/rivals5m/docs/ebcdic_ingest.pipeline.json) (Spark, one stage through Cobrix),
+[ebcdic_ingest_engine](../bench/rivals5m/docs/ebcdic_ingest_engine.pipeline.json) (the Go engine stage over snook-extract's Parquet),
 [postgres_ingest](../bench/rivals5m/docs/postgres_ingest.pipeline.json),
 [postgres_join_agg](../bench/rivals5m/docs/postgres_join_agg.pipeline.json),
 [scd2_initial](../bench/rivals5m/docs/scd2_initial.pipeline.json),

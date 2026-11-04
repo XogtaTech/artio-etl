@@ -65,9 +65,13 @@ def main() -> None:
         session = rs[0][3]
         eng = label.split("-")[0].replace("go4w", "go").replace("mfconv1", "mfconv").replace("mfconv12", "mfconv")
         eng = "go" if label.startswith("go4w") or label.startswith("mfconv") else label
+        if label.startswith("xengine"):
+            eng = "go"  # the engine stage's output is gated under the engine name "go"
         row_shape = phase if shape == "scd2_merge" else shape
         peak = rss.get((shape, label), 0.0)
         verdict = match.get((shape, label), match.get((shape, eng), ""))
+        if label.startswith("mfconv") or phase == "extract":
+            verdict = ""  # a decode step: the gate is on the final output, not on its intermediate Parquet
         if label.startswith("go4w") and not verdict:
             verdict = "reference"
         rows.append({
@@ -75,6 +79,22 @@ def main() -> None:
             "min_ms": min(r[2] for r in timed), "max_ms": max(r[2] for r in timed),
             "timed": ";".join(f"{r[2]:.0f}" for r in timed), "cold_ms": warm[2], "session_ms": session,
             "oneshot_ms": warm[2] + session, "peak_rss_mb": peak, "match": verdict,
+        })
+    # The Artio EBCDIC pipeline: snook-extract (stage one, labels x1/x12 for the default and 12-way decode,
+    # phase "extract") then the engine (stage two, labels xengine1/xengine12). The hand-off today is Parquet
+    # files, so the stages run one after the other and the total is their sum ("sequential today"); the
+    # designed hand-off is a stream, whose wall time would be bounded by the slower stage, which is not measured.
+    byk = {(r["shape"], r["engine"]): r for r in rows}
+    for n in ("1", "12"):
+        ex, en = byk.get(("ebcdic_ingest", "xextract" + n)) or byk.get(("ebcdic_ingest", "x" + n)), byk.get(("ebcdic_ingest", "xengine" + n))
+        if ex is None or en is None:
+            continue
+        rows.append({
+            "shape": "ebcdic_ingest", "engine": "go-extract+engine-" + n, "phase": "sequential_sum", "rows_out": en["rows_out"],
+            "median_ms": ex["median_ms"] + en["median_ms"], "min_ms": ex["min_ms"] + en["min_ms"], "max_ms": ex["max_ms"] + en["max_ms"],
+            "timed": f"extract {ex['median_ms']:.0f} + engine {en['median_ms']:.0f}", "cold_ms": ex["cold_ms"] + en["cold_ms"],
+            "session_ms": 0.0, "oneshot_ms": ex["cold_ms"] + en["cold_ms"], "peak_rss_mb": max(ex["peak_rss_mb"], en["peak_rss_mb"]),
+            "match": match.get(("ebcdic_ingest", "go"), ""),
         })
     rows.sort(key=lambda r: (ORDER.index(r["shape"]) if r["shape"] in ORDER else 99, r["engine"]))
     with open(args.out, "w") as f:
@@ -97,6 +117,20 @@ def main() -> None:
             text = f"{r['median_ms']:,.0f} ({ratio:.1f}x)"
             return f"**{text}**" if abs(ratio - 1) < 1e-9 else text
 
+        def ebcdic_go_cell(spark_ms):
+            """Go's cell for ebcdic_ingest: the two measured stage times side by side, their sum as 'sequential today'."""
+            parts = []
+            for n, name in (("12", "12-way decode"), ("1", "default decode")):
+                t = by.get(("ebcdic_ingest", "go-extract+engine-" + n))
+                ex = by.get(("ebcdic_ingest", "x" + n))
+                en = by.get(("ebcdic_ingest", "xengine" + n))
+                if t is None or ex is None or en is None:
+                    continue
+                ratio = f", {t['median_ms'] / spark_ms:.1f}x Spark" if spark_ms else ""
+                parts.append(f"extract {ex['median_ms']:,.0f} ms + engine {en['median_ms']:,.0f} ms = {t['median_ms']:,.0f} sequential today "
+                             f"({name}{ratio}; two-stage by design)")
+            return "<br>".join(parts) if parts else "n/a"
+
         head = ["| shape | Go | Spark (local[12]) | DuckDB | Polars |", "|---|---:|---:|---:|---:|"]
         for shape in ORDER:
             engs = {"go": "go4w-r8" if (shape, "go4w-r8") in by else "go4w", "spark": "spark", "duckdb": "duckdb", "polars": "polars"}
@@ -104,7 +138,10 @@ def main() -> None:
             if not comparable:
                 continue
             fastest = min(comparable)
-            head.append(f"| {shape} | " + " | ".join(cell(shape, e, fastest) for e in engs.values()) + " |")
+            cells = [cell(shape, e, fastest) for e in engs.values()]
+            if shape == "ebcdic_ingest":
+                cells[0] = ebcdic_go_cell(by[(shape, "spark")]["median_ms"] if (shape, "spark") in by else 0)
+            head.append(f"| {shape} | " + " | ".join(cells) + " |")
         with open(args.markdown, "w") as f:
             f.write("\n".join(head) + "\n")
         print("\n".join(head))

@@ -1098,14 +1098,20 @@ first Postgres, EBCDIC, Iceberg-merge and quality-gate shapes. Full write-up:
 `docs/COMPARISON-20261104.md`; raw numbers `docs/rivals-5m-20261104.tsv`;
 harness `scripts/rivals5m_run.sh`, documents `bench/rivals5m/docs/`.
 
-In one paragraph: every output matched the Go engine's row for row (38 output
+In one paragraph: every output matched the Go engine's row for row (39 output
 comparisons, scd2 across 5,350,000 versions); Polars and DuckDB are fastest on
 every query shape except Postgres ingestion (a tie with Go), the Go engine is
 1.0 to 3.0x DuckDB on ten of eleven shapes and 4.0x on the quality gate, Spark
 in local mode is the slowest on all eleven and pays about 3.5 s of session start,
 and Spark is fastest on the Iceberg merge, which DuckDB and Polars cannot do.
-The Go engine cannot run the EBCDIC document (no file source) and the round found
-three Go bugs, listed in section 9 of the comparison.
+For ebcdic_ingest the Go column is the Artio two-stage pipeline: `snook-extract`
+decodes the copybook file to Parquet (15.6 s default, 3.13 s with 12 decode workers),
+the engine reads that Parquet and writes the Spark run's target (3.2 to 3.5 s); the two
+stage times are reported side by side and sum to 6,618 ms ("sequential today", 1.6x
+Spark's 4,222 ms Cobrix stage) with the 12-way decode, because the hand-off is Parquet
+files today. The designed hand-off is a stream, whose wall time would be bounded by the
+slower stage; that is not measured. The round found three Go bugs, listed in section 9
+of the comparison.
 
 ## What it means for the engine
 

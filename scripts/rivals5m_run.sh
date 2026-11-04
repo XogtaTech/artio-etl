@@ -6,6 +6,9 @@
 #   scripts/rivals5m_run.sh prep            # inputs, jars, the Postgres container
 #   scripts/rivals5m_run.sh run             # every shape, sequentially
 #   SHAPES="scalar_wide quality_gate" scripts/rivals5m_run.sh run
+#   scripts/rivals5m_run.sh run --snook-extract /path/to/snook-extract   # adds the EBCDIC extract+engine pipeline
+#                                                                       # (or SNOOK_EXTRACT=/path); without it that
+#                                                                       # stage is skipped with a message
 #   scripts/rivals5m_run.sh profile <shape> # a CPU-profiled Go run (pprof top printed)
 #   scripts/rivals5m_run.sh clean           # remove the container and volume by name
 #
@@ -31,6 +34,7 @@ PGNAME=rivals5m-pg
 PGVOL=rivals5m-pgdata
 export DOCKER_HOST=${DOCKER_HOST:-unix:///home/artio/.colima/default/docker.sock}
 SHAPES=${SHAPES:-scalar_wide scalar_extra filter_heavy window_wide aggregate_wide explode_agg join_window_agg everything quality_gate ebcdic_ingest postgres_ingest postgres_join_agg scd2_merge}
+SNOOK_EXTRACT=${SNOOK_EXTRACT:-}
 SHUFFLE=${SHUFFLE:-24}
 DRIVER_MEM=${DRIVER_MEM:-12g}
 mkdir -p "$SCRATCH" "$RES" "$ROOT/out"
@@ -137,6 +141,34 @@ mfconv_run() {
   echo "mainframeconv $label done"
 }
 
+# extract_run <label> <workers>: stage one of the Artio EBCDIC pipeline. snook-extract decodes the
+# copybook-described file to Parquet (and writes its manifest); one process per rep, like mfconv_run.
+# Fixed-length records, so -decode-workers applies; 0 is the default single-core decode.
+extract_run() {
+  label=$1; workers=$2
+  for rep in $(seq 0 $((REPS - 1))); do
+    rm -rf "$ROOT/extracted/$label"; mkdir -p "$ROOT/extracted/$label"
+    /usr/bin/time -l "$SNOOK_EXTRACT" unload -copybook bench/rivals5m/layouts/txn.cpy -data "$ROOT/ebcdic/txn.dat" \
+      -encoding ebcdic -record-format fixed -decode-workers "$workers" -table txn \
+      -out "$ROOT/extracted/$label/txn.parquet" -manifest "$ROOT/extracted/$label/txn.manifest.json" > /dev/null 2> "$RES/log-extract-$label.time"
+    printf 'ebcdic_ingest\t%s\textract\t%s\t%s\t%s\n' "$label" "$rep" "$ROWS" "$(wall "$RES/log-extract-$label.time")" >> "$RES/go.tsv"
+    printf 'ebcdic_ingest\t%s\t%s\n' "$label" "$(rss "$RES/log-extract-$label.time")" >> "$RES/rss.tsv"
+  done
+  echo "snook-extract $label done"
+}
+
+# extract_engine <label> <workers>: both stages. The extract's Parquet is registered as the Iceberg table
+# lake.bench.txn_extract (zero copy, TestRivals5mRegister: the engine reads Parquet through a catalog),
+# then ebcdic_ingest_engine.pipeline.json casts and writes the target the Spark run writes. Today the
+# hand-off is the files, so the two stage times add up; the designed hand-off is a stream.
+extract_engine() {
+  label=$1; workers=$2
+  extract_run "x$label" "$workers"
+  # the register step is a mode of the runner test binary built by prep
+  R5M_REGISTER=$ROOT/extracted/x$label R5M_DIR=$ROOT/lake-extract-$label "$SCRATCH/runner.test" -test.run Rivals5mRegister -test.count=1 > /dev/null
+  go_run ebcdic_ingest "xengine$label" "$DOCS/ebcdic_ingest_engine.pipeline.json" "$ROOT/lake-extract-$label"
+}
+
 compare() { # engine reference [shape]
   $PY scripts/rivals5m_compare.py --root $ROOT --engine "$1" --reference "$2" --shapes "$3" --result-tsv "$RES/match.tsv" | tee -a "$RES/compare.log" || true
 }
@@ -152,6 +184,13 @@ run_shape() {
       DEC=$ROOT/decoded/mfconv1/txn.parquet
       duck_run ebcdic_ingest_step2 --decoded "$DEC"
       polars_run ebcdic_ingest_step2 --decoded "$DEC"
+      if [ -n "$SNOOK_EXTRACT" ] && [ -x "$SNOOK_EXTRACT" ]; then
+        extract_engine 1 0
+        extract_engine 12 12
+        # out/go now holds the engine stage's output (12-way input); it is gated against the reference below
+      else
+        echo "skip: ebcdic_ingest extract+engine (no --snook-extract <binary> / SNOOK_EXTRACT)" >&2
+      fi
       spark_run ebcdic_ingest "$DOCS/ebcdic_ingest.pipeline.json" ""
       ;;
     scd2_merge)
@@ -177,6 +216,8 @@ run_shape() {
   esac
   if [ "$shape" = ebcdic_ingest ]; then
     compare duckdb duckdb ebcdic_ingest; compare spark duckdb ebcdic_ingest; compare polars duckdb ebcdic_ingest
+    # out/go is the engine stage's output when --snook-extract was given
+    [ -d "$ROOT/out/go" ] && compare go duckdb ebcdic_ingest
   else
     compare spark go "$shape"; compare duckdb go "$shape"; compare polars go "$shape"
   fi
@@ -192,6 +233,14 @@ case ${1:-} in
     REPS=3 go_run "$shape" go4w-prof "$DOCS/$shape.pipeline.json" $ROOT/lake
     go tool pprof -top -nodecount=25 "$SCRATCH/runner.test" "$ROOT/prof/$shape.prof" 2>/dev/null | head -40
     ;;
-  run) for s in $SHAPES; do run_shape "$s"; done ;;
+  run)
+    shift
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --snook-extract) SNOOK_EXTRACT=$2; shift 2 ;;
+        *) echo "unknown option $1" >&2; exit 2 ;;
+      esac
+    done
+    for s in $SHAPES; do run_shape "$s"; done ;;
   *) echo "usage: $0 prep|run|profile <shape>|clean" >&2; exit 2 ;;
 esac
