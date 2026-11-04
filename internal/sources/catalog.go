@@ -232,6 +232,10 @@ func openCatalog(ctx context.Context, name string, def CatalogDef) (icecatalog.C
 	if err != nil {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: catalog %q: %v", name, err)
 	}
+	if kind == "hadoop" {
+		// See hadoopCommitMu: its commit is not a compare-and-swap.
+		return serializedCommits{cat}, nil
+	}
 	return cat, nil
 }
 

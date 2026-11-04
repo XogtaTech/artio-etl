@@ -152,6 +152,24 @@ func codeSet(codes []string) map[string]bool {
 // Table is the table as of the last load.
 func (s *CDCSink) Table() *icetable.Table { return s.tbl }
 
+// Catalog and Identifier are where the table lives, for maintenance that
+// commits to it on its own.
+func (s *CDCSink) Catalog() icecatalog.Catalog     { return s.cat }
+func (s *CDCSink) Identifier() icetable.Identifier { return s.ident }
+
+// DataAndDeleteFiles are how many data files and delete files the current
+// snapshot has, from its summary (no manifest is read). ok is false for a table
+// with no snapshot or a summary that does not say.
+func (s *CDCSink) DataAndDeleteFiles() (data, deletes int, ok bool) {
+	snap := s.tbl.CurrentSnapshot()
+	if snap == nil || snap.Summary == nil {
+		return 0, 0, false
+	}
+	d, err1 := strconv.Atoi(snap.Summary.Properties["total-data-files"])
+	e, err2 := strconv.Atoi(snap.Summary.Properties["total-delete-files"])
+	return d, e, err1 == nil && err2 == nil
+}
+
 // Fields are the columns the table holds.
 func (s *CDCSink) Fields() []frame.Field { return s.fields }
 
@@ -238,8 +256,46 @@ func (s *CDCSink) Empty() bool {
 // f carries the projected rows, one per key, with the operation column set;
 // truncated says the table was emptied before them.
 func (s *CDCSink) Apply(ctx context.Context, f *frame.Frame, truncated bool, offset cdc.Offset) (*MergeResult, error) {
+	var head int64
+	for attempt := 0; ; attempt++ {
+		res, err := s.applyOnce(ctx, f, truncated, offset, &head)
+		if err == nil || attempt >= commitRetries || !s.lostRace(ctx, head) {
+			return res, err
+		}
+		// Someone else committed to the table while this batch was being
+		// built, and this commit lost to it: a maintenance pass from another
+		// process, or a second writer. Nothing of this batch is in the table
+		// (a commit is one atomic metadata swap), so the batch is built again
+		// from the table as it now is. The one case where it could already be
+		// there is a commit whose reply was lost, which the offset settles.
+		if o, ok, oerr := s.Offset(); oerr == nil && ok && o.Covers(offset) {
+			return &MergeResult{Table: s.ident[len(s.ident)-1]}, nil
+		}
+	}
+}
+
+// commitRetries bounds how many times a batch is rebuilt after losing a commit
+// to another writer.
+const commitRetries = 8
+
+// lostRace says whether the table's current snapshot is no longer the one an
+// attempt started from.
+func (s *CDCSink) lostRace(ctx context.Context, startedAt int64) bool {
+	t, err := s.cat.LoadTable(ctx, s.ident)
+	if err != nil {
+		return false
+	}
+	snap := t.CurrentSnapshot()
+	return snap != nil && snap.SnapshotID != startedAt
+}
+
+func (s *CDCSink) applyOnce(ctx context.Context, f *frame.Frame, truncated bool, offset cdc.Offset, head *int64) (*MergeResult, error) {
 	if err := s.Reload(ctx); err != nil {
 		return nil, err
+	}
+	*head = 0
+	if snap := s.tbl.CurrentSnapshot(); snap != nil {
+		*head = snap.SnapshotID
 	}
 	prepared, err := s.prepare(ctx, f)
 	if err != nil {
