@@ -33,6 +33,21 @@ fi
 echo "== vet"
 go vet ./...
 
+echo "== vet -tags odbcsql"
+# The ODBC build flavour (DB2, Teradata) is CGO and needs the unixODBC headers;
+# the default build must not. Vet it where the headers are (found on the usual
+# paths, or through CGO_CFLAGS), say so where they are not.
+odbc_inc=""
+for d in /opt/homebrew/include /usr/local/include /usr/include; do
+	if [ -f "$d/sql.h" ]; then odbc_inc=$d; break; fi
+done
+if [ -n "$odbc_inc" ] && command -v cc >/dev/null 2>&1; then
+	odbc_lib=$(dirname "$odbc_inc")/lib
+	CGO_ENABLED=1 CGO_CFLAGS="${CGO_CFLAGS:--I$odbc_inc}" CGO_LDFLAGS="${CGO_LDFLAGS:--L$odbc_lib}" go vet -tags odbcsql ./...
+else
+	echo "   SKIPPED: no unixODBC headers (sql.h) or C compiler; the odbcsql flavour was not vetted"
+fi
+
 echo "== build"
 # Into a temporary directory: `go build ./...` writes a binary beside every
 # main package, and a gate that leaves the working tree dirty is one whose
@@ -80,6 +95,9 @@ cat <<'GAPS'
 
 == passed. what this gate does not cover:
 
+  - The ODBC build flavour (-tags odbcsql: DB2, Teradata) beyond vet, and
+    never against a DB2 or Teradata. Its connection-string and quoting
+    logic is unit tested in the default build.
   - The live databases. Every source adapter is tested against fixtures and
     the Iceberg paths against a real catalog in a temp warehouse, but no
     Postgres, MySQL, SQL Server, Snowflake or Databricks is reached from here.

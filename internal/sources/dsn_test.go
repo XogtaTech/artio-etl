@@ -65,6 +65,41 @@ func TestNativeURLsMapToDriverDSNs(t *testing.T) {
 			want:   "sqlserver://etl:pw@warehouse.internal?database=synapse",
 		},
 		{
+			name: "oracle service name, credentials from properties",
+			conn: contract.Connection{
+				URL:        "oracle://db.internal:1521/FREEPDB1",
+				Properties: props(map[string]string{"user": "etl", "password": "pw"}),
+			},
+			driver: "oracle",
+			want:   "oracle://etl:pw@db.internal:1521/FREEPDB1",
+		},
+		{
+			name:   "oracle with credentials in the URL",
+			conn:   contract.Connection{URL: "oracle://etl:pw@db.internal:1521/ORCL?TIMEOUT=30"},
+			driver: "oracle",
+			want:   "oracle://etl:pw@db.internal:1521/ORCL?TIMEOUT=30",
+		},
+		{
+			name:   "oracle thin JDBC spelling",
+			conn:   contract.Connection{URL: "jdbc:oracle:thin:@//db.internal:1521/FREEPDB1", Properties: props(map[string]string{"user": "etl", "password": "pw"})},
+			driver: "oracle",
+			want:   "oracle://etl:pw@db.internal:1521/FREEPDB1",
+		},
+		{
+			name:   "oracle thin JDBC without the slashes",
+			conn:   contract.Connection{URL: "jdbc:oracle:thin:@db.internal:1521/FREEPDB1", Properties: props(map[string]string{"user": "etl", "password": "pw"})},
+			driver: "oracle",
+			want:   "oracle://etl:pw@db.internal:1521/FREEPDB1",
+		},
+		{
+			// A common user's name starts C## and the # would begin a URL
+			// fragment if it were not escaped on the way out.
+			name:   "oracle common user",
+			conn:   contract.Connection{URL: "oracle://db.internal:1521/FREE", Properties: props(map[string]string{"user": "C##LOGMINER", "password": "p@ss:w/rd"})},
+			driver: "oracle",
+			want:   "oracle://C%23%23LOGMINER:p%40ss%3Aw%2Frd@db.internal:1521/FREE",
+		},
+		{
 			name: "snowflake account host with path and warehouse",
 			conn: contract.Connection{
 				URL:        "snowflake://acct.snowflakecomputing.com/finance/public?warehouse=ETL",
@@ -149,11 +184,11 @@ func TestSemicolonParametersNormaliseIntoTheQuery(t *testing.T) {
 }
 
 func TestAnUnknownSchemeNamesWhatIsSupported(t *testing.T) {
-	_, _, err := dsn(contract.Connection{URL: "oracle://db.internal:1521/XE"})
+	_, _, err := dsn(contract.Connection{URL: "informix://db.internal:9088/SAMPLE"})
 	if err == nil || !strings.Contains(err.Error(), "CONNECTION_UNAVAILABLE") {
 		t.Fatalf("an unsupported dialect must be refused before a row is read: %v", err)
 	}
-	for _, dialect := range []string{"clickhouse", "snowflake", "databricks", "trino"} {
+	for _, dialect := range []string{"clickhouse", "snowflake", "databricks", "trino", "oracle"} {
 		if !strings.Contains(err.Error(), dialect) {
 			t.Errorf("error should name supported dialects, missing %q: %v", dialect, err)
 		}
@@ -195,5 +230,27 @@ func TestMySQLPasswordWithSeparatorsSurvives(t *testing.T) {
 	}
 	if cfg.Addr != "db.internal:3306" || cfg.DBName != "finance" || cfg.User != "etl" {
 		t.Errorf("addr/db/user = %q/%q/%q", cfg.Addr, cfg.DBName, cfg.User)
+	}
+}
+
+func TestOracleConnectionsNeedAHostAndAServiceName(t *testing.T) {
+	for _, url := range []string{"oracle://db.internal:1521", "oracle://db.internal:1521/", "oracle:///FREE"} {
+		_, _, err := dsn(contract.Connection{URL: url})
+		if err == nil || !strings.Contains(err.Error(), "CONNECTION_UNAVAILABLE") || !strings.Contains(err.Error(), "service name") {
+			t.Errorf("%s: %v", url, err)
+		}
+	}
+}
+
+func TestOracleDSNRoundTripsTheCommonUser(t *testing.T) {
+	got, err := OracleDSN(contract.Connection{URL: "oracle://db.internal:1521/FREE", Properties: props(map[string]string{"user": "C##LOGMINER", "password": "pw"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "oracle://C%23%23LOGMINER:pw@db.internal:1521/FREE" {
+		t.Errorf("dsn = %s", got)
+	}
+	if _, err := OracleDSN(contract.Connection{URL: "postgres://u:p@h/db"}); err == nil {
+		t.Error("a postgres URL is not an oracle connection")
 	}
 }
