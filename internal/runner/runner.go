@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/xogtatech/snook-etl/internal/cdc"
 	"strings"
 	"time"
 
@@ -143,6 +144,17 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	// progress view left saying "running" after the process has gone is worse
 	// than no view at all.
 	defer func() { opts.Progress.Finish(res.Status) }()
+
+	// A change stream has no end for a run to reach.
+	if doc.HasCDC() {
+		for _, b := range doc.Pipeline.Blocks {
+			if b.IsCDC() {
+				return fail(res, started, cdc.ErrRequiresServe, "", fmt.Errorf(
+					"block %q reads a change log, which runs until it is stopped; run this document with `snook-etl serve --file <document>` "+
+						"(or `snook-etl replay` to re-stream from a position), not `run`", b.Name))
+			}
+		}
+	}
 
 	// Declare the whole shape before any of it runs. A watcher that connects
 	// during the first read would otherwise see an empty panel until a source

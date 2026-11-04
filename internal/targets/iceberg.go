@@ -109,6 +109,22 @@ type MergeSpec struct {
 	// each key's open row is closed and reopened even when nothing about it
 	// changed, so a daily load makes a year of identical versions.
 	TrackedColumns []string
+
+	// The fields below are set by the change-data-capture sink and by nothing
+	// else. They let one commit carry what a stream needs to be exactly-once:
+	// the position the data reaches, written in the same atomic Iceberg commit
+	// as the rows it belongs to.
+
+	// SnapshotProps are put in the summary of every snapshot the merge makes.
+	SnapshotProps iceberg.Properties
+	// TableProps are set on the table in the same commit.
+	TableProps iceberg.Properties
+	// TruncateFirst deletes every row of the table before the merge applies,
+	// in the same commit. Replace retention only.
+	TruncateFirst bool
+	// DropOperation removes Deletes.OperationColumn from the rows a replace
+	// merge writes: the column says what to do with a row and is no part of it.
+	DropOperation bool
 }
 
 // Completeness values. The distinction only matters for what absence means,
@@ -322,6 +338,13 @@ func MergeIceberg(ctx context.Context, tbl *icetable.Table, f *frame.Frame, spec
 		if err != nil {
 			return nil, err
 		}
+	} else if spec.Deletes != nil {
+		// A replace merge that is told which rows are deletions removes those
+		// keys and writes the rest: the key of a deleted row supersedes what
+		// the table holds, and the row itself is not written back.
+		if toWrite, err = withoutDeletes(f, spec); err != nil {
+			return nil, err
+		}
 	}
 
 	res := &MergeResult{
@@ -343,6 +366,20 @@ func MergeIceberg(ctx context.Context, tbl *icetable.Table, f *frame.Frame, spec
 	// miss it, and the writer panics on a zero-row record rather than writing
 	// an empty file.
 	if toWrite.NumRows() == 0 {
+		// A replace merge of nothing but deletions still has something to do:
+		// the keys leave the table. A merge that does nothing at all commits
+		// only what the caller asked to be committed with it.
+		if spec.Retention == RetainNothing && (supersede.NumRows() > 0 || spec.TruncateFirst) {
+			switch encoding {
+			case MergeOnRead:
+				return res, mergeOnRead(ctx, tbl, supersede, nil, spec, res)
+			default:
+				return res, copyOnWrite(ctx, tbl, supersede, nil, spec)
+			}
+		}
+		if len(spec.TableProps) > 0 {
+			return res, commitProps(ctx, tbl, spec)
+		}
 		return res, nil
 	}
 
@@ -354,6 +391,51 @@ func MergeIceberg(ctx context.Context, tbl *icetable.Table, f *frame.Frame, spec
 	default:
 		return res, copyOnWrite(ctx, tbl, supersede, rdr, spec)
 	}
+}
+
+// commitProps commits table properties alone: a merge that changed no row
+// still has to record how far its stream has got.
+func commitProps(ctx context.Context, tbl *icetable.Table, spec MergeSpec) error {
+	txn := tbl.NewTransaction()
+	if err := txn.SetProperties(spec.TableProps); err != nil {
+		return fmt.Errorf("WRITE_FAILED: %v", err)
+	}
+	if _, err := txn.Commit(ctx); err != nil {
+		return fmt.Errorf("WRITE_FAILED: %v", err)
+	}
+	return nil
+}
+
+// withoutDeletes is the rows of f that are not deletions, minus the operation
+// column when the merge says to drop it.
+func withoutDeletes(f *frame.Frame, spec MergeSpec) (*frame.Frame, error) {
+	opIdx := indexOfField(f, spec.Deletes.OperationColumn)
+	if opIdx < 0 {
+		return nil, fmt.Errorf("UNKNOWN_OPERATION_COLUMN: %q is not a column of the frame being merged", spec.Deletes.OperationColumn)
+	}
+	var fields []frame.Field
+	var keep []int
+	for i, fl := range f.Fields {
+		if spec.DropOperation && i == opIdx {
+			continue
+		}
+		fields = append(fields, fl)
+		keep = append(keep, i)
+	}
+	out := frame.NewSized(fields, f.NumRows())
+	row := make([]frame.Value, len(fields))
+	for r := 0; r < f.NumRows(); r++ {
+		if spec.Deletes.isDelete(f, r) {
+			continue
+		}
+		for j, i := range keep {
+			row[j] = f.Col(i).At(r)
+		}
+		if err := out.Append(row); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // copyOnWrite replaces the rows the batch supersedes and adds the batch, as one
@@ -369,11 +451,28 @@ func copyOnWrite(ctx context.Context, tbl *icetable.Table, incoming *frame.Frame
 		return err
 	}
 	txn := tbl.NewTransaction()
-	if err := txn.Overwrite(ctx, rdr, nil, icetable.WithOverwriteFilter(filter)); err != nil {
-		return fmt.Errorf("WRITE_FAILED: copy-on-write overwrite: %v", err)
+	if spec.TruncateFirst {
+		if err := txn.Delete(ctx, iceberg.AlwaysTrue{}, spec.SnapshotProps); err != nil {
+			return fmt.Errorf("WRITE_FAILED: truncate: %v", err)
+		}
 	}
-	if err := rdr.Err(); err != nil {
-		return err
+	if rdr == nil {
+		// Nothing to write back: the keys the batch names are removed.
+		if err := txn.Delete(ctx, filter, spec.SnapshotProps); err != nil {
+			return fmt.Errorf("WRITE_FAILED: copy-on-write delete: %v", err)
+		}
+	} else {
+		if err := txn.Overwrite(ctx, rdr, spec.SnapshotProps, icetable.WithOverwriteFilter(filter)); err != nil {
+			return fmt.Errorf("WRITE_FAILED: copy-on-write overwrite: %v", err)
+		}
+		if err := rdr.Err(); err != nil {
+			return err
+		}
+	}
+	if len(spec.TableProps) > 0 {
+		if err := txn.SetProperties(spec.TableProps); err != nil {
+			return fmt.Errorf("WRITE_FAILED: %v", err)
+		}
 	}
 	if _, err := txn.Commit(ctx); err != nil {
 		return fmt.Errorf("WRITE_FAILED: %v", err)
@@ -398,6 +497,11 @@ func mergeOnRead(ctx context.Context, tbl *icetable.Table, incoming *frame.Frame
 	}
 
 	txn := tbl.NewTransaction()
+	if spec.TruncateFirst {
+		if err := txn.Delete(ctx, iceberg.AlwaysTrue{}, spec.SnapshotProps); err != nil {
+			return fmt.Errorf("WRITE_FAILED: truncate: %v", err)
+		}
+	}
 
 	// The delete carries only the key columns: it identifies rows to supersede,
 	// and any other column in it would be read as part of the match.
@@ -433,16 +537,23 @@ func mergeOnRead(ctx context.Context, tbl *icetable.Table, incoming *frame.Frame
 	// them afterwards. Committing the delta first leaves the append above it,
 	// where the delete cannot reach.
 	if len(deletes) > 0 {
-		if err := txn.NewRowDelta(nil).AddDeletes(deletes...).Commit(ctx); err != nil {
+		if err := txn.NewRowDelta(spec.SnapshotProps).AddDeletes(deletes...).Commit(ctx); err != nil {
 			return fmt.Errorf("WRITE_FAILED: row delta: %v", err)
 		}
 	}
 
-	if err := txn.Append(ctx, rdr, nil); err != nil {
-		return fmt.Errorf("WRITE_FAILED: %v", err)
+	if rdr != nil {
+		if err := txn.Append(ctx, rdr, spec.SnapshotProps); err != nil {
+			return fmt.Errorf("WRITE_FAILED: %v", err)
+		}
+		if err := rdr.Err(); err != nil {
+			return fmt.Errorf("WRITE_FAILED: %v", err)
+		}
 	}
-	if err := rdr.Err(); err != nil {
-		return fmt.Errorf("WRITE_FAILED: %v", err)
+	if len(spec.TableProps) > 0 {
+		if err := txn.SetProperties(spec.TableProps); err != nil {
+			return fmt.Errorf("WRITE_FAILED: %v", err)
+		}
 	}
 	if _, err := txn.Commit(ctx); err != nil {
 		return fmt.Errorf("WRITE_FAILED: %v", err)

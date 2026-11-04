@@ -100,13 +100,13 @@ func TestNewFeaturesDeclareTheVersionThatIntroducedThem(t *testing.T) {
 // version made every Iceberg pipeline unrunnable here even though the engine
 // reads them; what it cannot honour is refused by name instead.
 func TestEveryDeclaredContractVersionIsRead(t *testing.T) {
-	for _, v := range []string{"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"} {
+	for _, v := range []string{"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9"} {
 		raw := strings.Replace(validDoc, `"version": "1.0"`, `"version": "`+v+`"`, 1)
 		if _, err := Parse([]byte(raw)); err != nil {
 			t.Errorf("version %s was refused: %v", v, err)
 		}
 	}
-	raw := strings.Replace(validDoc, `"version": "1.0"`, `"version": "1.9"`, 1)
+	raw := strings.Replace(validDoc, `"version": "1.0"`, `"version": "2.0"`, 1)
 	if _, err := Parse([]byte(raw)); err == nil {
 		t.Error("an undefined version was accepted")
 	}

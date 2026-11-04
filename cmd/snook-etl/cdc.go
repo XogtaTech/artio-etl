@@ -1,0 +1,97 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/XogtaTech/snook-secrets"
+
+	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/guards"
+	"github.com/xogtatech/snook-etl/internal/runner"
+	"github.com/xogtatech/snook-etl/internal/sources"
+)
+
+type cdcFlags struct {
+	connFile, catFile, from string
+	batchRows, queue        int
+	batchEvery              time.Duration
+	listen                  string
+	untilCaughtUp           bool
+	params                  guards.Params
+}
+
+// runCDC is serve, stream, replay and cdc status: the commands for a document
+// whose blocks read a change log.
+func runCDC(cmd string, doc *contract.Document, f cdcFlags) {
+	if !doc.HasCDC() {
+		fatal(cdc.ErrNoCDCBlock, fmt.Sprintf("%s: the document has no cdc block; `snook-etl run` is the command for it", cmd))
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var cats sources.Catalogs
+	if f.catFile == "" {
+		fatal("MISSING_ARGUMENT", "--catalogs-file is required: a cdc block merges into an Iceberg table")
+	}
+	raw, err := os.ReadFile(f.catFile)
+	if err != nil {
+		fatalErr(err)
+	}
+	if err := json.Unmarshal(raw, &cats); err != nil {
+		fatal("MALFORMED_CATALOGS", err.Error())
+	}
+	if err := cats.Resolve(ctx, secrets.FromEnv()); err != nil {
+		fatalErr(err)
+	}
+	opts := runner.Options{Catalogs: cats, Params: f.params, Ctx: ctx}
+
+	if cmd == "cdc status" {
+		st, err := runner.CDCStatus(ctx, doc, opts)
+		if err != nil {
+			fatalErr(err)
+		}
+		out, _ := json.MarshalIndent(st, "", "  ")
+		fmt.Println(string(out))
+		return
+	}
+
+	if f.connFile == "" {
+		fatal("MISSING_ARGUMENT", "--connections-file is required to "+cmd)
+	}
+	conns, err := contract.LoadConnections(f.connFile)
+	if err != nil {
+		fatalErr(err)
+	}
+	if err := conns.Resolve(ctx, secrets.FromEnv()); err != nil {
+		fatalErr(err)
+	}
+	opts.Connections = conns
+	if cmd == "replay" && f.from == "" {
+		fatal("MISSING_ARGUMENT", "replay needs --from <offset|time>")
+	}
+	if cmd != "replay" && f.from != "" {
+		fatal("USAGE", "--from belongs to replay")
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	err = runner.Serve(ctx, doc, runner.CDCOptions{
+		Options:          opts,
+		Batch:            cdc.BatchOptions{MaxRows: f.batchRows, MaxWait: f.batchEvery},
+		QueueDepth:       f.queue,
+		Listen:           f.listen,
+		Log:              log,
+		From:             f.from,
+		ExitWhenCaughtUp: f.untilCaughtUp,
+	})
+	if err != nil {
+		fatalErr(err)
+	}
+	log.Info("stopped")
+}

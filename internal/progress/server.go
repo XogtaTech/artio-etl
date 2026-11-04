@@ -24,6 +24,13 @@ import (
 // watched a function of the tick rather than of the data, which is what keeps
 // this safe to leave on.
 func Serve(ctx context.Context, addr string, c *Collector, every time.Duration) (string, error) {
+	return ServeWith(ctx, addr, c, every, nil)
+}
+
+// ServeWith is Serve with more routes on the same listener: the resident cdc
+// service adds /healthz and /metrics beside /progress rather than opening a
+// second port.
+func ServeWith(ctx context.Context, addr string, c *Collector, every time.Duration, extra func(*http.ServeMux)) (string, error) {
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return "", fmt.Errorf("progress: cannot listen on %s: %w", addr, err)
@@ -37,6 +44,9 @@ func Serve(ctx context.Context, addr string, c *Collector, every time.Duration) 
 		stream(r.Context(), w, c, every)
 	})
 
+	if extra != nil {
+		extra(mux)
+	}
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()

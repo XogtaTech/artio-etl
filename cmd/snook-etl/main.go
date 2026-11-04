@@ -46,8 +46,27 @@ func main() {
 		fmt.Println(version.String("snook-etl"))
 		os.Exit(0)
 	}
+	args := os.Args[2:]
+	// `cdc status <document>`: a verb with a verb. The document may also come
+	// first, as in `serve <document> --flag`, which is how the resident
+	// commands read; every command still takes --file.
+	if cmd == "cdc" {
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+			fatal("USAGE", "snook-etl cdc status <document>")
+		}
+		cmd, args = "cdc "+args[0], args[1:]
+	}
+	positional := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		positional, args = args[0], args[1:]
+	}
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	file := fs.String("file", "", "pipeline document")
+	from := fs.String("from", "", "replay: where to re-stream from, an offset (0/16B3748) or an RFC 3339 time")
+	batchRows := fs.Int("batch-rows", 0, "serve: changes after which a batch is cut at the next transaction boundary; 0 is 10000")
+	batchEvery := fs.Duration("batch-interval", 0, "serve: how long a batch may wait for more transactions; 0 is 1s")
+	queueDepth := fs.Int("queue", 0, "serve: batches that may wait between the source and the table; 0 is 4")
+	untilCaughtUp := fs.Bool("exit-when-caught-up", false, "serve, replay: stop once the table has everything the source has")
 	connFile := fs.String("connections-file", "", "connections file")
 	catFile := fs.String("catalogs-file", "", "catalogs file, needed for iceberg sources")
 	warehouse := fs.String("warehouse", "", "output root for landed files")
@@ -97,7 +116,10 @@ func main() {
 			"is the one holding a core: go tool pprof -top <binary> <file>")
 	var params paramFlag
 	fs.Var(&params, "param", "run parameter as name=value; repeat for more")
-	_ = fs.Parse(os.Args[2:])
+	_ = fs.Parse(args)
+	if *file == "" && positional != "" {
+		*file = positional
+	}
 
 	if *cpuProfile != "" {
 		f, err := os.Create(*cpuProfile)
@@ -157,6 +179,9 @@ func main() {
 		// cannot honour. Answering only the first would send an operator to
 		// `run` for the same answer `validate` already had.
 		if err := runner.Check(doc); err != nil {
+			fatalErr(err)
+		}
+		if err := runner.CheckCDC(doc); err != nil {
 			fatalErr(err)
 		}
 		fmt.Printf("%s is valid\n", doc.Pipeline.Name)
@@ -287,6 +312,13 @@ func main() {
 			os.Exit(1)
 		}
 
+	case "serve", "stream", "replay", "cdc status":
+		runCDC(cmd, doc, cdcFlags{
+			connFile: *connFile, catFile: *catFile, from: *from, batchRows: *batchRows,
+			batchEvery: *batchEvery, queue: *queueDepth, listen: *progressAddr, untilCaughtUp: *untilCaughtUp,
+			params: guards.Params(params),
+		})
+
 	default:
 		usage()
 		os.Exit(2)
@@ -314,6 +346,9 @@ func printPlan(doc *contract.Document) {
 	fmt.Printf("pipeline %s (contract %s)\n", doc.Pipeline.Name, doc.Version)
 	for _, b := range doc.Pipeline.Blocks {
 		src := b.Source.Table
+		if b.IsCDC() {
+			src = b.Source.Driver + " " + b.Source.CDCTable()
+		}
 		if b.Source.Mode == "sql" {
 			src = "(query)"
 		}
@@ -456,5 +491,10 @@ func usage() {
   snook-etl run      --file p.json --connections-file connections.json \
                      --warehouse ./warehouse [--catalogs-file catalogs.json]
                      [--format csv|jsonl|parquet] [--manifest-dir m] [--dry-run] [--metrics-push url]
+  snook-etl serve    <document> --connections-file connections.json --catalogs-file catalogs.json \\
+                     [--progress-addr 127.0.0.1:8780] [--batch-rows 10000] [--batch-interval 1s] [--queue 4]
+                     (a document with a cdc block; alias: stream. GET /healthz, /metrics)
+  snook-etl replay   <document> --from <offset|time> --connections-file ... --catalogs-file ...
+  snook-etl cdc status <document> --catalogs-file catalogs.json
   snook-etl metrics --manifest <run manifest> --metrics-push <pushgateway url>`)
 }

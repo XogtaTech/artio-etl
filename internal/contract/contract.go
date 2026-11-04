@@ -173,6 +173,64 @@ type Source struct {
 	// earlier run saw, or a history build can read the table as it stood
 	// before a later merge. Written as a string so it can be a `${param}`.
 	SnapshotID string `json:"snapshotId,omitempty"`
+
+	// The fields below belong to a `cdc` source (contract 1.9): a table read
+	// as a log of changes rather than as a set of rows. See CDC.
+	Driver string `json:"driver,omitempty"`
+	// Publication and Slot belong to the postgres cdc driver.
+	Publication string `json:"publication,omitempty"`
+	Slot        string `json:"slot,omitempty"`
+	// FullDocument is a mongodb source's policy for an update's full document:
+	// "updateLookup" (the default), "whenAvailable" or "required".
+	FullDocument string `json:"fullDocument,omitempty"`
+	// Snapshot is when the table's existing rows are read before the stream
+	// starts: "initial" (the default) reads them when the target holds no
+	// committed offset, "never" starts at the log's current end or at StartAt,
+	// and "when-needed" is initial, and also reads them again when the log no
+	// longer holds the position the target committed.
+	Snapshot string `json:"snapshot,omitempty"`
+	// StartAt is where a snapshot "never" stream begins: an offset or a time.
+	StartAt *StartAt `json:"startAt,omitempty"`
+	// OnNewColumn says what a column added to the source mid-stream does:
+	// "add" (the default) carries it into the target as a nullable column,
+	// "ignore" leaves the projection as declared.
+	OnNewColumn string `json:"onNewColumn,omitempty"`
+
+	// Topic and OnBadRecord belong to the kafka cdc driver, and so does the
+	// source's Format above when the kind is cdc: "debezium" (the Debezium
+	// JSON envelope) or "json" (a plain object per record). The topic is the
+	// table of a log with no tables; OnBadRecord is "fail" (the default) or
+	// "skip".
+	Topic       string `json:"topic,omitempty"`
+	OnBadRecord string `json:"onBadRecord,omitempty"`
+	// ConsumerGroup is an optional kafka consumer group the engine reports its
+	// committed offsets to, for observability. The offset of record is the
+	// target table's.
+	ConsumerGroup string `json:"consumerGroup,omitempty"`
+
+	// CaptureInstance and PollInterval belong to the sqlserver cdc driver.
+	// The capture instance is the SQL Server CDC change table the stream
+	// reads (default: the table's only one, or its newest); PollInterval is
+	// how often the change tables are polled, a Go duration (default 1s).
+	CaptureInstance string `json:"captureInstance,omitempty"`
+	PollInterval    string `json:"pollInterval,omitempty"`
+
+	// ServerID belongs to the mysql cdc driver: the replica id it registers
+	// with.
+	ServerID uint32 `json:"serverId,omitempty"`
+}
+
+// StartAt positions a cdc stream that takes no snapshot.
+type StartAt struct {
+	LSN       string `json:"lsn,omitempty"`
+	Timestamp string `json:"timestamp,omitempty"`
+	// Position is "earliest" or "latest", for a log whose positions are not
+	// text a person writes down (kafka).
+	Position string `json:"position,omitempty"`
+	// GTID and Binlog belong to mysql: a GTID set, or a file:position for a
+	// server without GTIDs.
+	GTID   string `json:"gtid,omitempty"`
+	Binlog string `json:"binlog,omitempty"`
 }
 
 // Column is a projected column, optionally transformed and renamed.
@@ -342,6 +400,22 @@ type Load struct {
 	DeletedFlag string `json:"deletedFlag,omitempty"`
 	// Deletes says how a deletion reaches this load.
 	Deletes *Deletes `json:"deletes,omitempty"`
+
+	// mode cdc: a keyed merge of a change feed, the shared schema's loadCdc.
+	// OperationColumn carries each row's operation code, Operations says which
+	// codes are inserts, updates and deletes, and DeleteMode is "hard" (the
+	// row is removed) or "soft" (the row stays, DeletedFlag set).
+	OperationColumn string      `json:"operationColumn,omitempty"`
+	SequenceColumn  string      `json:"sequenceColumn,omitempty"`
+	Operations      *Operations `json:"operations,omitempty"`
+	DeleteMode      string      `json:"deleteMode,omitempty"`
+}
+
+// Operations maps a change feed's codes to what they mean.
+type Operations struct {
+	Insert []string `json:"insert"`
+	Update []string `json:"update"`
+	Delete []string `json:"delete"`
 }
 
 // Deletes mirrors loadScd2.deletes: operation, absence or none.
@@ -384,7 +458,7 @@ func Parse(raw []byte) (*Document, error) {
 // The ladder, which the shared schema states: 1.1 quality, 1.2 when, 1.3 a
 // passthrough join, 1.4 groupBy/aggregates on a join, 1.5 Iceberg or Delta
 // sources, 1.6 an scd2 load declaring how deletes arrive, 1.7 aggregate
-// arguments, DISTINCT, a block limit and a block generator, 1.8 target guarantees.
+// arguments, DISTINCT, a block limit and a block generator, 1.8 target guarantees, 1.9 a `cdc` source.
 //
 // Every one of them is READ. A version this engine could not read at all would
 // refuse an Iceberg pipeline outright — Iceberg sources need 1.5, and this
@@ -395,7 +469,7 @@ func Parse(raw []byte) (*Document, error) {
 // quietly wrong.
 var supportedVersions = map[string]bool{
 	"1.0": true, "1.1": true, "1.2": true, "1.3": true, "1.4": true,
-	"1.5": true, "1.6": true, "1.7": true, "1.8": true,
+	"1.5": true, "1.6": true, "1.7": true, "1.8": true, "1.9": true,
 }
 
 // Validate checks the document's structure, returning the first typed error.
@@ -466,6 +540,10 @@ func (d *Document) Validate() error {
 			if b.Source.Table == "" {
 				return errAt("MISSING_TABLE", ptr+"/source/table",
 					"a governed table source needs a table")
+			}
+		case "cdc":
+			if err := b.validateCDC(ptr, d.Version); err != nil {
+				return err
 			}
 		default:
 			return errAt("UNSUPPORTED_SOURCE", ptr+"/source/kind",
@@ -603,7 +681,7 @@ func (d *Document) Validate() error {
 			return err
 		}
 	}
-	return nil
+	return d.validateCDCGraph()
 }
 
 // validateGenerator checks what the document alone can say about a block's

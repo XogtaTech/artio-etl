@@ -33,7 +33,7 @@ var supportedLoadModes = map[string]bool{"overwrite": true, "append": true}
 var supportedCatalogLoadModes = map[string]bool{"overwrite": true, "append": true, "scd2": true}
 
 // supportedSourceKinds are the sources it can read.
-var supportedSourceKinds = map[string]bool{"jdbc": true, "odbc": true, "iceberg": true}
+var supportedSourceKinds = map[string]bool{"jdbc": true, "odbc": true, "iceberg": true, "cdc": true}
 
 // Unsupported is the list of contract features a document needs that this
 // engine does not implement.
@@ -102,6 +102,11 @@ func Check(doc *contract.Document) error {
 	for i, t := range doc.Pipeline.Targets {
 		where := fmt.Sprintf("/pipeline/targets/%d", i)
 		if t.Catalog != "" || t.Format == "iceberg" {
+			// A cdc load is a stream's merge; only `serve` runs one, and
+			// the contract has already tied it to a cdc block.
+			if t.Load.Mode == "cdc" && doc.HasCDC() {
+				continue
+			}
 			if !supportedCatalogLoadModes[t.Load.Mode] {
 				bad = append(bad, fmt.Sprintf("load mode %q on an iceberg target at %s", t.Load.Mode, where))
 			}
