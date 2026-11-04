@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xogtatech.com/schemas/transform-registry.schema.json",
+  "title": "Transform registry",
+  "description": "Meta-schema for the generated transform registry. The catalog discovers candidates; the overlay is the allowlist. See docs/IMPLEMENTATION_BLUEPRINT.md §4.",
+  "type": "object",
+  "required": ["version", "sparkVersion", "functions"],
+  "properties": {
+    "version": { "type": "string", "pattern": "^1\\.0$" },
+    "sparkVersion": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$",
+      "description": "Major.minor of the Spark catalog this registry was generated from"
+    },
+    "functions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/function" }
+    },
+    "aggregates": {
+      "type": "array",
+      "description": "The closed aggregate vocabulary, reachable only from a join's `aggregates`. Kept apart from `functions` because ADR 0002 excludes aggregates from the transform path entirely: an aggregate in a block's column transform has no grouping to reduce over, and it must stay unreachable from there.",
+      "items": { "$ref": "#/$defs/aggregate" }
+    }
+  },
+  "additionalProperties": false,
+
+  "$defs": {
+    "jsonType": { "enum": ["string", "integer", "number", "boolean", "null"] },
+
+    "aggregate": {
+      "type": "object",
+      "description": "One aggregate the engine will dispatch through `F.call_function` over a grouped frame. The owning column is the implicit and only argument, so there is no argument metadata to carry.",
+      "required": ["name", "description", "returnType", "inputTypes", "enabled"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z_][a-z0-9_]*$",
+          "description": "Spark's canonical SQL name. It must be dispatchable by `F.call_function`, which rules out PySpark-only helpers such as `count_distinct`."
+        },
+        "description": { "type": "string", "minLength": 1 },
+        "returnType": { "type": "string", "minLength": 1 },
+        "inputTypes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Accepted types of the owning column"
+        },
+        "enabled": { "type": "boolean" },
+        "disabledReason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why a known aggregate is not exposed; required when enabled is false."
+        }
+      },
+      "allOf": [
+        {
+          "description": "A disabled aggregate states why, so the allowlist is reviewable.",
+          "if": { "properties": { "enabled": { "const": false } }, "required": ["enabled"] },
+          "then": { "required": ["disabledReason"] }
+        },
+        {
+          "description": "An enabled aggregate carries no disabled reason.",
+          "if": { "properties": { "enabled": { "const": true } }, "required": ["enabled"] },
+          "then": { "not": { "required": ["disabledReason"] } }
+        }
+      ],
+      "additionalProperties": false
+    },
+
+    "function": {
+      "type": "object",
+      "description": "Curated entries carry typed arguments and drive the block editor's form. Uncurated entries are catalog-known functions offered through the editor's custom option, where `signature` and `description` power autocomplete and hover.",
+      "required": ["name", "group", "description", "returnType", "inputTypes", "enabled"],
+      "properties": {
+        "curated": {
+          "type": "boolean",
+          "default": true,
+          "description": "Absent or true means a reviewed signature exists. False means the function is exposed only through the custom option."
+        },
+        "signature": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Spark's own usage string, shown on hover for uncurated functions."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z_][a-z0-9_]*$",
+          "description": "Spark's canonical SQL name. Uniqueness across the registry is a semantic rule, not expressible here."
+        },
+        "group": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "returnType": { "type": "string", "minLength": 1 },
+        "arguments": {
+          "type": "array",
+          "description": "Arguments after the owning column, which is implicit and never repeated here.",
+          "items": { "$ref": "#/$defs/argument" }
+        },
+        "inputTypes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Accepted types of the owning column"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Nondeterministic, aggregate, generator, window, session-dependent, file, network, and internal functions default to false."
+        },
+        "disabledReason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why a discovered function is not exposed; required when enabled is false."
+        }
+      },
+      "allOf": [
+        {
+          "description": "A disabled function states why, so the allowlist is reviewable.",
+          "if": { "properties": { "enabled": { "const": false } }, "required": ["enabled"] },
+          "then": { "required": ["disabledReason"] }
+        },
+        {
+          "description": "An enabled function carries no disabled reason.",
+          "if": { "properties": { "enabled": { "const": true } }, "required": ["enabled"] },
+          "then": { "not": { "required": ["disabledReason"] } }
+        },
+        {
+          "description": "A curated function carries reviewed argument metadata; the editor renders a typed form from it.",
+          "if": {
+            "anyOf": [
+              { "properties": { "curated": { "const": true } }, "required": ["curated"] },
+              { "not": { "required": ["curated"] } }
+            ]
+          },
+          "then": { "required": ["arguments"] }
+        },
+        {
+          "description": "An uncurated function has no reviewed arguments, so it must at least show Spark's signature.",
+          "if": { "properties": { "curated": { "const": false } }, "required": ["curated"] },
+          "then": {
+            "required": ["signature"],
+            "not": { "required": ["arguments"] }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+
+    "argument": {
+      "type": "object",
+      "required": ["name", "kind", "types", "required"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z_][a-z0-9_]*$" },
+        "kind": { "enum": ["literal", "column", "literal-or-column"] },
+        "types": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/jsonType" }
+        },
+        "required": { "type": "boolean" },
+        "variadic": {
+          "type": "boolean",
+          "description": "Only the final argument may be variadic; position is a semantic rule."
+        },
+        "enum": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": ["string", "integer", "number", "boolean", "null"] }
+        },
+        "minimum": { "type": "number" },
+        "maximum": { "type": "number" },
+        "pattern": { "type": "string", "format": "regex", "minLength": 1 },
+        "default": { "type": ["string", "integer", "number", "boolean", "null"] }
+      },
+      "allOf": [
+        {
+          "description": "A column argument carries no literal value constraints.",
+          "if": { "properties": { "kind": { "const": "column" } }, "required": ["kind"] },
+          "then": {
+            "allOf": [
+              { "not": { "required": ["enum"] } },
+              { "not": { "required": ["minimum"] } },
+              { "not": { "required": ["maximum"] } },
+              { "not": { "required": ["pattern"] } },
+              { "not": { "required": ["default"] } }
+            ]
+          }
+        },
+        {
+          "description": "A required argument cannot also carry a default.",
+          "if": { "properties": { "required": { "const": true } }, "required": ["required"] },
+          "then": { "not": { "required": ["default"] } }
+        }
+      ],
+      "additionalProperties": false
+    }
+  }
+}

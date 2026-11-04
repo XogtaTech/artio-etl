@@ -1,0 +1,6 @@
+{
+  "columns": [
+    { "name": "region_cd", "type": "string" },
+    { "name": "region_name", "type": "string" }
+  ]
+}

@@ -1,0 +1,26 @@
+Issue Type,Summary,Epic Name,Epic Link,Description
+Epic,M1 — Contract first,M1 — Contract first,,Finalize pipeline.schema.json v1; transform registry generated from Spark function catalog; example pipelines; engine validates and pretty-prints plans
+Epic,M2 — Engine core,M2 — Engine core,,"Sources (JDBC + Parquet), keep/drop, transforms, joins, append to Iceberg local catalog; dry-run mode as CI gate; golden-file tests"
+Epic,M3 — UI canvas,M3 — UI canvas,,Shell + canvas + column panel against discovery API; save/load JSON to Bitbucket
+Epic,M4 — Mainframe & SCD,M4 — Mainframe & SCD,,Cobrix/EBCDIC sources; copybook discovery; SCD2 merge writer; run manifests + Runs screen
+Epic,M5 — CDC & catalogs,M5 — CDC & catalogs,,CDC apply Iceberg-first; Polaris + Unity Catalog wiring; Delta append targets
+Epic,M6 — Setup,M6 — Setup,,Environment-aware installer; clean-machine end-to-end install → design → commit → run
+Story,Finalize pipeline.schema.json v1,,M1 — Contract first,Freeze v1 schema: parameters/blocks/joins/targets; unique-name and no-secrets rules
+Story,Generate transform registry from Spark catalog,,M1 — Contract first,"UI wrapper over existing Spark SQL functions (no reinvention): name, signature, grouping, per-argument constraints (type, allowed values, ranges, optionality); curated overlay"
+Story,Author 2-3 example pipelines,,M1 — Contract first,Examples validating against schema; used as golden test inputs and UI fixtures
+Story,Engine: fetch + validate + plan pretty-print,,M1 — Contract first,Bitbucket fetch at ref; JSON Schema validation; parameter check/substitution (Raaga additional metadata); DAG plan printer without execution
+Story,JDBC source reader (table + sql modes),,M2 — Engine core,Named-connection resolution; sql-mode pushdown; ODBC fallback only where JDBC unsupported
+Story,"Keep/drop, transforms, joins executor",,M2 — Engine core,Projection; registered-function transforms with argument-constraint revalidation; all SQL join types with filters
+Story,Auto-cache detection,,M2 — Engine core,Cache any dataframe referenced more than once; optional per-block override
+Story,Append/overwrite writer to Iceberg (local catalog),,M2 — Engine core,First target writer against a local Iceberg catalog
+Story,Dry-run mode (local driver),,M2 — Engine core,Simulate locations (local catalog/temp paths) and event emitters; schema-correct empty dataframes; wire as CI gate on pipeline PRs
+Story,App shell + theming,,M3 — UI canvas,"Sidebar, header, dark mode per xogtatech conventions (ui-conventions doc)"
+Story,Block canvas with join nodes,,M3 — UI canvas,Named dataframe blocks; join nodes producing named blocks; round-trip to JSON
+Story,Column panel with discovery,,M3 — UI canvas,Expand block → col/type/keep-drop/transform grid fed by on-demand discovery via API
+Story,Pipeline save/load via Bitbucket,,M3 — UI canvas,API commits JSON on save; list/fetch pipelines; hand-edited JSON renders correctly
+Story,Cobrix EBCDIC source + copybook discovery,,M4 — Mainframe & SCD,Copybook parse for discovery; Cobrix read path in engine
+Story,SCD2 merge writer,,M4 — Mainframe & SCD,Merge on keys; close-out on trackedColumns change; effectiveFrom versioning
+Story,Run manifests + Runs screen,,M4 — Mainframe & SCD,"Engine emits manifest (SHA, params, counts, durations); API stores; UI Runs screen"
+Story,CDC apply (Iceberg-first),,M5 — CDC & catalogs,Copy-on-write merge apply; Delta append-basic
+Story,Polaris + Unity Catalog wiring,,M5 — CDC & catalogs,Named catalog config resolution in engine and setup
+Story,Environment-aware installer,,M6 — Setup,"Detect environment; install Spark 4.2, JARs (Cobrix/Iceberg/Delta/JDBC), API service, UI bundle; wire configs"

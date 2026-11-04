@@ -1,0 +1,8 @@
+{
+  "columns": [
+    { "name": "cust_id", "type": "bigint" },
+    { "name": "email", "type": "string" },
+    { "name": "updated_dt", "type": "timestamp" },
+    { "name": "legacy_cd", "type": "string" }
+  ]
+}

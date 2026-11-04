@@ -1,0 +1,66 @@
+{
+  "version": "1.0",
+  "pipeline": {
+    "name": "customer_dim_load",
+    "description": "Customer SCD2 dimension load — JDBC CRM joined with mainframe accounts",
+    "parameters": [
+      { "name": "watermark", "type": "timestamp", "description": "Supplied by Raaga job additional metadata" }
+    ],
+    "blocks": [
+      {
+        "name": "df_customers",
+        "source": {
+          "kind": "jdbc",
+          "connection": "oracle_crm",
+          "mode": "sql",
+          "sql": "SELECT * FROM crm.customers WHERE updated_dt > ${watermark}"
+        },
+        "columns": [
+          { "name": "cust_id", "type": "bigint", "keep": true },
+          { "name": "email", "type": "string", "keep": true, "transform": { "fn": "lower" } },
+          { "name": "updated_dt", "type": "timestamp", "keep": true },
+          { "name": "legacy_cd", "type": "string", "keep": false }
+        ]
+      },
+      {
+        "name": "df_accounts",
+        "source": {
+          "kind": "file",
+          "connection": "mainframe_landing",
+          "format": "ebcdic",
+          "path": "landing/accounts/*.dat",
+          "layout": { "kind": "copybook", "ref": "layouts/accounts.cpy" }
+        },
+        "columns": [
+          { "name": "cust_id", "type": "bigint", "keep": true },
+          { "name": "acct_type", "type": "string", "keep": true },
+          { "name": "acct_status", "type": "string", "keep": true }
+        ]
+      }
+    ],
+    "joins": [
+      {
+        "name": "df_cust_acct",
+        "left": "df_customers",
+        "right": "df_accounts",
+        "type": "left",
+        "using": ["cust_id"],
+        "filters": ["acct_status = 'A'"]
+      }
+    ],
+    "targets": [
+      {
+        "block": "df_cust_acct",
+        "format": "iceberg",
+        "catalog": "polaris_prod",
+        "table": "gold.customer_dim",
+        "load": {
+          "mode": "scd2",
+          "keys": ["cust_id"],
+          "trackedColumns": ["email", "acct_type"],
+          "effectiveFrom": "updated_dt"
+        }
+      }
+    ]
+  }
+}

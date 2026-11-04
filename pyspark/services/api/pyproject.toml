@@ -1,0 +1,24 @@
+[project]
+name = "etl-control-plane"
+version = "0.1.0"
+description = "Control-plane API for the pipeline editor (connections, discovery, pipelines, runs)"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "pydantic>=2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+
+[project.scripts]
+etl-control-plane = "control_plane.main:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The engine is on the path because the API reuses its error envelope: the UI
+# highlights a field from one error shape, not two. It stays a soft dependency —
+# `create_app` works without it — so it is a test path rather than a runtime
+# requirement here.
+pythonpath = ["src", "../../engine/src"]
