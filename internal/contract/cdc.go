@@ -38,7 +38,7 @@ func (d *Document) HasCDC() bool {
 func (b Block) validateCDC(ptr, version string) error {
 	s := b.Source
 	sp := ptr + "/source"
-	if version < "1.9" {
+	if versionBefore(version, "1.9") {
 		return errAt("UNDECLARED_FEATURE", sp+"/kind",
 			"a cdc source needs version 1.9; this document declares %s", version)
 	}

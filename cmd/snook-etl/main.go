@@ -46,6 +46,10 @@ func main() {
 		fmt.Println(version.String("snook-etl"))
 		os.Exit(0)
 	}
+	if cmd == "maintain" {
+		runMaintain(os.Args[2:])
+		return
+	}
 	args := os.Args[2:]
 	// `cdc status <document>`: a verb with a verb. The document may also come
 	// first, as in `serve <document> --flag`, which is how the resident
@@ -496,5 +500,8 @@ func usage() {
                      (a document with a cdc block; alias: stream. GET /healthz, /metrics)
   snook-etl replay   <document> --from <offset|time> --connections-file ... --catalogs-file ...
   snook-etl cdc status <document> --catalogs-file catalogs.json
+  snook-etl maintain <document | catalog table> --catalogs-file catalogs.json [--compact] [--expire]
+                     [--target-file-size 128MiB] [--retention 7d] [--keep 3] [--dry-run]
+                     (compact small files and drop dead delete files; expire old snapshots)
   snook-etl metrics --manifest <run manifest> --metrics-push <pushgateway url>`)
 }

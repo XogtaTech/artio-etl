@@ -159,6 +159,27 @@ func Boundaries() []Boundary {
 		},
 		{
 			Dimension: DimOperations,
+			Name:      "table maintenance (maintain command and target maintenance, contract 1.10)",
+			Inside: "`snook-etl maintain <document | catalog table>` and, for a cdc target, a `maintenance` block run by `serve` between batches on " +
+				"the goroutine that writes the table: compaction rewrites, per partition, the data files under 75% of the target size (default 128MiB) and the data files " +
+				"that delete files apply to, with the deletes applied, into bin-packed files at the target size, in one replace snapshot that also removes the " +
+				"equality and position delete files no surviving data file can be affected by; the rewritten files take the commit's sequence number. " +
+				"Before it commits it compares the delete files and data files live in the snapshot it read with those live now, and refuses (rewriting from " +
+				"the new snapshot, five attempts by default) when a data file it replaces is gone or a delete file that could apply to one (an equality delete in an overlapping " +
+				"partition, a position delete naming a rewritten file or naming none) arrived since, so a foreign writer's delete is never lost; its own commit is never retried by the library. " +
+				"Expiry removes snapshots older than the retention (default 7d) beyond the newest N (default 3), never the current snapshot or one a tag or branch points at, and deletes " +
+				"the manifest lists, manifests, data files, delete files and statistics files that no retained snapshot references, computed from the manifests; " +
+				"--dry-run lists them. The stream's offset and watermark are carried onto the replace snapshot. While a pass runs the stream is held back (state maintaining, " +
+				"queueDepth, maintenance.blockedBatches in /metrics), not dropped",
+			Outside: "orphan files (files no snapshot references, from a writer that crashed before committing), which need a directory listing and a decision about how old " +
+				"abandoned is; a table that has deletion vectors (format version 3), whose data files are left alone; sorting or z-ordering during the rewrite; rewriting " +
+				"only the files an equality delete actually matches (every file older than a delete file in its partition counts as affected); a compaction that commits while " +
+				"another process's delete lands in the same partition (it starts over, and on a table written without pause it can give up: ErrTooManyConflicts); " +
+				"a catalog that is not a compare-and-swap on the table's metadata (the hadoop catalog is a rename without an atomic check, and is for tests and single-writer use)",
+			How: Refused,
+		},
+		{
+			Dimension: DimOperations,
 			Name:      "filter expressions",
 			Inside: "a strict subset of Spark SQL (ANSI mode): comparisons, arithmetic, AND/OR/NOT, IN, BETWEEN, " +
 				"[NOT] LIKE with ESCAPE (a literal or a per-row pattern), [NOT] RLIKE/REGEXP, IS [NOT] DISTINCT FROM and <=> " +

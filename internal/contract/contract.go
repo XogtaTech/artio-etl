@@ -401,6 +401,10 @@ type Target struct {
 	//
 	// See guarantee.go for the ones that exist and what each is worth.
 	Guarantees []string `json:"guarantees,omitempty"`
+
+	// Maintenance asks `serve` to compact and expire this target's table
+	// between batches (contract 1.10). Only a cdc target has one.
+	Maintenance *Maintenance `json:"maintenance,omitempty"`
 }
 
 // Load is the write mode.
@@ -490,7 +494,7 @@ func Parse(raw []byte) (*Document, error) {
 // The ladder, which the shared schema states: 1.1 quality, 1.2 when, 1.3 a
 // passthrough join, 1.4 groupBy/aggregates on a join, 1.5 Iceberg or Delta
 // sources, 1.6 an scd2 load declaring how deletes arrive, 1.7 aggregate
-// arguments, DISTINCT, a block limit and a block generator, 1.8 target guarantees, 1.9 a `cdc` source.
+// arguments, DISTINCT, a block limit and a block generator, 1.8 target guarantees, 1.9 a `cdc` source, 1.10 target `maintenance`.
 //
 // Every one of them is READ. A version this engine could not read at all would
 // refuse an Iceberg pipeline outright — Iceberg sources need 1.5, and this
@@ -501,7 +505,7 @@ func Parse(raw []byte) (*Document, error) {
 // quietly wrong.
 var supportedVersions = map[string]bool{
 	"1.0": true, "1.1": true, "1.2": true, "1.3": true, "1.4": true,
-	"1.5": true, "1.6": true, "1.7": true, "1.8": true, "1.9": true,
+	"1.5": true, "1.6": true, "1.7": true, "1.8": true, "1.9": true, "1.10": true,
 }
 
 // Validate checks the document's structure, returning the first typed error.
@@ -523,7 +527,7 @@ func (d *Document) Validate() error {
 		ptr := fmt.Sprintf("/pipeline/blocks/%d", i)
 		// An engine that predates the field would read the whole table rather
 		// than the cap, which is the failure a version gate exists to prevent.
-		if b.Limit != nil && d.Version < "1.7" {
+		if b.Limit != nil && versionBefore(d.Version, "1.7") {
 			return errAt("UNDECLARED_FEATURE", ptr+"/limit",
 				"a block limit needs version 1.7; this document declares %s", d.Version)
 		}
@@ -664,7 +668,7 @@ func (d *Document) Validate() error {
 		// A document that uses a feature without declaring the version that
 		// unlocks it is rejected, rather than quietly accepted by an engine
 		// that happens to understand it.
-		if j.Grouping() && d.Version < "1.4" {
+		if j.Grouping() && versionBefore(d.Version, "1.4") {
 			return errAt("UNDECLARED_FEATURE", ptr+"/groupBy",
 				"grouping needs version 1.4; this document declares %s", d.Version)
 		}
@@ -681,11 +685,11 @@ func (d *Document) Validate() error {
 			// what belongs here: an engine that predates the field would ignore
 			// a percentage and answer a different number, so a document that
 			// carries one has to say which contract it was written against.
-			if len(a.Args) > 0 && d.Version < "1.7" {
+			if len(a.Args) > 0 && versionBefore(d.Version, "1.7") {
 				return errAt("UNDECLARED_FEATURE", aptr+"/args",
 					"aggregate arguments need version 1.7; this document declares %s", d.Version)
 			}
-			if (a.Distinct || len(a.WithinGroup) > 0) && d.Version < "1.7" {
+			if (a.Distinct || len(a.WithinGroup) > 0) && versionBefore(d.Version, "1.7") {
 				return errAt("UNDECLARED_FEATURE", aptr+"/distinct",
 					"DISTINCT and WITHIN GROUP on an aggregate need version 1.7; this document declares %s", d.Version)
 			}
@@ -695,6 +699,10 @@ func (d *Document) Validate() error {
 
 	if len(p.Targets) == 0 {
 		return errAt("NO_TARGETS", "/pipeline/targets", "a pipeline needs at least one target")
+	}
+	cdcBlock := map[string]bool{}
+	for _, b := range p.Blocks {
+		cdcBlock[b.Name] = b.IsCDC()
 	}
 	for i, t := range p.Targets {
 		ptr := fmt.Sprintf("/pipeline/targets/%d", i)
@@ -710,6 +718,9 @@ func (d *Document) Validate() error {
 		// The names, here. Whether they hold is the planner's answer, and it
 		// needs the computed schemas to give it.
 		if err := validateGuarantees(ptr+"/guarantees", t.Guarantees); err != nil {
+			return err
+		}
+		if err := t.Maintenance.validate(ptr+"/maintenance", d.Version, cdcBlock[t.Block]); err != nil {
 			return err
 		}
 	}
@@ -728,7 +739,7 @@ func (b Block) validateGenerator(ptr, version string) error {
 	gptr := ptr + "/generator"
 	// An engine that predates the field would ignore it and return the
 	// unexpanded rows, which is the failure a version gate exists to prevent.
-	if version < "1.7" {
+	if versionBefore(version, "1.7") {
 		return errAt("UNDECLARED_FEATURE", gptr,
 			"a generator needs version 1.7; this document declares %s", version)
 	}

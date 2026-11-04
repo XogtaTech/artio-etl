@@ -215,6 +215,9 @@ type cdcBlock struct {
 	required []string
 
 	committed cdc.Offset
+
+	// maint is the target's maintenance schedule, nil when it has none.
+	maint *maintenance
 }
 
 // table is what the source reads: schema.table, or a kafka topic.
@@ -327,6 +330,13 @@ func (cb *cdcBlock) run(ctx context.Context) error {
 	if cb.sink, err = targets.OpenCDCSink(ctx, cat, cb.t, cb.b.Name, cb.proj.fields); err != nil {
 		return err
 	}
+	if cb.maint, err = newMaintenance(cb.t.Maintenance); err != nil {
+		return err
+	}
+	cb.m.mu.Lock()
+	cb.m.maintOn = cb.maint.active()
+	cb.m.mu.Unlock()
+	cb.m.filesFrom(cb.sink)
 
 	from, err := cb.start(ctx, replayOffset)
 	if err != nil {
@@ -524,11 +534,21 @@ func (cb *cdcBlock) stream(ctx context.Context, from cdc.Offset) error {
 	// loop sees the stop.
 	sinkCtx := context.Background()
 	var sinkErr error
+	// Maintenance that is due by the clock is checked on a tick, so a stream
+	// with nothing to apply still gets its table compacted.
+	var maintTick <-chan time.Time
+	if cb.maint.active() {
+		t := time.NewTicker(cb.maint.tick())
+		defer t.Stop()
+		maintTick = t.C
+	}
 loop:
 	for {
 		select {
 		case <-ctx.Done():
 			break loop
+		case <-maintTick:
+			cb.maybeMaintain(ctx, queue)
 		case b, ok := <-queue:
 			if !ok {
 				break loop
@@ -542,6 +562,11 @@ loop:
 			if err := cb.apply(sinkCtx, b); err != nil {
 				sinkErr = err
 				break loop
+			}
+			if cb.maint.active() {
+				cb.maint.sinceCompact++
+				cb.maint.sinceExpire++
+				cb.maybeMaintain(ctx, queue)
 			}
 		}
 	}
@@ -596,6 +621,7 @@ func (cb *cdcBlock) apply(ctx context.Context, b cdc.ChangeBatch) error {
 		return err
 	}
 	cb.m.applied(b, col, res, time.Since(t0))
+	cb.m.filesFrom(cb.sink)
 	return nil
 }
 
@@ -827,6 +853,12 @@ type blockMetrics struct {
 	lastEvent time.Time
 	recent    []sample
 	lat       []float64
+
+	// dataFiles and deleteFiles are the table's file counts as of its last
+	// commit; deleteFiles is the number a reader pays to apply.
+	dataFiles, deleteFiles int
+	maint                  maintMetrics
+	maintOn                bool
 }
 
 type sample struct {
@@ -941,6 +973,12 @@ type BlockReport struct {
 	Reconnects   int64  `json:"reconnects"`
 	QueueDepth   int    `json:"queueDepth"`
 	SnapshotRows int64  `json:"snapshotRows,omitempty"`
+	// DataFiles and DeleteFiles are the table's file counts as of its last
+	// commit. DeleteFiles are the files every reader has to apply, and what
+	// maintenance exists to keep low.
+	DataFiles   int                `json:"dataFiles"`
+	DeleteFiles int                `json:"deleteFiles"`
+	Maintenance *MaintenanceReport `json:"maintenance,omitempty"`
 }
 
 // Report is the /metrics body.
@@ -969,6 +1007,10 @@ func (m *CDCMetrics) Report() Report {
 			Block: b.block, Driver: b.driver, Table: b.table, State: b.state, Error: b.err, Offset: b.offset, Head: b.head,
 			Lag: b.lag, LagUnit: b.lagUnit, CaughtUp: b.caughtUp, Batches: b.batches, Rows: b.rows, Changes: b.changes,
 			Transactions: b.txs, Reconnects: b.reconnect, QueueDepth: b.queueLen, SnapshotRows: b.snapRows,
+			DataFiles: b.dataFiles, DeleteFiles: b.deleteFiles,
+		}
+		if b.maintOn {
+			br.Maintenance = b.maint.report(b.maint.running)
 		}
 		if b.caughtUp {
 			br.EventLagMs = 0
@@ -1029,6 +1071,10 @@ func (cb *cdcBlock) sampleLag(ctx context.Context, queue chan cdc.ChangeBatch) {
 			return
 		case <-tick.C:
 		}
+		// The queue's depth is sampled here as well as when a batch is taken
+		// from it: while a maintenance pass runs nothing is taken, and the
+		// depth is exactly what shows the pass holding the stream back.
+		cb.m.queued(len(queue))
 		sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		head, err := cb.conn.Head(sctx)
 		cancel()

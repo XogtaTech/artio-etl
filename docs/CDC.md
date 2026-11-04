@@ -29,7 +29,7 @@ the server sends that answer.
 Contents: [What CDC is here](#what-cdc-is-here) ·
 [Declaring it](#declaring-it) · [Exactly-once](#exactly-once) ·
 [Ordering](#ordering-per-driver) · [Drivers](#drivers) ·
-[Operations](#operations) · [Error catalogue](#error-catalogue) ·
+[Operations](#operations) · [Maintenance](#maintenance) · [Error catalogue](#error-catalogue) ·
 [Verification matrix](#verification-matrix) · [Throughput](#throughput) ·
 [Not built](#not-built)
 
@@ -1428,7 +1428,7 @@ each naming the tag.
 | field | meaning |
 |---|---|
 | `block`, `driver`, `table` | the block, its cdc driver, its target table |
-| `state` | `starting`, `snapshot`, `streaming`, `failed`, `stopped` |
+| `state` | `starting`, `snapshot`, `streaming`, `maintaining`, `failed`, `stopped` |
 | `error` | the typed error that stopped it, `CODE: message` |
 | `offset`, `head` | the committed offset and the source's current end, `<driver>:<position>` |
 | `lag`, `lagUnit` | the log between them, and what it counts: `bytes` (postgres WAL; mysql without GTIDs), `transactions` (mysql with GTIDs), `records` (kafka, summed over partitions, to the last stable offset), `seconds` (mongodb, of oplog), `lsn` (sqlserver: the difference of two LSNs, an order and not a size). `0` is caught up. |
@@ -1438,6 +1438,8 @@ each naming the tag.
 | `batchesPerSec`, `rowsPerSec` | over the last 10 s |
 | `latencyP50Ms`, `latencyP99Ms` | source commit to table commit of a batch's oldest transaction |
 | `lastCommit`, `reconnects`, `queueDepth`, `snapshotRows` | |
+| `dataFiles`, `deleteFiles` | the table's file counts as of its last commit (from the snapshot summary); `deleteFiles` is what every reader pays to apply |
+| `maintenance` | present when the target declares it: see [Maintenance](#maintenance) |
 
 `GET /healthz` returns the same body, status 503 once any block is `failed` or
 `stopped`. `GET /progress` and `/progress.json` are the engine's common progress
@@ -1472,6 +1474,226 @@ binlog dump connection (MySQL), the cursor (MongoDB), the per-partition fetch
 loops (Kafka), the poll loop (SQL Server). A batch is cut at `--batch-rows`
 changes or `--batch-interval`, always at a transaction boundary. The resident
 set in the throughput runs below was 117 to 329 MB.
+
+## Maintenance
+
+Merge-on-read writes, per batch, new data files and an equality delete file, and
+nothing removes either. Every reader pays to apply every delete file, and the
+table's snapshots and manifests grow without bound. `snook-etl maintain` and a
+target's `maintenance` block (contract 1.10) rewrite the files and expire the
+snapshots.
+
+```sh
+snook-etl maintain orders.cdc.json --catalogs-file catalogs.json            # every iceberg target of the document
+snook-etl maintain lake cdc.orders --catalogs-file catalogs.json --dry-run   # catalog, table
+        [--compact] [--expire]            # neither flag means both
+        [--target-file-size 128MiB] [--min-delete-files 1]
+        [--retention 7d] [--keep 3] [--max-attempts 5] [--json]
+```
+
+```json
+"targets": [{"block": "orders", "format": "iceberg", "catalog": "lake", "table": "cdc.orders",
+  "load": {"mode": "cdc", "...": "..."},
+  "maintenance": {"compactEvery": "10m", "expireEvery": "1d", "retention": "7d", "keep": 3, "targetFileSize": "128MiB"}}]
+```
+
+`compactEvery` and `expireEvery` are a duration (`10m`, `1h`, `2d`) or a count of
+applied batches (`"50 commits"`); `retention` accepts days. The block needs
+`"version": "1.10"` and a cdc target (`MAINTENANCE_NEEDS_CDC` otherwise).
+Contract versions are now compared as numbers; before, `"1.10"` would have
+sorted below `"1.7"`.
+
+### Compaction
+
+Per partition (and partition spec), a data file is taken when it is under 75% of
+the target size, or when at least `--min-delete-files` (default 1) delete files
+apply to it whatever its size. Taken files are packed first-fit-decreasing into
+bins of the target size; each bin is read with its deletes applied (iceberg-go's
+scan) and written as files at the target size, and a bin of one file with
+nothing applying to it is dropped. All bins commit in **one `replace` snapshot**
+that also removes every equality and position delete file that no surviving data
+file can be affected by (an equality delete applies to files of an overlapping
+partition with a lower sequence number; a position delete to the file it names,
+or to lower-or-equal-sequence files of an overlapping partition). The rewritten
+files take the replace snapshot's sequence number, so the deletes that were
+applied while reading cannot be applied again; this is checked on the files in
+`TestRewrittenFilesTakeTheCommitsSequenceNumber`. The stream's offset and
+watermark are copied onto the replace snapshot's summary, because
+snook-load reads the watermark newest-snapshot-first. Files with deletion vectors
+(format version 3) are left alone.
+
+**Because every file older than a delete file in its partition has that delete
+applying to it, on an unpartitioned CDC table the default rewrites the whole
+table every pass.** That is what makes the delete files removable, and what
+`--min-delete-files` (a higher threshold, or -1 for size only) trades away.
+Rewriting only the files an equality delete actually matches is not built.
+
+**Why a historized table is safe.** `closeAndInsert` re-emits each superseded
+open row as a standalone closed row before the equality delete supersedes the
+original, and the delete matches `(keys, current flag = true)` only, so applying
+the deletes removes only open rows whose content already lives in closed rows.
+`TestCompactingAHistorizedTableKeepsEveryVersion` builds a historized table
+through eight merge-on-read batches (updates, deletes, a re-insert of a deleted
+key, a delete of a re-inserted key), compacts it three times in the middle of
+the history, and after every batch compares every row and column with an
+uncompacted twin and a copy-on-write twin: identical each time.
+
+### How the rewrite commits, and what checks it
+
+iceberg-go provided the scan that applies deletes, the writer, the `replace`
+commit (`RewriteFiles`), and a conflict check that rejects any equality delete
+added by a concurrent snapshot. That check runs only on iceberg-go's retry path,
+which runs only when the catalog says "commit failed" in iceberg-go's own
+sentinel; the hadoop catalog's requirement failure is a plain error and is not
+retried at all, and a data file removed by another commit is not checked. So the
+validation is built here (`internal/maintain/files.go`, `validate`):
+
+1. Read snapshot S: the live data and delete files, and the plan.
+2. Write the new files.
+3. Load the table as it is now. Refuse if S is not an ancestor of the head, if a
+   file being replaced or a delete file being removed is no longer live, or if a
+   delete file that was not live in S is live now and could apply to a rewritten
+   file: any equality delete in an overlapping partition (an unpartitioned
+   delete overlaps everything), any position delete naming a rewritten file, or
+   naming none in an overlapping partition. The two live sets are compared rather
+   than the snapshots between them, which is exact when manifests were merged in
+   between. A refusal deletes the new files and starts over from the new snapshot
+   (`--max-attempts`, default 5, then `MAINTENANCE_CONFLICT`).
+4. Commit with a requirement that the branch head is the snapshot just
+   validated against. iceberg-go's own commit retry is switched off for this
+   commit, so a lost race comes back to step 3 and not to a re-send nobody
+   validated.
+
+Only appends by other writers pass the check. On a table written without a
+pause a pass can lose every attempt; the serve integration runs it between
+batches for that reason, and a pass that gives up is retried at the next
+schedule.
+
+`TestLiveCompactionRacingTheStream` runs a Postgres CDC stream into a replace
+table and a historized table, plus an untouched twin block reading the same
+source, while another goroutine compacts the first table in a loop; every second
+cycle holds its finished files until the stream has committed once more, the
+moment a rewrite is wrong if nothing checks. At the end the compacted table equals
+the twin (every row, every version) and, for the replace table, the source. In
+the last run, replace: 334 source operations, 33 cycles, 13 rewrote, 19 gave up,
+86 conflicts caught; historized: 332, 26, 12, 13, 58. **With the check disabled
+(`SNOOK_MAINTAIN_BREAK_VALIDATION=1`) the replace subtest fails: "key 41 is in the
+target twice"** (an earlier broken run left the stream wedged until the test's
+timeout). The check was then restored; the same switch fails the in-process
+`TestCompactionRacingTheSinkLosesNothing` and
+`TestWithValidationOffTheSameRaceLosesTheDelete` (the deleted key comes back).
+
+To make that race survivable the CDC sink now rebuilds a batch from the table as
+it then is when its commit lost to another writer (`CDCSink.Apply`, up to 8
+times, settled by the committed offset if a reply was lost). Before, a foreign
+commit between a batch being built and committed failed the batch and stopped
+the stream.
+
+**The hadoop catalog is not a compare-and-swap.** It commits by renaming the next
+metadata file into place, rename replaces an existing file, and the existence
+check before it is not atomic: two goroutines committing 150 property updates each
+kept 193 of 300. The first live run of the test above found a resurrected delete
+for exactly this reason. Within a process the engine now serializes hadoop
+catalog commits (`internal/sources/catalog_hadoop_commit.go`), which is what makes
+`serve` plus its own maintenance, and the tests, sound. Two processes writing one
+hadoop-catalog table are exactly as safe as that catalog; a REST, Glue or Hive
+catalog is a real compare-and-swap and needs none of it. The live test ran on a
+hadoop catalog only; it was not run against a REST catalog.
+
+### Expiry
+
+A snapshot is removed when it is older than `--retention` (default 7d) and not
+among the `--keep` newest of its branch (default 3); the current snapshot, and a
+snapshot a tag or branch points at, is never removed (a ref's own retention
+settings take precedence). The commit names the exact snapshots and asserts every
+ref's head, so a writer that commits meanwhile makes the pass look again. Then the
+files only expired snapshots reference are deleted, computed from the manifests as
+the difference between what the expired snapshots keep alive and what the retained
+ones do (manifest lists, manifests, live data and delete files, statistics files); a
+file shared with a retained snapshot stays. The deletes come after the metadata
+commit, so a failure leaves unreferenced files and never a snapshot pointing at
+deleted ones. `--dry-run` lists every path. A reader still scanning an expired
+snapshot loses its files; the retention is the promise about that.
+
+`TestExpiryDeletesExactlyTheFilesOnlyExpiredSnapshotsReference` checks, on a table
+with two compactions in its history, that what is left on disk is exactly what the
+retained snapshots reference (no extra, none missing) and that every retained
+snapshot still scans. The CDC offset (table property) and watermark (summary of
+the newest snapshot) are untouched: `TestExpiryLeavesTheStreamsPositionAlone`
+compares `cdc status`, the sink's offset and the head summary across an expiry, and
+`TestLiveServeRunsMaintenanceBetweenBatches` expires a live stream's table offline,
+compares `cdc status` before and after, restarts `serve`, and sees it resume from
+the table's offset (zero snapshot rows copied) and end equal to the source.
+
+### In serve, and backpressure
+
+Maintenance runs on the goroutine that applies batches, between two batches (and
+on a timer when the stream is idle), so this process never races itself; the
+validation above is for other writers. While a pass runs nothing is applied: the
+queue (`--queue`) fills, the connector blocks on it, and the source holds the log
+from the committed offset (nothing is acknowledged that is not in the table). That
+is backpressure, never loss, and it shows: `state` is `maintaining`, `queueDepth`
+rises, and `maintenance.blockedBatches` is the most batches that were waiting
+behind a pass when it ended. `maintenance` in `/metrics`: `running`, `runs`,
+`errors`, `totalSeconds`, `lastError`, `compactions`, `lastCompaction`,
+`lastCompactionMs`, `lastDataFilesBefore/After`, `lastDeleteFilesBefore/After`,
+`lastBytesWritten`, `lastConflicts`, `deleteFilesRemoved`, `bytesRewritten`,
+`expirations`, `lastExpiration`, `snapshotsExpired`, `filesDeletedByExpiry`; the
+block's `dataFiles` and `deleteFiles` are the table's counts after every commit. A
+failed pass is logged and retried at its next schedule; it does not stop the stream.
+In the live run (`compactEvery: "40 commits"`, `expireEvery: "60 commits"`, 937
+single-transaction batches into a 60,000-row table): 23 compactions (the last one
+228 ms, 34 data files and 40 delete files down to 1 and 0), 15 expirations removing
+1,637 snapshots, 31 passes and 6 s in all, no errors; the queue reached its depth of
+4 while a pass ran (150 samples in state `maintaining`); the target equalled the
+source at the end.
+
+### Readers before and after
+
+`TestWriteReaderFixture` builds a replace and a historized table through the sink
+as merge-on-read, records the head, compacts, and records the head again;
+`scripts/maintain_readers.py` reads both snapshots of each through DuckDB's iceberg
+extension and Spark, and compares with the engine's rows (every column).
+
+| reader | before compaction (delete files present) | after (data files only) |
+|---|---|---|
+| this engine (iceberg-go scan) | rows as expected | same rows |
+| DuckDB 2.0.0, iceberg extension 4c0c0874c4 | **applies the equality deletes: identical rows** (replace, historized, and 200k rows) | identical |
+| Spark 4.1.4 with iceberg-spark-runtime-4.1_2.13 1.12.0 | **applies the equality deletes: identical rows** | identical |
+
+Spark 4.2.0 is installed locally but no Iceberg runtime for it is published (4.0
+and 4.1 are the newest); 4.1 against 4.2.0 fails with
+`IncompatibleClassChangeError`, so the matrix used a pyspark 4.1.4 in a scratch
+directory. No reader tested failed to apply the equality deletes. The readers
+that do not (engines that read to format version 2 only, and anything that reads
+the data files directly) are the reason to compact, and are untested here.
+
+Measured, one laptop, local disk, after building the table the way a stream does
+(a 200,000-row seed batch, then 200 batches of 400 updates and 40 inserts, each
+batch one data file and one equality delete file):
+
+| | before | after |
+|---|---|---|
+| data files / delete files | 201 / 201 | 1 / 0 |
+| compaction | 1,252 ms, 2.27 MiB read, 1.49 MiB written | |
+| engine full scan (208,000 rows, second read) | 617 ms | 38 ms |
+| DuckDB `count(*), sum(score)` | 67 ms | 12 ms |
+| Spark (same query, includes JVM warm-up) | 1,473 ms | 50 ms |
+
+The small replace and historized tables (about 40 files each) compacted in
+about 150 ms and read in 23-26 ms before and 2-3 ms after.
+
+### Not built
+
+- **Orphan files.** A file no snapshot references (a writer that crashed after
+  writing and before committing, or a rewrite attempt's manifests when its commit
+  lost) is found by listing the table's directory and subtracting, and "abandoned"
+  needs an age that this does not choose.
+- Rewriting only the files an equality delete actually matches; sorting during
+  the rewrite; deletion vectors.
+- A pass that cannot be starved by a table written without pause, short of the
+  serve integration.
+- A REST-catalog run of the live test (see above).
 
 ## Error catalogue
 
@@ -1652,7 +1874,8 @@ Caveats, all of which matter:
 - **Merge-on-read was pinned.** The default (`strategy: auto`) is
   copy-on-write, which the build runs also measured; those numbers are not
   recorded in this repository. Merge-on-read is the fast write and obliges
-  compaction, which is not built.
+  compaction, which is now built (see [Maintenance](#maintenance)); the runs
+  below never compacted.
 - **Source and engine share one machine**, and the source runs in a VM. A
   separate source host moves the ceiling.
 - **The "re-measured" column was taken on a busy machine** (load average about
@@ -1696,11 +1919,8 @@ Caveats, all of which matter:
 - **Merge parallelism.** The merge into Iceberg is single-threaded per block.
   It is what limits Kafka's 1M-record burst to the 45k/s in the table below,
   while the same machine decodes faster.
-- **Compaction and snapshot expiry.** Nothing compacts the target or expires
-  its snapshots. A long-running stream grows the table's snapshot and manifest
-  lists, and merge-on-read (the encoding the throughput runs pinned) leaves
-  delete files that need compaction to stay fast to read. The default,
-  `strategy: auto`, is copy-on-write.
+- **Orphan-file removal.** See [Maintenance](#maintenance); compaction and
+  snapshot expiry are built, files no snapshot references are not.
 - **Streaming of in-progress transactions.** A transaction is delivered when it
   commits, and held whole.
 - **A cdc block feeding a join or an aggregate.** Refused by name
