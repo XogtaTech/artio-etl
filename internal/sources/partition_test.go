@@ -166,3 +166,32 @@ func TestAPartitionedReadReturnsTheSameRows(t *testing.T) {
 		}
 	}
 }
+
+// The describe query of a partitioned read is the table query closed with a
+// false condition. It once lost the space before WHERE/AND ("...eventsWHERE
+// false", "...NOT NULLAND false"), which failed every multi-reader read.
+func TestDescribeQueryOfAPartitionedReadIsWellFormed(t *testing.T) {
+	cols := []contract.Column{{Name: "id", Type: "bigint", Keep: true}}
+	src := contract.Source{Kind: "jdbc", Table: "bench.events"}
+
+	plain, _, err := buildQueryWithFilters(src, cols, contract.Connection{}, nil, "pgx", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := describeQuery(plain, false, true), `SELECT id FROM bench.events WHERE false`; got != want {
+		t.Errorf("no filters: %q, want %q", got, want)
+	}
+	filtered, _, err := buildQueryWithFilters(src, cols, contract.Connection{}, []string{"id > 5"}, "pgx", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := describeQuery(filtered, true, true), filtered+" AND false"; got != want {
+		t.Errorf("with filters: %q, want %q", got, want)
+	}
+	if got := describeQuery(filtered, true, false); got != filtered {
+		t.Errorf("a single connection describes the query itself, got %q", got)
+	}
+	if got, want := partQuery(filtered, "AND", "ctid < '(5,0)'::tid"), filtered+" AND ctid < '(5,0)'::tid"; got != want {
+		t.Errorf("reader query %q, want %q", got, want)
+	}
+}

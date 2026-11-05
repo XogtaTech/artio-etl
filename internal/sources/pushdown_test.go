@@ -353,3 +353,63 @@ func TestJDBCPushesOnlyWhatTheDatabaseAnswersIdentically(t *testing.T) {
 		t.Errorf("want id > 5 and name = 'y' pushed, a comparison-operand IS DISTINCT FROM and a per-row ESCAPE kept; got %v / %d", pushed, len(residual))
 	}
 }
+
+// A timestamp or date comparison goes to Postgres only when the database's own
+// column type is known and agrees with the declared one, and the literal is an
+// ISO date or a zone-less date-time. Everything else stays in the engine, and
+// no other dialect takes one.
+func TestPostgresTakesTemporalConjunctsOnlyWhereTheAnswersAgree(t *testing.T) {
+	cols := []contract.Column{
+		{Name: "created", Type: "timestamp", Keep: true},
+		{Name: "day", Type: "date", Keep: true},
+		{Name: "id", Type: "bigint", Keep: true},
+	}
+	src := contract.Source{Kind: "jdbc", Table: "t"}
+	real := map[string]string{"created": "timestamptz", "day": "date"}
+	type tc struct {
+		driver, filter string
+		types          map[string]string
+		pushed         bool
+	}
+	for _, c := range []tc{
+		{"pgx", "created >= '2026-03-01'", real, true},
+		{"pgx", "created < '2026-06-01 12:30:00'", real, true},
+		{"pgx", "created BETWEEN '2026-03-01' AND '2026-04-01T00:00:00'", real, true},
+		{"pgx", "created IN ('2026-03-01', '2026-03-02')", real, true},
+		{"pgx", "created = '2026-03-01'", map[string]string{"created": "timestamp"}, true},
+		{"pgx", "day >= '2026-03-01'", real, true},
+		// no type from the database: stay in the engine
+		{"pgx", "created >= '2026-03-01'", nil, false},
+		// a zone in the text means different things against timestamp and timestamptz
+		{"pgx", "created >= '2026-03-01T00:00:00+05:00'", real, false},
+		{"pgx", "created >= '2026-03-01T00:00:00Z'", real, false},
+		// declared timestamp over a database date, and the reverse, are not the same comparison
+		{"pgx", "created >= '2026-03-01 10:00:00'", map[string]string{"created": "date"}, false},
+		{"pgx", "day >= '2026-03-01'", map[string]string{"day": "timestamptz"}, false},
+		// a date column against a date-time, an invalid date, a number
+		{"pgx", "day >= '2026-03-01 10:00:00'", real, false},
+		{"pgx", "created >= '2026-02-30'", real, false},
+		{"pgx", "created >= 5", real, false},
+		// other dialects never
+		{"mysql", "created >= '2026-03-01'", real, false},
+		{"sqlserver", "created >= '2026-03-01'", real, false},
+		{"oracle", "day >= '2026-03-01'", real, false},
+	} {
+		pushed, residual, err := splitJDBCFiltersTyped(src, cols, c.driver, []string{c.filter}, c.types)
+		if err != nil {
+			t.Fatalf("%s %s: %v", c.driver, c.filter, err)
+		}
+		if c.pushed && (len(residual) > 0 || len(pushed) == 0) {
+			t.Errorf("%s: %s should be pushed (pushed %v, kept %d)", c.driver, c.filter, pushed, len(residual))
+		}
+		if !c.pushed && len(residual) == 0 {
+			t.Errorf("%s: %s must stay in the engine, but was pushed as %v", c.driver, c.filter, pushed)
+		}
+		if c.pushed {
+			q, _, err := buildQueryWithFilters(src, cols, contract.Connection{}, pushed, c.driver, 0)
+			if err != nil || !strings.Contains(q, "WHERE") {
+				t.Errorf("%s: pushed but the query is %q, %v", c.filter, q, err)
+			}
+		}
+	}
+}

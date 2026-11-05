@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // A table read is one connection, one server backend and one core on each side,
@@ -86,4 +87,54 @@ func pageRanges(pages int64, readers int) []string {
 		return nil
 	}
 	return parts
+}
+
+// pgTemporalTypes asks Postgres for the real type of the table's timestamp,
+// timestamptz and date columns, keyed by lower-cased name. It returns nil when
+// there is nothing to ask (no filters, not Postgres, a mode "sql" query) or the
+// answer is unavailable, and a filter on a temporal column then stays in the
+// engine.
+func pgTemporalTypes(
+	ctx context.Context, db *sql.DB, driver string, src contract.Source, cols []contract.Column, filters []string,
+) map[string]string {
+	if driver != "pgx" || src.Mode == "sql" || src.Table == "" || len(filters) == 0 {
+		return nil
+	}
+	temporal := false
+	for _, c := range cols {
+		switch declaredKindName(c.Type) {
+		case "timestamp", "date":
+			temporal = true
+		}
+	}
+	if !temporal {
+		return nil
+	}
+	rows, err := db.QueryContext(ctx,
+		`SELECT lower(a.attname), t.typname FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid
+		  WHERE a.attrelid = to_regclass($1) AND a.attnum > 0 AND NOT a.attisdropped
+		    AND t.typname IN ('timestamp', 'timestamptz', 'date')`, src.Table)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var name, typ string
+		if rows.Scan(&name, &typ) != nil {
+			return nil
+		}
+		out[name] = typ
+	}
+	return out
+}
+
+func declaredKindName(t string) string {
+	switch k := frame.FieldFromContract("", t).Kind; k {
+	case frame.KindTimestamp:
+		return "timestamp"
+	case frame.KindDate:
+		return "date"
+	}
+	return ""
 }

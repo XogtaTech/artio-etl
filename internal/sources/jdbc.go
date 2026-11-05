@@ -27,7 +27,8 @@ import (
 
 	_ "github.com/ClickHouse/clickhouse-go/v2"
 	_ "github.com/databricks/databricks-sql-go"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	_ "github.com/microsoft/go-mssqldb"
 	_ "github.com/sijms/go-ora/v2"
 	_ "github.com/snowflakedb/gosnowflake"
@@ -467,7 +468,8 @@ func openJDBC(
 	if err != nil {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: %v", err)
 	}
-	pushed, residual, err := splitJDBCFilters(src, cols, driver, opt.Filters)
+	pushed, residual, err := splitJDBCFiltersTyped(src, cols, driver, opt.Filters,
+		pgTemporalTypes(opt.Ctx, db, driver, src, cols, opt.Filters))
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -500,10 +502,7 @@ func openJDBC(
 	// immediately, and so the schema is known before the first batch. A
 	// partitioned read describes the query without running it, because its
 	// real queries belong to the readers.
-	describe := query
-	if parts != nil {
-		describe += " " + whereOrAnd(hasWhere) + " false"
-	}
+	describe := describeQuery(query, hasWhere, parts != nil)
 	rows, err := db.QueryContext(opt.Ctx, describe)
 	if err != nil {
 		db.Close()
@@ -778,6 +777,22 @@ func (st *staging) flush() *frame.Frame {
 
 // whereOrAnd is the keyword that adds a condition to a query: WHERE when it
 // has none, AND when the pushed filters already opened the clause.
+// describeQuery is the statement that learns a read's columns without reading
+// a row: the query itself for a single connection, the query closed with a
+// false condition for a partitioned read, whose real statements belong to the
+// readers. The condition is joined with a space on both sides.
+func describeQuery(query string, hasWhere, partitioned bool) string {
+	if !partitioned {
+		return query
+	}
+	return partQuery(query, whereOrAnd(hasWhere), "false")
+}
+
+// partQuery appends one reader's condition to the query.
+func partQuery(query, joiner, where string) string {
+	return query + " " + joiner + " " + where
+}
+
 func whereOrAnd(hasWhere bool) string {
 	if hasWhere {
 		return "AND"
@@ -816,7 +831,7 @@ func readParts(
 						return false
 					}
 				}
-				rows, err := db.QueryContext(ctx, query+" "+joiner+" "+where)
+				rows, err := db.QueryContext(ctx, partQuery(query, joiner, where))
 				if err != nil {
 					// A cancelled read is the consumer stopping, not a failure.
 					if ctx.Err() == nil {
@@ -1164,8 +1179,26 @@ func parseIntoField(s string, f frame.Field) frame.Value {
 // before the database learned it, or a value cached from before the
 // rotation, is the one case; only an authentication failure triggers the
 // retry, because a refused connection or a bad host is not a rotation.
+// openSQL opens the pool. A Postgres session is pinned to UTC, as the engine's
+// own are (internal/predicate reads a zone-less timestamp as UTC), so a
+// timestamp literal in a pushed filter means the same instant on both sides.
+func openSQL(driver, target string) (*sql.DB, error) {
+	if driver != "pgx" {
+		return sql.Open(driver, target)
+	}
+	cfg, err := pgx.ParseConfig(target)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.RuntimeParams == nil {
+		cfg.RuntimeParams = map[string]string{}
+	}
+	cfg.RuntimeParams["timezone"] = "UTC"
+	return stdlib.OpenDB(*cfg), nil
+}
+
 func openWithGrace(ctx context.Context, driver, target string, conn contract.Connection) (*sql.DB, error) {
-	db, err := sql.Open(driver, target)
+	db, err := openSQL(driver, target)
 	if err != nil {
 		return nil, jdbcFailure("connection configuration", err)
 	}
@@ -1186,7 +1219,7 @@ func openWithGrace(ctx context.Context, driver, target string, conn contract.Con
 		return nil, jdbcFailure("connection", perr)
 	}
 	fmt.Fprintf(os.Stderr, "snook-etl: %s refused the current credential; retrying with the previous version\n", driver)
-	db, err = sql.Open(driver, prevTarget)
+	db, err = openSQL(driver, prevTarget)
 	if err != nil {
 		return nil, jdbcFailure("previous connection configuration", err)
 	}

@@ -19,6 +19,7 @@ package sources
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/apache/iceberg-go"
 
@@ -177,6 +178,14 @@ func binaryTextOrder(driver string) bool {
 // engine does, returned as filter text for the query, and the rest for the
 // engine. A mode "sql" read has its own WHERE and takes no filters at all.
 func splitJDBCFilters(src contract.Source, cols []contract.Column, driver string, filters []string) (pushed []string, residual []*predicate.Expr, err error) {
+	return splitJDBCFiltersTyped(src, cols, driver, filters, nil)
+}
+
+// splitJDBCFiltersTyped is splitJDBCFilters with what the database says about
+// its temporal columns (see pgTemporalTypes). Without that a timestamp or date
+// comparison is never pushed: the engine's reading of '2026-03-01' against a
+// column depends on the column's real type, which the document does not carry.
+func splitJDBCFiltersTyped(src contract.Source, cols []contract.Column, driver string, filters []string, temporal map[string]string) (pushed []string, residual []*predicate.Expr, err error) {
 	if src.Mode == "sql" {
 		return filters, nil, nil
 	}
@@ -188,7 +197,7 @@ func splitJDBCFilters(src contract.Source, cols []contract.Column, driver string
 		}
 		for _, part := range e.ConjunctExprs() {
 			root, err := part.Root()
-			if err != nil || !jdbcPushable(root, kinds, driver) {
+			if err != nil || !jdbcPushable(root, kinds, driver, temporal) {
 				residual = append(residual, part)
 				continue
 			}
@@ -203,24 +212,24 @@ func splitJDBCFilters(src contract.Source, cols []contract.Column, driver string
 	return pushed, residual, nil
 }
 
-func jdbcPushable(n predicate.FilterNode, kinds map[string]frame.Kind, driver string) bool {
+func jdbcPushable(n predicate.FilterNode, kinds map[string]frame.Kind, driver string, temporal map[string]string) bool {
 	known := func(col string) (frame.Kind, bool) {
 		k, ok := kinds[strings.ToLower(col)]
 		return k, ok
 	}
 	switch t := n.(type) {
 	case *predicate.AndNode:
-		return jdbcPushable(t.Left, kinds, driver) && jdbcPushable(t.Right, kinds, driver)
+		return jdbcPushable(t.Left, kinds, driver, temporal) && jdbcPushable(t.Right, kinds, driver, temporal)
 	case *predicate.OrNode:
-		return jdbcPushable(t.Left, kinds, driver) && jdbcPushable(t.Right, kinds, driver)
+		return jdbcPushable(t.Left, kinds, driver, temporal) && jdbcPushable(t.Right, kinds, driver, temporal)
 	case *predicate.NotNode:
-		return jdbcPushable(t.Child, kinds, driver)
+		return jdbcPushable(t.Child, kinds, driver, temporal)
 	case *predicate.NullNode:
 		_, ok := known(t.Column)
 		return ok
 	case *predicate.CompareNode:
 		k, ok := known(t.Column)
-		if !ok || !jdbcLiteralFits(k, t.LitKind, t.Lit, driver) {
+		if !ok || !jdbcLiteralFits(k, t.LitKind, t.Lit, driver, temporalOf(temporal, t.Column)) {
 			return false
 		}
 		if k == frame.KindString {
@@ -236,14 +245,14 @@ func jdbcPushable(n predicate.FilterNode, kinds map[string]frame.Kind, driver st
 			return false
 		}
 		for i, lk := range t.Kinds {
-			if !jdbcLiteralFits(k, lk, t.Values[i], driver) {
+			if !jdbcLiteralFits(k, lk, t.Values[i], driver, temporalOf(temporal, t.Column)) {
 				return false
 			}
 		}
 		return true
 	case *predicate.BetweenNode:
 		k, ok := known(t.Column)
-		if !ok || !jdbcLiteralFits(k, t.LowKind, t.Low, driver) || !jdbcLiteralFits(k, t.HighKind, t.High, driver) {
+		if !ok || !jdbcLiteralFits(k, t.LowKind, t.Low, driver, temporalOf(temporal, t.Column)) || !jdbcLiteralFits(k, t.HighKind, t.High, driver, temporalOf(temporal, t.Column)) {
 			return false
 		}
 		return k != frame.KindString || binaryTextOrder(driver)
@@ -259,8 +268,20 @@ func jdbcPushable(n predicate.FilterNode, kinds map[string]frame.Kind, driver st
 
 // jdbcLiteralFits: the literal's type is one the column's type and the database
 // agree how to compare. Text that a database reads as an escape is never sent.
-func jdbcLiteralFits(col frame.Kind, lit predicate.LitKind, text, driver string) bool {
+//
+// pgType is the database's own type for a timestamp or date column ("" when it
+// was not looked up). Only Postgres takes a temporal comparison, and only where
+// the engine's answer and Postgres's are the same: the declared and the real
+// type agree, the literal is an ISO date or zone-less date-time (a zone in the
+// text means different things against timestamp and timestamptz), and the
+// session is pinned to UTC, as the engine says its own are (see openWithGrace).
+func jdbcLiteralFits(col frame.Kind, lit predicate.LitKind, text, driver, pgType string) bool {
 	switch col {
+	case frame.KindTimestamp:
+		return driver == "pgx" && lit == predicate.LitString &&
+			(pgType == "timestamptz" || pgType == "timestamp") && isoZonelessTimestamp(text)
+	case frame.KindDate:
+		return driver == "pgx" && lit == predicate.LitString && pgType == "date" && isoDateOnly(text)
 	case frame.KindInt:
 		return lit == predicate.LitInt || lit == predicate.LitDecimal
 	case frame.KindFloat:
@@ -273,6 +294,30 @@ func jdbcLiteralFits(col frame.Kind, lit predicate.LitKind, text, driver string)
 		return lit == predicate.LitString && !strings.ContainsAny(text, "\\\x00")
 	}
 	return false
+}
+
+func temporalOf(m map[string]string, col string) string {
+	return m[strings.ToLower(col)]
+}
+
+var zonelessTimestampLayouts = []string{
+	"2006-01-02", "2006-01-02T15:04:05", "2006-01-02 15:04:05", "2006-01-02T15:04", "2006-01-02 15:04",
+}
+
+// isoZonelessTimestamp: text the engine reads as a UTC instant and Postgres
+// reads the same way in a UTC session.
+func isoZonelessTimestamp(s string) bool {
+	for _, layout := range zonelessTimestampLayouts {
+		if _, err := time.Parse(layout, s); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func isoDateOnly(s string) bool {
+	_, err := time.Parse("2006-01-02", s)
+	return err == nil && len(s) == 10
 }
 
 // ---- the engine's share -----------------------------------------------------
