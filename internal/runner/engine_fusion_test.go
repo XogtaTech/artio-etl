@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -23,6 +24,11 @@ func TestEngineOnlyConjunctsAreRoutedToTheScan(t *testing.T) {
 	pl, err := planRun(d, false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Every conjunct of the downstream filter went into the scan, and the
+	// scan evaluates them exactly, so the node is told not to ask them again.
+	if a := pl.scanApplied["df_filtered"]; len(a) != len(d.Pipeline.Joins[0].Filters) || slices.Contains(a, false) {
+		t.Errorf("scanApplied[df_filtered] = %v, want every filter marked applied", a)
 	}
 	if got := len(pl.engineOnly["df_events"]); got != 4 {
 		t.Fatalf("engine-only conjuncts routed to the scan = %d, want 4 (RLIKE, CASE, IS DISTINCT FROM, arithmetic)", got)

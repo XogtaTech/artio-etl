@@ -483,6 +483,13 @@ type plan struct {
 	// other source ignores them, and the node that declared the filter still
 	// applies it.
 	engineOnly map[string][]*predicate.Expr
+	// scanApplied marks, per join and filter string, the filters whose every
+	// conjunct was routed into the left block's read (pushed as source text
+	// or handed over as an engine-only predicate). When that read reports it
+	// evaluated everything it was given (sources.Streamed.FiltersApplied),
+	// a passthrough node need not evaluate those filters again: the rows it
+	// receives have passed them. Keyed by join name, indexed as j.Filters.
+	scanApplied map[string][]bool
 	// early holds, for a window block read only by one passthrough node, the
 	// conjuncts of that node's filters. The ones that name only the block's
 	// window columns and its columns passed through untouched can be asked
@@ -584,6 +591,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		materialise: map[string]bool{}, window: map[string]bool{}, gen: map[string]*genPlan{},
 		pushed: map[string][]string{}, schema: map[string][]frame.Field{}, aggIn: map[string][]frame.Field{},
 		early: map[string][]*predicate.Expr{}, engineOnly: map[string][]*predicate.Expr{},
+		scanApplied: map[string][]bool{},
 	}
 	blockByName := map[string]contract.Block{}
 	for _, b := range doc.Pipeline.Blocks {
@@ -817,11 +825,16 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 				}
 			}
 
-			for _, filterText := range j.Filters {
+			// routed counts, per filter string, the conjuncts the two loops
+			// below hand to the left block's read; total is how many there are.
+			routed := make([]int, len(j.Filters))
+			total := make([]int, len(j.Filters))
+			for fi, filterText := range j.Filters {
 				e, err := predicate.Compile(filterText)
 				if err != nil {
 					continue // compiled again when the run builds source filters
 				}
+				total[fi] = len(e.ConjunctExprs())
 				for _, conjunct := range e.Conjuncts() {
 					cols := predicate.ColumnsOf(conjunct)
 					if len(cols) == 0 {
@@ -877,6 +890,9 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 						continue
 					}
 					p.pushed[blk] = append(p.pushed[blk], text)
+					if blk == j.Left {
+						routed[fi]++
+					}
 
 					// Join-key inference: a filter on a key column implies the
 					// same constraint on the other side, pruning that scan too.
@@ -903,7 +919,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			// block whose rows may be dropped freely (no gate that counts
 			// rejects, no limit, no window over the peers), and only over the
 			// block's own plain columns.
-			for _, filterText := range j.Filters {
+			for fi, filterText := range j.Filters {
 				e, err := predicate.Compile(filterText)
 				if err != nil {
 					continue
@@ -951,8 +967,18 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 					}
 					if fuseEngineFilters {
 						p.engineOnly[blk] = append(p.engineOnly[blk], part)
+						if blk == j.Left {
+							routed[fi]++
+						}
 					}
 				}
+			}
+			if j.Type == "passthrough" && fuseEngineFilters {
+				applied := make([]bool, len(j.Filters))
+				for fi := range j.Filters {
+					applied[fi] = total[fi] > 0 && routed[fi] == total[fi]
+				}
+				p.scanApplied[j.Name] = applied
 			}
 		}
 	}

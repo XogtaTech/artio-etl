@@ -270,6 +270,9 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		log   *sources.SkipLog
 	}
 	var skipLogs []blockSkipLog
+	// readApplied records, per block, whether its read evaluated every filter
+	// it was given (the passthrough nodes below skip what it took whole).
+	readApplied := map[string]bool{}
 	for _, b := range doc.Pipeline.Blocks {
 		if on, err := guards.Evaluate(b.When, params, res.Nodes); err != nil {
 			return fail(res, started, "GUARD_FAILED", "", err)
@@ -309,6 +312,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		}
 		res.Inputs = append(res.Inputs,
 			fmt.Sprintf("%s/%s", src.Dataset.Namespace, src.Dataset.Name))
+		readApplied[b.Name] = src.FiltersApplied()
 		if src.Skips != nil {
 			skipLogs = append(skipLogs, blockSkipLog{b.Name, src.Skips})
 		}
@@ -531,7 +535,18 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				res.Nodes[j.Name] = result.NumRows()
 				continue
 			}
-			if out, err = filterStream(fields, out, j.Filters); err != nil {
+			filters := j.Filters
+			if j.Type == "passthrough" && readApplied[j.Left] {
+				// The left block's read evaluated every conjunct routed into
+				// it; only the filters it did not take whole remain.
+				filters = nil
+				for fi, text := range j.Filters {
+					if a := pl.scanApplied[j.Name]; fi >= len(a) || !a[fi] {
+						filters = append(filters, text)
+					}
+				}
+			}
+			if out, err = filterStream(fields, out, filters); err != nil {
 				return fail(res, started, "FILTER_FAILED", "", err)
 			}
 			joined := streaming(fields, out)

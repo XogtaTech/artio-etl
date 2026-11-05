@@ -1295,3 +1295,10 @@ func decimalFrom(text string, scale int32) frame.Value {
 
 	return frame.Decimal(unscaled, scale)
 }
+
+// FiltersApplied reports whether the source evaluated every filter it was
+// given exactly as the engine would: the declared ones, the pushed ones and
+// the engine-only conjuncts (ReadOptions.EngineFilters). A caller that
+// routed a downstream filter's conjuncts into this read need not evaluate
+// them again on the rows that come out of it.
+func (s *Streamed) FiltersApplied() bool { return s.filtersApplied }
