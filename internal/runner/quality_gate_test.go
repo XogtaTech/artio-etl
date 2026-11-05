@@ -122,3 +122,68 @@ func TestADryRunStillFailsOnTheFailPolicy(t *testing.T) {
 		t.Fatalf("error %v is not a QUALITY_VIOLATION gate failure", err)
 	}
 }
+
+// The streamed gate settles the same things the whole-frame gate does: the
+// passing rows go on in order, the rejected rows land in the dead-letter with
+// their evidence, and the report and counts match.
+func TestAStreamedGateMatchesTheWholeFrameGate(t *testing.T) {
+	fields := []frame.Field{{Name: "id", Kind: frame.KindInt}, {Name: "email", Kind: frame.KindString}}
+	whole := frame.New(fields)
+	for i := 0; i < 5000; i++ {
+		email := frame.Str("e")
+		if i%20 == 3 {
+			email = frame.NullOf(frame.KindString)
+		}
+		if err := whole.Append([]frame.Value{frame.Int(int64(i)), email}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec := gateSpec("quarantine")
+	now := time.Unix(1700000000, 0).UTC()
+
+	wantRes := &Result{}
+	want, err := runQualityGate(whole, spec, "n", "run", now,
+		targets.Options{Warehouse: t.TempDir(), Format: "parquet"}, wantRes, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, workers := range []int{1, 3} {
+		cut := 997 * workers
+		src := func(yield func(*frame.Frame, error) bool) {
+			for lo := 0; lo < 5000; lo += cut {
+				if !yield(whole.Slice(lo, min(lo+cut, 5000)), nil) {
+					return
+				}
+			}
+		}
+		res := &Result{}
+		wh := t.TempDir()
+		n, err := gatedStream(streaming(fields, src), spec, "n", "run", now,
+			targets.Options{Warehouse: wh, Format: "parquet"}, res, false, workers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := n.collect()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := res.settleGates(); err != nil {
+			t.Fatal(err)
+		}
+		if got.NumRows() != want.NumRows() {
+			t.Fatalf("passing %d, want %d", got.NumRows(), want.NumRows())
+		}
+		for i := 0; i < got.NumRows(); i++ {
+			if got.At(i, 0).I != want.At(i, 0).I {
+				t.Fatalf("row %d out of order", i)
+			}
+		}
+		if len(res.DeadLetter) != 1 || res.DeadLetter[0].RowCount != wantRes.DeadLetter[0].RowCount {
+			t.Errorf("dead letter %+v, want %+v", res.DeadLetter, wantRes.DeadLetter)
+		}
+		if len(res.Violations) != 1 || res.Violations[0] != wantRes.Violations[0] {
+			t.Errorf("violations %+v, want %+v", res.Violations, wantRes.Violations)
+		}
+	}
+}

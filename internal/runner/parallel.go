@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"iter"
 	"runtime"
 	"sync"
 
@@ -45,16 +46,23 @@ func projectWorkers() int { return max(runtime.GOMAXPROCS(0), 1) }
 // batches before the failing one are delivered, then the error, and nothing
 // after it — the prefix a serial run gives.
 func parallelMap(s frame.Stream, workers int, fn func(*frame.Frame) (*frame.Frame, error)) frame.Stream {
+	return parallelMapOf(s, workers, fn)
+}
+
+// parallelMapOf is parallelMap for a stage whose result is not one frame: a
+// quality gate's morsel yields the rows that passed and the rows that did not.
+func parallelMapOf[T any](s frame.Stream, workers int, fn func(*frame.Frame) (T, error)) iter.Seq2[T, error] {
 	if workers <= 1 {
-		return func(yield func(*frame.Frame, error) bool) {
+		return func(yield func(T, error) bool) {
+			var zero T
 			for batch, err := range s {
 				if err != nil {
-					yield(nil, err)
+					yield(zero, err)
 					return
 				}
 				out, err := fn(batch)
 				if err != nil {
-					yield(nil, err)
+					yield(zero, err)
 					return
 				}
 				if !yield(out, nil) {
@@ -63,14 +71,15 @@ func parallelMap(s frame.Stream, workers int, fn func(*frame.Frame) (*frame.Fram
 			}
 		}
 	}
-	return func(yield func(*frame.Frame, error) bool) {
+	return func(yield func(T, error) bool) {
+		var zero T
 		type job struct {
 			seq int
 			in  []piece
 		}
 		type done struct {
 			seq   int
-			out   []*frame.Frame
+			out   []T
 			err   error
 			token bool
 		}
@@ -142,7 +151,7 @@ func parallelMap(s frame.Stream, workers int, fn func(*frame.Frame) (*frame.Fram
 			go func() {
 				defer wg.Done()
 				for j := range jobs {
-					d := done{seq: j.seq, out: make([]*frame.Frame, 0, len(j.in)), token: true}
+					d := done{seq: j.seq, out: make([]T, 0, len(j.in)), token: true}
 					for _, in := range j.in {
 						out, err := fn(in.frame())
 						if err != nil {
@@ -186,7 +195,7 @@ func parallelMap(s frame.Stream, workers int, fn func(*frame.Frame) (*frame.Fram
 					}
 				}
 				if d.err != nil {
-					yield(nil, d.err)
+					yield(zero, d.err)
 					return
 				}
 				if d.token {

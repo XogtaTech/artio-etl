@@ -388,8 +388,20 @@ func projectStream(
 // read, so a filter naming a column that does not exist fails the run rather
 // than the tenth batch.
 func filterStream(fields []frame.Field, s frame.Stream, filters []string) (frame.Stream, error) {
+	keep, err := filterFunc(fields, filters)
+	if err != nil || keep == nil {
+		return s, err
+	}
+	// Each morsel is filtered by one worker of the pool, the same grain the
+	// projection ahead of it runs at, and the survivors come out in input order.
+	return parallelMap(s, projectWorkers(), keep), nil
+}
+
+// filterFunc compiles a node's filters against its schema once and returns the
+// function that applies them to one batch, or nil when there are none.
+func filterFunc(fields []frame.Field, filters []string) (func(*frame.Frame) (*frame.Frame, error), error) {
 	if len(filters) == 0 {
-		return s, nil
+		return nil, nil
 	}
 	index := map[string]int{}
 	for i, fl := range fields {
@@ -408,12 +420,9 @@ func filterStream(fields []frame.Field, s frame.Stream, filters []string) (frame
 		}
 		exprs[i] = e
 	}
-
-	// Each morsel is filtered by one worker of the pool, the same grain the
-	// projection ahead of it runs at, and the survivors come out in input order.
-	return parallelMap(s, projectWorkers(), func(batch *frame.Frame) (*frame.Frame, error) {
+	return func(batch *frame.Frame) (*frame.Frame, error) {
 		return selectRows(batch, exprs, index)
-	}), nil
+	}, nil
 }
 
 // selectRows keeps the rows of f that satisfy every expression: over whole
@@ -472,6 +481,11 @@ type plan struct {
 	// survive anyway; the node still applies them all.
 	early  map[string][]*predicate.Expr
 	schema map[string][]frame.Field
+	// aggIn holds, for a grouping node that can aggregate as a stream, the
+	// schema of the rows it groups (the join's output, before the grouping).
+	// A node named here is still materialised — its result is the groups — but
+	// its input is never held. See streamAggregate.
+	aggIn map[string][]frame.Field
 	// streaming is how many joins will run as streams. A chain of streaming
 	// joins is already a concurrent pipeline — every stage runs at the same
 	// time on a different batch — so the workers *inside* each join stack on
@@ -555,7 +569,7 @@ func pushSides(t string) map[string]bool {
 func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 	p := plan{
 		materialise: map[string]bool{}, window: map[string]bool{}, gen: map[string]*genPlan{},
-		pushed: map[string][]string{}, schema: map[string][]frame.Field{},
+		pushed: map[string][]string{}, schema: map[string][]frame.Field{}, aggIn: map[string][]frame.Field{},
 		early: map[string][]*predicate.Expr{},
 	}
 	uses := map[string]int{}
@@ -572,7 +586,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 	nodeOrigin := map[string][]fieldOrigin{}
 	for _, b := range doc.Pipeline.Blocks {
 		counted(b.When)
-		if b.Quality != nil {
+		if b.Quality != nil && !gateStreams(b.Quality) {
 			p.materialise[b.Name] = true
 		}
 		// A generator is resolved first, because it decides which of the
@@ -701,6 +715,9 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			// The node's filters run between the join and the grouping, and
 			// HAVING runs after it. Neither changes the shape, so neither
 			// appears here.
+			if streamAggregates && streamableJoin(j.Type) && aggregate.StreamingEligible(fields, j.GroupBy, specs) {
+				p.aggIn[j.Name] = fields
+			}
 			if fields, err = aggregate.OutputFields(fields, j.GroupBy, specs); err != nil {
 				return p, fmt.Errorf("%s: %w", j.Name, err)
 			}

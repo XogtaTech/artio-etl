@@ -758,6 +758,14 @@ func (d *countDistinct) fixed(g int) (int64, bool) {
 }
 
 func (d *countDistinct) group(g int, r run) {
+	if r.s != nil && len(r.s) >= bigRun {
+		d.n[g] = int64(countDistinctText(r.s))
+		return
+	}
+	if r.s == nil && len(r.f) >= bigRun {
+		d.n[g] = int64(countDistinctFixed(r.f, d.float))
+		return
+	}
 	if r.s != nil {
 		d.sbuf = firstSeenText(&d.ts, r.s, d.sbuf[:0], 0)
 		d.n[g] = int64(len(d.sbuf))

@@ -72,6 +72,10 @@ type Result struct {
 	// budget that is a setting which appears to have been accepted.
 	OverBudget []string `json:"overBudget,omitempty"`
 	Failure    *Failure `json:"error,omitempty"`
+
+	// settle holds what a streamed quality gate leaves for the end of the run:
+	// waiting for its dead letter to finish writing. See settleGates.
+	settle []func() error
 }
 
 // Failure carries the typed error a run ended with.
@@ -223,6 +227,10 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				fail(res, started, "READ_FAILED", "", fmt.Errorf("%s: %w", name, err))
 			}
 		}
+		// A failed run still closes the dead letters it opened.
+		if err := res.settleGates(); err != nil && res.Status == "succeeded" {
+			failGate(res, started, err)
+		}
 	}()
 
 	// --- blocks -----------------------------------------------------------
@@ -352,7 +360,27 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		// anything downstream reads the node, so quarantined rows never reach
 		// a join or a target. The plan materialises a gated block for exactly
 		// this reason: the gate is a question about the whole dataset.
-		if b.Quality != nil {
+		if b.Quality != nil && gateStreams(b.Quality) && n.streams() {
+			// A quarantine gate over one-cell rules is a stage of the stream:
+			// the frame is never held (see gatedStream).
+			g, err := gatedStream(n, b.Quality, b.Name, res.RunID, started,
+				targets.Options{Warehouse: opts.Warehouse, Format: opts.Format}, res, opts.DryRun, opts.TargetWriters)
+			if err != nil {
+				return failGate(res, started, err)
+			}
+			n = g
+			if pl.materialise[b.Name] {
+				f, err := n.collect()
+				if err != nil {
+					var gf *gateFailure
+					if errors.As(err, &gf) {
+						return failGate(res, started, err)
+					}
+					return fail(res, started, "READ_FAILED", "", err)
+				}
+				res.Nodes[b.Name] = f.NumRows()
+			}
+		} else if b.Quality != nil {
 			f, err := n.collect()
 			if err != nil {
 				return fail(res, started, "READ_FAILED", "", err)
@@ -411,12 +439,16 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		}
 
 		// --- the streaming path --------------------------------------------
-		if !pl.materialise[j.Name] && streamableJoin(j.Type) {
+		aggIn, aggStreams := pl.aggIn[j.Name]
+		if (!pl.materialise[j.Name] || aggStreams) && streamableJoin(j.Type) {
 			ls, err := left.take()
 			if err != nil {
 				return fail(res, started, "JOIN_FAILED", "", err)
 			}
 			fields := pl.schema[j.Name]
+			if aggStreams {
+				fields = aggIn
+			}
 
 			var out frame.Stream
 			if j.Type == "passthrough" {
@@ -437,6 +469,20 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				spec.ShardBytes = opts.ShardBytes
 				out = joins.ExecuteSharded(ls, rs, spec, opts.Budget, stats)
 				sharded = append(sharded, shardReport{j.Name, stats})
+			}
+			if aggStreams {
+				// The grouping is fed the rows as they arrive, filtered in
+				// the same pass that prepares them; the join's output is
+				// never held. See streamAggregate.
+				result, code, err := streamAggregate(out, fields, j)
+				if err != nil {
+					return failGate(res, started, &gateFailure{code, err})
+				}
+				done := materialised(result)
+				watch(opts.Progress, j.Name, done)
+				nodes[j.Name] = done
+				res.Nodes[j.Name] = result.NumRows()
+				continue
 			}
 			if out, err = filterStream(fields, out, j.Filters); err != nil {
 				return fail(res, started, "FILTER_FAILED", "", err)
@@ -595,7 +641,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 					return fail(res, started, "READ_FAILED", "", err)
 				}
 				w, err = targets.WriteIcebergStream(
-					opts.Ctx, cat, t, batches, n.fields, map[string]string(params), opts.Budget, opts.MergeWorkers)
+					opts.Ctx, cat, t, batches, n.fields, map[string]string(params), opts.Budget, opts.MergeWorkers, opts.TargetWriters)
 				if err != nil {
 					return fail(res, started, "WRITE_FAILED", "", err)
 				}
@@ -648,6 +694,10 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			return fail(res, started, "WRITE_FAILED", "", err)
 		}
 		res.Targets = append(res.Targets, *w)
+	}
+
+	if err := res.settleGates(); err != nil {
+		return failGate(res, started, err)
 	}
 
 	// A node that streamed counted its rows as they went past, so it can still

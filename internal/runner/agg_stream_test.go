@@ -1,0 +1,88 @@
+package runner
+
+import (
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/xogtatech/snook-etl/internal/aggregate"
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/frame"
+)
+
+// SNOOK_NO_STREAM_AGG=1 and SNOOK_NO_STREAM_GATE=1 run grouping nodes and
+// quality gates on the frame path, so a benchmark can measure the two in one
+// session.
+func init() {
+	if os.Getenv("SNOOK_NO_STREAM_AGG") != "" {
+		streamAggregates = false
+	}
+	if os.Getenv("SNOOK_NO_STREAM_GATE") != "" {
+		streamGates = false
+	}
+}
+
+// A batch the streaming aggregator refuses part-way through (a column that
+// holds cells of two kinds, or a date key that is not a midnight) is answered
+// by the frame path over the same rows, filter included.
+func TestStreamAggregateFallsBackMidStream(t *testing.T) {
+	for _, kind := range []string{"mixed", "date"} {
+		fields := []frame.Field{{Name: "k", Kind: frame.KindString}, {Name: "v", Kind: frame.KindInt}}
+		if kind == "date" {
+			fields[0] = frame.Field{Name: "k", Kind: frame.KindDate}
+		}
+		var batches []*frame.Frame
+		for b := 0; b < 5; b++ {
+			f := frame.New(fields)
+			for i := 0; i < 1000; i++ {
+				key := frame.Str(fmt.Sprint("g", i%7))
+				if kind == "date" {
+					key = frame.Date(time.Date(2026, 1, 1+i%7, 0, 0, 0, 0, time.UTC))
+					if b == 3 && i == 10 {
+						key = frame.Time(time.Date(2026, 1, 2, 5, 0, 0, 0, time.UTC))
+					}
+				}
+				val := frame.Int(int64(i + b))
+				if kind == "mixed" && b == 3 && i == 10 {
+					val = frame.Float(2.5) // widens the column
+				}
+				if err := f.Append([]frame.Value{key, val}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			batches = append(batches, f)
+		}
+		stream := func(yield func(*frame.Frame, error) bool) {
+			for _, b := range batches {
+				if !yield(b, nil) {
+					return
+				}
+			}
+		}
+		j := contract.Join{Name: "g", Filters: []string{"v >= 3"}, GroupBy: []string{"k"},
+			Aggregates: []contract.Aggregate{{Column: "v", Fn: "sum", Alias: "s"}, {Column: "v", Fn: "count", Alias: "n"}}}
+		got, code, err := streamAggregate(stream, fields, j)
+		if err != nil {
+			t.Fatalf("%s: %s %v", kind, code, err)
+		}
+		all, _ := frame.Collect(stream)
+		keep, _ := filterFunc(fields, j.Filters)
+		kept, _ := keep(all)
+		want, err := aggregate.ApplyWith(kept, j.GroupBy, []aggregate.Spec{
+			aggregateSpec(j.Aggregates[0]), aggregateSpec(j.Aggregates[1])}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.NumRows() != want.NumRows() {
+			t.Fatalf("%s: %d groups, want %d", kind, got.NumRows(), want.NumRows())
+		}
+		for r := 0; r < want.NumRows(); r++ {
+			for c := 0; c < want.NumCols(); c++ {
+				if got.At(r, c).String() != want.At(r, c).String() {
+					t.Fatalf("%s: row %d col %d: %s, want %s", kind, r, c, got.At(r, c), want.At(r, c))
+				}
+			}
+		}
+	}
+}

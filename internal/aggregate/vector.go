@@ -254,6 +254,9 @@ type partition struct {
 	// the partition works on rows scattered into its own arrays. Nil means
 	// the index is the row.
 	rowOf []int32
+	// base is added to the index when rowOf is nil: a streaming partition
+	// sees one morsel at a time, each a window onto a longer row sequence.
+	base int32
 }
 
 // newPartition makes the state for one partition that will see about rows
@@ -363,7 +366,7 @@ func (pt *partition) vector(key frame.ColumnData, cols []frame.ColumnData, rows,
 		if pt.rowOf != nil {
 			return pt.rowOf[i]
 		}
-		return i
+		return pt.base + i
 	}
 	for j, i := range rows {
 		if nulls[i>>6]&(1<<(uint(i)&63)) != 0 {
@@ -1169,17 +1172,29 @@ func applyVector(
 		vals[i], nulls[i] = pt.keys[r.gid], pt.keyNull[r.gid]
 	}
 	kc.emit(out, vals, nulls)
+	if err := emitSpecs(out, parts, order, plan, specs, f.Fields, fields, specIdx, len(keyIdx), vals, nulls); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// emitSpecs fills the aggregate columns of out, one per spec, for the groups
+// in order. vals and nulls are scratch of at least len(order), which the key
+// columns have already been written through.
+func emitSpecs(out *frame.Frame, parts []*partition, order []ref, plan *vecPlan, specs []Spec,
+	inFields, fields []frame.Field, specIdx []int, nkeys int, vals []int64, nulls []bool,
+) error {
 	nullAt := func(i int) bool { return nulls[i] }
 	for s := range specs {
-		inScale := f.Fields[specIdx[s]].Scale()
-		outScale := fields[len(keyIdx)+s].Scale()
+		inScale := inFields[specIdx[s]].Scale()
+		outScale := fields[nkeys+s].Scale()
 		ref := plan.specs[s]
-		col := out.Col(len(keyIdx) + s)
+		col := out.Col(nkeys + s)
 		if ref.acc >= 0 {
 			for i, r := range order {
 				acc := parts[r.part].accs[ref.acc]
 				if acc.overflowed(ref.fn, int(r.gid)) {
-					return nil, overflowError(ref.fn, specs[s].Column)
+					return overflowError(ref.fn, specs[s].Column)
 				}
 				vals[i], nulls[i] = acc.result(ref.fn, int(r.gid), inScale, outScale)
 			}
@@ -1191,7 +1206,7 @@ func applyVector(
 			for i, r := range order {
 				e := parts[r.part].exts[ref.ext]
 				if err := e.failure(ref.sub, int(r.gid), specs[s]); err != nil {
-					return nil, err
+					return err
 				}
 				vals[i], nulls[i] = e.fixed(ref.sub, int(r.gid))
 			}
@@ -1209,7 +1224,7 @@ func applyVector(
 			}
 		}
 	}
-	return out, nil
+	return nil
 }
 
 // encodeStringKey replaces a string key column with int64 dictionary ids, so
