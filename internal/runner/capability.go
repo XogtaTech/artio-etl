@@ -20,6 +20,7 @@ import (
 	"github.com/xogtatech/snook-etl/internal/aggregate"
 	"github.com/xogtatech/snook-etl/internal/contract"
 	"github.com/xogtatech/snook-etl/internal/joins"
+	"github.com/xogtatech/snook-etl/internal/sources"
 	"github.com/xogtatech/snook-etl/internal/transforms"
 )
 
@@ -33,7 +34,9 @@ var supportedLoadModes = map[string]bool{"overwrite": true, "append": true}
 var supportedCatalogLoadModes = map[string]bool{"overwrite": true, "append": true, "scd2": true}
 
 // supportedSourceKinds are the sources it can read.
-var supportedSourceKinds = map[string]bool{"jdbc": true, "odbc": true, "iceberg": true, "cdc": true}
+// A "file" source is further limited to what sources.CheckFileSource accepts:
+// an ebcdic file read through a copybook.
+var supportedSourceKinds = map[string]bool{"jdbc": true, "odbc": true, "iceberg": true, "cdc": true, "file": true}
 
 // Unsupported is the list of contract features a document needs that this
 // engine does not implement.
@@ -59,6 +62,10 @@ func Check(doc *contract.Document) error {
 		where := fmt.Sprintf("/pipeline/blocks/%d", i)
 		if !supportedSourceKinds[b.Source.Kind] {
 			bad = append(bad, fmt.Sprintf("source kind %q at %s", b.Source.Kind, where))
+		} else if b.Source.Kind == "file" {
+			if err := sources.CheckFileSource(b.Source); err != nil {
+				bad = append(bad, fmt.Sprintf("%v at %s/source", err, where))
+			}
 		}
 		for j, c := range b.Columns {
 			if c.Transform == nil {

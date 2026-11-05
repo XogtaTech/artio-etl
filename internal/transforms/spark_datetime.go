@@ -19,6 +19,7 @@ import (
 	"math"
 	"math/big"
 	"math/bits"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -345,6 +346,13 @@ func init() {
 		kind := frame.KindTimestamp
 		if toDate {
 			kind = frame.KindDate
+		}
+		// An integer read with a pattern is read as its digits: Spark casts the
+		// operand to string before parsing it, and a mainframe PIC 9(8) date
+		// (20260315) arrives as an integer. Without a pattern the cast below
+		// is the date cast, which refuses a number.
+		if len(args) > 0 && o.Kind == frame.KindInt {
+			o = frame.Str(strconv.FormatInt(o.I, 10))
 		}
 		if len(args) > 0 && o.Kind == frame.KindString {
 			t, err := parseJava(o.S, args[0].asString())
