@@ -257,3 +257,42 @@ func TestTheFastScanHonoursDeclaredTypes(t *testing.T) {
 		t.Fatal("declared-type reads differ between the two readers")
 	}
 }
+
+// A list column declared as text (or not declared at all, which is text) is
+// read as text by both readers, and the frame's field says string because the
+// column holds string: a list under a string field made the writers slice an
+// empty text run. A scalar type that a list cannot become is refused.
+func TestAListColumnDeclaredAsTextIsTextUnderATextField(t *testing.T) {
+	cats := fastFixture(t)
+	cols := []contract.Column{{Name: "id", Keep: true}, {Name: "tags", Keep: true}, {Name: "n32", Keep: true}}
+	t.Setenv("SNOOK_ICEBERG_FASTSCAN", "0")
+	want := fastRows(t, cats, cols, nil)
+	t.Setenv("SNOOK_ICEBERG_FASTSCAN", "")
+	got := fastRows(t, cats, cols, nil)
+	sort.Strings(want)
+	sort.Strings(got)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("a list read as text differs between the two readers: %q vs %q", got[:3], want[:3])
+	}
+	if !strings.Contains(got[3], "[") {
+		t.Fatalf("row 3 should carry its list rendered as text, got %q", got[3])
+	}
+	s, err := Open(contract.Source{Kind: "iceberg", Catalog: "lake", Table: "fast.t"}, cols, nil, cats, ReadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := frame.Collect(s.Batches)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, fl := range f.Fields {
+		if f.Col(i).Kind() != fl.Kind {
+			t.Fatalf("column %q: field says %v, column holds %v", fl.Name, fl.Kind, f.Col(i).Kind())
+		}
+	}
+	_, err = Open(contract.Source{Kind: "iceberg", Catalog: "lake", Table: "fast.t"},
+		[]contract.Column{{Name: "tags", Type: "bigint", Keep: true}}, nil, cats, ReadOptions{})
+	if err == nil || !strings.Contains(err.Error(), "tags") {
+		t.Fatalf("a list declared bigint must be refused naming the column, got %v", err)
+	}
+}

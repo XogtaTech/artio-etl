@@ -134,10 +134,19 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt
 	fields := make([]frame.Field, len(schema.Fields()))
 	for i, f := range schema.Fields() {
 		if isContainerArrow(f.Type) {
-			// Containers declare their shape from the Arrow type itself: the
-			// contract has no array or struct type names yet, so there is
-			// nothing for a declared column to override.
+			// Containers declare their shape from the Arrow type itself, and a
+			// declared container type does not override it. A declared scalar
+			// type does: "string" (which is also what an untyped column is)
+			// asks for the cell as text, and the frame's field must say so,
+			// because a field that calls a column text while the column holds
+			// a list is a frame the writers cannot read.
 			fields[i] = fieldFromArrow(f.Name, f.Type)
+			if t, ok := declared[strings.ToLower(f.Name)]; ok && !isContainerKind(frame.FieldFromContract(f.Name, t).Kind) {
+				if kind, _, _, _ := frame.TypeFromContract(t); kind != frame.KindString {
+					return nil, fmt.Errorf("column %q is %s in the table and cannot be read as %q; declare it as an array, map or struct type, or as string", f.Name, f.Type, t)
+				}
+				fields[i] = frame.Field{Name: f.Name, Kind: frame.KindString}
+			}
 			continue
 		}
 		k := kindFromArrow(f.Type)
@@ -216,7 +225,7 @@ func frameFromRecord(rec arrow.RecordBatch, fields []frame.Field) (*frame.Frame,
 	for c := range fields {
 		col := rec.Column(c)
 		if isContainerArrow(col.DataType()) {
-			if err := fillColumn(b.Col(c), col, fields[c]); err != nil {
+			if err := fillContainer(b.Col(c), col, fields[c]); err != nil {
 				return nil, err
 			}
 			continue

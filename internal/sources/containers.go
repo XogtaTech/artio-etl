@@ -66,6 +66,37 @@ func fieldFromArrow(name string, dt arrow.DataType) frame.Field {
 	}
 }
 
+// isContainerKind reports whether k is a list, struct or map.
+func isContainerKind(k frame.Kind) bool {
+	return k == frame.KindList || k == frame.KindStruct || k == frame.KindMap
+}
+
+// fillContainer fills c from a container array. A field that declares the
+// column as a container takes the cells as they are; one that declares it as
+// text takes each cell rendered the way the engine renders a container as a
+// string, so the column holds what its field says it holds.
+func fillContainer(c *frame.Column, arr arrow.Array, f frame.Field) error {
+	if isContainerKind(f.Kind) {
+		return fillColumn(c, arr, f)
+	}
+	if f.Kind != frame.KindString {
+		return fmt.Errorf("READ_FAILED: column %q is a container and cannot be read as %v", f.Name, f.Kind)
+	}
+	tf := fieldFromArrow(f.Name, arr.DataType())
+	tmp := frame.NewColumnFor(tf, arr.Len())
+	if err := fillColumn(tmp, arr, tf); err != nil {
+		return err
+	}
+	for r := 0; r < arr.Len(); r++ {
+		if tmp.IsNull(r) {
+			c.AppendNull()
+			continue
+		}
+		c.Append(frame.Str(tmp.At(r).String()))
+	}
+	return nil
+}
+
 // fillColumn converts one Arrow array into the frame column declared by f,
 // handling scalars per cell and containers per column.
 //

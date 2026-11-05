@@ -871,7 +871,7 @@ func columnsFromRecord(rec arrow.RecordBatch, n int, order []int, fields []frame
 		dst := frame.NewColumnFor(fields[c], n)
 		cols[c] = dst
 		if isContainerArrow(col.DataType()) {
-			if err := fillColumn(dst, col, fields[c]); err != nil {
+			if err := fillContainer(dst, col, fields[c]); err != nil {
 				return nil, err
 			}
 			continue
