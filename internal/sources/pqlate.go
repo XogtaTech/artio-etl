@@ -72,6 +72,7 @@ func lateKindOf(rdr *file.Reader, leaf int, want arrow.DataType, f frame.Field) 
 // lateBatch is one batch as the late columns see it.
 type lateBatch struct {
 	n     int
+	start int64         // the batch's first row in the row group
 	ready chan struct{} // closed once sel is set
 	sel   []int32
 	out   []chan lateRes // one per late column, capacity 1
@@ -90,11 +91,10 @@ type lateColumn struct {
 }
 
 // serveLate reads one late column for the batches of its queue, in order.
-func serveLate(ctx context.Context, rdr *file.Reader, rg, j int, lc lateColumn, field frame.Field) {
+func serveLate(ctx context.Context, rgr *file.RowGroupReader, pages func(leaf int) []int64, j int, lc lateColumn, field frame.Field) {
 	var (
-		failed  error
-		reader  *lateReader
-		pending int64
+		failed error
+		reader *lateReader
 	)
 	fail := func(lb *lateBatch, err error) {
 		failed = err
@@ -112,24 +112,24 @@ func serveLate(ctx context.Context, rdr *file.Reader, rg, j int, lc lateColumn, 
 			continue
 		}
 		if len(lb.sel) == 0 {
-			pending += int64(lb.n)
+			// Nothing to read: the rows are skipped when the next read needs
+			// to be somewhere else, by a seek if that crosses a page.
 			lb.out[j] <- lateRes{}
 			continue
 		}
 		if reader == nil {
 			var err error
-			if reader, err = openLate(rdr, rg, lc); err != nil {
+			if reader, err = openLate(rgr, pages, lc); err != nil {
 				fail(lb, err)
 				continue
 			}
 			defer reader.close()
 		}
-		col, tail, err := reader.read(lb.sel, lb.n, pending, field)
+		col, err := reader.read(lb.sel, lb.start, lb.n, field)
 		if err != nil {
 			fail(lb, err)
 			continue
 		}
-		pending = tail
 		lb.out[j] <- lateRes{col: col}
 	}
 }
@@ -143,15 +143,18 @@ type lateReader struct {
 	ivals  []int64
 	fvals  []float64
 	bvals  []parquet.ByteArray
+	// pos is the row of the chunk the next read begins at; pages holds the
+	// first row of each of the chunk's pages (nil without an offset index).
+	pos   int64
+	pages []int64
 }
 
-func openLate(rdr *file.Reader, rg int, lc lateColumn) (*lateReader, error) {
-	rgr := rdr.RowGroup(rg)
+func openLate(rgr *file.RowGroupReader, pages func(leaf int) []int64, lc lateColumn) (*lateReader, error) {
 	cc, err := rgr.Column(lc.leaf)
 	if err != nil {
 		return nil, err
 	}
-	l := &lateReader{kind: lc.kind, cc: cc, maxDef: cc.Descriptor().MaxDefinitionLevel(), hint: 16}
+	l := &lateReader{kind: lc.kind, cc: cc, maxDef: cc.Descriptor().MaxDefinitionLevel(), hint: 16, pages: pages(lc.leaf)}
 	if cm, err := rgr.MetaData().ColumnChunk(lc.leaf); err == nil && cm.NumValues() > 0 {
 		l.hint = int(cm.TotalUncompressedSize()/cm.NumValues()) + 1
 	}
@@ -164,11 +167,22 @@ func (l *lateReader) close() {
 	}
 }
 
-func (l *lateReader) skip(n int64) error {
-	if n <= 0 {
+// skipTo moves the reader to a row of the chunk at or after pos. Within a page
+// the rows are decoded and discarded; to a row in another page the reader
+// seeks, so the pages in between are neither read nor decompressed.
+func (l *lateReader) skipTo(row int64) error {
+	if row <= l.pos {
+		return nil
+	}
+	if l.pages != nil && !samePage(l.pages, l.pos, row) {
+		if err := l.cc.SeekToRow(row); err != nil {
+			return err
+		}
+		l.pos = row
 		return nil
 	}
 	var err error
+	n := row - l.pos
 	switch c := l.cc.(type) {
 	case *file.Int64ColumnChunkReader:
 		_, err = c.Skip(n)
@@ -179,6 +193,7 @@ func (l *lateReader) skip(n int64) error {
 	default:
 		err = fmt.Errorf("late column of an unexpected chunk type %T", c)
 	}
+	l.pos = row
 	return err
 }
 
@@ -198,13 +213,10 @@ func (a *acc) markNull(o int) {
 	a.nulls[o>>6] |= 1 << (uint(o) & 63)
 }
 
-// read returns the column for the selected rows of a batch of n rows, having
-// first skipped pending rows of earlier batches. tail is the rows after the
-// last one read, to skip before the next read.
-func (l *lateReader) read(sel []int32, n int, pending int64, field frame.Field) (*frame.Column, int64, error) {
-	if err := l.skip(pending); err != nil {
-		return nil, 0, err
-	}
+// read returns the column for the selected rows of the batch of n rows that
+// begins at row start of the chunk, first moving to the batch's first needed
+// row.
+func (l *lateReader) read(sel []int32, start int64, n int, field frame.Field) (*frame.Column, error) {
 	runs := 1
 	for i := 1; i < len(sel); i++ {
 		if sel[i] != sel[i-1]+1 {
@@ -213,34 +225,38 @@ func (l *lateReader) read(sel []int32, n int, pending int64, field frame.Field) 
 	}
 	if runs*64 > n {
 		// Scattered: decode the whole batch, keep the selected rows.
+		if err := l.skipTo(start); err != nil {
+			return nil, err
+		}
 		full := &acc{n: n}
 		l.prepare(full, n)
 		if err := l.rows(full, 0, n); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
-		return l.compact(full, sel, field), 0, nil
+		l.pos = start + int64(n)
+		return l.compact(full, sel, field), nil
 	}
 	a := &acc{n: len(sel)}
 	l.prepare(a, len(sel))
-	cursor, o := 0, 0
+	o := 0
 	for i := 0; i < len(sel); {
-		start := int(sel[i])
+		first := int(sel[i])
 		j := i
 		for j+1 < len(sel) && sel[j+1] == sel[j]+1 {
 			j++
 		}
 		k := j - i + 1
-		if err := l.skip(int64(start - cursor)); err != nil {
-			return nil, 0, err
+		if err := l.skipTo(start + int64(first)); err != nil {
+			return nil, err
 		}
 		if err := l.rows(a, o, k); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
+		l.pos += int64(k)
 		o += k
-		cursor = start + k
 		i = j + 1
 	}
-	return l.finish(a, field), int64(n - cursor), nil
+	return l.finish(a, field), nil
 }
 
 func (l *lateReader) prepare(a *acc, rows int) {

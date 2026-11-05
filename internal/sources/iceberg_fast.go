@@ -31,6 +31,7 @@ package sources
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"sort"
@@ -41,6 +42,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+	"github.com/apache/arrow-go/v18/parquet"
 	"github.com/apache/arrow-go/v18/parquet/file"
 	"github.com/apache/arrow-go/v18/parquet/metadata"
 	"github.com/apache/arrow-go/v18/parquet/pqarrow"
@@ -56,6 +58,33 @@ import (
 // rowGroupsSkipped counts the row groups pruned by their statistics, for the
 // tests that prove pruning happens.
 var rowGroupsSkipped atomic.Int64
+
+// pagePrune switches page-level pruning (pqpages.go); the row-group pruning
+// and the whole-group read remain when it is off. SNOOK_PQ_PAGE_PRUNE=0 for
+// A/B measurement against the same files.
+var pagePrune = os.Getenv("SNOOK_PQ_PAGE_PRUNE") != "0"
+
+// scanStats, with SNOOK_PQ_STATS=1, prints what the scan skipped and the bytes
+// it asked of the files when it finishes.
+var scanStats = os.Getenv("SNOOK_PQ_STATS") == "1"
+
+// bytesRead counts the bytes read from data files while scanStats is on.
+var bytesRead atomic.Int64
+
+// countingFile counts the bytes read from a data file.
+type countingFile struct{ iceio.File }
+
+func (c countingFile) Read(p []byte) (int, error) {
+	n, err := c.File.Read(p)
+	bytesRead.Add(int64(n))
+	return n, err
+}
+
+func (c countingFile) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.File.ReadAt(p, off)
+	bytesRead.Add(int64(n))
+	return n, err
+}
 
 // fastBatchRows is the rows per decoded batch. Larger batches measured
 // faster (fewer hand-offs, less per-batch overhead) and cost memory in
@@ -115,8 +144,27 @@ type fastScan struct {
 type openFile struct {
 	fr   *pqarrow.FileReader
 	rdr  *file.Reader
+	f    io.ReaderAt
 	refs int
 	mu   sync.Mutex
+	// buf is the file's second reader, opened when a unit skips pages (see
+	// pqpages.go). It shares the file and the footer, owns nothing to close.
+	buf *file.Reader
+}
+
+// buffered returns the reader whose column streams are section readers over
+// the file, so that a seek to a page is a read at its offset.
+func (o *openFile) buffered() (*file.Reader, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.buf == nil {
+		r, err := file.NewParquetReader(o.f.(parquet.ReaderAtSeeker), file.WithReadProps(bufferedReadProps()), file.WithMetadata(o.rdr.MetaData()))
+		if err != nil {
+			return nil, err
+		}
+		o.buf = r
+	}
+	return o.buf, nil
 }
 
 func (o *openFile) release() {
@@ -139,6 +187,13 @@ func (s *fastScan) stream(ctx context.Context) frame.Stream {
 	return func(yield func(*frame.Frame, error) bool) {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
+		if scanStats {
+			rg0, pg0, b0 := rowGroupsSkipped.Load(), pagesSkipped.Load(), bytesRead.Load()
+			defer func() {
+				fmt.Fprintf(os.Stderr, "snook pq stats: rowGroupsSkipped=%d pagesSkipped=%d bytesRead=%d\n",
+					rowGroupsSkipped.Load()-rg0, pagesSkipped.Load()-pg0, bytesRead.Load()-b0)
+			}()
+		}
 		order := make(chan chan unitMsg, s.workers)
 		var wg sync.WaitGroup
 
@@ -308,6 +363,9 @@ func (s *fastScan) plan(ctx context.Context, t icetable.FileScanTask) (*taskUnit
 	if err != nil {
 		return nil, false, nil
 	}
+	if scanStats {
+		f = countingFile{f}
+	}
 	rdr, err := file.NewParquetReader(f)
 	if err != nil {
 		f.Close()
@@ -324,7 +382,7 @@ func (s *fastScan) plan(ctx context.Context, t icetable.FileScanTask) (*taskUnit
 		return nil, false, nil
 	}
 	meta := rdr.MetaData()
-	of := &openFile{fr: fr, rdr: rdr, refs: 1}
+	of := &openFile{fr: fr, rdr: rdr, f: f, refs: 1}
 	u := &taskUnits{file: of}
 	prune := s.pruner(fr, cols)
 	for rg := 0; rg < rdr.NumRowGroups(); rg++ {
@@ -335,12 +393,35 @@ func (s *fastScan) plan(ctx context.Context, t icetable.FileScanTask) (*taskUnit
 		if meta.RowGroup(rg).NumRows() == 0 {
 			continue
 		}
+		// Page-level pruning. The Arrow record reader cannot seek, so a unit
+		// with columns that still go through it (types the direct decoders do
+		// not take) reads its whole row group, as before; every other column
+		// path seeks, so the batches of all columns line up on the same ranges.
+		ranges, skipped := []rowRange(nil), int64(0)
+		reader := rdr
+		if len(cols.leaves) == 0 && prune != nil {
+			ranges, skipped = s.pageRanges(rdr, rg, cols)
+			if len(ranges) == 0 {
+				pagesSkipped.Add(skipped)
+				continue
+			}
+			if rangeRows(ranges) < meta.RowGroup(rg).NumRows() {
+				if b, err := of.buffered(); err == nil {
+					reader = b
+					pagesSkipped.Add(skipped)
+				} else {
+					ranges = nil // cannot seek by byte range: read the whole group
+				}
+			} else {
+				ranges = nil
+			}
+		}
 		rg := rg
 		of.mu.Lock()
 		of.refs++
 		of.mu.Unlock()
 		u.runs = append(u.runs, func(emit func(*frame.Frame) bool) error {
-			return s.readRowGroup(ctx, fr, rdr, cols, rg, emit)
+			return s.readRowGroup(ctx, fr, reader, cols, rg, ranges, emit)
 		})
 	}
 	return u, true, nil
@@ -454,13 +535,27 @@ func parquetFieldID(f *arrow.Field) (int, bool) {
 // ahead, so a file with few row groups still keeps every core busy. An emitter
 // goroutine hands each batch on, in decode order, as soon as it is ready, so
 // the consumer starts on the first batch while the rest are still decoding.
-func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr *file.Reader, cols fileColumns, rg int, emit func(*frame.Frame) bool) error {
+func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr *file.Reader, cols fileColumns, rg int, ranges []rowRange, emit func(*frame.Frame) bool) error {
 	ctx, cancelStrings := context.WithCancel(ctx)
 	defer cancelStrings()
 	// The Arrow record reader drives the batch boundaries for the columns that
 	// still go through it. When every projected column is decoded directly
 	// (fixed-width, string, list, late), there is nothing for it to read and
 	// the batches are counted off the row group instead.
+	if ranges == nil {
+		ranges = []rowRange{{0, rdr.MetaData().RowGroup(rg).NumRows()}}
+	}
+	// The batches, each inside one range: every column decodes exactly these,
+	// seeking where one begins past the end of the last.
+	segs := segmentRanges(ranges, fastBatchRows)
+	// One row-group reader for all the columns, so the page index is read once
+	// for the unit and not once per column that seeks.
+	rgr := rdr.RowGroup(rg)
+	pages := func(int) []int64 { return nil }
+	if len(ranges) > 1 || ranges[0].n < rgr.NumRows() {
+		pir := pageIndexReaderOf(rdr, rg)
+		pages = func(leaf int) []int64 { return pageStarts(pir, leaf) }
+	}
 	var nextBatch func() (arrow.RecordBatch, int, bool)
 	readErr := func() error { return nil }
 	if len(cols.leaves) > 0 {
@@ -478,14 +573,13 @@ func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr
 		}
 		readErr = rr.Err
 	} else {
-		left := rdr.MetaData().RowGroup(rg).NumRows()
+		at := 0
 		nextBatch = func() (arrow.RecordBatch, int, bool) {
-			if left <= 0 {
+			if at >= len(segs) {
 				return nil, 0, false
 			}
-			n := int(min(int64(fastBatchRows), left))
-			left -= int64(n)
-			return nil, n, true
+			at++
+			return nil, int(segs[at-1].n), true
 		}
 	}
 
@@ -521,7 +615,6 @@ func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr
 	// with the record reader's batches.
 	strChans := map[int]chan strBatch{}
 	var strWG sync.WaitGroup
-	rgRows := rdr.MetaData().RowGroup(rg).NumRows()
 	for pos, leaf := range cols.direct {
 		ch := make(chan strBatch, fastAhead)
 		strChans[pos] = ch
@@ -529,14 +622,14 @@ func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr
 		go func(pos, leaf int) {
 			defer strWG.Done()
 			if _, ok := cols.fixed[pos]; ok {
-				streamFixed(ctx, rdr, rg, leaf, rgRows, fastBatchRows, ch)
+				streamFixed(ctx, rgr, leaf, segs, ch)
 				return
 			}
 			if sh, ok := cols.lists[pos]; ok {
-				streamLists(ctx, rdr, rg, leaf, sh, rgRows, fastBatchRows, ch)
+				streamLists(ctx, rgr, leaf, sh, segs, ch)
 				return
 			}
-			streamStrings(ctx, rdr, rg, leaf, rgRows, fastBatchRows, ch)
+			streamStrings(ctx, rgr, leaf, segs, ch)
 		}(pos, leaf)
 	}
 	defer strWG.Wait()
@@ -556,7 +649,7 @@ func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr
 			lateWG.Add(1)
 			go func(j int) {
 				defer lateWG.Done()
-				serveLate(ctx, rdr, rg, j, late[j], s.fields[late[j].pos])
+				serveLate(ctx, rgr, pages, j, late[j], s.fields[late[j].pos])
 			}(j)
 		}
 	}
@@ -570,12 +663,21 @@ func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr
 	var wg sync.WaitGroup
 	var order []int
 	var decodeErr error
+	batchNo, rowPos := 0, int64(0)
 decoding:
 	for ctx.Err() == nil {
 		rec, nrows, more := nextBatch()
 		if !more {
 			break
 		}
+		batchNo++
+		// The batch's first row in the row group: the segment's own, or, when
+		// the record reader sets the boundaries, the rows before it.
+		startRow := rowPos
+		if len(cols.leaves) == 0 {
+			startRow = segs[batchNo-1].start
+		}
+		rowPos += int64(nrows)
 		select {
 		case <-stopped:
 			break decoding
@@ -616,7 +718,7 @@ decoding:
 		slots <- slot
 		var lb *lateBatch
 		if lateState != nil {
-			lb = &lateBatch{n: nrows, ready: make(chan struct{}), out: make([]chan lateRes, len(late))}
+			lb = &lateBatch{n: nrows, start: startRow, ready: make(chan struct{}), out: make([]chan lateRes, len(late))}
 			for j := range lb.out {
 				lb.out[j] = make(chan lateRes, 1)
 				late[j].queue <- lb

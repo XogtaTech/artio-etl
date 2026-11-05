@@ -176,10 +176,10 @@ func (b *listBuilder) finish() strBatch {
 	return strBatch{offsets: b.offs, nulls: b.nulls, elems: cells, elemNulls: b.elemNul, isList: true}
 }
 
-// streamLists decodes one list<string> column chunk in batches of batchRows
-// rows and sends them in order, like streamStrings. The channel is closed at
-// the end.
-func streamLists(ctx context.Context, rdr *file.Reader, rg, leaf int, sh listShape, rows int64, batchRows int, out chan<- strBatch) {
+// streamLists decodes one list<string> column chunk, one batch per segment of
+// rows (see segmentRanges), and sends them in order, like streamStrings. The
+// channel is closed at the end.
+func streamLists(ctx context.Context, rgr *file.RowGroupReader, leaf int, sh listShape, segs []rowRange, out chan<- strBatch) {
 	defer close(out)
 	send := func(b strBatch) bool {
 		select {
@@ -189,7 +189,6 @@ func streamLists(ctx context.Context, rdr *file.Reader, rg, leaf int, sh listSha
 			return false
 		}
 	}
-	rgr := rdr.RowGroup(rg)
 	cc, err := rgr.Column(leaf)
 	if err != nil {
 		send(strBatch{err: err})
@@ -206,9 +205,11 @@ func streamLists(ctx context.Context, rdr *file.Reader, rg, leaf int, sh listSha
 	// bytes per element and elements per row, from the chunk's metadata, to
 	// size the first batch's buffers.
 	hint, perRow := 8, 4
-	if cm, err := rgr.MetaData().ColumnChunk(leaf); err == nil && cm.NumValues() > 0 && rows > 0 {
-		hint = int(cm.TotalUncompressedSize()/cm.NumValues()) + 1
-		perRow = int(cm.NumValues()/rows) + 1
+	if rows := rgr.NumRows(); rows > 0 {
+		if cm, err := rgr.MetaData().ColumnChunk(leaf); err == nil && cm.NumValues() > 0 {
+			hint = int(cm.TotalUncompressedSize()/cm.NumValues()) + 1
+			perRow = int(cm.NumValues()/rows) + 1
+		}
 	}
 
 	const blockLevels = 1 << 16
@@ -235,8 +236,19 @@ func streamLists(ctx context.Context, rdr *file.Reader, rg, leaf int, sh listSha
 		}
 	}
 
-	for done := int64(0); done < rows; {
-		n := int(min(int64(batchRows), rows-done))
+	pos := int64(0)
+	for _, sg := range segs {
+		if sg.start != pos {
+			// A seek lands on a row boundary: what the last batch left over
+			// belongs to rows that are not wanted.
+			cDefs, cReps, cVals, cBuf = cDefs[:0], cReps[:0], cVals[:0], cBuf[:0]
+			if err := cr.SeekToRow(sg.start); err != nil {
+				send(strBatch{err: err})
+				return
+			}
+		}
+		pos = sg.end()
+		n := int(sg.n)
 		b := &listBuilder{sh: sh, n: n, offs: make([]int32, n+1)}
 		// Sized from the last batch, but never by an estimate that a column of
 		// very long lists could turn into gigabytes: append grows what is short.
@@ -295,7 +307,6 @@ func streamLists(ctx context.Context, rdr *file.Reader, rg, leaf int, sh listSha
 			perRow = max(ne/n, 1)
 			hint = max(len(b.buf)/ne, 1)
 		}
-		done += int64(n)
 		if !send(sb) {
 			return
 		}

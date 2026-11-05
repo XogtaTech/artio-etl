@@ -75,10 +75,11 @@ func flatStringChunk(rdr *file.Reader, leaf int) bool {
 	return col.PhysicalType() == parquet.Types.ByteArray && col.MaxRepetitionLevel() == 0 && col.MaxDefinitionLevel() <= 1
 }
 
-// streamStrings decodes one string column chunk in batches of batchRows and
-// sends them, in order, until the chunk is read or ctx is cancelled. The
-// channel is closed at the end.
-func streamStrings(ctx context.Context, rdr *file.Reader, rg, leaf int, rows int64, batchRows int, out chan<- strBatch) {
+// streamStrings decodes one string column chunk, one batch per segment (see
+// segmentRanges), and sends them, in order, until the chunk is read or ctx is
+// cancelled. A segment that does not begin where the last ended is reached
+// with a seek. The channel is closed at the end.
+func streamStrings(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs []rowRange, out chan<- strBatch) {
 	defer close(out)
 	send := func(b strBatch) bool {
 		select {
@@ -88,7 +89,6 @@ func streamStrings(ctx context.Context, rdr *file.Reader, rg, leaf int, rows int
 			return false
 		}
 	}
-	rgr := rdr.RowGroup(rg)
 	cc, err := rgr.Column(leaf)
 	if err != nil {
 		send(strBatch{err: err})
@@ -110,15 +110,22 @@ func streamStrings(ctx context.Context, rdr *file.Reader, rg, leaf int, rows int
 	}
 	sc := strScratch.Get().(*strScratchBufs)
 	defer strScratch.Put(sc)
-	for done := int64(0); done < rows; {
-		n := int(min(int64(batchRows), rows-done))
+	pos := int64(0)
+	for _, sg := range segs {
+		if sg.start != pos {
+			if err := cr.SeekToRow(sg.start); err != nil {
+				send(strBatch{err: err})
+				return
+			}
+		}
+		pos = sg.end()
+		n := int(sg.n)
 		b, used, err := readStringBatch(cr, n, maxDef, sc, hint)
 		if err != nil {
 			send(strBatch{err: err})
 			return
 		}
 		hint = max(used, 1)
-		done += int64(n)
 		if !send(b) {
 			return
 		}

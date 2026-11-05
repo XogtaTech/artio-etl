@@ -38,9 +38,11 @@ var directFixed = os.Getenv("SNOOK_PQ_DIRECT_FIXED") != "0"
 // proves the path is taken.
 var directFixedBatches atomic.Int64
 
-// streamFixed decodes one flat int64 / double / timestamp column chunk in
-// batches of batchRows and sends them in order, like streamStrings.
-func streamFixed(ctx context.Context, rdr *file.Reader, rg, leaf int, rows int64, batchRows int, out chan<- strBatch) {
+// streamFixed decodes one flat int64 / double / timestamp column chunk, one
+// batch per segment (see segmentRanges), and sends them in order, like
+// streamStrings. A segment that does not begin where the last ended is reached
+// with a seek.
+func streamFixed(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs []rowRange, out chan<- strBatch) {
 	defer close(out)
 	send := func(b strBatch) bool {
 		select {
@@ -50,7 +52,7 @@ func streamFixed(ctx context.Context, rdr *file.Reader, rg, leaf int, rows int64
 			return false
 		}
 	}
-	cc, err := rdr.RowGroup(rg).Column(leaf)
+	cc, err := rgr.Column(leaf)
 	if err != nil {
 		send(strBatch{err: err})
 		return
@@ -61,10 +63,18 @@ func streamFixed(ctx context.Context, rdr *file.Reader, rg, leaf int, rows int64
 	maxDef := cc.Descriptor().MaxDefinitionLevel()
 	var defs []int16
 	if maxDef > 0 {
-		defs = make([]int16, batchRows)
+		defs = make([]int16, maxSegment(segs))
 	}
-	for done := int64(0); done < rows; {
-		n := int(min(int64(batchRows), rows-done))
+	pos := int64(0)
+	for _, sg := range segs {
+		if sg.start != pos {
+			if err := cc.SeekToRow(sg.start); err != nil {
+				send(strBatch{err: err})
+				return
+			}
+		}
+		pos = sg.end()
+		n := int(sg.n)
 		vals := make([]int64, n)
 		var nulls []uint64
 		for filled := 0; filled < n; {
@@ -120,7 +130,6 @@ func streamFixed(ctx context.Context, rdr *file.Reader, rg, leaf int, rows int64
 			filled += int(total)
 		}
 		directFixedBatches.Add(1)
-		done += int64(n)
 		if !send(strBatch{isFixed: true, fixed: vals, nulls: nulls}) {
 			return
 		}
