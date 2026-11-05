@@ -37,10 +37,14 @@ package sources
 //     column.
 //
 // A record that does not decode stops the run (READ_FAILED, naming the
-// record). snook-decode can skip such a record and count it; this engine has
-// nowhere on the run result to put that count, and rows lost without a trace
-// are what the capability check exists to prevent, so on_record_error=skip is
-// refused rather than honoured quietly.
+// record). snook-decode can skip such a record and count it, but the PySpark
+// engine's audited option set does not include on_record_error, so a document
+// cannot ask for it here either: on_record_error stays refused. Skipping is
+// instead a run-level choice of the caller (ReadOptions.Skip, runner
+// Options.SkipBadRecords, the CLI's --skip-bad-records), outside the document,
+// and the count lands on the run result (SkipLog). Only a record that fails to
+// decode is skipped; a framing error (a partial record, an unreadable RDW)
+// still fails the run, as snook-decode's own skip does.
 //
 // How it decodes. Fixed-width records of a flat layout take
 // parquetw.FlatPlan.DecodeBlock, snook-decode's column-at-a-time decoder: a
@@ -92,6 +96,76 @@ var ebcdicOptions = map[string]bool{
 	"record_format": true, "record_length": true, "string_trimming_policy": true,
 }
 
+// SkipLog is the caller's request to skip records that do not decode, and
+// where the count comes back. The zero value of the policy fields (Max 0,
+// MaxFraction 0) is not a request: skipping needs an explicit bound, since an
+// unbounded skip would load a mostly-bad file without complaint. Set Max to
+// fail once more than that many records have been skipped, MaxFraction to fail
+// when skipped records exceed that fraction of all records (checked at the end
+// of the file, because the total is not known before), or both.
+type SkipLog struct {
+	Max         int64
+	MaxFraction float64
+
+	mu      sync.Mutex
+	count   int64
+	first   int64
+	reason  string
+	records int64
+}
+
+// Enabled says a bound was given, which is what turns skipping on.
+func (l *SkipLog) Enabled() bool { return l != nil && (l.Max > 0 || l.MaxFraction > 0) }
+
+// Count is how many records were skipped.
+func (l *SkipLog) Count() int64 {
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.count
+}
+
+// First is the 1-based number of the first skipped record and why it failed.
+func (l *SkipLog) First() (int64, string) {
+	if l == nil {
+		return 0, ""
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.first, l.reason
+}
+
+// blockSkips is what one decoded block skipped, in record order.
+type blockSkips struct {
+	n      int64
+	first  int64
+	reason string
+}
+
+// add folds a block's skips into the log (blocks arrive in file order) and
+// says whether the count bound is now exceeded.
+func (l *SkipLog) add(b blockSkips, blockRecords int) (exceeded bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.records += int64(blockRecords)
+	if b.n > 0 {
+		if l.count == 0 {
+			l.first, l.reason = b.first, b.reason
+		}
+		l.count += b.n
+	}
+	return l.Max > 0 && l.count > l.Max
+}
+
+// overFraction says the skipped share of every record read is past the bound.
+func (l *SkipLog) overFraction() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.MaxFraction > 0 && l.records > 0 && float64(l.count)/float64(l.records) > l.MaxFraction
+}
+
 // ebcdicBlockRows is how many records one decode block holds.
 const ebcdicBlockRows = 8192
 
@@ -137,6 +211,8 @@ type ebcdicPlan struct {
 	recLen int
 	fixed  bool
 
+	skip *SkipLog // nil: a bad record fails the run
+
 	pick   []int // for each frame field, the copybook column it reads
 	fields []frame.Field
 	path   string
@@ -170,6 +246,9 @@ func openEBCDIC(src contract.Source, cols []contract.Column, conns *contract.Con
 		return nil, err
 	}
 	p.path = path
+	if opt.Skip.Enabled() {
+		p.skip = opt.Skip
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: %s: %v", filepath.Base(path), errors.Unwrap(err))
@@ -196,6 +275,7 @@ func openEBCDIC(src contract.Source, cols []contract.Column, conns *contract.Con
 		Fields:   p.fields,
 		Dataset:  Dataset{Namespace: "file", Name: filepath.ToSlash(path)},
 		Batches:  p.stream(opt.Ctx, workers, rows),
+		Skips:    p.skip,
 		Residual: residual,
 	}, nil
 }
@@ -417,8 +497,10 @@ type ebcdicJob struct {
 }
 
 type ebcdicResult struct {
-	f   *frame.Frame
-	err error
+	f     *frame.Frame
+	err   error
+	skips blockSkips
+	recs  int // records the block held, skipped ones included
 }
 
 func (p *ebcdicPlan) stream(parent context.Context, workers, rows int) frame.Stream {
@@ -455,8 +537,8 @@ func (p *ebcdicPlan) stream(parent context.Context, workers, rows int) frame.Str
 				defer wg.Done()
 				var sc parquetw.Scratch
 				for j := range jobs {
-					f, err := p.decode(j, &sc)
-					j.res <- ebcdicResult{f, err}
+					f, sk, err := p.decode(j, &sc)
+					j.res <- ebcdicResult{f: f, err: err, skips: sk, recs: j.n}
 				}
 			}()
 		}
@@ -468,6 +550,13 @@ func (p *ebcdicPlan) stream(parent context.Context, workers, rows int) frame.Str
 					yield(nil, r.err)
 					return
 				}
+				// Blocks arrive here in file order, so the bound trips on the
+				// same record whatever the worker count.
+				if p.skip != nil && p.skip.add(r.skips, r.recs) {
+					yield(nil, fmt.Errorf("READ_FAILED: %s: %d records failed to decode, more than the %d allowed to skip (first: record %d: %s)",
+						filepath.Base(p.path), p.skip.Count(), p.skip.Max, p.skip.first, p.skip.reason))
+					return
+				}
 				if !yield(r.f, nil) {
 					return
 				}
@@ -475,6 +564,12 @@ func (p *ebcdicPlan) stream(parent context.Context, workers, rows int) frame.Str
 				yield(nil, fmt.Errorf("READ_FAILED: %v", ctx.Err()))
 				return
 			}
+		}
+		// The share of bad records is only known once every record has been
+		// counted, so this bound can fail a run after earlier blocks flowed on.
+		if p.skip != nil && p.skip.overFraction() {
+			yield(nil, fmt.Errorf("READ_FAILED: %s: %d of %d records failed to decode, more than the %g share allowed to skip (first: record %d: %s)",
+				filepath.Base(p.path), p.skip.Count(), p.skip.records, p.skip.MaxFraction, p.skip.first, p.skip.reason))
 		}
 	}
 }
@@ -490,7 +585,7 @@ func (p *ebcdicPlan) produce(ctx context.Context, in *os.File, rows int, jobs, o
 			return false
 		}
 		if err != nil {
-			j.res <- ebcdicResult{nil, err}
+			j.res <- ebcdicResult{err: err}
 			return true
 		}
 		select {
@@ -554,32 +649,53 @@ func (p *ebcdicPlan) produce(ctx context.Context, in *os.File, rows int, jobs, o
 	}
 }
 
-// decode turns one block into a frame.
-func (p *ebcdicPlan) decode(j *ebcdicJob, sc *parquetw.Scratch) (*frame.Frame, error) {
+// decode turns one block into a frame. With skipping on, a record that does
+// not decode is left out and described in the returned skips.
+func (p *ebcdicPlan) decode(j *ebcdicJob, sc *parquetw.Scratch) (*frame.Frame, blockSkips, error) {
 	var batches []arrow.RecordBatch
+	var sk blockSkips
 	if p.flat != nil && j.buf != nil {
+		// The column-at-a-time path cannot say which record of a block was bad:
+		// it declines the whole block (ok false) on the first invalid cell. A
+		// block it declines is replayed record by record below, which is how
+		// snook-extract does it too, and which isolates exactly the bad record.
 		if rec, ok := p.flat.DecodeBlock(j.buf, j.n, sc); ok {
 			batches = []arrow.RecordBatch{rec}
 		}
 	}
 	if batches == nil {
 		var err error
-		if batches, err = p.decodeRecords(j); err != nil {
-			return nil, err
+		if batches, sk, err = p.decodeRecords(j); err != nil {
+			return nil, sk, err
 		}
 	}
 	if len(batches) == 0 {
-		return frame.New(p.fields), nil
+		return frame.New(p.fields), sk, nil
 	}
-	if len(batches) > 1 {
-		return nil, fmt.Errorf("READ_FAILED: the decoder returned %d batches for one block", len(batches))
+	// Without skipping the record writer flushes once, at Close. A skipped
+	// record flushes the rows before it, so a block can come back as several
+	// batches, in record order.
+	if len(batches) > 1 && p.skip == nil {
+		return nil, sk, fmt.Errorf("READ_FAILED: the decoder returned %d batches for one block", len(batches))
 	}
-	return p.frameOf(batches[0])
+	out, err := p.frameOf(batches[0])
+	if err != nil {
+		return nil, sk, err
+	}
+	for _, b := range batches[1:] {
+		f, err := p.frameOf(b)
+		if err != nil {
+			return nil, sk, err
+		}
+		out.AppendFrame(f)
+	}
+	return out, sk, nil
 }
 
 // decodeRecords is the record-at-a-time path (see the file comment).
-func (p *ebcdicPlan) decodeRecords(j *ebcdicJob) ([]arrow.RecordBatch, error) {
+func (p *ebcdicPlan) decodeRecords(j *ebcdicJob) ([]arrow.RecordBatch, blockSkips, error) {
 	var got []arrow.RecordBatch
+	var sk blockSkips
 	bhv := p.bhv
 	bhv.Transform = func(rec arrow.Record) (arrow.Record, error) {
 		rec.Retain()
@@ -588,7 +704,7 @@ func (p *ebcdicPlan) decodeRecords(j *ebcdicJob) ([]arrow.RecordBatch, error) {
 	}
 	w, err := parquetw.NewWriter(io.Discard, p.root, p.dec, compress.Codecs.Uncompressed, j.n+1, bhv)
 	if err != nil {
-		return nil, fmt.Errorf("READ_FAILED: %v", err)
+		return nil, sk, fmt.Errorf("READ_FAILED: %v", err)
 	}
 	if p.mixed != nil {
 		w.SetDBCS(p.mixed)
@@ -601,14 +717,23 @@ func (p *ebcdicPlan) decodeRecords(j *ebcdicJob) ([]arrow.RecordBatch, error) {
 			rec = j.recs[i]
 		}
 		if err := w.WriteRecord(rec); err != nil {
+			if p.skip != nil {
+				// WriteRecord has already taken the half-built row back out
+				// and kept the rows before it; carry on with the next record.
+				if sk.n == 0 {
+					sk.first, sk.reason = j.first+int64(i)+1, err.Error()
+				}
+				sk.n++
+				continue
+			}
 			_ = w.Close()
-			return nil, fmt.Errorf("READ_FAILED: %s: record %d: %v", filepath.Base(p.path), j.first+int64(i)+1, err)
+			return nil, sk, fmt.Errorf("READ_FAILED: %s: record %d: %v", filepath.Base(p.path), j.first+int64(i)+1, err)
 		}
 	}
 	if err := w.Close(); err != nil {
-		return nil, fmt.Errorf("READ_FAILED: %s: %v", filepath.Base(p.path), err)
+		return nil, sk, fmt.Errorf("READ_FAILED: %s: %v", filepath.Base(p.path), err)
 	}
-	return got, nil
+	return got, sk, nil
 }
 
 // frameOf picks the declared columns out of a decoded block and converts them

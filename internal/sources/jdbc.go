@@ -75,6 +75,9 @@ type Streamed struct {
 	// Snapshot is the snapshot id a Replayable read is of; reopening the
 	// source with it as Source.SnapshotId reads the same table state.
 	Snapshot string
+	// Skips is the log of records an ebcdic file read dropped, nil when the
+	// read was not asked to skip. Complete once Batches is drained.
+	Skips *SkipLog
 }
 
 // A batch is sized in rows by default and in bytes when the run has a budget.
@@ -152,6 +155,12 @@ type ReadOptions struct {
 	// Limit caps the rows this read yields. Pushed into the query where the
 	// dialect can say it, and enforced over the batch stream regardless.
 	Limit int
+	// Skip, when it carries a bound, makes an ebcdic file source drop a record
+	// that does not decode instead of failing on it, and counts what it
+	// dropped. It is the caller's choice and not the document's: the PySpark
+	// engine has no such option, so the document cannot ask. Other sources
+	// ignore it.
+	Skip *SkipLog
 }
 
 // Open prepares a block's source for streaming.
