@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -676,12 +677,60 @@ func parquetProps(fields []frame.Field) *parquet.WriterProperties {
 		parquet.WithCompression(compress.Codecs.Snappy),
 		parquet.WithDictionaryDefault(false),
 	}
+	opts = append(opts, pageIndexOpts(0)...)
 	for _, fl := range fields {
 		if fl.Kind == frame.KindString {
 			opts = append(opts, parquet.WithDictionaryFor(fl.Name, true))
 		}
 	}
 	return parquet.NewWriterProperties(opts...)
+}
+
+// defaultPageBytes is the data-page size the writers cut at when the page
+// index is on. arrow-go cuts a page when its encoded (pre-compression) bytes
+// reach the limit and has no rows-per-page bound, so at its 1 MiB default a
+// 131,072-row group of int64 is one page per column, and a dictionary or
+// run-length column is millions of rows to a page: an index over those prunes
+// nothing. Measured on the 5M-row events lake (4 files, zstd), selective
+// filter on event_id (10,000 rows), bytes read from the files:
+//
+//	page size   file size   bytes read   pages skipped
+//	1 MiB       107.7 MB    1,233 KB     0
+//	256 KiB     130.4 MB      649 KB     30
+//	64 KiB      144.8 MB      550 KB     139
+//	16 KiB      148.8 MB      619 KB     520
+//
+// 64 KiB is eight thousand int64 rows a page, the least read; 16 KiB reads
+// more (the index itself grows) and compresses no better. The size cost is
+// zstd seeing less of a column at a time and is largest on highly repetitive
+// columns; SNOOK_PQ_PAGE_INDEX=0 returns to the old layout.
+const defaultPageBytes = 64 << 10
+
+// pageIndexOpts is what the Parquet writers add to their properties so the
+// files carry a page index (a column index with per-page min/max and null
+// counts, and an offset index with each page's byte range and first row), and
+// pages small enough for the index to be selective. A reader that filters on
+// a column then reads only the pages whose range can match.
+//
+// SNOOK_PQ_PAGE_INDEX=0 writes files without the index and with arrow-go's
+// default pages, for A/B measurement. SNOOK_PQ_PAGE_SIZE sets the page size in
+// bytes; pageBytes, when non-zero, is a table property that wins over both
+// defaults (Iceberg's write.parquet.page-size-bytes, if the table sets it).
+func pageIndexOpts(pageBytes int64) []parquet.WriterProperty {
+	if os.Getenv("SNOOK_PQ_PAGE_INDEX") == "0" {
+		if pageBytes > 0 {
+			return []parquet.WriterProperty{parquet.WithDataPageSize(pageBytes)}
+		}
+		return nil
+	}
+	size := int64(defaultPageBytes)
+	if v, err := strconv.ParseInt(os.Getenv("SNOOK_PQ_PAGE_SIZE"), 10, 64); err == nil && v > 0 {
+		size = v
+	}
+	if pageBytes > 0 {
+		size = pageBytes
+	}
+	return []parquet.WriterProperty{parquet.WithPageIndexEnabled(true), parquet.WithDataPageSize(size)}
 }
 
 // asyncSink is an io.Writer that hands each write to a goroutine and returns

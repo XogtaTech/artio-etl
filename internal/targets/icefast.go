@@ -153,6 +153,13 @@ func icebergParquetProps(fields []frame.Field, tp iceberg.Properties) (*parquet.
 		parquet.WithCompressionLevel(tp.GetInt(icetable.ParquetCompressionLevelKey, icetable.ParquetCompressionLevelDefault)),
 		parquet.WithDictionaryDefault(false),
 	}
+	// Only a page size the table sets itself overrides ours: iceberg's own
+	// default (1 MiB) is the size the page index is there to improve on.
+	var pageBytes int64
+	if _, set := tp[icetable.ParquetPageSizeBytesKey]; set {
+		pageBytes = int64(tp.GetInt(icetable.ParquetPageSizeBytesKey, icetable.ParquetPageSizeBytesDefault))
+	}
+	opts = append(opts, pageIndexOpts(pageBytes)...)
 	if stringDictionary(codec) {
 		for _, fl := range fields {
 			if fl.Kind == frame.KindString {
