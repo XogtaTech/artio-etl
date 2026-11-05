@@ -194,7 +194,14 @@ aggregate_wide 233 against 332, explode_agg 104 against 142, join_window_agg 71 
 everything 404 against 539, quality_gate 204 against 247. The Postgres shapes were not
 re-measured. The table, the commits and what was measured and not taken are in
 `docs/RIVALS.md` under "Tenth measurement"; rows in `docs/rivals-5m-20261104.tsv`
-(`round` = 10).
+(`round` = 10). An eleventh measurement the same evening (Go, Polars and DuckDB together,
+`round` = 11) has the Go engine ahead of or level with Polars on five of the seven shapes
+Polars runs (scalar_wide 2,513 against 3,460, window_wide 159 against 518, explode_agg 103
+against 108, filter_heavy 86 against 88, aggregate_wide 183 against 177) and behind on two:
+quality_gate 183 against 129, which is the Go zstd encoder against the C library's at equal
+output size and stays so by decision (one static binary, no cgo), and join_window_agg 70
+against 55, a pipeline-fusion gap recorded in `docs/RIVALS.md` under "Eleventh
+measurement".
 
 ## 5. Per-engine tables
 
@@ -532,4 +539,4 @@ Documents: [scalar_wide](../bench/rivals5m/docs/scalar_wide.pipeline.json),
 
 ## 14. Earlier measurements
 
-Earlier measurements of this round (the fifth and sixth) and the narrative of what changed between them are kept for internal reference in `docs/COMPARISON-20261104-history.md`. Their raw rows are in `docs/rivals-5m-20261104.tsv` with `round` = 5 or 6. The Go-and-DuckDB measurements made after this one (the eighth, ninth and tenth, all on 2026-11-05) are recorded in `docs/RIVALS.md` under the fifth round, with their rows at `round` = 8, 9 and 10.
+Earlier measurements of this round (the fifth and sixth) and the narrative of what changed between them are kept for internal reference in `docs/COMPARISON-20261104-history.md`. Their raw rows are in `docs/rivals-5m-20261104.tsv` with `round` = 5 or 6. The measurements made after this one (the eighth, ninth and tenth against DuckDB and the eleventh against Polars and DuckDB, all on 2026-11-05) are recorded in `docs/RIVALS.md` under the fifth round, with their rows at `round` = 8 to 11.

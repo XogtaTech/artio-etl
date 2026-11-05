@@ -1122,6 +1122,67 @@ to 4,370 ms between sessions (machine load). The extract is no longer the bottle
 mainframe files; the engine's Iceberg write path is, as in scalar_wide. The round found three Go bugs, listed in section 9
 of the comparison.
 
+### Eleventh measurement (2026-11-05, evening): against Polars
+
+With DuckDB met on every shared shape, the same afternoon continued against Polars,
+re-measured on this machine rather than taken from the seventh round (its figures had
+moved by 3 to 15% either way). Landed: the named casts (`date`, `timestamp`, `string`,
+`boolean`, `double`, `float`) take the cast kernel instead of the per-row path, which was
+350 ms of CPU in aggregate_wide (`36374b1`); Iceberg writers open one at a time as rows
+and bytes arrive, so a small output is one file and a short, wide one still spreads
+(`f46cd73`, `26f5efb`); the zstd codec is re-registered without klauspost's all-literal
+entropy pass, 11% faster at the same bytes (`3fd4287`); a string column laid out end to
+end goes into Arrow without a copy (`3fd4287`); and the streaming aggregate hands its
+groups to the target a partition at a time instead of as one merged frame (`3a0c2f3`).
+
+That last one changes the order of an aggregate's output rows: by partition, then by
+first appearance within the partition, rather than by first appearance overall, so the
+order depends on the worker count. Checked before it was done: the engine writes Iceberg
+tables (through the hadoop, REST, Polaris, Unity, Glue, BigLake, SQL and Hive catalogs,
+which is how Databricks, Snowflake, BigQuery, Trino and the rest read them) and CSV,
+JSONL or Parquet files; none of them carries a row order, no run manifest or snapshot
+property hashes output rows, the CDC sinks never carry an aggregate, and the comparison
+gate matched every output against DuckDB and Polars after the change. The one visible
+effect is the row order inside an aggregate's output files. The rows, and the order
+within a partition, are deterministic.
+
+Go, Polars and DuckDB, REPS=4, medians of the last three, 12 of 12 comparisons MATCH.
+Machine under the same indexing load as the tenth (load 6 to 10). Rows in
+`docs/rivals-5m-20261104.tsv` (`round` = 11).
+
+| shape | Go | Polars | DuckDB | Go / Polars | Go RSS MB | Polars RSS MB |
+|---|---:|---:|---:|---:|---:|---:|
+| scalar_wide | **2,513** | 3,460 | 6,385 | 0.73x | 7,563 | 8,937 |
+| filter_heavy | **86** | 88 | 89 | 0.98x | 889 | 859 |
+| window_wide | **159** | 518 | 177 | 0.31x | 2,614 | 1,631 |
+| aggregate_wide | 183 | **177** | 334 | 1.03x | 1,310 | 1,665 |
+| explode_agg | **103** | 108 | 141 | 0.95x | 742 | 735 |
+| join_window_agg | 70 | **55** | 89 | 1.27x | 671 | 590 |
+| quality_gate | 183 | **129** | 246 | 1.42x | 2,257 | 1,309 |
+
+Ahead of or level with Polars on five of its seven shapes; behind on two, each for a
+reason that was measured and decided rather than left:
+
+- **quality_gate is the zstd encoder.** Encoding is 60% of the shape's CPU. klauspost's Go
+  zstd runs at about 315 MB/s on these pages (350 without the entropy option) where the C
+  library Polars links runs at about 700 at the same level, and the files are the same size
+  (42 MB ours, 45 MB Polars', 4 files against 1). A cgo codec behind a build tag would close
+  most of the gap and arrow-go accepts one (`compress.RegisterCodec`), and it was declined:
+  the engine's claim is one static binary that runs anywhere, and a faster build that needs a
+  C toolchain is not that binary. Level 1 was measured too: 20% more bytes for 9% of time,
+  not taken. snappy per table stays available through `write.parquet.compression-codec`
+  (5 to 8 ms here, 2.8x the bytes). GC settings (200, 400, off) do not move the shape.
+- **join_window_agg's 15 ms is spread thin**: read 21 ms, the collect for the window 6, the
+  window plan 15, then a filter, a join and an aggregate whose hand-offs between stages cost
+  more than their work on a 750K-row tail. Closing it means fusing those stages into one
+  morsel pass, a change to the runner's pipeline model rather than a tuning; recorded here
+  as the known gap, not started.
+- **aggregate_wide** is a tie, and what remains in it is real work: Spark's
+  percentile_approx sketch replicated for bit-identity, an exact median sort, and listagg
+  building 9 MB of strings. Its twelve shards finish within 3 ms of one another, so the
+  streamed output overlaps nothing here; the byte-aware ramp, which lets its 9 MB listagg
+  column encode on several writers instead of one, is what took the 18 ms tail.
+
 ### Tenth measurement (2026-11-05, afternoon): parity or better against DuckDB on every shared shape
 
 The fourth wave of the day went after the four shapes still behind DuckDB (filter_heavy,

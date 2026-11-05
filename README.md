@@ -554,8 +554,11 @@ shapes and above it on the small-output ones; the Iceberg scd2 phases are 16 and
 times faster than Spark. A fourth wave the same afternoon (column-parallel Parquet
 encoding, a carried-record window partition, fused predicate kernels, arithmetic and
 CASE kernels, a faster reader ramp) put the Go engine ahead of DuckDB on every shared
-query shape it re-measured and level on filter_heavy (89 against 90 ms); the tenth
-measurement in `docs/RIVALS.md` has the table. The
+query shape it re-measured and level on filter_heavy (89 against 90 ms), and an eleventh
+the same evening ahead of or level with Polars on five of the seven shapes Polars runs,
+behind on the quality gate (the Go zstd encoder against the C library's, kept by
+decision: one static binary) and the join roll-up (a pipeline-fusion gap, recorded);
+the tenth and eleventh measurements in `docs/RIVALS.md` have the tables. The
 single-box target the roadmap should be read against, and what remains, is
 written there.
 

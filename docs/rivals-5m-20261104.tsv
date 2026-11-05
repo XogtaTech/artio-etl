@@ -235,3 +235,24 @@ quality_gate	duckdb	quality_gate	5000000	247	247	261	247;261;247	265	56	265	1663
 quality_gate	go4w	quality_gate	5000000	204	203	207	203;204;207	236	0	236	2095	reference		10
 ebcdic_ingest	go-single	ebcdic_ingest	5000000	1077	1059	1079	1059;1079;1077	1080	0	1080	1658	reference	in-process	10
 ebcdic_ingest_step2	duckdb	ebcdic_ingest_step2	5000000	390	379	395	379;390;395	457	56	457	1521	MATCH		10
+scalar_wide	duckdb	scalar_wide	5000000	6385	6224	6548	6224;6385;6548	6264	136	6264	9407	MATCH		11
+scalar_wide	go4w	scalar_wide	5000000	2513	2499	2581	2581;2499;2513	2527	0	2527	7563	reference		11
+scalar_wide	polars	scalar_wide	5000000	3460	3377	3501	3377;3460;3501	3353	145	3353	8937	MATCH		11
+filter_heavy	duckdb	filter_heavy	106210	89	88	91	89;88;91	95	55	95	271	MATCH		11
+filter_heavy	go4w	filter_heavy	106210	86	83	88	86;83;88	100	0	100	889	reference		11
+filter_heavy	polars	filter_heavy	106210	88	83	90	88;90;83	153	166	153	859	MATCH		11
+window_wide	duckdb	window_wide	803141	177	171	179	179;177;171	187	56	187	626	MATCH		11
+window_wide	go4w	window_wide	803141	159	144	162	144;159;162	165	0	165	2614	reference		11
+window_wide	polars	window_wide	803141	518	518	518	518;518;518	537	69	537	1631	MATCH		11
+aggregate_wide	duckdb	aggregate_wide	1391	334	331	336	336;334;331	346	55	346	972	MATCH		11
+aggregate_wide	go4w	aggregate_wide	1391	183	182	183	183;182;183	209	0	209	1310	reference		11
+aggregate_wide	polars	aggregate_wide	1391	177	176	195	195;176;177	212	70	212	1665	MATCH		11
+explode_agg	duckdb	explode_agg	16	141	141	144	144;141;141	148	56	148	670	MATCH		11
+explode_agg	go4w	explode_agg	16	103	100	106	106;100;103	120	0	120	742	reference		11
+explode_agg	polars	explode_agg	16	108	107	114	107;114;108	111	69	111	735	MATCH		11
+join_window_agg	duckdb	join_window_agg	8	89	89	90	89;89;90	99	55	99	827	MATCH		11
+join_window_agg	go4w	join_window_agg	8	70	70	79	79;70;70	79	0	79	671	reference		11
+join_window_agg	polars	join_window_agg	8	55	54	57	54;55;57	63	70	63	590	MATCH		11
+quality_gate	duckdb	quality_gate	5000000	246	243	262	246;243;262	270	56	270	1667	MATCH		11
+quality_gate	go4w	quality_gate	5000000	183	181	194	194;181;183	212	0	212	2257	reference		11
+quality_gate	polars	quality_gate	5000000	129	128	134	134;129;128	130	69	130	1309	MATCH		11
