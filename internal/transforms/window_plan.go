@@ -372,6 +372,9 @@ func buildPlan(in *frame.Frame, partIdx []int, order []windowOrderCol, workers i
 	return pl
 }
 
+// fastPartition lets tests compare the carried-record path with the generic one.
+var fastPartition = true
+
 // partition groups rows by key and orders each group, in four steps that all
 // run across workers: hash every row, scatter the row numbers into hash
 // ranges (count, prefix, scatter — the join's build pattern), and then, one
@@ -420,6 +423,10 @@ func (pl *winPlan) partition(pk *partKeys, ord *orderer, workers int) {
 		}
 	}
 	bstart[nb] = run
+	if t := &pk.t[0]; fastPartition && len(pk.t) == 1 && t.flat && t.fixed != nil && ord.fast {
+		pl.partitionFast(t, ord, workers, h, pos, bstart, nc, nbits)
+		return
+	}
 	byBucket := make([]int32, n)
 	parallelFor(nc, workers, func(c int) {
 		lo, hi := rng(c)
@@ -532,6 +539,190 @@ func (pl *winPlan) partition(pk *partKeys, ord *orderer, workers int) {
 	pl.starts = append(pl.starts, int32(n))
 }
 
+// partRec is a row carried through the scatter: the partition key's value
+// (its float key for a float column), the order key, the row and the two
+// null flags (bit 0: order rank, as sortPair.null; bit 1: partition key null).
+type partRec struct {
+	kv, ok uint64
+	row    int32
+	fl     uint8
+}
+
+// partitionFast is partition for one flat fixed-width partition column and an
+// orderer in fast mode. The generic bucket phase reads h[r], the key and the
+// order column at r for every row of a bucket, and a bucket's rows are spread
+// over the whole frame, so each is a random DRAM read (single-threaded the
+// phase cost about 150 ms of 190 on 5M rows, and its CPU doubled when run on
+// 12 cores, which is what a memory-bound loop does). Here the scatter, which
+// already visits rows in order, writes bucket-contiguous records holding the
+// key and the order pair, so the bucket phase reads only contiguous memory,
+// compares keys as integers, and sorts from the carried order keys. Hashes
+// are the generic ones, so buckets, group order (first appearance in a
+// bucket) and the counting sort are the same and the plan is identical.
+func (pl *winPlan) partitionFast(t *tcol, ord *orderer, workers int, h []uint64, pos [][]int32, bstart []int32, nc int, nbits int) {
+	n := pl.n
+	nb := 1 << nbits
+	shift := uint(64 - nbits)
+	span := (n + nc - 1) / nc
+	recs := make([]partRec, n)
+	pl.peer = make([]bool, n)
+	hasNulls := slices.ContainsFunc(t.nulls, func(w uint64) bool { return w != 0 })
+	parallelFor(nc, workers, func(c int) {
+		lo, hi := min(c*span, n), min((c+1)*span, n)
+		p := pos[c]
+		for r := lo; r < hi; r++ {
+			x := h[r]
+			b := x >> shift
+			pr := ord.pair(int32(r))
+			rec := partRec{ok: pr.key, row: int32(r), fl: pr.null}
+			switch {
+			case hasNulls && t.isNull(int32(r)):
+				rec.fl |= 2
+			case t.float:
+				rec.kv = floatKey(frame.UnpackFloat(t.fixed[r]))
+			default:
+				rec.kv = uint64(t.fixed[r])
+			}
+			recs[p[b]] = rec
+			p[b]++
+		}
+	})
+	h = nil // the hashes are rederived from the carried keys per bucket
+
+	perm := pl.perm
+	bstarts := make([][]int32, nb)
+	type scratch struct {
+		sortScratch
+		tab    []int32
+		repKV  []uint64
+		repNul []bool
+		cnt    []int32
+		lg     []int32
+	}
+	scratches := sync.Pool{New: func() any { return new(scratch) }}
+	// slot hash of a record: the generic hash of a one-column key.
+	hashOf := func(rc *partRec) uint64 {
+		if rc.fl&2 != 0 {
+			return mix64(nullHash)
+		}
+		return mix64(mix64(rc.kv))
+	}
+	parallelFor(nb, workers, func(b int) {
+		lo, hi := int(bstart[b]), int(bstart[b+1])
+		rows := recs[lo:hi]
+		m := len(rows)
+		if m == 0 {
+			return
+		}
+		sc := scratches.Get().(*scratch)
+		defer scratches.Put(sc)
+		capacity := 1024
+		sc.tab = slices.Grow(sc.tab[:0], capacity)[:capacity]
+		clear(sc.tab)
+		sc.repKV, sc.repNul, sc.cnt = sc.repKV[:0], sc.repNul[:0], sc.cnt[:0]
+		if cap(sc.lg) < m {
+			sc.lg = make([]int32, m)
+		}
+		lg := sc.lg[:m]
+		mask := uint64(capacity - 1)
+		for i := range rows {
+			rc := &rows[i]
+			nul := rc.fl&2 != 0
+			s := hashOf(rc) & mask
+			var g int32 = -1
+			for sc.tab[s] != 0 {
+				gg := sc.tab[s] - 1
+				if sc.repNul[gg] == nul && (nul || sc.repKV[gg] == rc.kv) {
+					g = gg
+					break
+				}
+				s = (s + 1) & mask
+			}
+			if g < 0 {
+				g = int32(len(sc.repKV))
+				sc.repKV = append(sc.repKV, rc.kv)
+				sc.repNul = append(sc.repNul, nul)
+				sc.cnt = append(sc.cnt, 0)
+				sc.tab[s] = g + 1
+				if len(sc.repKV)*2 > capacity {
+					capacity <<= 1
+					sc.tab = slices.Grow(sc.tab[:0], capacity)[:capacity]
+					clear(sc.tab)
+					mask = uint64(capacity - 1)
+					for gi := range sc.repKV {
+						var hx uint64
+						if sc.repNul[gi] {
+							hx = mix64(nullHash)
+						} else {
+							hx = mix64(mix64(sc.repKV[gi]))
+						}
+						u := hx & mask
+						for sc.tab[u] != 0 {
+							u = (u + 1) & mask
+						}
+						sc.tab[u] = int32(gi) + 1
+					}
+				}
+			}
+			lg[i] = g
+			sc.cnt[g]++
+		}
+		ng := len(sc.repKV)
+		starts := make([]int32, ng)
+		var at int32
+		for g := 0; g < ng; g++ {
+			starts[g] = int32(lo) + at
+			c := sc.cnt[g]
+			sc.cnt[g] = at // reuse as the fill cursor
+			at += c
+		}
+		if cap(sc.pairs) < m {
+			sc.pairs = make([]sortPair, m)
+		}
+		pairs := sc.pairs[:m]
+		for i := range rows {
+			rc := &rows[i]
+			g := lg[i]
+			pairs[sc.cnt[g]] = sortPair{key: rc.ok, row: rc.row, null: rc.fl & 1}
+			sc.cnt[g]++
+		}
+		for g := 0; g < ng; g++ {
+			s := int(starts[g]) - lo
+			e := m
+			if g+1 < ng {
+				e = int(starts[g+1]) - lo
+			}
+			sortPairs(pairs[s:e], &sc.sortScratch)
+			// Peers are equal order keys and null flags, which the sorted
+			// pairs hold, so the flags come from here rather than from a
+			// second pass of comparators reading the frame at random rows.
+			pl.peer[lo+s] = true
+			for i := s + 1; i < e; i++ {
+				pl.peer[lo+i] = pairs[i].key != pairs[i-1].key || pairs[i].null != pairs[i-1].null
+			}
+		}
+		seg := perm[lo:hi]
+		for i := range pairs {
+			seg[i] = pairs[i].row
+		}
+		bstarts[b] = starts
+	})
+	pl.joinStarts(bstarts)
+}
+
+// joinStarts concatenates the buckets' partition starts and closes them.
+func (pl *winPlan) joinStarts(bstarts [][]int32) {
+	total := 0
+	for _, s := range bstarts {
+		total += len(s)
+	}
+	pl.starts = make([]int32, 0, total+1)
+	for _, s := range bstarts {
+		pl.starts = append(pl.starts, s...)
+	}
+	pl.starts = append(pl.starts, int32(pl.n))
+}
+
 // finish derives the peer flags and the evaluation chunks.
 func (pl *winPlan) finish(ord *orderer, workers int) {
 	np := pl.parts()
@@ -546,7 +737,7 @@ func (pl *winPlan) finish(ord *orderer, workers int) {
 	if p0 < np {
 		pl.chunks = append(pl.chunks, planChunk{p0, np})
 	}
-	if len(ord.cols) == 0 {
+	if len(ord.cols) == 0 || pl.peer != nil {
 		return
 	}
 	pl.peer = make([]bool, pl.n)

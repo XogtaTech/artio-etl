@@ -13,3 +13,4 @@ __pycache__/
 /snook-etl
 pyspark/.venv/
 .engine-diff/
+*.test
