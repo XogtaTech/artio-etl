@@ -66,6 +66,9 @@ func Gauges(res *runner.Result) []gauge {
 	for _, k := range sortedKeys(res.RowsRead) {
 		out = append(out, gauge{"snook_etl_last_rows_read", "Rows each source delivered to the last run.", with("source", k), float64(res.RowsRead[k])})
 	}
+	for _, sk := range res.SkippedRecords {
+		out = append(out, gauge{"snook_etl_last_rows_skipped", "Source records the last run dropped because they did not decode.", with("source", sk.Block), float64(sk.Count)})
+	}
 	for _, k := range sortedKeys64(res.Nodes) {
 		out = append(out, gauge{"snook_etl_last_node_rows", "Rows each node produced in the last run.", with("node", k), float64(res.Nodes[k])})
 	}

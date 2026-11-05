@@ -71,11 +71,28 @@ type Result struct {
 	// Saying so is the difference between a budget that is a guarantee and a
 	// budget that is a setting which appears to have been accepted.
 	OverBudget []string `json:"overBudget,omitempty"`
-	Failure    *Failure `json:"error,omitempty"`
+	// SkippedRecords reports, per block, the source records dropped because
+	// they did not decode (an EBCDIC file read with Options.SkipBadRecords).
+	// RowsRead and Nodes count decoded rows only; a skipped record is in
+	// neither, and never reaches a quality gate. Absent when nothing was
+	// skipped. The run manifest schema has no room for it (it sets
+	// additionalProperties false), so it travels in the detail file.
+	SkippedRecords []SkippedRecords `json:"skippedRecords,omitempty"`
+	Failure        *Failure         `json:"error,omitempty"`
 
 	// settle holds what a streamed quality gate leaves for the end of the run:
 	// waiting for its dead letter to finish writing. See settleGates.
 	settle []func() error
+}
+
+// SkippedRecords is what one block's source dropped.
+type SkippedRecords struct {
+	Block string `json:"block"`
+	Count int64  `json:"count"`
+	// FirstRecord is the 1-based number of the first dropped record in the
+	// file, and Reason why it failed to decode.
+	FirstRecord int64  `json:"firstRecord"`
+	Reason      string `json:"reason"`
 }
 
 // Failure carries the typed error a run ended with.
@@ -123,6 +140,15 @@ type Options struct {
 	// stopped answering, or a process the scheduler is tearing down. Sources
 	// honour it; nil means context.Background.
 	Ctx context.Context
+	// SkipBadRecords lets an EBCDIC file source drop a record that does not
+	// decode instead of failing the run on it, up to this many (the run fails
+	// when more are dropped). Zero fails on the first bad record, as the
+	// PySpark engine does. This is the caller's choice, not the document's:
+	// the document cannot ask for it. See SkippedRecords on the Result.
+	SkipBadRecords int64
+	// SkipBadFraction additionally bounds the dropped share of a file's
+	// records (0.01 is one percent), checked once the file has been read.
+	SkipBadFraction float64
 }
 
 // Run executes the document.
@@ -239,6 +265,11 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	}()
 
 	// --- blocks -----------------------------------------------------------
+	type blockSkipLog struct {
+		block string
+		log   *sources.SkipLog
+	}
+	var skipLogs []blockSkipLog
 	for _, b := range doc.Pipeline.Blocks {
 		if on, err := guards.Evaluate(b.When, params, res.Nodes); err != nil {
 			return fail(res, started, "GUARD_FAILED", "", err)
@@ -257,8 +288,13 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		if gp != nil {
 			readFilters, readLimit = gp.sourceFilters, 0
 		}
+		var skipLog *sources.SkipLog
+		if opts.SkipBadRecords > 0 || opts.SkipBadFraction > 0 {
+			skipLog = &sources.SkipLog{Max: opts.SkipBadRecords, MaxFraction: opts.SkipBadFraction}
+		}
 		src, err := sources.Open(b.Source, b.Columns, opts.Connections, opts.Catalogs,
 			sources.ReadOptions{
+				Skip:    skipLog,
 				Bounded: opts.Budget.Allocated > 0,
 				Readers: opts.SourceReaders,
 				Ctx:     opts.Ctx,
@@ -273,6 +309,9 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		}
 		res.Inputs = append(res.Inputs,
 			fmt.Sprintf("%s/%s", src.Dataset.Namespace, src.Dataset.Name))
+		if src.Skips != nil {
+			skipLogs = append(skipLogs, blockSkipLog{b.Name, src.Skips})
+		}
 
 		// Count the read itself. Whether this block ends up streamed or
 		// collected is the planner's business and changes when another join
@@ -717,6 +756,14 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	blockNames := map[string]bool{}
 	for _, b := range doc.Pipeline.Blocks {
 		blockNames[b.Name] = true
+	}
+	// Every stream has been drained, so each skip log is complete.
+	for _, l := range skipLogs {
+		if n := l.log.Count(); n > 0 {
+			first, why := l.log.First()
+			res.SkippedRecords = append(res.SkippedRecords,
+				SkippedRecords{Block: l.block, Count: n, FirstRecord: first, Reason: why})
+		}
 	}
 	for name, n := range nodes {
 		if _, known := res.Nodes[name]; !known {

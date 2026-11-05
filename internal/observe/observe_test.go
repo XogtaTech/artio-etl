@@ -42,3 +42,15 @@ func TestFailedRunReportsZero(t *testing.T) {
 		t.Fatalf("got\n%s", text)
 	}
 }
+
+func TestSkippedRecordsAreAGaugePerBlockAndAbsentWhenNone(t *testing.T) {
+	res := &runner.Result{Pipeline: "p", Status: "succeeded",
+		SkippedRecords: []runner.SkippedRecords{{Block: "df_txn", Count: 2, FirstRecord: 11, Reason: "bad digit"}}}
+	text := Exposition(Gauges(res))
+	if !strings.Contains(text, `snook_etl_last_rows_skipped{pipeline="p",source="df_txn"} 2`) {
+		t.Fatalf("missing the skipped gauge in\n%s", text)
+	}
+	if strings.Contains(Exposition(Gauges(&runner.Result{Pipeline: "p"})), "rows_skipped") {
+		t.Fatal("a run that skipped nothing pushed the gauge")
+	}
+}

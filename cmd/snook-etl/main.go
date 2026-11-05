@@ -103,6 +103,10 @@ func main() {
 	shardSize := fs.String("shard-size", "",
 		"how much build-side data one shard holds when a join spills, e.g. 256MiB; "+
 			"empty uses the default")
+	skipBad := fs.Int64("skip-bad-records", 0,
+		"run: let an EBCDIC file source drop up to this many records that do not decode (counted as skippedRecords on the result); 0 fails on the first")
+	skipBadFraction := fs.Float64("skip-bad-fraction", 0,
+		"run: with or instead of --skip-bad-records, fail when more than this share of a file's records (0.01 is one percent) are dropped")
 	sourceReaders := fs.Int("source-readers", 0,
 		"connections one table is read over; 0 or 1 keeps one connection. Reading "+
 			"over several parallelises the read and gives up the order rows arrive in")
@@ -283,20 +287,22 @@ func main() {
 		}
 
 		res, runErr := runner.Run(doc, runner.Options{
-			Progress:      watcher,
-			Connections:   conns,
-			Catalogs:      cats,
-			Params:        guards.Params(params),
-			Warehouse:     wh,
-			Format:        *format,
-			DryRun:        *dryRun,
-			Budget:        budget,
-			JoinWorkers:   *joinWorkers,
-			MergeWorkers:  *mergeWorkers,
-			SourceReaders: *sourceReaders,
-			TargetWriters: *targetWriters,
-			ShardBytes:    shardBytes,
-			Ctx:           ctx,
+			Progress:        watcher,
+			Connections:     conns,
+			Catalogs:        cats,
+			Params:          guards.Params(params),
+			Warehouse:       wh,
+			Format:          *format,
+			DryRun:          *dryRun,
+			Budget:          budget,
+			JoinWorkers:     *joinWorkers,
+			MergeWorkers:    *mergeWorkers,
+			SourceReaders:   *sourceReaders,
+			SkipBadRecords:  *skipBad,
+			SkipBadFraction: *skipBadFraction,
+			TargetWriters:   *targetWriters,
+			ShardBytes:      shardBytes,
+			Ctx:             ctx,
 		})
 		if *manifestDir != "" {
 			if err := writeManifest(*manifestDir, doc, res, manifest.Options{
@@ -498,6 +504,7 @@ func usage() {
   snook-etl run      --file p.json --connections-file connections.json \
                      --warehouse ./warehouse [--catalogs-file catalogs.json]
                      [--format csv|jsonl|parquet] [--manifest-dir m] [--dry-run] [--metrics-push url]
+                     [--skip-bad-records N] [--skip-bad-fraction F]
   snook-etl serve    <document> --connections-file connections.json --catalogs-file catalogs.json \\
                      [--progress-addr 127.0.0.1:8780] [--batch-rows 10000] [--batch-interval 1s] [--queue 4]
                      (a document with a cdc block; alias: stream. GET /healthz, /metrics)

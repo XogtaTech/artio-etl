@@ -57,7 +57,11 @@ same pipeline documents the PySpark engine runs:
   copybook `layout` is decoded in process through `snook-decode` (fixed, RDW
   and BDW framing; the code page and framing come from `source.options` under
   Cobrix's names), so a mainframe document runs in one stage with no
-  intermediate Parquet. The connection is a directory (`file://` URL or path).
+  intermediate Parquet. A record that does not decode fails the run naming its
+  number; the document cannot ask to skip it (`on_record_error` is refused, as
+  the PySpark engine refuses it), but `snook-etl run --skip-bad-records N`
+  (and/or `--skip-bad-fraction F`) drops and counts up to that many, as
+  `skippedRecords` on the result. The connection is a directory (`file://` URL or path).
 - **Targets**: landed CSV/JSONL files plus a run manifest.
 - **Casting**: `cast(x, 'type')` and `try_cast`, over string, boolean/bool,
   int/integer, bigint/long, double, float, decimal, date and timestamp.
@@ -218,7 +222,7 @@ same pipeline documents the PySpark engine runs:
   directory-backed control plane (judged by this engine at every save) holds
   what the editor authors outside production.
 - **Metrics**: each run pushes last-run gauges (outcome, duration, rows read
-  and written, what a merge did) to a Prometheus Pushgateway
+  and written, rows skipped, what a merge did) to a Prometheus Pushgateway
   (`--metrics-push`, default `$SNOOK_PUSHGATEWAY`), the same shape snook-run
   uses, so ingestion and aggregation share one dashboard folder;
   `snook-etl metrics --manifest <file>` replays a manifest for a gateway that
@@ -293,7 +297,8 @@ same pipeline documents the PySpark engine runs:
   the PySpark engine emits, so one control-plane API serves both. Beside it,
   `<runId>.detail.json` carries what that schema has no room for and this
   engine reports anyway: quality violations, SCD2 merge accounting, rows read
-  per source, and the joins that spilled. Run ids are UUIDv7, so a directory
+  per source, the records a source skipped (`skippedRecords`: block, count,
+  first record, reason), and the joins that spilled. Run ids are UUIDv7, so a directory
   of them lists in the order the runs happened.
 - **CLI**: `validate`, `plan`, `lineage` (one document, or `--dir` for the
   whole estate as one graph), `run`, `metrics` — the same verbs as
