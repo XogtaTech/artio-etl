@@ -1371,6 +1371,17 @@ and through iceberg-go (zstd -1 too) when it does not. The table properties
 override the default for every writer. Iceberg zstd files are about 2.3x
 smaller than the Snappy ones (see internal/targets/icefast.go).
 
+Row groups are cut at 32 MiB of in-memory batch data, by every Parquet writer
+(plain and Iceberg): the writer coalesces incoming batches into the group and
+derives the row count from its first batch's bytes per row (bounded to 1,024
+to 262,144 rows), where it used to take a nominal row from the schema alone.
+`write.parquet.row-group-size-bytes`, when the table sets it, replaces the
+32 MiB, `write.parquet.row-group-size-limit` stays a row ceiling, and
+`SNOOK_PQ_ROW_GROUP_BYTES` overrides both for an A/B run. A projected stream
+of 32K-row batches is therefore one row group per batch on a 52-column row
+(about 1 KB in memory, 3 MB encoded); that is the target working, not batch
+following. See "Row groups" below for why the default stays.
+
 Measured at one million rows on this twelve-core box (Iceberg zstd targets,
 four writers, median of five runs after a warm-up):
 
@@ -1402,3 +1413,26 @@ so a small output is encoded while its input is still arriving was measured
 and not adopted: filter_heavy and join_window_agg at 1M and 5M, with one, two,
 four and six writers, differed by under 2 ms, and a single-writer file grew
 17%.
+
+## Row groups
+
+scalar_wide at 5M rows, four writers, 52 columns, written to an Iceberg table
+and read back (this box, interleaved runs, medians; the byte target is
+`SNOOK_PQ_ROW_GROUP_BYTES`, in-memory bytes of the batches coalesced):
+
+| target | rows / group | groups / file | file bytes (4 files) | write ms | peak RSS | Go filter scan, 3 cols | Go selective scan | DuckDB full agg |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 32 MiB (default, = before) | 32,768 | 38-39 | 430.7 MB | 3.5 s | 4.3-5.4 GB | 230 ms | 28 ms | 23.1 ms |
+| 64 MiB | 65,536 | 19-20 | 411.6 MB (-4.4%) | 3.5 s | 5.2-5.9 GB | 265 ms | 47 ms | 22.2 ms |
+| 128 MiB | 131,072 | 10 | 395.3 MB (-8.2%) | 3.5 s | 6.0-6.7 GB | 352 ms | 86 ms | 21.1 ms |
+
+Write time does not move (the encode is the same work in bigger pieces).
+DuckDB reads the bigger groups 4-27% faster, in tens of milliseconds on a
+table this size. The Go reader is slower with them (+15% and +50% on a
+scattered three-column filter, 1.7x and 3x on a range that one 32K group
+answers), because it prunes and decodes at row-group grain; the engine reads
+its own tables, so the default stays at 32 MiB. The resident set grows by about
+the row-group size times three (building, queued, encoding) times the writers:
++0.6 GB at 64 MiB and +1.5 GB at 128 MiB on four writers. Eight and 16 MiB
+targets only multiply the group count. The 32 MiB figures here are the same
+files the engine wrote before the byte target was derived from the first batch.

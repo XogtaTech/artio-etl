@@ -72,6 +72,13 @@ type Writer struct {
 	chunks   [][]arrow.Array
 	rowGroup int
 	buffered int
+	// rgBytes is the byte target the row-group row count follows. The first
+	// batch re-derives rowGroup from its own bytes per row (rgSized records
+	// that it has), which is truer than the schema's nominal row for strings;
+	// rgLimit, when set, is a row ceiling the table asked for.
+	rgBytes int64
+	rgLimit int
+	rgSized bool
 
 	names []string
 	rows  int
@@ -102,11 +109,16 @@ const (
 
 // rowGroupRowsFor is how many rows of this schema make a row group.
 func rowGroupRowsFor(fields []frame.Field) int {
-	rowBytes := frame.RowBytes(fields)
+	return rowGroupRowsOf(RowGroupBytes, frame.RowBytes(fields))
+}
+
+// rowGroupRowsOf is how many rows of rowBytes each make target bytes, within
+// the bounds.
+func rowGroupRowsOf(target, rowBytes int64) int {
 	if rowBytes < 1 {
 		rowBytes = 1
 	}
-	n := RowGroupBytes / rowBytes
+	n := target / rowBytes
 	if n < MinRowGroupRows {
 		return MinRowGroupRows
 	}
@@ -114,6 +126,23 @@ func rowGroupRowsFor(fields []frame.Field) int {
 		return MaxRowGroupRows
 	}
 	return int(n)
+}
+
+// rowGroupTargetBytes is the in-memory size a row group is cut at:
+// SNOOK_PQ_ROW_GROUP_BYTES when set (for A/B runs), else the table's
+// write.parquet.row-group-size-bytes when the table sets it, else
+// RowGroupBytes. The table's number is Iceberg's encoded size; here it is
+// compared with the batch's in-memory size, which is several times larger for
+// compressible data, so a table's setting yields smaller groups than a Spark
+// writer would cut. That is the safe side for a writer's memory.
+func rowGroupTargetBytes(table int64) int64 {
+	if v, err := strconv.ParseInt(os.Getenv("SNOOK_PQ_ROW_GROUP_BYTES"), 10, 64); err == nil && v > 0 {
+		return v
+	}
+	if table > 0 {
+		return table
+	}
+	return RowGroupBytes
 }
 
 // targetDir is where a table's part files live: one directory per table,
@@ -250,8 +279,11 @@ type parquetSpec struct {
 	schema   *arrow.Schema
 	props    *parquet.WriterProperties
 	rowGroup int
-	path     string
-	create   func(path string) (io.WriteCloser, error)
+	// rowGroupBytes, when set, is the byte target the writer cuts row groups at
+	// (rows derived from the first batch); rowGroup is then only the ceiling.
+	rowGroupBytes int64
+	path          string
+	create        func(path string) (io.WriteCloser, error)
 }
 
 func openWriterSpec(fields []frame.Field, table, dir, mode string, opts Options, spec *parquetSpec) (*Writer, error) {
@@ -298,11 +330,20 @@ func openWriterSpec(fields []frame.Field, table, dir, mode string, opts Options,
 	case "parquet":
 		schema := arrowSchemaOf(fields)
 		props := parquetProps(fields)
-		rowGroup := rowGroupRowsFor(fields)
+		rgBytes := rowGroupTargetBytes(0)
+		rowGroup := rowGroupRowsOf(rgBytes, frame.RowBytes(fields))
+		var rgLimit int
 		if spec != nil {
 			schema, props = spec.schema, spec.props
-			if spec.rowGroup > 0 {
-				rowGroup = spec.rowGroup
+			if spec.rowGroupBytes > 0 {
+				rgBytes = spec.rowGroupBytes
+				rowGroup = rowGroupRowsOf(rgBytes, frame.RowBytes(fields))
+				rgLimit = spec.rowGroup
+				if rgLimit > 0 {
+					rowGroup = min(rowGroup, rgLimit)
+				}
+			} else if spec.rowGroup > 0 {
+				rowGroup, rgBytes = spec.rowGroup, 0
 			}
 		}
 		w.dtypes = make([]arrow.DataType, len(fields))
@@ -324,7 +365,7 @@ func openWriterSpec(fields []frame.Field, table, dir, mode string, opts Options,
 		}
 		w.pq = pq
 		w.arrow = array.NewRecordBuilder(arrowmem.NewGoAllocator(), schema)
-		w.rowGroup = rowGroup
+		w.rowGroup, w.rgBytes, w.rgLimit = rowGroup, rgBytes, rgLimit
 		w.chunks = make([][]arrow.Array, len(fields))
 		w.enc = make(chan rowGroupData, 1)
 		w.encDone = make(chan struct{})
@@ -444,6 +485,15 @@ func (w *Writer) writeJSONBatch(f *frame.Frame) error {
 // writeParquetBatch adds a batch to the row group being built, flushing it when
 // it is large enough.
 func (w *Writer) writeParquetBatch(f *frame.Frame) error {
+	if !w.rgSized {
+		w.rgSized = true
+		if w.rgBytes > 0 {
+			w.rowGroup = rowGroupRowsOf(w.rgBytes, f.Bytes()/int64(f.NumRows()))
+			if w.rgLimit > 0 {
+				w.rowGroup = min(w.rowGroup, w.rgLimit)
+			}
+		}
+	}
 	for i := range w.fields {
 		w.chunks[i] = append(w.chunks[i], w.columnArray(i, f.Col(i)))
 	}

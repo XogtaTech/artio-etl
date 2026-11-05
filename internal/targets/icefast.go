@@ -54,11 +54,15 @@ func fastWriteEnabled() bool { return os.Getenv("SNOOK_ICEBERG_FASTWRITE") != "0
 
 // fastPlan is a table's side of the direct write.
 type fastPlan struct {
-	tbl        *icetable.Table
-	fields     []frame.Field
-	schema     *arrow.Schema
-	props      *parquet.WriterProperties
-	rowGroup   int
+	tbl      *icetable.Table
+	fields   []frame.Field
+	schema   *arrow.Schema
+	props    *parquet.WriterProperties
+	rowGroup int
+	// rgBytes is the byte target a row group is cut at; rgLimit the table's
+	// row ceiling (0 for none).
+	rgBytes    int64
+	rgLimit    int
 	targetSize int64
 	prov       icetable.LocationProvider
 	fs         iceio.WriteFileIO
@@ -113,11 +117,19 @@ func planFast(ctx context.Context, tbl *icetable.Table, fields []frame.Field) (*
 	if !ok {
 		return nil, false
 	}
-	rowGroup := rowGroupRowsFor(fields)
-	if v := tp.GetInt(icetable.ParquetRowGroupLimitKey, 0); v > 0 && v < rowGroup {
-		rowGroup = max(v, 1)
+	// The table's own row-group size, only when it sets one: Iceberg's 128 MB
+	// default is encoded bytes and is not ours to apply to in-memory ones.
+	var tableBytes int64
+	if _, set := tp[icetable.ParquetRowGroupSizeBytesKey]; set {
+		tableBytes = int64(tp.GetInt(icetable.ParquetRowGroupSizeBytesKey, 0))
 	}
-	return &fastPlan{
+	rgBytes := rowGroupTargetBytes(tableBytes)
+	rowGroup := rowGroupRowsOf(rgBytes, frame.RowBytes(fields))
+	limit := tp.GetInt(icetable.ParquetRowGroupLimitKey, 0)
+	if limit > 0 && limit < rowGroup {
+		rowGroup = max(limit, 1)
+	}
+	return &fastPlan{rgBytes: rgBytes, rgLimit: max(limit, 0),
 		tbl: tbl, fields: fields, schema: arrowSchema, props: props, rowGroup: rowGroup,
 		targetSize: int64(tp.GetInt(icetable.WriteTargetFileSizeBytesKey, icetable.WriteTargetFileSizeBytesDefault)),
 		prov:       prov, fs: wfs,
@@ -208,7 +220,7 @@ func (w *fileWorker) open() error {
 	name := fmt.Sprintf("%05d-%d-%s-%05d.parquet", w.id, w.n, w.run, w.n)
 	path := w.p.prov.NewDataLocation(name)
 	cur, err := openWriterSpec(w.p.fields, "", "", "append", Options{Format: "parquet"}, &parquetSpec{
-		schema: w.p.schema, props: w.p.props, rowGroup: w.p.rowGroup, path: path,
+		schema: w.p.schema, props: w.p.props, rowGroup: w.p.rgLimit, rowGroupBytes: w.p.rgBytes, path: path,
 		create: func(p string) (io.WriteCloser, error) { return w.p.fs.Create(p) },
 	})
 	if err != nil {

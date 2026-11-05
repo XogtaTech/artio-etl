@@ -200,8 +200,12 @@ same pipeline documents the PySpark engine runs:
   a job pod.
 - **Parquet output**, verified readable by Spark with nulls intact, and
   written with the page index (column and offset indexes; pages stay 1 MiB,
-  which costs nothing, because this writer's row groups are about 32K rows and
-  already prune at that grain; a table that wants finer pages sets
+  which costs nothing, because this writer's row groups are about 32 MiB of
+  batch data (32K rows of a 52-column row) and already prune at that grain;
+  a table sets the size with `write.parquet.row-group-size-bytes`, a run with
+  `SNOOK_PQ_ROW_GROUP_BYTES` (docs/RIVALS.md, "Row groups": 128 MiB is 8%
+  smaller and faster for DuckDB, slower for this engine's reader and 1.5 GB
+  more resident); a table that wants finer pages sets
   `write.parquet.page-size-bytes`, a run sets `SNOOK_PQ_PAGE_SIZE`, and
   `SNOOK_PQ_PAGE_INDEX=0` writes no index). The fast Iceberg reader uses the index to read only the
   pages an integer filter can reach, seeking by byte range through the
