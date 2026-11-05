@@ -205,3 +205,15 @@ join_window_agg	duckdb	join_window_agg	8	88	88	88	88;88;88	97	55	97	855	MATCH		8
 quality_gate	duckdb	quality_gate	5000000	243	241	244	244;243;241	260	56	260	1170	MATCH		8
 scalar_wide	duckdb	scalar_wide	5000000	6182	5822	6725	6182;5822;6725	6128	132	6128	10551	MATCH		8
 window_wide	duckdb	window_wide	803141	167	160	169	167;169;160	180	55	180	676	MATCH		8
+aggregate_wide	go4w	aggregate_wide	1391	224	224	224	224;224;224	252	0	252	1225	reference		9
+ebcdic_ingest	go-single	ebcdic_ingest	5000000	971	968	980	971;968;980	986	0	986	1677	reference	in-process	9
+everything	go4w	everything	56	398	398	412	398;398;412	451	0	451	2841	reference		9
+explode_agg	go4w	explode_agg	16	111	111	113	111;111;113	129	0	129	650	reference		9
+join_window_agg	go4w	join_window_agg	8	98	96	99	96;99;98	107	0	107	623	reference		9
+quality_gate	go4w	quality_gate	5000000	254	254	259	259;254;254	265	0	265	1499	reference		9
+aggregate_wide	duckdb	aggregate_wide	1391	330	325	336	330;336;325	359	134	359	857	MATCH		9
+ebcdic_ingest_step2	duckdb	ebcdic_ingest_step2	5000000	423	412	439	439;423;412	445	56	445	1733	MATCH		9
+everything	duckdb	everything	56	527	522	536	536;522;527	554	56	554	2411	MATCH		9
+explode_agg	duckdb	explode_agg	16	143	142	144	144;142;143	148	55	148	650	MATCH		9
+join_window_agg	duckdb	join_window_agg	8	88	88	88	88;88;88	97	56	97	846	MATCH		9
+quality_gate	duckdb	quality_gate	5000000	246	242	264	242;246;264	264	55	264	1513	MATCH		9

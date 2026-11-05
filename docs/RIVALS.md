@@ -1122,6 +1122,52 @@ to 4,370 ms between sessions (machine load). The extract is no longer the bottle
 mainframe files; the engine's Iceberg write path is, as in scalar_wide. The round found three Go bugs, listed in section 9
 of the comparison.
 
+### Ninth measurement (2026-11-05, late morning): decimal kernel, recorder bound, skipped records, row groups
+
+Internal measurement after the second wave of the day: an int64 column kernel for
+decimal-to-decimal `cast`/`try_cast` up to precision 18 (`9f433ed`; the big-rational path
+with a `big.Int.Exp` per cell was 26% of all CPU on the single-stage EBCDIC document); the
+streamed aggregate's fallback recorder bounded to four batches or 64 MB instead of 512 MB
+(`b1c417c`); skipped-record counting on the run result with `run --skip-bad-records N` /
+`--skip-bad-fraction F` (`2b3b80e`, `8fcfef7`; not a document option, because the PySpark
+engine's audited Cobrix options have none); row groups cut at a byte target taken from the
+first batch's real bytes per row, default 32 MiB unchanged (`d78ffda`); the untyped-keep
+list column panic fixed in the reader (`ae6eb04`); and the frame ownership rule written
+down (`c21e2be`: batches alias their buffers and nothing clones text cells, so reader-side
+buffer pooling needs reference-counted storage, estimated at several days, not started).
+Go and DuckDB only, REPS=4, medians of the last three, machine under macOS indexing load
+(load 7 to 9), all 7 comparisons MATCH. Rows in `docs/rivals-5m-20261104.tsv` (`round` = 9).
+
+| shape | Go, eighth | Go, now | DuckDB, now | Go / DuckDB | Go RSS MB, eighth | Go RSS MB, now |
+|---|---:|---:|---:|---:|---:|---:|
+| ebcdic_ingest, single stage | 2,835 | **971** | n/a (Spark 4,092) | n/a | 1,108 | 1,677 |
+| aggregate_wide | 218 | 224 | 330 | 0.68x | 1,648 | 1,225 |
+| explode_agg | 110 | 111 | 143 | 0.78x | 1,174 | 650 |
+| join_window_agg | 98 | 98 | 88 | 1.11x | 670 | 623 |
+| everything | 394 | 398 | 527 | 0.76x | 3,237 | 2,841 |
+| quality_gate | 227 | 254 | 246 | 1.03x | 1,181 | 1,499 |
+
+The EBCDIC document is now 4.2x faster than Spark's single Cobrix stage and 4.2x faster than
+the two-stage Artio path of the seventh measurement; what remains in its profile is
+`to_date` and the other row-path transforms (`EvalColumn` 22% of a much smaller total).
+The aggregate shapes' RSS fell 25 to 45% from the recorder bound, with time unchanged.
+
+Two RSS numbers rose, and an interleaved A/B (old binary from before `d78ffda`, new default,
+new at 16 MiB; quality_gate and ebcdic_ingest, twice each) separates the causes:
+
+- **Page size, not row groups, is most of it.** The eighth measurement's Go runs wrote 64 KiB
+  pages (the default at the time); 1 MiB pages, the default since `17737c2`, hold more
+  uncompressed data per column writer before a page closes. quality_gate: about 1,180 MB at
+  64 KiB against 1,560 to 1,650 at 1 MiB with either binary; scalar_wide 3.6 to 4.2 GB against
+  4.7 to 5.1. So 1 MiB pages buy about 10% write time and 14% fewer bytes on the wide shape at
+  the cost of a quarter to a third more resident memory on writes. The knob is
+  `write.parquet.page-size-bytes` / `SNOOK_PQ_PAGE_SIZE`; the default stays 1 MiB because time
+  against DuckDB is the first goal, and this is recorded so the trade can be reversed.
+- **Row groups add about 200 MB on ebcdic_ingest only.** The new estimate cuts 125K-row groups
+  there (10 per file) where the nominal-width estimate cut 78K (16 per file); quality_gate is
+  at the 262,144-row cap under both. Time did not move (old 1,012, new 985 to 1,020, 16 MiB
+  1,007 to 1,050 ms). Left as is; `SNOOK_PQ_ROW_GROUP_BYTES=16777216` returns the memory.
+
 ### Eighth measurement (2026-11-05, morning): page index, in-process EBCDIC, Iceberg dead letters, aggregator memory
 
 Internal measurement after four changes landed together: the Parquet writers write the
