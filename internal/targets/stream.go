@@ -255,6 +255,9 @@ type parquetSpec struct {
 }
 
 func openWriterSpec(fields []frame.Field, table, dir, mode string, opts Options, spec *parquetSpec) (*Writer, error) {
+	if err := CheckFormat(opts.Format); err != nil {
+		return nil, err
+	}
 	format := opts.Format
 	if format == "" {
 		format = "csv"
