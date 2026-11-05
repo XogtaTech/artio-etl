@@ -106,6 +106,9 @@ func CheckCDC(doc *contract.Document) error {
 // Serve runs every cdc block of the document until ctx ends or one of them
 // fails. A stop request lets the batch being committed finish.
 func Serve(ctx context.Context, doc *contract.Document, o CDCOptions) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !doc.HasCDC() {
 		return cdc.Errorf(cdc.ErrNoCDCBlock, "the document has no cdc block; use `snook-etl run`")
 	}
@@ -790,6 +793,9 @@ type BlockStatus struct {
 
 // CDCStatus reads each cdc block's committed offset from its target table.
 func CDCStatus(ctx context.Context, doc *contract.Document, o Options) ([]BlockStatus, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var out []BlockStatus
 	for _, b := range doc.Pipeline.Blocks {
 		if !b.IsCDC() {

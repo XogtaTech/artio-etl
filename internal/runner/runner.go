@@ -127,6 +127,11 @@ type Options struct {
 
 // Run executes the document.
 func Run(doc *contract.Document, opts Options) (*Result, error) {
+	// Options.Ctx is documented as "nil means context.Background", and the
+	// iceberg-go writers panic on a nil parent rather than treating it so.
+	if opts.Ctx == nil {
+		opts.Ctx = context.Background()
+	}
 	started := time.Now().UTC()
 	// current_timestamp, now and current_date answer the instant this run began,
 	// as Spark's answer the instant the query did: one value for the whole run.
