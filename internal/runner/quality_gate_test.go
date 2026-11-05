@@ -42,7 +42,7 @@ func gateSpec(onFailure string) *quality.Spec {
 func TestABlockGateQuarantinesBeforeAnythingDownstream(t *testing.T) {
 	res := &Result{}
 	gated, err := runQualityGate(gateFixture(t), gateSpec("quarantine"), "customers",
-		"run-1", time.Now(), targets.Options{Warehouse: t.TempDir(), Format: "csv"}, res, false)
+		"run-1", time.Now(), targets.Options{Warehouse: t.TempDir(), Format: "csv"}, Options{}, res, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestABlockGateQuarantinesBeforeAnythingDownstream(t *testing.T) {
 func TestAFailingDefaultPolicyStopsAfterTheDeadLetterIsWritten(t *testing.T) {
 	res := &Result{}
 	_, err := runQualityGate(gateFixture(t), gateSpec(""), "customers",
-		"run-1", time.Now(), targets.Options{Warehouse: t.TempDir(), Format: "csv"}, res, false)
+		"run-1", time.Now(), targets.Options{Warehouse: t.TempDir(), Format: "csv"}, Options{}, res, false)
 	if err == nil {
 		t.Fatal("a failing rule under the default policy must fail the gate")
 	}
@@ -78,7 +78,7 @@ func TestAFailingDefaultPolicyStopsAfterTheDeadLetterIsWritten(t *testing.T) {
 func TestWarnRecordsTheViolationAndWritesEverything(t *testing.T) {
 	res := &Result{}
 	gated, err := runQualityGate(gateFixture(t), gateSpec("warn"), "customers",
-		"run-1", time.Now(), targets.Options{Warehouse: t.TempDir(), Format: "csv"}, res, false)
+		"run-1", time.Now(), targets.Options{Warehouse: t.TempDir(), Format: "csv"}, Options{}, res, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestWarnRecordsTheViolationAndWritesEverything(t *testing.T) {
 func TestADryRunEvaluatesTheGateButWritesNothing(t *testing.T) {
 	res := &Result{}
 	gated, err := runQualityGate(gateFixture(t), gateSpec("quarantine"), "customers",
-		"run-1", time.Now(), targets.Options{Warehouse: t.TempDir(), Format: "csv"}, res, true)
+		"run-1", time.Now(), targets.Options{Warehouse: t.TempDir(), Format: "csv"}, Options{}, res, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestADryRunEvaluatesTheGateButWritesNothing(t *testing.T) {
 func TestADryRunStillFailsOnTheFailPolicy(t *testing.T) {
 	res := &Result{}
 	_, err := runQualityGate(gateFixture(t), gateSpec("fail"), "customers",
-		"run-1", time.Now(), targets.Options{Warehouse: t.TempDir(), Format: "csv"}, res, true)
+		"run-1", time.Now(), targets.Options{Warehouse: t.TempDir(), Format: "csv"}, Options{}, res, true)
 	var gf *gateFailure
 	if !errors.As(err, &gf) || gf.code != "QUALITY_VIOLATION" {
 		t.Fatalf("error %v is not a QUALITY_VIOLATION gate failure", err)
@@ -143,7 +143,7 @@ func TestAStreamedGateMatchesTheWholeFrameGate(t *testing.T) {
 
 	wantRes := &Result{}
 	want, err := runQualityGate(whole, spec, "n", "run", now,
-		targets.Options{Warehouse: t.TempDir(), Format: "parquet"}, wantRes, false)
+		targets.Options{Warehouse: t.TempDir(), Format: "parquet"}, Options{}, wantRes, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestAStreamedGateMatchesTheWholeFrameGate(t *testing.T) {
 		res := &Result{}
 		wh := t.TempDir()
 		n, err := gatedStream(streaming(fields, src), spec, "n", "run", now,
-			targets.Options{Warehouse: wh, Format: "parquet"}, res, false, workers)
+			targets.Options{Warehouse: wh, Format: "parquet"}, Options{}, res, false)
 		if err != nil {
 			t.Fatal(err)
 		}

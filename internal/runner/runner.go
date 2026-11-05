@@ -372,7 +372,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			// A quarantine gate over one-cell rules is a stage of the stream:
 			// the frame is never held (see gatedStream).
 			g, err := gatedStream(n, b.Quality, b.Name, res.RunID, started,
-				targets.Options{Warehouse: opts.Warehouse, Format: opts.Format}, res, opts.DryRun, opts.TargetWriters)
+				targets.Options{Warehouse: opts.Warehouse, Format: opts.Format}, opts, res, opts.DryRun)
 			if err != nil {
 				return failGate(res, started, err)
 			}
@@ -394,7 +394,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				return fail(res, started, "READ_FAILED", "", err)
 			}
 			gated, err := runQualityGate(f, b.Quality, b.Name, res.RunID, started,
-				targets.Options{Warehouse: opts.Warehouse, Format: opts.Format}, res, opts.DryRun)
+				targets.Options{Warehouse: opts.Warehouse, Format: opts.Format}, opts, res, opts.DryRun)
 			if err != nil {
 				return failGate(res, started, err)
 			}
@@ -613,7 +613,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				return fail(res, started, "READ_FAILED", "", err)
 			}
 			toWrite, err := runQualityGate(f, t.Quality, t.Block, res.RunID, started,
-				opt, res, opts.DryRun)
+				opt, opts, res, opts.DryRun)
 			if err != nil {
 				return failGate(res, started, err)
 			}
@@ -681,6 +681,9 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			continue
 		}
 
+		if err := targets.CheckFormat(format); err != nil {
+			return fail(res, started, "INVALID_TARGET", "", err)
+		}
 		if gated != nil {
 			w, err := targets.Write(gated, t.Table, t.Load.Mode, opt)
 			if err != nil {
@@ -779,7 +782,7 @@ func failGate(res *Result, started time.Time, err error) (*Result, error) {
 // It returns the rows that may continue downstream: everything under `warn`,
 // only the passing rows under quarantine.
 func runQualityGate(f *frame.Frame, spec *quality.Spec, node, runID string,
-	started time.Time, opt targets.Options, res *Result, dryRun bool,
+	started time.Time, opt targets.Options, ro Options, res *Result, dryRun bool,
 ) (*frame.Frame, error) {
 	q, err := quality.Apply(f, spec, node, runID, started)
 	if err != nil {
@@ -788,13 +791,7 @@ func runQualityGate(f *frame.Frame, spec *quality.Spec, node, runID string,
 	res.Violations = append(res.Violations, q.Violations...)
 
 	if q.Rejected.NumRows() > 0 && !dryRun {
-		dlFormat := spec.DeadLetter.Format
-		if dlFormat == "" {
-			dlFormat = opt.Format
-		}
-		dlOpt := opt
-		dlOpt.Format = dlFormat
-		dl, err := targets.Write(q.Rejected, spec.DeadLetter.Table, "append", dlOpt)
+		dl, err := newDeadLetterWriter(spec.DeadLetter, opt, ro).writeFrame(q.Rejected)
 		if err != nil {
 			return nil, &gateFailure{"WRITE_FAILED", err}
 		}

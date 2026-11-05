@@ -89,7 +89,7 @@ go_run() {
   shape=$1; label=$2; docs=$3; lake=$4; readers=${5:-0}
   rm -rf "$ROOT/out/go"
   R5M_NAME=$shape R5M_DOCS=$docs R5M_LAKE=$lake R5M_OUT=$ROOT/out/go R5M_CONN=$CONN R5M_ENGINE=$label \
-    R5M_TSV=$RES/go.tsv R5M_REPS=$REPS R5M_WRITERS=4 R5M_READERS=$readers R5M_GO_DEADLETTER_AS_FILES=1 \
+    R5M_TSV=$RES/go.tsv R5M_REPS=$REPS R5M_WRITERS=4 R5M_READERS=$readers \
     /usr/bin/time -l "$SCRATCH/runner.test" -test.run Rivals5mRun -test.timeout 60m > "$RES/log-$shape-$label.out" 2> "$RES/log-$shape-$label.time"
   printf '%s\t%s\t%s\n' "$shape" "$label" "$(rss "$RES/log-$shape-$label.time")" >> "$RES/rss.tsv"
   echo "go $label $shape done"

@@ -35,7 +35,7 @@ func gateStreams(spec *quality.Spec) bool {
 // the dead-letter's manifest entry are settled when the stream ends, because
 // they need the totals.
 func gatedStream(in *node, spec *quality.Spec, name, runID string, started time.Time,
-	opt targets.Options, res *Result, dryRun bool, writers int,
+	opt targets.Options, ro Options, res *Result, dryRun bool,
 ) (*node, error) {
 	gate, err := quality.NewGate(in.fields, spec, name, runID, started)
 	if err != nil {
@@ -45,10 +45,7 @@ func gatedStream(in *node, spec *quality.Spec, name, runID string, started time.
 	if err != nil {
 		return nil, err
 	}
-	dlOpt := opt
-	if spec.DeadLetter.Format != "" {
-		dlOpt.Format = spec.DeadLetter.Format
-	}
+	dlw := newDeadLetterWriter(spec.DeadLetter, opt, ro)
 	dlFields := quality.EvidenceFields(in.fields)
 
 	type split struct{ pass, rejected *frame.Frame }
@@ -70,7 +67,7 @@ func gatedStream(in *node, spec *quality.Spec, name, runID string, started time.
 			}
 			if s.rejected != nil && !dryRun {
 				if dead == nil {
-					dead = startDeadLetter(dlFields, spec.DeadLetter.Table, dlOpt, writers)
+					dead = startDeadLetter(dlFields, dlw)
 				}
 				dead.send(s.rejected)
 			}
@@ -111,17 +108,17 @@ type deadLetter struct {
 	once sync.Once
 }
 
-func startDeadLetter(fields []frame.Field, table string, opt targets.Options, writers int) *deadLetter {
+func startDeadLetter(fields []frame.Field, w deadLetterWriter) *deadLetter {
 	d := &deadLetter{ch: make(chan *frame.Frame, 4), done: make(chan struct{})}
 	go func() {
 		defer close(d.done)
-		d.w, d.err = targets.WriteStreamParallel(func(yield func(*frame.Frame, error) bool) {
+		d.w, d.err = w.writeStream(func(yield func(*frame.Frame, error) bool) {
 			for f := range d.ch {
 				if !yield(f, nil) {
 					return
 				}
 			}
-		}, fields, table, "append", opt, writers)
+		}, fields)
 		if d.err != nil {
 			// The stream goes on producing; do not let it block on a queue
 			// nobody reads.

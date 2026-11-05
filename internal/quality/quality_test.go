@@ -218,3 +218,25 @@ func TestValidateRefusesWhatItCannotHonour(t *testing.T) {
 		t.Error("matches without a pattern must be refused")
 	}
 }
+
+func TestValidateDeadLetterFormat(t *testing.T) {
+	cases := []struct {
+		dl   DeadLetter
+		want string // substring of the error; empty means valid
+	}{
+		{DeadLetter{Table: "dl"}, ""},
+		{DeadLetter{Format: "parquet", Table: "dl"}, ""},
+		{DeadLetter{Format: "iceberg", Catalog: "out", Table: "dq.dl"}, ""},
+		{DeadLetter{Format: "iceberg", Table: "dq.dl"}, "needs a catalog"},
+		{DeadLetter{Format: "avro", Table: "dl"}, `"avro" is not a dead-letter format`},
+	}
+	for _, c := range cases {
+		err := (&Spec{DeadLetter: c.dl}).Validate()
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%+v: unexpected error %v", c.dl, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%+v: error = %v, want it to contain %q", c.dl, err, c.want)
+		}
+	}
+}

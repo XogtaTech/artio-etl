@@ -72,6 +72,16 @@ func (s *Spec) Validate() error {
 	if strings.TrimSpace(s.DeadLetter.Table) == "" {
 		return fmt.Errorf("rejected rows need somewhere to go; name the dead-letter table")
 	}
+	switch s.DeadLetter.Format {
+	case "", "csv", "jsonl", "parquet":
+	case "iceberg":
+		if strings.TrimSpace(s.DeadLetter.Catalog) == "" {
+			return fmt.Errorf("an iceberg dead letter %q needs a catalog; name the catalog it is written to",
+				s.DeadLetter.Table)
+		}
+	default:
+		return fmt.Errorf("%q is not a dead-letter format; it is csv, jsonl, parquet or iceberg", s.DeadLetter.Format)
+	}
 	for _, r := range s.Columns {
 		if r.Kind == "maxLength" && r.Length <= 0 {
 			return fmt.Errorf(

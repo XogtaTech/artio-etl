@@ -242,13 +242,11 @@ def prepare_example(path: Path, work: Path, difflake: str, extra_rows: int) -> O
 # ---------------------------------------------------------------------------
 
 
-def complete_document(document: Dict[str, Any], dead_letter: bool) -> Dict[str, Any]:
+def complete_document(document: Dict[str, Any]) -> Dict[str, Any]:
     """The target envelope the shared schema requires, which snook-etl documents omit.
 
-    A dead-letter table takes its envelope only for the PySpark side: snook-etl
-    lands a quarantine as files beside the run (with a declared format it would
-    land a file with that extension, not a table), so the Go copy of the
-    document leaves it as written.
+    A dead-letter table takes the same envelope on both engines: snook-etl
+    writes a dead letter declared format iceberg as a table in its catalog.
     """
     for target in document["pipeline"]["targets"]:
         target.setdefault("format", "iceberg")
@@ -257,7 +255,7 @@ def complete_document(document: Dict[str, Any], dead_letter: bool) -> Dict[str, 
             target["load"].setdefault("strategy", "table")
     for block in document["pipeline"]["blocks"]:
         dead = (block.get("quality") or {}).get("deadLetter")
-        if dead and dead_letter:
+        if dead:
             dead.setdefault("format", "iceberg")
             dead.setdefault("catalog", "out")
     return document
@@ -710,7 +708,7 @@ def diff_one(
 ) -> Dict[str, Any]:
     base = json.loads(Path(entry["document"]).read_text())
     result: Dict[str, Any] = {"name": entry["name"], "group": entry["group"], "notes": entry.get("notes", [])}
-    go = run_go(snook, entry, complete_document(json.loads(json.dumps(base)), False), work)
+    go = run_go(snook, entry, complete_document(json.loads(json.dumps(base))), work)
     inprocess = entry.get("inprocess") or {}
     if not go["ok"] and inprocess.get("ok"):
         # `snook-etl run` read the document back from JSON, where every number is a
@@ -727,7 +725,7 @@ def diff_one(
         out_root.mkdir(parents=True)
         register_catalogs(spark, {names["lake"]: entry["lake"], names["out"]: str(out_root)})
         runtime = {"catalogs": names}
-    ps = run_pyspark(spark, entry, complete_document(json.loads(json.dumps(base)), True), work, runtime)
+    ps = run_pyspark(spark, entry, complete_document(json.loads(json.dumps(base))), work, runtime)
     result["go_seconds"], result["pyspark_seconds"] = go.get("seconds"), ps.get("seconds")
     if not go["ok"] or not ps["ok"]:
         result["match"] = False

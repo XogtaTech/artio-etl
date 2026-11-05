@@ -11,6 +11,8 @@
 package targets
 
 import (
+	"fmt"
+
 	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
@@ -22,6 +24,9 @@ type Written struct {
 	Files    []string `json:"files"`
 	RowCount int      `json:"rowCount"`
 	Bytes    int64    `json:"bytes"`
+	// Snapshot is the Iceberg snapshot a write committed, when the target
+	// is a table and the caller looked it up; zero otherwise.
+	Snapshot int64 `json:"snapshot,omitempty"`
 }
 
 // Options controls where output lands.
@@ -32,11 +37,25 @@ type Options struct {
 	Format string
 }
 
+// CheckFormat refuses a file format the writers do not produce. The empty
+// format is csv. An unknown one used to fall through to the csv encoder and
+// land a CSV file whose extension was the unknown name (part-1.iceberg).
+func CheckFormat(format string) error {
+	switch format {
+	case "", "csv", "jsonl", "parquet":
+		return nil
+	}
+	return fmt.Errorf("INVALID_TARGET: %q is not a file format; it is csv, jsonl or parquet (an iceberg table is written through its catalog)", format)
+}
+
 // Write lands a frame and returns what it wrote.
 //
 // It is the streaming writer with one batch, so the materialised and streaming
 // paths cannot drift apart in what they produce — a CSV header, a Parquet
 // schema or a null's rendering is decided in exactly one place.
 func Write(f *frame.Frame, table, mode string, opts Options) (*Written, error) {
+	if err := CheckFormat(opts.Format); err != nil {
+		return nil, err
+	}
 	return WriteStream(frame.Of(f), f.Fields, table, mode, opts)
 }

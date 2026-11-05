@@ -67,21 +67,6 @@ func TestRivals5mRun(t *testing.T) {
 		}
 		parsed[i] = d
 	}
-	if os.Getenv("R5M_GO_DEADLETTER_AS_FILES") != "" {
-		// A dead letter declared {format: iceberg, catalog: out} (what the shared
-		// schema requires, and what the PySpark engine needs) is not written as an
-		// Iceberg table by this engine: runner.Run lands it in --warehouse as a
-		// CSV file named part-*.iceberg. Dropping the two fields makes it land as
-		// Parquet, which is what scripts/engine_diff.py does for the same reason.
-		// This is the only difference between the document the two engines run.
-		for _, d := range parsed {
-			for i := range d.Pipeline.Blocks {
-				if q := d.Pipeline.Blocks[i].Quality; q != nil {
-					q.DeadLetter.Format, q.DeadLetter.Catalog = "", ""
-				}
-			}
-		}
-	}
 	tsv, err := os.OpenFile(os.Getenv("R5M_TSV"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
