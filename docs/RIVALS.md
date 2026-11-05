@@ -1098,6 +1098,8 @@ first Postgres, EBCDIC, Iceberg-merge and quality-gate shapes. Full write-up:
 `docs/COMPARISON-20261104.md`; raw numbers `docs/rivals-5m-20261104.tsv`;
 harness `scripts/rivals5m_run.sh`, documents `bench/rivals5m/docs/`.
 
+(Superseded for the Go engine's standing by the sixth measurement below; the paragraph is the round as first measured.)
+
 In one paragraph: every output matched the Go engine's row for row (39 output
 comparisons, scd2 across 5,350,000 versions); Polars and DuckDB are fastest on
 every query shape except Postgres ingestion (a tie with Go), the Go engine is
@@ -1119,6 +1121,56 @@ kill switch `SNOOK_DECODE_FAST=off`) and the shape re-measured, Spark moving fro
 to 4,370 ms between sessions (machine load). The extract is no longer the bottleneck for
 mainframe files; the engine's Iceberg write path is, as in scalar_wide. The round found three Go bugs, listed in section 9
 of the comparison.
+
+### Sixth measurement (2026-11-04, night): after the parity phase
+
+The fifth round's standing above is what the round found before the parity phase;
+five commits followed (Iceberg targets through the parallel writers with a zstd
+default; Parquet direct string decode, no-copy fixed columns, late materialisation and
+a GC policy; Postgres timestamp and date pushdown; column kernels for regex,
+datetime, strings, hashes, math and conditionals; a streaming quality gate and
+streaming grouped aggregate), and the whole round was re-run sequentially on a quiet
+machine (REPS=4, medians of the last three, all four engines in the same session, the
+new `snook-extract` binary). Every one of the 36 output comparisons is MATCH (the
+approx_count_distinct errors and the DuckDB/Polars evidence-column exclusions are as in
+the fifth round). Full write-up, tables with RSS and the per-commit mechanisms: the
+"Sixth measurement" section at the top of `docs/COMPARISON-20261104.md`; rows in
+`docs/rivals-5m-20261104.tsv` (new `round` column, 5 or 6).
+
+Median ms, Go before (fifth round) and now, with Go's ratio to DuckDB:
+
+| shape | Go, fifth round | Go, now | DuckDB | Polars | Spark | Go / DuckDB |
+|---|---:|---:|---:|---:|---:|---:|
+| scalar_wide | 9,731 | 4,645 | 6,167 | 3,773 | 16,910 | 0.75x |
+| scalar_extra | 11,234 | 5,508 | 9,419 | n/a | 24,794 | 0.58x |
+| filter_heavy | 176 | 147 | 89 | 81 | 374 | 1.65x |
+| window_wide | 383 | 203 | 176 | 531 | 1,276 | 1.15x |
+| aggregate_wide | 370 | 285 | 334 | 171 | 33,501 | 0.85x |
+| explode_agg | 286 | 195 | 142 | 101 | 1,657 | 1.37x |
+| join_window_agg | 109 | 103 | 89 | 54 | 769 | 1.16x |
+| everything | 709 | 464 | 539 | n/a | 4,611 | 0.86x |
+| quality_gate | 976 | 360 | 254 | 120 | 1,353 | 1.42x |
+| postgres_ingest (8 readers) | 1,427 | 1,435 | 1,418 | 1,504 | 1,932 | 1.01x |
+| postgres_join_agg (8 readers) | 478 | 193 | 154 | 232 | 654 | 1.25x |
+| scd2_initial | 6,242 | 6,079 | n/a | n/a | 5,148 | n/a |
+| scd2_merge | 7,617 | 7,408 | n/a | n/a | 5,928 | n/a |
+
+ebcdic_ingest: Go extract 690 + engine 3,864 = 4,554 ms sequential with the 12-way
+decode (default decode 2,020 + 3,526 = 5,546), Spark's Cobrix stage 4,618 ms; the fifth
+round's 670 + 3,661 = 4,331 became 4,554 because the Iceberg target now defaults to
+zstd and the engine stage is bound by that write (not isolated by a snappy run).
+
+Where it stands: Go is faster than DuckDB on scalar_wide, scalar_extra, aggregate_wide
+and everything; level on postgres_ingest; within 1.25x on window_wide,
+join_window_agg and postgres_join_agg; behind on filter_heavy (1.65x: filters the scan
+cannot take run in the engine, with a gather after a 54%-selective scan and no page
+index in the lakes), explode_agg (1.37x: the explode-plus-filter floor) and
+quality_gate (1.42x: the Iceberg read and write under the gate). Against Polars it is
+1.2 to 3.0x behind except on window_wide, where it is ahead (was 2.0 to 8.0x). The scd2
+phases are unchanged because merge and scd2 writes keep iceberg-go's writer. Spark's
+figures are unchanged within noise; its aggregate_wide 33.5 s is the PySpark engine's own
+implementation. What is left: the three shapes behind DuckDB, the merge writer, the
+streamed extract-to-engine hand-off and the Go bugs of the comparison's section 9.
 
 ## What it means for the engine
 
