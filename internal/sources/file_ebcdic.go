@@ -1,0 +1,691 @@
+package sources
+
+// An EBCDIC file source: a mainframe file read in process through its copybook.
+//
+//	{"kind": "file", "connection": "mainframe_landing", "format": "ebcdic",
+//	 "path": "txn.dat", "layout": {"kind": "copybook", "ref": "layouts/txn.cpy"}}
+//
+// The PySpark engine reads this through Cobrix; this reads it through
+// snook-decode, the converter the estate's extract tool already runs, and
+// hands its columns straight to the frame without a Parquet file in between.
+//
+// What the contract fixes, and where this follows the PySpark engine
+// (pyspark/engine/src/etl_engine/sources/cobrix.py, files.py, options.py):
+//
+//   - The file is connection base + path. The base is the connection's
+//     basePath, or its url (a file:// URL or a plain directory). A path may
+//     not be absolute or contain "..": the base is the boundary of what a
+//     connection may read.
+//   - The layout ref is a repo path. The PySpark engine takes the bytes the
+//     fetcher read at the pinned commit; here the ref is looked for under the
+//     directory of the document and each of its parents (contract.Source
+//     .Origin), then under the working directory and its parents.
+//   - Code page, record framing and length come from the source's `options`,
+//     under Cobrix's own names and nowhere else: ebcdic_code_page,
+//     record_format (F, V, VB), record_length, is_rdw_big_endian,
+//     rdw_adjustment, string_trimming_policy. Any other option is refused, as
+//     the PySpark engine's audited set refuses it. Defaults are Cobrix's as
+//     the PySpark engine pins them: code page cp037, fixed records, the
+//     length from the copybook, a big-endian RDW, trimming both ends.
+//   - Cobrix names a column after its copybook field, upper-cased with "-"
+//     as "_" (TXN-ID is TXN_ID), and the PySpark engine compares the declared
+//     name to that exactly. Here the declared name is matched to the field
+//     without regard to case, so TXN_ID, txn_id and TXN-ID all find it, and the
+//     frame column keeps the declared spelling.
+//   - A declared column the copybook does not have is COLUMN_NOT_FOUND. A
+//     copybook field nobody declared is read and dropped. FILLER is never a
+//     column.
+//
+// A record that does not decode stops the run (READ_FAILED, naming the
+// record). snook-decode can skip such a record and count it; this engine has
+// nowhere on the run result to put that count, and rows lost without a trace
+// are what the capability check exists to prevent, so on_record_error=skip is
+// refused rather than honoured quietly.
+//
+// How it decodes. Fixed-width records of a flat layout take
+// parquetw.FlatPlan.DecodeBlock, snook-decode's column-at-a-time decoder: a
+// block of whole records in, typed Arrow columns out, no Parquet involved.
+// Anything that path declines (an invalid digit in a block, a variable-length
+// framing, a layout it does not cover) goes through snook-decode's
+// record-at-a-time writer with a Transform hook that captures each batch it
+// would have written and writes zero rows to a discarded sink instead. That
+// fallback does the same decoding and error rules, but pays for the Arrow
+// builders; it is not the fast path.
+//
+// Blocks are decoded by several goroutines and delivered in file order, so a
+// downstream operator sees the records as they are in the file whatever the
+// worker count.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/XogtaTech/snook-decode/config"
+	"github.com/XogtaTech/snook-decode/parquetw"
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/parquet/compress"
+	"github.com/xogtatech/gomainframe/copybook"
+	"github.com/xogtatech/gomainframe/encoding"
+	"github.com/xogtatech/gomainframe/reader"
+
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/decimal"
+	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/predicate"
+)
+
+// ebcdicOptions are the reader options an ebcdic source may set: Cobrix's own
+// names, the set pyspark/engine/src/etl_engine/sources/options.py allows.
+var ebcdicOptions = map[string]bool{
+	"ebcdic_code_page": true, "is_rdw_big_endian": true, "rdw_adjustment": true,
+	"record_format": true, "record_length": true, "string_trimming_policy": true,
+}
+
+// ebcdicBlockRows is how many records one decode block holds.
+const ebcdicBlockRows = 8192
+
+// CheckFileSource says why a file source cannot be read by this engine, or
+// nil. The runner's capability check calls it before a single row is read.
+func CheckFileSource(src contract.Source) error {
+	if src.Format != "ebcdic" {
+		return fmt.Errorf("file format %q (this engine reads \"ebcdic\" files)", src.Format)
+	}
+	if src.FileLayout == nil || src.FileLayout.Kind != "copybook" {
+		kind := "none"
+		if src.FileLayout != nil {
+			kind = src.FileLayout.Kind
+		}
+		return fmt.Errorf("layout kind %q for an ebcdic file (this engine reads layout kind \"copybook\")", kind)
+	}
+	for k := range src.Options {
+		if !ebcdicOptions[k] {
+			return fmt.Errorf("ebcdic reader option %q (allowed: %s)", k, strings.Join(sortedKeys(ebcdicOptions), ", "))
+		}
+	}
+	return nil
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ebcdicPlan is everything fixed before the first byte is read.
+type ebcdicPlan struct {
+	root   *copybook.Node
+	schema *arrow.Schema
+	dec    *encoding.Decoder
+	mixed  *encoding.MixedDecoder
+	bhv    parquetw.Behaviour
+	rcfg   reader.Config
+	flat   *parquetw.FlatPlan // nil: every block goes through the record writer
+	recLen int
+	fixed  bool
+
+	pick   []int // for each frame field, the copybook column it reads
+	fields []frame.Field
+	path   string
+}
+
+func openEBCDIC(src contract.Source, cols []contract.Column, conns *contract.Connections, opt ReadOptions) (*Streamed, error) {
+	if err := CheckFileSource(src); err != nil {
+		return nil, fmt.Errorf("UNSUPPORTED_FEATURE: %v", err)
+	}
+	if conns == nil {
+		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: no connection named %q", src.Connection)
+	}
+	conn, ok := conns.Connections[src.Connection]
+	if !ok {
+		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: no connection named %q", src.Connection)
+	}
+	path, err := fileLocation(conn, src.Path)
+	if err != nil {
+		return nil, err
+	}
+	cpyPath, err := findLayout(src.Origin, src.FileLayout.Ref)
+	if err != nil {
+		return nil, err
+	}
+	cpy, err := os.ReadFile(cpyPath)
+	if err != nil {
+		return nil, fmt.Errorf("SOURCE_SCHEMA_MISMATCH: layout %q: %v", src.FileLayout.Ref, err)
+	}
+	p, err := planEBCDIC(src, string(cpy), cols)
+	if err != nil {
+		return nil, err
+	}
+	p.path = path
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: %s: %v", filepath.Base(path), errors.Unwrap(err))
+	}
+	f.Close()
+
+	workers := opt.Readers
+	if workers < 1 {
+		workers = min(runtime.GOMAXPROCS(0), 4)
+	}
+	rows := ebcdicBlockRows
+	if opt.BatchRows > 0 {
+		rows = opt.BatchRows
+	}
+	var residual []*predicate.Expr
+	for i, text := range opt.Filters {
+		e, err := predicate.Compile(text)
+		if err != nil {
+			return nil, fmt.Errorf("READ_FAILED: filter %d (%q): %v", i+1, text, err)
+		}
+		residual = append(residual, e.ConjunctExprs()...)
+	}
+	return &Streamed{
+		Fields:   p.fields,
+		Dataset:  Dataset{Namespace: "file", Name: filepath.ToSlash(path)},
+		Batches:  p.stream(opt.Ctx, workers, rows),
+		Residual: residual,
+	}, nil
+}
+
+// fileLocation is the connection's base joined to the declared path, the way
+// the PySpark engine's resolve_location joins them.
+func fileLocation(conn contract.Connection, rel string) (string, error) {
+	if strings.TrimSpace(rel) == "" {
+		return "", fmt.Errorf("MISSING_PATH: a file source needs a path")
+	}
+	if filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || strings.Contains(rel, "://") {
+		return "", fmt.Errorf("UNSUPPORTED_SOURCE_COMBINATION: a source path is relative to its connection, not absolute (%q)", rel)
+	}
+	for _, seg := range strings.FieldsFunc(rel, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return "", fmt.Errorf("UNSUPPORTED_SOURCE_COMBINATION: a source path may not contain '..' traversal segments (%q)", rel)
+		}
+	}
+	base := conn.BasePath
+	if base == "" {
+		base = conn.URL
+	}
+	if strings.Contains(base, "://") || strings.HasPrefix(base, "file:") {
+		u, err := url.Parse(base)
+		if err != nil || u.Scheme != "file" {
+			return "", fmt.Errorf("CONNECTION_UNAVAILABLE: this engine reads ebcdic files from a local directory (a file:// url or a path), not %q", strings.SplitN(base, "://", 2)[0]+"://")
+		}
+		base = u.Path
+	}
+	return filepath.Join(filepath.FromSlash(base), filepath.FromSlash(rel)), nil
+}
+
+// findLayout resolves a layout ref, a repo path, to a file: under the
+// document's directory and each parent of it, then under the working directory
+// and each parent of it.
+func findLayout(origin, ref string) (string, error) {
+	if filepath.IsAbs(ref) || strings.HasPrefix(ref, "/") {
+		return "", fmt.Errorf("SOURCE_SCHEMA_MISMATCH: layout ref %q is a repo path, not an absolute one", ref)
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(ref), "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("SOURCE_SCHEMA_MISMATCH: layout ref %q may not contain '..'", ref)
+		}
+	}
+	var starts []string
+	if origin != "" {
+		starts = append(starts, origin)
+	}
+	if wd, err := os.Getwd(); err == nil {
+		starts = append(starts, wd)
+	}
+	for _, dir := range starts {
+		for {
+			cand := filepath.Join(dir, filepath.FromSlash(ref))
+			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+				return cand, nil
+			}
+			up := filepath.Dir(dir)
+			if up == dir {
+				break
+			}
+			dir = up
+		}
+	}
+	return "", fmt.Errorf("SOURCE_SCHEMA_MISMATCH: layout %q was not found under the document's directory or the working directory", ref)
+}
+
+func planEBCDIC(src contract.Source, copybookText string, cols []contract.Column) (*ebcdicPlan, error) {
+	opts := map[string]string{}
+	for k, v := range src.Options {
+		switch t := v.(type) {
+		case bool:
+			opts[k] = strconv.FormatBool(t)
+		case float64:
+			opts[k] = strconv.FormatFloat(t, 'f', -1, 64)
+		default:
+			opts[k] = fmt.Sprint(v)
+		}
+	}
+	cfg, err := config.FromOptions(opts)
+	if err != nil {
+		return nil, fmt.Errorf("UNSUPPORTED_READER_OPTION: %v", err)
+	}
+	if cfg.RecordFormat == config.FormatASCIIText {
+		return nil, fmt.Errorf("UNSUPPORTED_FEATURE: record_format D (text records) for an ebcdic file")
+	}
+	// The PySpark engine refuses an RDW option against fixed-length records
+	// (Cobrix would call it redundant); so does this.
+	if cfg.RecordFormat == config.FormatFixed {
+		for _, k := range []string{"is_rdw_big_endian", "rdw_adjustment"} {
+			if _, set := opts[k]; set {
+				return nil, fmt.Errorf("UNSUPPORTED_READER_OPTION: option %q describes a record descriptor word, which only exists when record_format is V or VB", k)
+			}
+		}
+	}
+
+	root, err := copybook.Parse(copybookText)
+	if err != nil {
+		return nil, fmt.Errorf("SOURCE_SCHEMA_MISMATCH: layout %q: %v", src.FileLayout.Ref, err)
+	}
+	if err := copybook.Layout(root); err != nil {
+		return nil, fmt.Errorf("SOURCE_SCHEMA_MISMATCH: layout %q: %v", src.FileLayout.Ref, err)
+	}
+	p := &ebcdicPlan{root: root, fixed: cfg.RecordFormat == config.FormatFixed}
+	p.bhv = parquetw.Behaviour{
+		StrictDecimal: cfg.StrictIntegralPrecision, DisplayString: cfg.DisplayPicAlwaysString,
+		ODOUseMaxSize: !cfg.VariableSizeOccurs,
+	}
+	p.schema = parquetw.BuildSchema(root, p.bhv.StrictDecimal, p.bhv.DisplayString)
+
+	switch cfg.RecordFormat {
+	case config.FormatFixed:
+		p.rcfg.Format = reader.Fixed
+	case config.FormatRDW:
+		p.rcfg.Format = reader.VariableRDW
+	case config.FormatBDW:
+		p.rcfg.Format = reader.VariableBlockedBDW
+	}
+	p.recLen = cfg.RecordLength
+	if p.fixed && p.recLen == 0 {
+		p.recLen = root.RecordLength()
+	}
+	p.rcfg.RecordLength = p.recLen
+	p.rcfg.RDWBigEndian, p.rcfg.BDWBigEndian = cfg.IsRDWBigEndian, cfg.IsBDWBigEndian
+	p.rcfg.RDWAdjustment, p.rcfg.BDWAdjustment = cfg.RDWAdjustment, cfg.BDWAdjustment
+	p.rcfg.RDWPartOfRecordLength = cfg.IsRDWPartOfRecordLength
+
+	policy := encoding.TrimBoth
+	switch cfg.StringTrimming {
+	case config.TrimNone:
+		policy = encoding.TrimNone
+	case config.TrimLeft:
+		policy = encoding.TrimLeft
+	case config.TrimRight:
+		policy = encoding.TrimRight
+	case config.TrimKeepAll:
+		policy = encoding.TrimKeepAll
+	}
+	p.dec, p.mixed, err = encoding.BuildDecoders(cfg.EBCDICCodePage, policy)
+	if err != nil {
+		return nil, fmt.Errorf("UNSUPPORTED_READER_OPTION: ebcdic_code_page: %v", err)
+	}
+	if strings.EqualFold(cfg.OnRecordError, "skip") {
+		return nil, fmt.Errorf("UNSUPPORTED_FEATURE: on_record_error=skip (a skipped record would be uncounted on the run result)")
+	}
+
+	if p.fixed && p.recLen > 0 && parquetw.FlatEligible(root, p.bhv, p.mixed != nil) {
+		if raw, _, err := encoding.BuildDecoders(cfg.EBCDICCodePage, encoding.TrimNone); err == nil {
+			if fp, ok := parquetw.NewFlatPlan(root, p.dec, raw, policy, p.bhv, p.recLen); ok {
+				p.flat = fp
+			}
+		}
+	}
+
+	// Declared columns against the copybook's fields, without regard to case
+	// or the "-"/"_" difference.
+	byName := map[string]int{}
+	for i, f := range p.schema.Fields() {
+		byName[strings.ToLower(f.Name)] = i
+	}
+	if len(cols) == 0 {
+		return nil, fmt.Errorf("NO_COLUMNS: an ebcdic source declares the columns it reads")
+	}
+	for _, c := range cols {
+		i, ok := byName[strings.ToLower(strings.ReplaceAll(c.Name, "-", "_"))]
+		if !ok {
+			return nil, fmt.Errorf("COLUMN_NOT_FOUND: layout %q has no field %q", src.FileLayout.Ref, c.Name)
+		}
+		at := p.schema.Field(i).Type
+		kind, prec, scale, err := frame.TypeFromContract(c.Type)
+		if err != nil {
+			return nil, fmt.Errorf("column %q: %w", c.Name, err)
+		}
+		if err := compatibleEBCDIC(c, at, kind); err != nil {
+			return nil, err
+		}
+		if kind == frame.KindDecimal {
+			if prec > decimal.MaxPrecision {
+				return nil, fmt.Errorf("column %q is decimal(%d,%d): this engine carries %d significant digits exactly",
+					c.Name, prec, scale, decimal.MaxPrecision)
+			}
+			p.fields = append(p.fields, frame.DecimalField(c.Name, prec, scale))
+		} else {
+			p.fields = append(p.fields, frame.Field{Name: c.Name, Kind: kind})
+		}
+		p.pick = append(p.pick, i)
+	}
+	return p, nil
+}
+
+// compatibleEBCDIC says whether the declared type can be made from what the
+// copybook field decodes to. Anything else is the document's cast to write.
+func compatibleEBCDIC(c contract.Column, at arrow.DataType, want frame.Kind) error {
+	ok := false
+	switch at.ID() {
+	case arrow.INT32, arrow.INT64:
+		ok = want == frame.KindInt || want == frame.KindFloat || want == frame.KindString || want == frame.KindDecimal
+	case arrow.DECIMAL128:
+		ok = want == frame.KindDecimal || want == frame.KindFloat
+	case arrow.STRING:
+		ok = want == frame.KindString
+	case arrow.FLOAT32, arrow.FLOAT64:
+		ok = want == frame.KindFloat
+	}
+	if !ok {
+		return fmt.Errorf("UNSUPPORTED_FEATURE: column %q is declared %s but its copybook field decodes to %s; "+
+			"declare the field's own type and cast it in the block", c.Name, c.Type, at)
+	}
+	return nil
+}
+
+// ebcdicJob is one block of records, in file order.
+type ebcdicJob struct {
+	buf   []byte   // fixed: n records back to back
+	recs  [][]byte // variable: n records
+	n     int
+	first int64 // index of the block's first record
+	res   chan ebcdicResult
+}
+
+type ebcdicResult struct {
+	f   *frame.Frame
+	err error
+}
+
+func (p *ebcdicPlan) stream(parent context.Context, workers, rows int) frame.Stream {
+	if parent == nil {
+		parent = context.Background()
+	}
+	return func(yield func(*frame.Frame, error) bool) {
+		ctx, cancel := context.WithCancel(parent)
+		in, err := os.Open(p.path)
+		if err != nil {
+			yield(nil, fmt.Errorf("CONNECTION_UNAVAILABLE: %s: %v", filepath.Base(p.path), errors.Unwrap(err)))
+			cancel()
+			return
+		}
+		jobs := make(chan *ebcdicJob, workers)
+		order := make(chan *ebcdicJob, workers*2)
+		var wg sync.WaitGroup
+		defer func() {
+			cancel()
+			wg.Wait()
+			in.Close()
+		}()
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer close(order)
+			defer close(jobs)
+			p.produce(ctx, in, rows, jobs, order)
+		}()
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				var sc parquetw.Scratch
+				for j := range jobs {
+					f, err := p.decode(j, &sc)
+					j.res <- ebcdicResult{f, err}
+				}
+			}()
+		}
+
+		for j := range order {
+			select {
+			case r := <-j.res:
+				if r.err != nil {
+					yield(nil, r.err)
+					return
+				}
+				if !yield(r.f, nil) {
+					return
+				}
+			case <-ctx.Done():
+				yield(nil, fmt.Errorf("READ_FAILED: %v", ctx.Err()))
+				return
+			}
+		}
+	}
+}
+
+// produce reads the file a block at a time and queues each block twice: for a
+// worker to decode, and, in the same order, for the consumer to wait on.
+func (p *ebcdicPlan) produce(ctx context.Context, in *os.File, rows int, jobs, order chan<- *ebcdicJob) {
+	emit := func(j *ebcdicJob, err error) bool {
+		j.res = make(chan ebcdicResult, 1)
+		select {
+		case order <- j:
+		case <-ctx.Done():
+			return false
+		}
+		if err != nil {
+			j.res <- ebcdicResult{nil, err}
+			return true
+		}
+		select {
+		case jobs <- j:
+		case <-ctx.Done():
+			return false
+		}
+		return true
+	}
+	name := filepath.Base(p.path)
+	var first int64
+	if p.fixed {
+		for {
+			buf := make([]byte, p.recLen*rows)
+			n, err := io.ReadFull(in, buf)
+			full := n / p.recLen
+			if full > 0 {
+				if !emit(&ebcdicJob{buf: buf, n: full, first: first}, nil) {
+					return
+				}
+				first += int64(full)
+			}
+			if err == io.EOF || err == io.ErrUnexpectedEOF {
+				if rest := n - full*p.recLen; rest > 0 {
+					emit(&ebcdicJob{}, fmt.Errorf("READ_FAILED: %s ends with a partial record: %d bytes after record %d, a record is %d",
+						name, rest, first, p.recLen))
+				}
+				return
+			}
+			if err != nil {
+				emit(&ebcdicJob{}, fmt.Errorf("READ_FAILED: %s: %v", name, err))
+				return
+			}
+		}
+	}
+	rr := reader.NewWithConfig(in, p.rcfg)
+	for {
+		j := &ebcdicJob{first: first}
+		for j.n < rows {
+			rec, err := rr.Next()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				emit(&ebcdicJob{}, fmt.Errorf("READ_FAILED: %s: reading record %d: %v", name, first+int64(j.n)+1, err))
+				return
+			}
+			j.recs = append(j.recs, append([]byte(nil), rec...))
+			j.n++
+		}
+		if j.n == 0 {
+			return
+		}
+		first += int64(j.n)
+		if !emit(j, nil) {
+			return
+		}
+		if j.n < rows {
+			return
+		}
+	}
+}
+
+// decode turns one block into a frame.
+func (p *ebcdicPlan) decode(j *ebcdicJob, sc *parquetw.Scratch) (*frame.Frame, error) {
+	var batches []arrow.RecordBatch
+	if p.flat != nil && j.buf != nil {
+		if rec, ok := p.flat.DecodeBlock(j.buf, j.n, sc); ok {
+			batches = []arrow.RecordBatch{rec}
+		}
+	}
+	if batches == nil {
+		var err error
+		if batches, err = p.decodeRecords(j); err != nil {
+			return nil, err
+		}
+	}
+	if len(batches) == 0 {
+		return frame.New(p.fields), nil
+	}
+	if len(batches) > 1 {
+		return nil, fmt.Errorf("READ_FAILED: the decoder returned %d batches for one block", len(batches))
+	}
+	return p.frameOf(batches[0])
+}
+
+// decodeRecords is the record-at-a-time path (see the file comment).
+func (p *ebcdicPlan) decodeRecords(j *ebcdicJob) ([]arrow.RecordBatch, error) {
+	var got []arrow.RecordBatch
+	bhv := p.bhv
+	bhv.Transform = func(rec arrow.Record) (arrow.Record, error) {
+		rec.Retain()
+		got = append(got, rec)
+		return rec.NewSlice(0, 0), nil
+	}
+	w, err := parquetw.NewWriter(io.Discard, p.root, p.dec, compress.Codecs.Uncompressed, j.n+1, bhv)
+	if err != nil {
+		return nil, fmt.Errorf("READ_FAILED: %v", err)
+	}
+	if p.mixed != nil {
+		w.SetDBCS(p.mixed)
+	}
+	for i := 0; i < j.n; i++ {
+		var rec []byte
+		if j.buf != nil {
+			rec = j.buf[i*p.recLen : (i+1)*p.recLen]
+		} else {
+			rec = j.recs[i]
+		}
+		if err := w.WriteRecord(rec); err != nil {
+			_ = w.Close()
+			return nil, fmt.Errorf("READ_FAILED: %s: record %d: %v", filepath.Base(p.path), j.first+int64(i)+1, err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		return nil, fmt.Errorf("READ_FAILED: %s: %v", filepath.Base(p.path), err)
+	}
+	return got, nil
+}
+
+// frameOf picks the declared columns out of a decoded block and converts them
+// to the frame's columns. A decimal at the declared scale goes straight from
+// the 128-bit Arrow value to the frame's int64; an integer field declared as a
+// decimal is scaled; everything else is bulkFromArrow / valueFromArrow, shared
+// with the Iceberg source.
+func (p *ebcdicPlan) frameOf(rec arrow.RecordBatch) (*frame.Frame, error) {
+	n := int(rec.NumRows())
+	b := frame.NewSized(p.fields, n)
+	for c, at := range p.pick {
+		col := rec.Column(at)
+		want := p.fields[c]
+		dst := b.Col(c)
+		switch a := col.(type) {
+		case *array.Decimal128:
+			if want.Kind == frame.KindDecimal && fixedDecimal(dst, a, want) {
+				continue
+			}
+		case *array.Int32, *array.Int64:
+			if want.Kind == frame.KindDecimal {
+				if err := intAsDecimal(dst, col, want); err != nil {
+					return nil, err
+				}
+				continue
+			}
+		}
+		if bulkFromArrow(dst, col, want) {
+			continue
+		}
+		for r := 0; r < n; r++ {
+			dst.Append(valueFromArrow(col, r, want))
+		}
+	}
+	return b, nil
+}
+
+// fixedDecimal fills dst from a Decimal128 column whose values fit an int64
+// at the declared scale. It reports false (leaving dst untouched) when the
+// scales differ, so the general conversion rescales instead.
+func fixedDecimal(dst *frame.Column, a *array.Decimal128, want frame.Field) bool {
+	dt := a.DataType().(*arrow.Decimal128Type)
+	if dt.Scale != want.Scale() || dt.Precision > decimal.MaxPrecision {
+		return false
+	}
+	vals := make([]int64, a.Len())
+	for i, v := range a.Values() {
+		vals[i] = int64(v.LowBits())
+	}
+	var null func(int) bool
+	if a.NullN() > 0 {
+		null = a.IsNull
+	}
+	dst.AppendFixed(vals, null)
+	return true
+}
+
+// intAsDecimal reads an integer field declared decimal(p,s): the value, at s.
+func intAsDecimal(dst *frame.Column, col arrow.Array, want frame.Field) error {
+	for r := 0; r < col.Len(); r++ {
+		if col.IsNull(r) {
+			dst.Append(frame.NullOf(frame.KindDecimal))
+			continue
+		}
+		var v int64
+		switch a := col.(type) {
+		case *array.Int32:
+			v = int64(a.Value(r))
+		case *array.Int64:
+			v = a.Value(r)
+		}
+		moved, err := decimal.Rescale(v, 0, want.Scale())
+		if err != nil {
+			dst.Append(frame.NullOf(frame.KindDecimal))
+			continue
+		}
+		dst.Append(frame.Decimal(moved, want.Scale()))
+	}
+	return nil
+}

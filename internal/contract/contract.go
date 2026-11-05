@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"github.com/XogtaTech/snook-secrets"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/xogtatech/snook-etl/internal/guards"
@@ -168,6 +169,16 @@ type Source struct {
 	Format  string `json:"format"`
 	Path    string `json:"path"`
 	Catalog string `json:"catalog"`
+	// Options are a file source's reader options (the schema's `options`:
+	// scalars only). For an ebcdic file they are Cobrix's own names, the
+	// audited set the PySpark engine allows: ebcdic_code_page, record_format,
+	// record_length, is_rdw_big_endian, rdw_adjustment, string_trimming_policy.
+	Options map[string]any `json:"options,omitempty"`
+	// Origin is the directory of the document file this source was read from,
+	// set by LoadDocument and never part of the document. A file source's
+	// layout ref is a repo path: it is looked for here and in each parent, so
+	// a document under <repo>/docs finds <repo>/layouts/x.cpy.
+	Origin string `json:"-"`
 	// SnapshotID pins an Iceberg read to one snapshot rather than the
 	// current one, so a run can be repeated against exactly the rows an
 	// earlier run saw, or a history build can read the table as it stood
@@ -471,7 +482,16 @@ func LoadDocument(path string) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Parse(raw)
+	doc, err := Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	if abs, aerr := filepath.Abs(filepath.Dir(path)); aerr == nil {
+		for i := range doc.Pipeline.Blocks {
+			doc.Pipeline.Blocks[i].Source.Origin = abs
+		}
+	}
+	return doc, nil
 }
 
 // Parse validates a pipeline document held in memory.

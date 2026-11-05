@@ -171,6 +171,8 @@ func Open(
 		s, err = openJDBC(src, cols, conns, opt)
 	case "iceberg":
 		s, err = openIceberg(src, cols, cats, opt)
+	case "file":
+		s, err = openEBCDIC(src, cols, conns, opt)
 	default:
 		return nil, fmt.Errorf(
 			"UNSUPPORTED_SOURCE: %q is not implemented by the Go engine yet", src.Kind)
