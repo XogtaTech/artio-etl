@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/apache/arrow-go/v18/parquet"
@@ -61,12 +62,15 @@ func (b strBatch) rows() int {
 	return len(b.cells)
 }
 
+// strContigPages and strScatteredPages count the data pages placed each way by
+// readStringBatch, so tests can tell the paths were taken.
+var strContigPages, strScatteredPages atomic.Int64
+
 var strScratch = sync.Pool{New: func() any { return &strScratchBufs{} }}
 
 type strScratchBufs struct {
 	vals []parquet.ByteArray
 	defs []int16
-	offs []int
 }
 
 // flatStringChunk reports whether a leaf can be read by streamStrings.
@@ -132,22 +136,53 @@ func streamStrings(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs
 	}
 }
 
-// readStringBatch reads n cells. used is the bytes per cell it took, as the
-// next batch's size hint.
-func readStringBatch(cr *file.ByteArrayColumnChunkReader, n int, maxDef int16, sc *strScratchBufs, hint int) (strBatch, int, error) {
+// readStringBatch reads n cells. used is the bytes per cell it took (no longer
+// a size hint, since each page's buffer is sized exactly).
+//
+// A page's values are placed one of two ways, chosen per page from the
+// pointers the decoder returned (never from chunk metadata, so a chunk whose
+// dictionary falls back to plain mid-way needs no special case):
+//
+//   - Contiguous: a PLAIN data page lays its values out back to back, each
+//     behind a 4-byte length, and the decoder returns sub-slices of that one
+//     region. When every value starts exactly 4 bytes after the previous one
+//     ends, the whole span is copied with one memmove into a buffer made for
+//     it and the cells point into the copy (the prefixes ride along, 4 bytes a
+//     value). No memmove call per value.
+//   - Scattered (dictionary pages, whose values are slices of the dictionary):
+//     the lengths are summed, one buffer of exactly that size is made, and the
+//     values are copied into it.
+//
+// Either way cells point into memory allocated for the batch, never into a
+// page buffer (see internal/frame/ownership.go), and nothing is grown and
+// recopied as the earlier append-per-value version did.
+//
+// What this bought is small, and the reason is worth keeping. The earlier
+// profile put 100 of 220 ms of the email column in memmove and 70 in
+// mallocgc; with the copy and the allocation made as above those lines move,
+// but the scan does not get faster, because that time was the first touch of
+// freshly mapped heap (page faults and madvise on darwin, then GC marking of
+// the cells), which is paid by whichever line writes the bytes first. Measured
+// with GOMAXPROCS=1 on the 5M-row lake, medians of reps 4 to 15: region 99 ms
+// before and 96 after, email 143 before and after, and with GOGC=off both
+// are 93 ms. The lake's string columns are all PLAIN (no dictionary pages),
+// so a dictionary-specific path (copy each distinct entry once and share it
+// between cells) was tried on dictionary pages and was slower in an
+// in-memory benchmark (15.2 vs 11.4 ms per 1M cells): the cells then point at
+// a few small shared objects and GC marking got dearer. Not kept.
+func readStringBatch(cr *file.ByteArrayColumnChunkReader, n int, maxDef int16, sc *strScratchBufs, _ int) (strBatch, int, error) {
 	if cap(sc.vals) < n {
 		sc.vals = make([]parquet.ByteArray, n)
 		sc.defs = make([]int16, n)
-		sc.offs = make([]int, n+1)
 	}
-	vals, defs, offs := sc.vals[:n], sc.defs[:n], sc.offs[:n+1]
+	vals, defs := sc.vals[:n], sc.defs[:n]
 	var defArg []int16
 	if maxDef > 0 {
 		defArg = defs
 	}
-	buf := make([]byte, 0, n*hint+n/2)
+	cells := make([]string, n)
 	var nulls []uint64
-	offs[0] = 0
+	copied := 0
 	for done := 0; done < n; {
 		var d []int16
 		if defArg != nil {
@@ -163,6 +198,30 @@ func readStringBatch(cr *file.ByteArrayColumnChunkReader, n int, maxDef int16, s
 			}
 			return strBatch{}, 0, fmt.Errorf("column chunk ended after %d of %d cells", done, n)
 		}
+		pv := vals[:nv]
+		// span is the page's copied bytes when its values are contiguous, and
+		// first the address of the first value in the page buffer.
+		var cbuf []byte
+		var span unsafe.Pointer
+		var first uintptr
+		if contig, size := contiguousSpan(pv); contig {
+			strContigPages.Add(1)
+			if size > 0 {
+				buf := make([]byte, size)
+				copy(buf, unsafe.Slice(unsafe.SliceData(pv[0]), size))
+				span = unsafe.Pointer(unsafe.SliceData(buf))
+				first = uintptr(unsafe.Pointer(unsafe.SliceData(pv[0])))
+				copied += size
+			}
+		} else {
+			strScatteredPages.Add(1)
+			sum := 0
+			for _, v := range pv {
+				sum += len(v)
+			}
+			cbuf = make([]byte, sum)
+			copied += sum
+		}
 		vi := 0
 		for r := done; r < done+int(total); r++ {
 			if maxDef > 0 && defs[r] < maxDef {
@@ -170,25 +229,51 @@ func readStringBatch(cr *file.ByteArrayColumnChunkReader, n int, maxDef int16, s
 					nulls = make([]uint64, (n+63)/64)
 				}
 				nulls[r>>6] |= 1 << (uint(r) & 63)
-			} else {
-				buf = append(buf, vals[vi]...)
-				vi++
+				continue
 			}
-			offs[r+1] = len(buf)
+			v := pv[vi]
+			vi++
+			if len(v) == 0 {
+				continue
+			}
+			if span != nil {
+				off := uintptr(unsafe.Pointer(unsafe.SliceData(v))) - first
+				cells[r] = unsafe.String((*byte)(unsafe.Add(span, off)), len(v))
+			} else {
+				n := copy(cbuf, v)
+				cells[r] = unsafe.String(&cbuf[0], n)
+				cbuf = cbuf[n:]
+			}
 		}
 		if vi != nv {
 			return strBatch{}, 0, fmt.Errorf("decoded %d values for %d non-null cells", nv, vi)
 		}
 		done += int(total)
 	}
-	cells := make([]string, n)
-	if len(buf) > 0 {
-		base := unsafe.Pointer(unsafe.SliceData(buf))
-		for r := 0; r < n; r++ {
-			if l := offs[r+1] - offs[r]; l > 0 {
-				cells[r] = unsafe.String((*byte)(unsafe.Add(base, offs[r])), l)
-			}
+	return strBatch{cells: cells, nulls: nulls}, (copied)/n + 1, nil
+}
+
+// contiguousSpan reports whether the values are consecutive sub-slices of one
+// PLAIN page (each starts 4 bytes after the previous ends) and, if so, the
+// bytes from the first value's start to the last value's end. It stops at the
+// first value that breaks the chain, which for a dictionary page is at once.
+func contiguousSpan(vs []parquet.ByteArray) (bool, int) {
+	if len(vs) == 0 {
+		return true, 0
+	}
+	p := uintptr(unsafe.Pointer(unsafe.SliceData(vs[0])))
+	if p == 0 {
+		return false, 0
+	}
+	start := p
+	for i, v := range vs {
+		if uintptr(unsafe.Pointer(unsafe.SliceData(v))) != p {
+			return false, 0
+		}
+		p += uintptr(len(v))
+		if i+1 < len(vs) {
+			p += 4
 		}
 	}
-	return strBatch{cells: cells, nulls: nulls}, len(buf)/n + 1, nil
+	return true, int(p - start)
 }
