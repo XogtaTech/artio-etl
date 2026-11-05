@@ -36,6 +36,29 @@ type strBatch struct {
 	cells []string
 	nulls []uint64
 	err   error
+	// A list<string> batch (pqlists.go): isList is set, cells is empty, nulls
+	// is the list column's own bitmap, offsets its n+1 boundaries into elems,
+	// and elemNulls the elements' bitmap.
+	isList    bool
+	offsets   []int32
+	elems     []string
+	elemNulls []uint64
+	isFixed   bool
+	fixed     []int64
+}
+
+// A fixed-width batch (pqfixed.go): isFixed is set, fixed holds the packed
+// cells and nulls the bitmap.
+//
+// rows is the number of cells (or lists) in the batch.
+func (b strBatch) rows() int {
+	switch {
+	case b.isList:
+		return len(b.offsets) - 1
+	case b.isFixed:
+		return len(b.fixed)
+	}
+	return len(b.cells)
 }
 
 var strScratch = sync.Pool{New: func() any { return &strScratchBufs{} }}

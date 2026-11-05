@@ -420,9 +420,9 @@ func (s *fastScan) newLateState(late []lateColumn) *lateScanState {
 
 // lateFrame converts a batch's eagerly decoded columns, selects the rows the
 // filters keep, and joins the late columns' rows for them.
-func (s *fastScan) lateFrame(ctx context.Context, st *lateScanState, rec arrow.RecordBatch, order []int, strs map[int]strBatch, lb *lateBatch) (*frame.Frame, error) {
+func (s *fastScan) lateFrame(ctx context.Context, st *lateScanState, rec arrow.RecordBatch, nrows int, order []int, strs map[int]strBatch, lb *lateBatch) (*frame.Frame, error) {
 	lateBatches.Add(1)
-	cols, err := columnsFromRecord(rec, order, s.fields, strs)
+	cols, err := columnsFromRecord(rec, nrows, order, s.fields, strs)
 	if err != nil {
 		close(lb.ready)
 		return nil, err

@@ -258,7 +258,10 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				Readers: opts.SourceReaders,
 				Ctx:     opts.Ctx,
 				Filters: append(append([]string{}, readFilters...), pl.pushed[b.Name]...),
-				Limit:   readLimit,
+				// Downstream conjuncts only the engine can state, for a reader
+				// that selects rows before it materialises columns.
+				EngineFilters: pl.engineOnly[b.Name],
+				Limit:         readLimit,
 			})
 		if err != nil {
 			return fail(res, started, "READ_FAILED", "", err)

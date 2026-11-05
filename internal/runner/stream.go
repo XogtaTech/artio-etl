@@ -474,6 +474,15 @@ type plan struct {
 	// that reference only one source block's columns — pushed into that
 	// block's read so unread rows cost nothing. Keyed by block name.
 	pushed map[string][]string
+	// engineOnly holds the conjuncts of downstream filters that reference one
+	// block's own plain columns but cannot be written as source filter text
+	// (CASE, arithmetic, IS DISTINCT FROM, RLIKE...). They are handed to the
+	// scan as compiled predicates: a reader that evaluates in its selection
+	// pass (the Iceberg fast reader) runs them there, so late materialisation
+	// decodes the other columns only for the rows that pass everything; any
+	// other source ignores them, and the node that declared the filter still
+	// applies it.
+	engineOnly map[string][]*predicate.Expr
 	// early holds, for a window block read only by one passthrough node, the
 	// conjuncts of that node's filters. The ones that name only the block's
 	// window columns and its columns passed through untouched can be asked
@@ -508,6 +517,10 @@ type fieldOrigin struct {
 	// scan as `updated_at = 1` and read nothing, silently.
 	derived bool
 }
+
+// fuseEngineFilters switches routing a downstream filter's engine-only
+// conjuncts into the scan. The tests turn it off for the reference run.
+var fuseEngineFilters = true
 
 // pushSides names the sides of a join whose rows are preserved. A predicate
 // pushes only to a preserved side: pre-pruning an unpreserved side would
@@ -570,7 +583,11 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 	p := plan{
 		materialise: map[string]bool{}, window: map[string]bool{}, gen: map[string]*genPlan{},
 		pushed: map[string][]string{}, schema: map[string][]frame.Field{}, aggIn: map[string][]frame.Field{},
-		early: map[string][]*predicate.Expr{},
+		early: map[string][]*predicate.Expr{}, engineOnly: map[string][]*predicate.Expr{},
+	}
+	blockByName := map[string]contract.Block{}
+	for _, b := range doc.Pipeline.Blocks {
+		blockByName[b.Name] = b
 	}
 	uses := map[string]int{}
 
@@ -872,6 +889,68 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 								}
 							}
 						}
+					}
+				}
+			}
+
+			// The conjuncts that cannot be written as source text (CASE,
+			// arithmetic, IS DISTINCT FROM, RLIKE, a function call) never
+			// reached the loop above. The scan can still evaluate them itself
+			// where it selects rows, so a reader that materialises columns
+			// late decodes them for the survivors of everything, not of the
+			// pushed part only. Only a preserved side takes one (their
+			// null behaviour is not known to be tolerant or not), only a
+			// block whose rows may be dropped freely (no gate that counts
+			// rejects, no limit, no window over the peers), and only over the
+			// block's own plain columns.
+			for _, filterText := range j.Filters {
+				e, err := predicate.Compile(filterText)
+				if err != nil {
+					continue
+				}
+				for _, part := range e.ConjunctExprs() {
+					if _, textual := part.SourceText(); textual {
+						continue
+					}
+					cols := part.Columns()
+					if len(cols) == 0 {
+						continue
+					}
+					blk, side, ok := "", "", true
+					for _, cn := range cols {
+						o, found := byExposed[cn]
+						if !found || o.derived || (blk != "" && (blk != o.block || side != o.side)) {
+							ok = false
+							break
+						}
+						blk, side = o.block, o.side
+					}
+					sb, known := blockByName[blk]
+					if !ok || !known || !sides[side] || sb.Quality != nil || sb.Limit != nil || p.window[blk] {
+						continue
+					}
+					// The scan resolves a name against the source's own columns
+					// first, so only a column exposed under its source name (no
+					// alias, no transform) is certain to mean the same there.
+					unambiguous := true
+					for _, cn := range cols {
+						found := false
+						for _, c := range keptColumns(sb.Columns) {
+							if c.Output() == cn {
+								found = c.Alias == "" && c.Transform == nil
+								break
+							}
+						}
+						if !found {
+							unambiguous = false
+							break
+						}
+					}
+					if !unambiguous {
+						continue
+					}
+					if fuseEngineFilters {
+						p.engineOnly[blk] = append(p.engineOnly[blk], part)
 					}
 				}
 			}

@@ -64,18 +64,23 @@ func selectCond(c condition, f *frame.Frame, index map[string]int, n int, live [
 		}
 		rlive := live
 		if costOf(c.r) > 0 {
-			rlive = make([]bool, n)
+			rlive = getLive(n)
 			for i, t := range l {
 				rlive[i] = t != tvFalse && (live == nil || live[i])
 			}
 		}
 		r, ok := selectCond(c.r, f, index, n, rlive, rw)
+		if costOf(c.r) > 0 {
+			putLive(rlive)
+		}
 		if !ok {
+			putMask(l)
 			return nil, false
 		}
 		for i := range l {
 			l[i] = l[i].and(r[i])
 		}
+		putMask(r)
 		return l, true
 	case *orCond:
 		l, ok := selectCond(c.l, f, index, n, live, rw)
@@ -84,18 +89,23 @@ func selectCond(c condition, f *frame.Frame, index map[string]int, n int, live [
 		}
 		rlive := live
 		if costOf(c.r) > 0 {
-			rlive = make([]bool, n)
+			rlive = getLive(n)
 			for i, t := range l {
 				rlive[i] = t != tvTrue && (live == nil || live[i])
 			}
 		}
 		r, ok := selectCond(c.r, f, index, n, rlive, rw)
+		if costOf(c.r) > 0 {
+			putLive(rlive)
+		}
 		if !ok {
+			putMask(l)
 			return nil, false
 		}
 		for i := range l {
 			l[i] = l[i].or(r[i])
 		}
+		putMask(r)
 		return l, true
 	case *notCond:
 		// a NOT turns a skipped false into true, so nothing below may skip
@@ -112,7 +122,7 @@ func selectCond(c condition, f *frame.Frame, index map[string]int, n int, live [
 		if !ok {
 			return selectRowwise(c, f, index, n, live, rw)
 		}
-		m := make([]truth, n)
+		m := getMask(n)
 		for i := range m {
 			m[i] = truthOf(col.IsNull(i) != c.negated)
 		}
@@ -228,7 +238,7 @@ func selectRowwise(c condition, f *frame.Frame, index map[string]int, n int, liv
 		}
 	}
 	row := make([]frame.Value, f.NumCols())
-	m := make([]truth, n)
+	m := getMask(n)
 	for i := 0; i < n; i++ {
 		if live != nil && !live[i] {
 			continue
@@ -250,7 +260,7 @@ func selectLike(c *likeCond, f *frame.Frame, index map[string]int, n int, live [
 	if !ok || c.m == nil || !col.Uniform() {
 		return nil, false
 	}
-	m := make([]truth, n)
+	m := getMask(n)
 	if d := col.Data(); col.Kind() == frame.KindString && len(d.Text) == n {
 		for i, s := range d.Text {
 			if live != nil && !live[i] {
@@ -278,7 +288,7 @@ func selectRlike(c *rlikeCond, f *frame.Frame, index map[string]int, n int, live
 	if !ok || c.re == nil || !col.Uniform() {
 		return nil, false, nil
 	}
-	m := make([]truth, n)
+	m := getMask(n)
 	d := col.Data()
 	text := col.Kind() == frame.KindString && len(d.Text) == n
 	for i := 0; i < n; i++ {
@@ -323,7 +333,7 @@ func selectDistinct(c *distinctCond, f *frame.Frame, index map[string]int, n int
 	} else {
 		return nil, false
 	}
-	m := make([]truth, n)
+	m := getMask(n)
 	for i := range m {
 		if live != nil && !live[i] {
 			continue
@@ -357,7 +367,7 @@ func selectIn(c *inCond, f *frame.Frame, index map[string]int, n int) ([]truth, 
 		}
 		items[i] = lit.v
 	}
-	m := make([]truth, n)
+	m := getMask(n)
 	d := col.Data()
 	allKind := func(k frame.Kind) bool {
 		for _, it := range items {
@@ -381,28 +391,37 @@ func selectIn(c *inCond, f *frame.Frame, index map[string]int, n int) ([]truth, 
 		for k := range set {
 			small = append(small, k)
 		}
-		for i, v := range d.Fixed {
-			if col.IsNull(i) {
-				m[i] = tvUnknown
-				continue
-			}
-			hit := false
-			if len(small) < 8 {
-				for _, k := range small {
-					if k == v {
-						hit = true
-						break
-					}
+		switch len(small) {
+		case 1:
+			k0 := small[0]
+			for i, v := range d.Fixed {
+				if v == k0 {
+					m[i] = in
+				} else {
+					m[i] = out
 				}
-			} else {
-				_, hit = set[v]
 			}
-			if hit {
-				m[i] = in
-			} else {
-				m[i] = out
+		default:
+			for i, v := range d.Fixed {
+				hit := false
+				if len(small) < 8 {
+					for _, k := range small {
+						if k == v {
+							hit = true
+							break
+						}
+					}
+				} else {
+					_, hit = set[v]
+				}
+				if hit {
+					m[i] = in
+				} else {
+					m[i] = out
+				}
 			}
 		}
+		unknownWhereNull(m, d.Nulls)
 	case col.Kind() == frame.KindString && len(d.Text) == n && allKind(frame.KindString):
 		set := make(map[string]struct{}, len(items))
 		for _, it := range items {
@@ -413,10 +432,6 @@ func selectIn(c *inCond, f *frame.Frame, index map[string]int, n int) ([]truth, 
 			small = append(small, k)
 		}
 		for i, v := range d.Text {
-			if col.IsNull(i) {
-				m[i] = tvUnknown
-				continue
-			}
 			hit := false
 			if len(small) < 8 {
 				for _, k := range small {
@@ -434,6 +449,7 @@ func selectIn(c *inCond, f *frame.Frame, index map[string]int, n int) ([]truth, 
 				m[i] = out
 			}
 		}
+		unknownWhereNull(m, d.Nulls)
 	default:
 		for i := range m {
 			m[i] = inTruth(col.At(i), items, c.forms, c.negated)
@@ -457,7 +473,7 @@ func selectSubject(v valueNode, f *frame.Frame, index map[string]int) (*frame.Co
 }
 
 func selectBool(c *boolCond, f *frame.Frame, index map[string]int, n int) ([]truth, bool) {
-	m := make([]truth, n)
+	m := getMask(n)
 	if lit, ok := c.v.(*litNode); ok {
 		t, err := boolTruth(lit.v)
 		if err != nil {
@@ -488,7 +504,7 @@ func selectCompare(c *cmpCond, f *frame.Frame, index map[string]int, n int) ([]t
 	if !ok || !col.Uniform() {
 		return nil, false
 	}
-	m := make([]truth, n)
+	m := getMask(n)
 
 	if rcol, isCol := selectSubject(c.r, f, index); isCol {
 		if !rcol.Uniform() {
@@ -524,23 +540,10 @@ func selectCompare(c *cmpCond, f *frame.Frame, index map[string]int, n int) ([]t
 	}
 	d := col.Data()
 	switch {
-	case col.Kind() == frame.KindInt && lv.Kind == frame.KindInt && len(d.Fixed) == n:
-		for i, v := range d.Fixed {
-			if col.IsNull(i) {
-				m[i] = tvUnknown
-				continue
-			}
-			m[i] = truthOf(opHolds(cmpInt(v, lv.I), c.op))
-		}
-	case col.Kind() == frame.KindFloat && isNumKind(lv.Kind) && len(d.Fixed) == n:
-		lf := floatOf(lv)
-		for i, v := range d.Fixed {
-			if col.IsNull(i) {
-				m[i] = tvUnknown
-				continue
-			}
-			m[i] = truthOf(opHolds(cmpFloat64(frame.UnpackFloat(v), lf), c.op))
-		}
+	case col.Kind() == frame.KindInt && lv.Kind == frame.KindInt && len(d.Fixed) == n && cmpIntLit(m, d.Fixed, lv.I, c.op):
+		unknownWhereNull(m, d.Nulls)
+	case col.Kind() == frame.KindFloat && isNumKind(lv.Kind) && len(d.Fixed) == n && cmpFloatLit(m, d.Fixed, floatOf(lv), c.op):
+		unknownWhereNull(m, d.Nulls)
 	case col.Kind() == frame.KindDecimal && (lv.Kind == frame.KindInt || lv.Kind == frame.KindDecimal) && len(d.Fixed) == n:
 		ls := int32(0)
 		if lv.Kind == frame.KindDecimal {
@@ -556,32 +559,26 @@ func selectCompare(c *cmpCond, f *frame.Frame, index map[string]int, n int) ([]t
 			}
 			return m, true
 		}
-		for i, v := range d.Fixed {
-			if col.IsNull(i) {
-				m[i] = tvUnknown
-				continue
+		if !cmpIntLit(m, d.Fixed, lu, c.op) {
+			for i := range m {
+				m[i] = compareTruth(col.At(i), lv, c.op, nil, nil)
 			}
-			m[i] = truthOf(opHolds(cmpInt(v, lu), c.op))
+			return m, true
 		}
-	case col.Kind() == frame.KindString && lv.Kind == frame.KindString && len(d.Text) == n:
-		for i, s := range d.Text {
-			if col.IsNull(i) {
-				m[i] = tvUnknown
-				continue
-			}
-			m[i] = truthOf(opHolds(compareText(s, lv.S), c.op))
-		}
+		unknownWhereNull(m, d.Nulls)
+	case col.Kind() == frame.KindString && lv.Kind == frame.KindString && len(d.Text) == n && cmpTextLit(m, d.Text, lv.S, c.op):
+		unknownWhereNull(m, d.Nulls)
 	case col.Kind() == frame.KindTimestamp && lv.Kind == frame.KindString && c.rf != nil && c.rf.tsOK &&
 		c.rf.ts.Nanosecond()%1000 == 0 && len(d.Fixed) == n:
 		// Stored as microseconds; the literal read once, at compile time.
 		lm := c.rf.ts.UnixMicro()
-		for i, v := range d.Fixed {
-			if col.IsNull(i) {
-				m[i] = tvUnknown
-				continue
+		if !cmpIntLit(m, d.Fixed, lm, c.op) {
+			for i := range m {
+				m[i] = compareTruth(col.At(i), lv, c.op, nil, c.rf)
 			}
-			m[i] = truthOf(opHolds(cmpInt(v, lm), c.op))
+			return m, true
 		}
+		unknownWhereNull(m, d.Nulls)
 	default:
 		for i := range m {
 			m[i] = compareTruth(col.At(i), lv, c.op, nil, c.rf)
@@ -618,29 +615,45 @@ func selectAll(exprs []*Expr, f *frame.Frame, index map[string]int, rw bool) ([]
 	order := make([]*Expr, len(exprs))
 	copy(order, exprs)
 	sort.SliceStable(order, func(i, j int) bool { return costOf(order[i].root) < costOf(order[j].root) })
+	// live[i] is true while row i has satisfied every conjunct so far. A row is
+	// kept only when the whole filter is true, so a conjunct that is false or
+	// unknown for it ends its chance, and nothing later reads its answer.
 	var live []bool
-	var keep []truth
 	for _, e := range order {
 		m, ok := selectCond(e.root, f, index, n, live, rw)
 		if !ok {
+			if live != nil {
+				putLive(live)
+			}
 			return nil, false
 		}
-		if keep == nil {
-			keep = m
+		if live == nil {
+			live = getLive(n)
+			for i, t := range m {
+				live[i] = t == tvTrue
+			}
 		} else {
-			for i := range keep {
-				keep[i] = keep[i].and(m[i])
+			for i, t := range m {
+				live[i] = live[i] && t == tvTrue
 			}
 		}
-		if live == nil {
-			live = make([]bool, n)
-		}
-		for i, k := range keep {
-			live[i] = k == tvTrue
-		}
+		putMask(m)
 	}
-	if keep == nil {
+	if live == nil {
 		return nil, false
 	}
-	return trues(keep), true
+	cnt := 0
+	for _, l := range live {
+		if l {
+			cnt++
+		}
+	}
+	out := make([]int32, 0, cnt)
+	for i, l := range live {
+		if l {
+			out = append(out, int32(i))
+		}
+	}
+	putLive(live)
+	return out, true
 }

@@ -158,6 +158,9 @@ func (f *Frame) Generate(src int, kind GenKind, outer bool, gen []Field, keep []
 			total += cnt
 		}
 	}
+	if f2, ok := f.generateContiguous(src, kind, outer, gen, keep, total); ok {
+		return f2, nil
+	}
 	rowIdx := make([]int32, 0, total)
 	elemIdx := make([]int32, 0, total)
 	var pos []int64
@@ -258,4 +261,67 @@ func (f *Frame) Generate(src int, kind GenKind, outer bool, gen []Field, keep []
 	}
 	out := &Frame{Fields: outFields, cols: cols, n: total}
 	return out, nil
+}
+
+// generateContiguous is Generate for the common case: an explode (not outer)
+// of a list of scalars. The elements of the non-null lists, in row order, are
+// exactly the child column from the first row's first element to the last
+// row's end (a null or empty cell has an empty run), so the generated column
+// is a window of the child (no cell is copied, and a string element keeps
+// pointing into the buffer it was decoded into) and only the repeated columns
+// need an index vector. It reports false for every other shape, having
+// changed nothing.
+func (f *Frame) generateContiguous(src int, kind GenKind, outer bool, gen []Field, keep []int, total int) (*Frame, bool) {
+	c := f.cols[src]
+	n := f.NumRows()
+	if kind != GenExplode || outer || c.kind != KindList || c.child == nil || len(gen) != 1 || n == 0 || total == 0 {
+		return nil, false
+	}
+	child := c.child
+	switch child.kind {
+	case KindList, KindStruct, KindMap:
+		return nil, false
+	}
+	if !child.Uniform() || child.kind != gen[0].Kind || child.scale != gen[0].scale || len(c.offsets) < n+1 {
+		return nil, false
+	}
+	if child.kind == KindString {
+		if len(child.text) != child.n {
+			return nil, false
+		}
+	} else if len(child.fixed) != child.n {
+		return nil, false
+	}
+	first, last := int(c.offsets[0]), int(c.offsets[n])
+	if last-first != total || last > child.n {
+		return nil, false
+	}
+	rowIdx := make([]int32, 0, total)
+	for r := 0; r < n; r++ {
+		if c.IsNull(r) {
+			continue
+		}
+		for j := c.offsets[r]; j < c.offsets[r+1]; j++ {
+			rowIdx = append(rowIdx, int32(r))
+		}
+	}
+	if len(rowIdx) != total {
+		return nil, false
+	}
+	fields := make([]Field, 0, len(keep)+1)
+	cols := make([]*Column, 0, len(keep)+1)
+	if len(keep) > 0 {
+		kf := make([]Field, len(keep))
+		parts := make([][]GatherPart, len(keep))
+		for i, k := range keep {
+			kf[i] = f.Fields[k]
+			parts[i] = []GatherPart{{Src: f.cols[k], Idx: rowIdx}}
+		}
+		g := Gather(kf, parts, DefaultGatherWorkers())
+		fields = append(fields, kf...)
+		cols = append(cols, g.cols...)
+	}
+	fields = append(fields, gen[0])
+	cols = append(cols, child.slice(first, last))
+	return &Frame{Fields: fields, cols: cols, n: total}, true
 }

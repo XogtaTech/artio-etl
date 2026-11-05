@@ -142,6 +142,13 @@ type ReadOptions struct {
 	// clause so unread rows cost nothing. They are compiled by this package
 	// and validated against the declared columns before a connection opens.
 	Filters []string
+	// EngineFilters are further conjuncts the caller proved the read may apply
+	// itself because they name only this table's plain columns, and that no
+	// source can be sent as text (CASE, arithmetic, IS DISTINCT FROM, RLIKE).
+	// The reader that selects rows in its scan (the Iceberg fast reader) runs
+	// them there, after the declared and pushed filters; every other reader
+	// ignores them, since the caller applies them downstream regardless.
+	EngineFilters []*predicate.Expr
 	// Limit caps the rows this read yields. Pushed into the query where the
 	// dialect can say it, and enforced over the batch stream regardless.
 	Limit int

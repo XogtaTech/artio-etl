@@ -227,6 +227,22 @@ func (c *Column) IsNull(i int) bool {
 	return c.nulls[w]&(1<<uint(i&63)) != 0
 }
 
+// HasNulls reports whether any cell is null, which a reader that built the
+// bitmap lazily and a scan that stripped it can both answer without a walk
+// over the cells.
+func (c *Column) HasNulls() bool {
+	words := (c.n + 63) >> 6
+	if words > len(c.nulls) {
+		words = len(c.nulls)
+	}
+	for _, w := range c.nulls[:words] {
+		if w != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // KindAt is the Kind cell i's value carries, which is the column's kind unless
 // the column has widened.
 func (c *Column) KindAt(i int) Kind {

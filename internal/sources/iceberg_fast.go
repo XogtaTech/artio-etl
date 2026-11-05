@@ -34,6 +34,7 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,22 +57,36 @@ import (
 // tests that prove pruning happens.
 var rowGroupsSkipped atomic.Int64
 
+// fastBatchRows is the rows per decoded batch. Larger batches measured
+// faster (fewer hand-offs, less per-batch overhead) and cost memory in
+// proportion; 131072 is iceberg-go's own default. A variable only so a test
+// can make batches smaller than a row group.
+var fastBatchRows = 1 << 17
+
 const (
-	// fastBatchRows is the rows per decoded batch. Larger batches measured
-	// faster (fewer hand-offs, less per-batch overhead) and cost memory in
-	// proportion; 131072 is iceberg-go's own default.
-	fastBatchRows = 1 << 17
 	// fastAhead is how many decoded batches of one row group may be waiting
 	// for conversion and delivery; fastChan how many converted ones a unit
 	// buffers for the consumer. Together they are the scan's read-ahead.
-	fastAhead = 4
-	fastChan  = 3
 	// fastInitialUnits is how many row groups decode at first, and
 	// fastStarveEvery how many times the consumer must find its batch not
 	// ready before one more is admitted; see stream.
-	fastInitialUnits = 1
-	fastStarveEvery  = 4
+	fastInitialUnitsDefault = 1
+	fastStarveEveryDefault  = 4
 )
+
+var (
+	fastAhead        = envInt("SNOOK_FAST_AHEAD", 4)
+	fastChan         = envInt("SNOOK_FAST_CHAN", 3)
+	fastInitialUnits = envInt("SNOOK_FAST_INIT", fastInitialUnitsDefault)
+	fastStarveEvery  = envInt("SNOOK_FAST_STARVE", fastStarveEveryDefault)
+)
+
+func envInt(name string, def int) int {
+	if v, err := strconv.Atoi(os.Getenv(name)); err == nil && v > 0 {
+		return v
+	}
+	return def
+}
 
 // directStrings switches the direct string decode (pqstrings.go); the Arrow
 // path remains for comparison.
@@ -298,7 +313,7 @@ func (s *fastScan) plan(ctx context.Context, t icetable.FileScanTask) (*taskUnit
 		f.Close()
 		return nil, false, nil
 	}
-	fr, err := pqarrow.NewFileReader(rdr, pqarrow.ArrowReadProperties{Parallel: true, BatchSize: fastBatchRows}, memory.DefaultAllocator)
+	fr, err := pqarrow.NewFileReader(rdr, pqarrow.ArrowReadProperties{Parallel: true, BatchSize: int64(fastBatchRows)}, memory.DefaultAllocator)
 	if err != nil {
 		rdr.Close()
 		return nil, false, nil
@@ -338,6 +353,12 @@ type fileColumns struct {
 	// direct maps a projected field's position to the leaf of a flat string
 	// column that readStringBatch decodes in the Arrow reader's place.
 	direct map[int]int
+	// lists marks, among the direct positions, the list<string> columns that
+	// streamLists decodes (pqlists.go).
+	lists map[int]listShape
+	// fixed marks, among the direct positions, the int64, double and timestamp
+	// columns that streamFixed decodes (pqfixed.go).
+	fixed map[int]bool
 	// late are the columns no filter reads, decoded for surviving rows only
 	// (pqlate.go), in field order.
 	late []lateColumn
@@ -347,7 +368,7 @@ type fileColumns struct {
 // id and checks the Arrow types agree with the table's, so what is decoded is
 // what iceberg-go would have produced.
 func (s *fastScan) leafColumns(fr *pqarrow.FileReader, rdr *file.Reader) (fileColumns, bool) {
-	out := fileColumns{byID: map[int]int{}, direct: map[int]int{}}
+	out := fileColumns{byID: map[int]int{}, direct: map[int]int{}, lists: map[int]listShape{}, fixed: map[int]bool{}}
 	byID := map[int]*pqarrow.SchemaField{}
 	for i := range fr.Manifest.Fields {
 		sf := &fr.Manifest.Fields[i]
@@ -386,25 +407,27 @@ func (s *fastScan) leafColumns(fr *pqarrow.FileReader, rdr *file.Reader) (fileCo
 				continue
 			}
 		}
+		if _, isList := want.(*arrow.ListType); isList && directLists && s.fields[i].Kind == frame.KindList &&
+			s.fields[i].Elem != nil && s.fields[i].Elem.Kind == frame.KindString {
+			if sh, ok := listStringChunk(rdr, leaf.ColIndex); ok && arrow.TypeEqual(want.(*arrow.ListType).Elem(), arrow.BinaryTypes.String) {
+				out.direct[i] = leaf.ColIndex
+				out.lists[i] = sh
+				continue
+			}
+		}
+		if directFixed && (s.fields[i].Kind == frame.KindInt || s.fields[i].Kind == frame.KindFloat || s.fields[i].Kind == frame.KindTimestamp) {
+			if k := lateKindOf(rdr, leaf.ColIndex, want, s.fields[i]); k == lateInt || k == lateFloat {
+				out.direct[i] = leaf.ColIndex
+				out.fixed[i] = true
+				continue
+			}
+		}
 		if directStrings && s.fields[i].Kind == frame.KindString && arrow.TypeEqual(want, arrow.BinaryTypes.String) &&
 			flatStringChunk(rdr, leaf.ColIndex) {
 			out.direct[i] = leaf.ColIndex
 			continue
 		}
 		out.leaves = append(out.leaves, leaf.ColIndex)
-	}
-	if len(out.leaves) == 0 && len(out.late) > 0 {
-		// The record reader drives the batch boundaries: give it one column.
-		out.leaves = append(out.leaves, out.late[0].leaf)
-		out.late = out.late[1:]
-	}
-	if len(out.leaves) == 0 {
-		// The record reader drives the batch boundaries; with nothing left
-		// for it, the whole projection goes through it.
-		for _, pf := range s.proj.Fields() {
-			out.leaves = append(out.leaves, out.byID[pf.ID])
-		}
-		out.direct = map[int]int{}
 	}
 	return out, true
 }
@@ -434,11 +457,37 @@ func parquetFieldID(f *arrow.Field) (int, bool) {
 func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr *file.Reader, cols fileColumns, rg int, emit func(*frame.Frame) bool) error {
 	ctx, cancelStrings := context.WithCancel(ctx)
 	defer cancelStrings()
-	rr, err := fr.GetRecordReader(ctx, cols.leaves, []int{rg})
-	if err != nil {
-		return fmt.Errorf("READ_FAILED: %v", err)
+	// The Arrow record reader drives the batch boundaries for the columns that
+	// still go through it. When every projected column is decoded directly
+	// (fixed-width, string, list, late), there is nothing for it to read and
+	// the batches are counted off the row group instead.
+	var nextBatch func() (arrow.RecordBatch, int, bool)
+	readErr := func() error { return nil }
+	if len(cols.leaves) > 0 {
+		rr, err := fr.GetRecordReader(ctx, cols.leaves, []int{rg})
+		if err != nil {
+			return fmt.Errorf("READ_FAILED: %v", err)
+		}
+		defer rr.Release()
+		nextBatch = func() (arrow.RecordBatch, int, bool) {
+			if !rr.Next() {
+				return nil, 0, false
+			}
+			rec := rr.RecordBatch()
+			return rec, int(rec.NumRows()), true
+		}
+		readErr = rr.Err
+	} else {
+		left := rdr.MetaData().RowGroup(rg).NumRows()
+		nextBatch = func() (arrow.RecordBatch, int, bool) {
+			if left <= 0 {
+				return nil, 0, false
+			}
+			n := int(min(int64(fastBatchRows), left))
+			left -= int64(n)
+			return nil, n, true
+		}
 	}
-	defer rr.Release()
 
 	type result struct {
 		f   *frame.Frame
@@ -477,10 +526,18 @@ func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr
 		ch := make(chan strBatch, fastAhead)
 		strChans[pos] = ch
 		strWG.Add(1)
-		go func(leaf int) {
+		go func(pos, leaf int) {
 			defer strWG.Done()
+			if _, ok := cols.fixed[pos]; ok {
+				streamFixed(ctx, rdr, rg, leaf, rgRows, fastBatchRows, ch)
+				return
+			}
+			if sh, ok := cols.lists[pos]; ok {
+				streamLists(ctx, rdr, rg, leaf, sh, rgRows, fastBatchRows, ch)
+				return
+			}
 			streamStrings(ctx, rdr, rg, leaf, rgRows, fastBatchRows, ch)
-		}(leaf)
+		}(pos, leaf)
 	}
 	defer strWG.Wait()
 	defer cancelStrings()
@@ -514,13 +571,16 @@ func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr
 	var order []int
 	var decodeErr error
 decoding:
-	for rr.Next() && ctx.Err() == nil {
+	for ctx.Err() == nil {
+		rec, nrows, more := nextBatch()
+		if !more {
+			break
+		}
 		select {
 		case <-stopped:
 			break decoding
 		default:
 		}
-		rec := rr.RecordBatch()
 		if order == nil {
 			if order, decodeErr = s.recordOrder(rec, cols.direct, lateAt); decodeErr != nil {
 				break
@@ -536,8 +596,8 @@ decoding:
 					decodeErr = fmt.Errorf("READ_FAILED: string column %q ended early", s.fields[pos].Name)
 				case b.err != nil:
 					decodeErr = fmt.Errorf("READ_FAILED: %v", b.err)
-				case len(b.cells) != int(rec.NumRows()):
-					decodeErr = fmt.Errorf("READ_FAILED: string column %q batch has %d cells, the batch %d", s.fields[pos].Name, len(b.cells), rec.NumRows())
+				case b.rows() != nrows:
+					decodeErr = fmt.Errorf("READ_FAILED: column %q batch has %d cells, the batch %d", s.fields[pos].Name, b.rows(), nrows)
 				}
 				if decodeErr != nil {
 					break
@@ -549,12 +609,14 @@ decoding:
 			}
 		}
 		s.sem <- struct{}{}
-		rec.Retain()
+		if rec != nil {
+			rec.Retain()
+		}
 		slot := make(chan result, 1)
 		slots <- slot
 		var lb *lateBatch
 		if lateState != nil {
-			lb = &lateBatch{n: int(rec.NumRows()), ready: make(chan struct{}), out: make([]chan lateRes, len(late))}
+			lb = &lateBatch{n: nrows, ready: make(chan struct{}), out: make([]chan lateRes, len(late))}
 			for j := range lb.out {
 				lb.out[j] = make(chan lateRes, 1)
 				late[j].queue <- lb
@@ -564,13 +626,15 @@ decoding:
 		go func() {
 			defer wg.Done()
 			defer func() { <-s.sem }()
-			defer rec.Release()
+			if rec != nil {
+				defer rec.Release()
+			}
 			if lb != nil {
-				b, err := s.lateFrame(ctx, lateState, rec, order, strs, lb)
+				b, err := s.lateFrame(ctx, lateState, rec, nrows, order, strs, lb)
 				slot <- result{b, err}
 				return
 			}
-			b, err := frameFromRecordOrdered(rec, order, s.fields, strs)
+			b, err := frameFromRecordOrdered(rec, nrows, order, s.fields, strs)
 			if err == nil {
 				b, err = s.keep(b)
 			}
@@ -589,7 +653,7 @@ decoding:
 	if failed != nil {
 		return failed
 	}
-	if err := rr.Err(); err != nil && ctx.Err() == nil {
+	if err := readErr(); err != nil && ctx.Err() == nil {
 		return fmt.Errorf("READ_FAILED: %v", err)
 	}
 	return nil
@@ -598,6 +662,14 @@ decoding:
 // recordOrder maps projected position to record column, by field id.
 func (s *fastScan) recordOrder(rec arrow.RecordBatch, direct map[int]int, late map[int]int) ([]int, error) {
 	pos := map[int]int{}
+	if rec == nil {
+		// no record reader: every column is direct or late
+		order := make([]int, len(s.fields))
+		for i := range order {
+			order[i] = -1
+		}
+		return order, nil
+	}
 	for i, f := range rec.Schema().Fields() {
 		if id, ok := parquetFieldID(&f); ok {
 			pos[id] = i
@@ -663,8 +735,8 @@ func (s *fastScan) fallback(ctx context.Context, t icetable.FileScanTask, emit f
 
 // frameFromRecordOrdered is frameFromRecord for a record whose columns are in
 // the file's order: order[i] is the record column of field i.
-func frameFromRecordOrdered(rec arrow.RecordBatch, order []int, fields []frame.Field, strs map[int]strBatch) (*frame.Frame, error) {
-	cols, err := columnsFromRecord(rec, order, fields, strs)
+func frameFromRecordOrdered(rec arrow.RecordBatch, n int, order []int, fields []frame.Field, strs map[int]strBatch) (*frame.Frame, error) {
+	cols, err := columnsFromRecord(rec, n, order, fields, strs)
 	if err != nil {
 		return nil, err
 	}
@@ -674,13 +746,18 @@ func frameFromRecordOrdered(rec arrow.RecordBatch, order []int, fields []frame.F
 // columnsFromRecord converts the columns of a decoded batch. A position whose
 // order is -1 is a direct string column (taken from strs) or, when strs has
 // nothing for it, a late column, which is left nil.
-func columnsFromRecord(rec arrow.RecordBatch, order []int, fields []frame.Field, strs map[int]strBatch) ([]*frame.Column, error) {
-	n := int(rec.NumRows())
+func columnsFromRecord(rec arrow.RecordBatch, n int, order []int, fields []frame.Field, strs map[int]strBatch) ([]*frame.Column, error) {
 	cols := make([]*frame.Column, len(fields))
 	for c := range fields {
 		if order[c] < 0 {
 			if sb, ok := strs[c]; ok {
-				cols[c] = frame.AdoptText(fields[c], sb.cells, sb.nulls)
+				if sb.isFixed {
+					cols[c] = frame.AdoptFixed(fields[c], sb.fixed, sb.nulls)
+				} else if sb.isList {
+					cols[c] = frame.AdoptList(fields[c], sb.offsets, frame.AdoptText(*fields[c].Elem, sb.elems, sb.elemNulls), sb.nulls)
+				} else {
+					cols[c] = frame.AdoptText(fields[c], sb.cells, sb.nulls)
+				}
 			}
 			continue
 		}
@@ -918,5 +995,8 @@ func newFastScan(tbl *icetable.Table, scan *icetable.Scan, cols []contract.Colum
 			}
 		}
 	}
+	// The caller's engine-only conjuncts join the selection after the declared
+	// ones: never sent to Iceberg, never used to prune row groups.
+	s.exprs = append(s.exprs, opt.EngineFilters...)
 	return s, nil
 }

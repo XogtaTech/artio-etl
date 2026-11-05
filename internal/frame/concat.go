@@ -70,6 +70,22 @@ func (f *Frame) Slice(lo, hi int) *Frame {
 
 func (c *Column) slice(lo, hi int) *Column {
 	n := hi - lo
+	if c.kind == KindList && c.kinds == nil && c.child != nil && len(c.offsets) >= hi+1 {
+		// A window of a list column is its boundaries for those rows over the
+		// same element column: cell i is child[offsets[i]:offsets[i+1]] whatever
+		// the first boundary is, so no element is copied.
+		v := &Column{kind: KindList, n: n, offsets: c.offsets[lo : hi+1 : hi+1], child: c.child, elem: c.elem}
+		if len(c.nulls) > lo>>6 {
+			v.nulls = make([]uint64, (n+63)/64)
+			for i := 0; i < n; i++ {
+				if c.IsNull(lo + i) {
+					v.nulls[i>>6] |= 1 << (uint(i) & 63)
+				}
+			}
+			v.trimNulls()
+		}
+		return v
+	}
 	flat := c.kinds == nil && c.child == nil && c.children == nil
 	if flat && c.kind == KindString && len(c.text) < hi {
 		flat = false
