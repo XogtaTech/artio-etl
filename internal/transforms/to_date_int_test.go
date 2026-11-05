@@ -21,3 +21,27 @@ func TestToDateReadsAnIntegerWithAPatternAsItsDigits(t *testing.T) {
 		t.Fatal("to_date of an integer that is not a date should raise")
 	}
 }
+
+// The column path and the per-cell function agree on integers, including
+// the ones that are not dates (to_date raises, try_to_date answers null) and
+// the nulls.
+func TestToDateKernelAgreesWithTheCellFunctionOnIntegers(t *testing.T) {
+	build := func(vals []int64) *frame.Frame {
+		f := frame.New([]frame.Field{{Name: "d", Kind: frame.KindInt}})
+		for i, v := range vals {
+			if i == 3 {
+				_ = f.Append([]frame.Value{frame.NullOf(frame.KindInt)})
+				continue
+			}
+			_ = f.Append([]frame.Value{frame.Int(v)})
+		}
+		return f
+	}
+	field := frame.Field{Name: "d", Kind: frame.KindInt}
+	good := build([]int64{20260315, 20240229, 19000101, 0, 99991231, 20260315})
+	bad := build([]int64{20260315, 20230229, 20261345, 0, 5, 20240229, 7})
+	compareCols(t, "to_date int fallback", "to_date", lit1("yyyyMMdd"), good, field)
+	compareCols(t, "try_to_date int fallback", "try_to_date", lit1("yyyyMMdd"), good, field)
+	compareCols(t, "try_to_date int, invalid fallback", "try_to_date", lit1("yyyyMMdd"), bad, field)
+	compareCols(t, "to_date int, invalid fallback", "to_date", lit1("yyyyMMdd"), bad, field)
+}
