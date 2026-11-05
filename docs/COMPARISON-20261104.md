@@ -1,10 +1,388 @@
 # Four engines at five million rows, 4 November 2026
 
-## Sixth measurement (2026-11-04, night): after the parity phase
+## Seventh measurement (2026-11-05): after the third parity wave
 
-**This section supersedes the fifth-round headline (section 4) and the fifth-round
+**This section supersedes the sixth-round headline and per-engine tables below (the
+sixth measurement), which in turn superseded the fifth. The sixth measurement and
+sections 1 to 12 are kept as history: they are what the round said before this wave.**
+The commentary in section 7, the sixth-round commentary and the sixth-round conclusions
+describe earlier standings; the seventh-round commentary and conclusions are in this
+section.
+
+**What was run.** The whole round once more, same hardware, shapes, documents,
+versions and harness as sections 1 to 3: one process per shape and engine, `REPS=4` (the
+first run is the warm-up), the median of the last three timed runs, all four engines in
+the same session, on an idle machine, with every Go binary (the engine and
+`snook-extract`) built from HEAD. An earlier pass of this round used stale binaries and
+was discarded; the run script now rebuilds on every run. The EBCDIC shape was re-run on its
+own after the `snook-extract` binary had to be rebuilt, so its figures come from a second
+result directory. Raw results: `/tmp/rivals5m/results` (13 shapes: `go.tsv`, `spark.tsv`,
+`duckdb.tsv`, `polars.tsv`, `rss.tsv`, `match.tsv`, `compare.log`, per-run logs) and
+`/tmp/rivals5m/results-ebcdic7` (the EBCDIC shape); the sixth-round raw results are
+preserved in `/tmp/rivals5m/round6/results`. The EBCDIC lines of the first directory
+come from the discarded first pass of that shape and are not used; the second directory is
+the one that stands. Evidence: `docs/rivals-5m-20261104.tsv`, rows with `round` = 7 (the
+EBCDIC rows keep the `decoder` marker `new`). Peak RSS in this document and in the TSV is
+in decimal MB (bytes over 10^6), as in the earlier rounds. The Go engine is HEAD after the
+four commits listed under "What changed" below.
+
+### Headline, seventh measurement: median ms, ratio to the fastest
+
+Go's postgres cells are 8 readers. Bold is the fastest engine that matched; the
+parenthesised ratios in the Spark, DuckDB and Polars columns are against that fastest.
+"Go vs DuckDB" is Go's median over DuckDB's (below 1 means Go is faster); "Go vs fastest"
+is against the fastest of the four. "Go, sixth" is the Go figure from the sixth
+measurement's headline, now superseded.
+
+| shape | Go, sixth | Go, now | Go vs DuckDB | Go vs fastest | Spark | DuckDB | Polars |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| scalar_wide | 4,645 | **2,843** | 0.54x | 1.00x | 17,005 (6.0x) | 5,231 (1.8x) | 3,890 (1.4x) |
+| scalar_extra | 5,508 | **3,595** | 0.44x | 1.00x | 25,574 (7.1x) | 8,207 (2.3x) | n/a |
+| filter_heavy | 147 | 118 | 1.30x | 1.40x | 371 (4.4x) | 91 (1.1x) | **84 (1.0x)** |
+| window_wide | 203 | 196 | 1.15x | 1.15x | 1,363 (8.0x) | **171 (1.0x)** | 526 (3.1x) |
+| aggregate_wide | 285 | 260 | 0.79x | 1.60x | 2,272 (13.9x) | 328 (2.0x) | **163 (1.0x)** |
+| explode_agg | 195 | 126 | 0.88x | 1.22x | 1,659 (16.1x) | 143 (1.4x) | **103 (1.0x)** |
+| join_window_agg | 103 | 100 | 1.14x | 1.92x | 795 (15.3x) | 88 (1.7x) | **52 (1.0x)** |
+| everything | 464 | **430** | 0.79x | 1.00x | 4,567 (10.6x) | 547 (1.3x) | n/a |
+| quality_gate | 360 | 269 | 1.10x | 2.17x | 1,382 (11.1x) | 245 (2.0x) | **124 (1.0x)** |
+| postgres_ingest | 1,435 | 1,449 | 1.03x | 1.03x | 1,988 (1.4x) | **1,410 (1.0x)** | 1,469 (1.0x) |
+| postgres_join_agg | 193 | 197 | 1.25x | 1.25x | 656 (4.2x) | **157 (1.0x)** | 237 (1.5x) |
+| scd2_initial | 6,079 | **333** | n/a | 1.00x | 5,442 (16.3x) | n/a | n/a |
+| scd2_merge | 7,408 | **2,391** | n/a | 1.00x | 5,719 (2.4x) | n/a | n/a |
+
+For ebcdic_ingest the Go cell is the two-stage pipeline (snook-extract, then the engine;
+the hand-off is Parquet files, so the stages add): **extract 670 ms + engine 3,399 ms =
+4,069 ms sequential with the 12-way decode (sixth: 690 + 3,864 = 4,554)**, and extract
+2,020 ms + engine 3,163 ms = 5,183 ms with the default decode (sixth: 2,020 + 3,526 =
+5,546). Spark's one Cobrix stage is 4,092 ms (sixth: 4,618), so Go's 12-way total is
+0.6% under it, a tie at this noise level, and the default-decode total is 1.27x Spark.
+DuckDB and Polars have no EBCDIC reader. The sixth measurement's table was Go 4,554
+against Spark 4,618, so both moved down together; the Go engine stage, which writes the
+Iceberg target, fell by 465 ms.
+
+**Reading the table.** Fastest per row: Go 5 (scalar_wide, scalar_extra, everything,
+and both scd2 phases; on scalar_extra and everything Polars did not run, so there the
+comparison is with DuckDB only), Polars 5 of the 9 it ran (filter_heavy, aggregate_wide,
+explode_agg, join_window_agg, quality_gate), DuckDB 3 (window_wide, postgres_ingest,
+postgres_join_agg), and a tie on ebcdic_ingest. Against DuckDB, Go is now faster on five
+shapes (scalar_wide 0.54x, scalar_extra 0.44x, aggregate_wide 0.79x, explode_agg 0.88x,
+everything 0.79x), level on postgres_ingest (1.03x), and within 1.3x on the other five:
+filter_heavy 1.30x (the furthest), postgres_join_agg 1.25x, window_wide 1.15x,
+join_window_agg 1.14x and quality_gate 1.10x. In the sixth measurement Go was ahead on four,
+level on one and 1.15 to 1.65x behind on the rest; in the fifth round it was ahead on none.
+Against Polars, Go is now ahead on scalar_wide (2,843 against 3,890, 0.73x; it was 1.23x
+behind), window_wide (196 against 526) and postgres_join_agg (197 against 237), level on
+postgres_ingest (1,449 against 1,469), and behind on filter_heavy 1.40x, aggregate_wide
+1.60x, explode_agg 1.22x, join_window_agg 1.92x and quality_gate 2.17x (was 3.0x). Spark is
+the slowest engine on every query shape (1.4x the best on postgres_ingest, 4 to 16x on the
+function, window, join and Postgres shapes), and its aggregate_wide outlier is gone: 2.3 s
+against 33.5 s, 13.9x the fastest instead of 196x.
+
+### Per-engine tables, seventh measurement
+
+"rows/s" is input rows (5M; 500k for the scd2 merge phase) over the median. Peak RSS is
+the whole process (from `rss.tsv`; for Spark the JVM's, sampled from outside). The
+`min-max` cells are the three timed runs. The Go postgres_ingest single-reader row
+carries one fast outlier (1,669 ms against 2,451 and 2,487) and is reported as measured;
+it is not in the headline.
+
+**Go engine**
+
+| shape | median ms | min-max ms | rows/s (of input) | peak RSS MB | matches Go |
+|---|---:|---:|---:|---:|---|
+| scalar_wide | 2,843 | 2,843-2,848 | 1,758,706 | 5,508 | reference |
+| scalar_extra | 3,595 | 3,573-3,613 | 1,390,821 | 4,557 | reference |
+| filter_heavy | 118 | 112-119 | 42,372,881 | 847 | reference |
+| window_wide | 196 | 194-202 | 25,510,204 | 1,815 | reference |
+| aggregate_wide | 260 | 257-265 | 19,230,769 | 1,956 | reference |
+| explode_agg | 126 | 122-129 | 39,682,540 | 1,158 | reference |
+| join_window_agg | 100 | 98-105 | 50,000,000 | 687 | reference |
+| everything | 430 | 410-432 | 11,627,907 | 3,073 | reference |
+| quality_gate | 269 | 269-274 | 18,587,361 | 1,568 | reference |
+| postgres_ingest (r1 reader) | 2,451 | 1,669-2,487 | 2,039,984 | 724 | reference |
+| postgres_ingest (r8 readers) | 1,449 | 1,413-1,458 | 3,450,656 | 802 | reference |
+| postgres_join_agg (r1 reader) | 333 | 330-334 | 15,015,015 | 275 | reference |
+| postgres_join_agg (r8 readers) | 197 | 183-203 | 25,380,711 | 279 | reference |
+| scd2_initial | 333 | 331-335 | 15,015,015 | 2,310 | reference |
+| scd2_merge | 2,391 | 2,355-2,395 | 209,118 | 2,310 | reference |
+| ebcdic_ingest, extract stage, default decode (snook-extract) | 2,020 | 2,010-2,020 | 2,475,248 | 130 | not gated alone |
+| ebcdic_ingest, extract stage, 12-way decode (snook-extract) | 670 | 670-680 | 7,462,687 | 1,079 | not gated alone |
+| ebcdic_ingest, engine stage, 1 input file | 3,163 | 3,153-3,179 | 1,580,778 | 3,014 | MATCH |
+| ebcdic_ingest, engine stage, 12 input files | 3,399 | 3,367-3,445 | 1,471,021 | 2,794 | MATCH |
+| ebcdic_ingest, extract + engine, default decode (sequential today) | 5,183 | extract 2020 + engine 3163 | 964,692 | 3,014 | MATCH |
+| ebcdic_ingest, extract + engine, 12-way decode (sequential today) | 4,069 | extract 670 + engine 3399 | 1,228,803 | 2,794 | MATCH |
+
+**Spark 4.2 (local[12])**
+
+| shape | median ms | min-max ms | rows/s (of input) | peak RSS MB | matches Go |
+|---|---:|---:|---:|---:|---|
+| scalar_wide | 17,005 | 16,334-17,014 | 294,031 | 6,758 | MATCH |
+| scalar_extra | 25,574 | 25,333-25,987 | 195,511 | 7,507 | MATCH |
+| filter_heavy | 371 | 360-569 | 13,477,089 | 2,711 | MATCH |
+| window_wide | 1,363 | 1,341-1,471 | 3,668,379 | 6,774 | MATCH |
+| aggregate_wide | 2,272 | 2,230-2,395 | 2,200,704 | 5,340 | MATCH |
+| explode_agg | 1,659 | 1,588-1,718 | 3,013,864 | 5,759 | MATCH |
+| join_window_agg | 795 | 785-862 | 6,289,308 | 4,772 | MATCH |
+| everything | 4,567 | 4,550-4,591 | 1,094,811 | 6,940 | MATCH |
+| quality_gate | 1,382 | 1,371-1,498 | 3,617,945 | 4,098 | MATCH |
+| postgres_ingest | 1,988 | 1,955-2,110 | 2,515,091 | 6,685 | MATCH |
+| postgres_join_agg | 656 | 623-751 | 7,621,951 | 4,597 | MATCH |
+| scd2_initial | 5,442 | 5,378-5,593 | 918,780 | 10,658 | MATCH |
+| scd2_merge | 5,719 | 5,654-5,857 | 87,428 | 10,658 | MATCH |
+| ebcdic_ingest (Cobrix, one stage) | 4,092 | 4,042-4,224 | 1,221,896 | 5,656 | MATCH |
+
+**DuckDB 2.0.0**
+
+| shape | median ms | min-max ms | rows/s (of input) | peak RSS MB | matches Go |
+|---|---:|---:|---:|---:|---|
+| scalar_wide | 5,231 | 5,147-5,884 | 955,840 | 13,910 | MATCH |
+| scalar_extra | 8,207 | 8,034-8,709 | 609,236 | 14,264 | MATCH |
+| filter_heavy | 91 | 90-94 | 54,945,055 | 278 | MATCH |
+| window_wide | 171 | 169-181 | 29,239,766 | 668 | MATCH |
+| aggregate_wide | 328 | 326-336 | 15,243,902 | 870 | MATCH |
+| explode_agg | 143 | 142-145 | 34,965,035 | 795 | MATCH |
+| join_window_agg | 88 | 87-90 | 56,818,182 | 854 | MATCH |
+| everything | 547 | 545-560 | 9,140,768 | 2,391 | MATCH |
+| quality_gate | 245 | 242-250 | 20,408,163 | 1,219 | MATCH |
+| postgres_ingest | 1,410 | 1,403-1,424 | 3,546,099 | 537 | MATCH |
+| postgres_join_agg | 157 | 149-176 | 31,847,134 | 264 | MATCH |
+| ebcdic stand-in (step 2 over mainframeconv's Parquet) | 406 | 398-413 | 12,315,271 | 1,619 | reference |
+
+**Polars 2.1.0**
+
+| shape | median ms | min-max ms | rows/s (of input) | peak RSS MB | matches Go |
+|---|---:|---:|---:|---:|---|
+| scalar_wide | 3,890 | 3,470-4,276 | 1,285,347 | 10,520 | MATCH |
+| filter_heavy | 84 | 82-84 | 59,523,810 | 925 | MATCH |
+| window_wide | 526 | 509-532 | 9,505,703 | 1,631 | MATCH |
+| aggregate_wide | 163 | 161-182 | 30,674,847 | 1,782 | MATCH |
+| explode_agg | 103 | 102-106 | 48,543,689 | 789 | MATCH |
+| join_window_agg | 52 | 52-53 | 96,153,846 | 657 | MATCH |
+| quality_gate | 124 | 123-124 | 40,322,581 | 1,415 | MATCH |
+| postgres_ingest | 1,469 | 1,450-1,495 | 3,403,676 | 2,199 | MATCH |
+| postgres_join_agg | 237 | 237-244 | 21,097,046 | 372 | MATCH |
+| ebcdic stand-in (step 2) | 264 | 255-270 | 18,939,394 | 3,680 | MATCH |
+
+### Correctness matrix, seventh measurement
+
+The two `match.tsv` files hold 42 comparisons (38 in `results`, 4 in `results-ebcdic7`;
+engine by shape by output table, including the Go EBCDIC engine stage) and all 42 are
+MATCH; there is no divergence. Three of the 38 are EBCDIC lines from the discarded first
+pass of that shape, so the comparisons that stand number 39, and the four in
+`results-ebcdic7` are the ones that count for ebcdic_ingest (5,000,000 by 18, against
+Spark, DuckDB's and Polars' stand-in pipelines, and the Go engine stage). Per shape:
+scalar_wide (51 columns; Polars 49, `s_md5` and `s_sha2` excluded), scalar_extra (84),
+filter_heavy (106,210 rows), window_wide (803,141), aggregate_wide (1,391 groups),
+explode_agg (16), join_window_agg (8), everything (56), quality_gate (4.75M clean and 250k
+rejected, both tables), postgres_ingest, postgres_join_agg (276 groups) and scd2_merge
+(5,350,000 versions, Spark only) all MATCH for every engine that ran them. Two things are
+as before. The `approx_count_distinct` column of aggregate_wide is compared against the
+exact count, because the Go engine's is exact and the others' estimators are not: Spark
+mean error 3.0% (max 14.5%, 810 groups over 2%), DuckDB mean 2.05% (max 8.7%, 606 groups
+over 2%), Polars mean 0.46% (max 1.9%, no group over 2%). And the quarantine's evidence
+columns (`_dq_dataframe`, `_dq_failures`, `_dq_rejected_at`, `_dq_run_id`) are not in
+DuckDB's and Polars' output, so for those two the `events_rejected` comparison excludes
+them and compares the rejected rows' data columns only. The selection-pass routing, the
+direct list and fixed-column decode, the parallel merge writers and the PySpark
+`size(collect_set)` rewrite are therefore checked at 5M rows against three other engines,
+on top of their own tests (the PySpark rewrite also against 19 of 19 differential
+documents).
+
+### What changed: the four commits of the third parity wave
+
+**sources, predicate, runner: every conjunct in the scan's selection pass; lists and
+fixed columns decoded direct.** The seven conjuncts a passthrough join carried (LIKE,
+RLIKE, IN, BETWEEN, CASE, IS DISTINCT FROM, arithmetic) used to run in the join node
+after the scan had decoded every column for the 54% of rows the pushed filters kept.
+Conjuncts that cannot be rendered as source text are now compiled and handed to the fast
+Iceberg reader, which evaluates the whole block filter in its selection pass in cost
+order on the columns it references, so late materialisation decodes the other columns
+for the 2% that survive. Routing is refused for a block with a gate, limit, window,
+alias or computed column; other sources are unchanged. A raising conjunct raises the same
+typed error; a cheaper conjunct ahead of it may spare rows, as Spark allows. Selection
+loops are specialised per operator with pooled masks. `list<string>` decodes straight
+into offsets and the shared text buffer, the generator expands as a window over the
+element column with no per-element copy, and int64, double and timestamp columns decode
+into the frame's storage one goroutine per column, so the Arrow record reader is not
+needed when every column decodes direct. The commit's own numbers at 5M: explode_agg 189
+to 129 ms (DuckDB 141), filter_heavy 140 to 127 (90), everything 497 to 443 (543).
+
+**targets: merge and scd2 through the parallel writers; zstd without string
+dictionaries; six writers.** Merge used to write every data file through iceberg-go's
+single rolling writer and spill its partitions to disk first. Merge workers now write
+partition output straight to data files through the parallel writer pool and one
+transaction commits them: equality delete, row delta, then `AddFiles` for merge-on-read
+or `ReplaceDataFiles` for copy-on-write, with the ordering argument and every snapshot and
+table property kept. The open-row scan and the copy-on-write rewrite read through the
+fast reader with deletes applied, which also avoids iceberg-go's rewrite reading a file
+without its delete files (fixed upstream in 1df76d8, after v0.7.0). A first load is held
+in memory up to 1 GiB and written speculatively; key splitting is batched; the CDC sink's
+appends take the same pool. Under zstd the string dictionary is off, which was faster and
+smaller on every shape measured (scalar_wide 1,016 to 700 ms, 107.6 to 89.5 MB in the
+commit). The default writer count for Iceberg targets is half the cores capped at eight;
+other targets keep one file. An early first row group was measured and not adopted. The
+commit's own numbers at 5M: scd2 initial 6,267 to 513 ms, merge 7,648 to 2,580 (Spark
+5,928); every version identical to the old path, and the CDC `kill -9` smoke passes.
+This is the commit the sixth measurement said was missing: "merge and scd2 writes keep
+iceberg-go's writer by design" no longer holds.
+
+**pyspark: count(DISTINCT) beside heavy aggregates as the size of a collected set.**
+This one changes the Spark column, not the Go column. Spark's `RewriteDistinctAggregates`
+turned one grouped node with `count(DISTINCT cust_id)` and 21 other aggregates into a
+first-level aggregate keyed by customer that carried every other aggregate's buffer,
+including a 52-long HyperLogLog, through a 91-column shuffle: 33.5 s at 5M. When a
+distinct count sits beside aggregates outside the cheap-buffer list it is now computed
+as `size(collect_set)`, nullable structs for several columns, so the node stays one
+aggregation; beside cheap aggregates Spark's own plan is kept. HAVING is unchanged. 19 of
+19 differential documents still match, and a test asserts one Exchange and no Expand or
+collect in the plan. The commit's warm 5M figure was about 2.6 s.
+
+**build: iceberg-go fork at v0.7.0; the fallback merge path keeps deleted rows deleted.**
+`go.mod` and `go.sum` re-resolved against the vendored fork at v0.7.0 with the
+copy-on-write delete fix (arrow-go v18.6.0 to v18.8.0). A merge test drives the iceberg-go
+fallback path through a merge-on-read merge and then a copy-on-write merge and asserts
+the deleted row stays gone; it failed on the old fork and passes now. The compaction race
+test no longer depends on timing: a nil-in-production `beforeCommit` hook holds the
+compactor until the sink has committed a delete the rewrite did not read, so the conflict
+and the validator's catch are forced; with the validation switched off the test fails as
+it should. A correctness and dependency change; it was not benchmarked and no figure in
+this round is attributed to it.
+
+### Per-shape commentary, seventh measurement
+
+**scalar_wide / scalar_extra.** The function library, 5M rows out. Go 2.8 s and 3.6 s,
+down from 4.6 s and 5.5 s (and from 9.7 s and 11.2 s in the fifth round); DuckDB 5.2 s and
+8.2 s, Polars 3.9 s on scalar_wide (it did not run scalar_extra), Spark 17.0 s and 25.6 s.
+Go was already ahead of DuckDB; it is now 0.54x and 0.44x, and it has passed Polars on
+scalar_wide (0.73x, where the sixth measurement had it 1.23x behind), so on both shapes
+it is the fastest engine that ran. The gain follows the Iceberg target: the zstd write
+without string dictionaries and the wider writer pool (the commit measured scalar_wide's
+write alone at 1,016 to 700 ms at 1M), since the scalar kernels did not change in this
+wave; a snappy-or-dictionary run of the shape alone was not made. Go holds 5.5 and 4.6 GB
+against DuckDB's 13.9 and 14.3 GB and Polars' 10.5 GB.
+
+**aggregate_wide.** Go 260 ms (285), DuckDB 328, Polars 163, Spark 2,272. Go is 0.79x
+DuckDB and 1.60x Polars, with RSS down from 2,362 to 1,956 MB (DuckDB 870, Polars 1,782).
+Spark's outlier is gone: 33,501 ms in the sixth measurement, 2,272 now, 14.7x faster. It
+was never Spark's engine; it was the PySpark engine's own plan for this document.
+Spark's `RewriteDistinctAggregates` split `count(DISTINCT cust_id)` plus 21 other
+aggregates into a customer-keyed first-level aggregate that carried every buffer,
+including a HyperLogLog, through a 91-column shuffle. The new rewrite computes the
+distinct count as `size(collect_set)` beside the heavy aggregates and keeps one
+aggregation node, one Exchange. Spark is still the slowest engine on the shape (13.9x
+the fastest), and the Go and Spark outputs still MATCH.
+
+**explode_agg.** Go 126 ms (195), DuckDB 143, Polars 103, Spark 1,659. Go moved from 1.37x
+behind DuckDB to 0.88x, ahead, and is 1.22x Polars (was 1.9x). The list column now decodes
+directly into the frame and the generator expands as a window over it with no per-element
+copy, which is the floor the sixth measurement named ("the generator has to materialise
+the exploded rows"); the commit measured 189 to 129 ms. RSS 1,158 MB against DuckDB's 795.
+
+**everything.** Go 430 ms (464), DuckDB 547, Spark 4,567. Go is 0.79x DuckDB; Polars did
+not run it. The shape chains the block, window, filters, join and 22-aggregate roll-up,
+so it collects the selection-pass and list-decode gains (the commit: 497 to 443 ms). Go's
+3.1 GB against DuckDB's 2.4 GB is the remaining memory gap, down from 3.6 GB.
+
+**window_wide, join_window_agg.** Window: Go 196 ms (203), DuckDB 171, Polars 526, so
+Go is 1.15x DuckDB and 2.7x ahead of Polars. join_window_agg: Go 100 ms (103), DuckDB 88,
+Polars 52, Go 1.14x DuckDB and 1.92x Polars. Neither moved beyond noise in this wave;
+join_window_agg's 1.92x to the fastest (Polars, 52 ms) is the second-largest ratio to the
+fastest on any shape after quality_gate (2.17x), and the window partition cost named in the
+fifth round was not touched.
+
+**filter_heavy (Go 118 ms against DuckDB 91 and Polars 84, 1.30x and 1.40x).** From
+147 ms and 1.65x to the furthest remaining shape against DuckDB. Routing every conjunct
+into the scan's selection pass means the other columns now decode only for the 2% of rows
+that survive, instead of for the 54% the pushed filters kept. What is left, by the working
+diagnosis (this round did not profile it), is the writer close and the scan floor: these
+lakes carry no Parquet page index, so pages are decompressed regardless of how few rows
+survive. Go holds 847 MB against DuckDB's 278 MB.
+
+**quality_gate (Go 269 ms against DuckDB 245 and Polars 124, 1.10x and 2.17x).** From 360
+ms and 1.42x. The gate streams (sixth measurement); what the wave changed under it is the
+Iceberg side, the zstd write without string dictionaries and the wider writer count (the
+shape writes two Iceberg tables, clean and rejected, with the `_dq_` evidence columns the
+other engines do not write). Which of those moved it was not isolated. It remains the shape
+that most reflects the target kind, since DuckDB and Polars write Parquet.
+
+**postgres_ingest, postgres_join_agg.** Ingest is at parity with DuckDB (Go 1,449 ms,
+DuckDB 1,410, Polars 1,469, Spark 1,988; 1.03x). postgres_join_agg: Go 197 ms (193),
+DuckDB 157, Polars 237, Spark 656, so Go is 1.25x DuckDB and ahead of Polars and Spark.
+Neither changed beyond noise; nothing in the wave touches the Postgres path. The
+single-reader case is 333 ms for the join and 2,451 ms for ingest (noisy, see above).
+
+**ebcdic_ingest.** Go two-stage, 12-way decode: 4,069 ms (670 extract + 3,399 engine)
+against Spark's 4,092 ms (Cobrix, one stage), a tie within 0.6%. The extract stage is
+unchanged (670 and 2,020 ms against 690 and 2,020); the engine stage fell from 3,864 to
+3,399 ms (12 input files) and from 3,526 to 3,163 ms (one file), which reverses the
+sixth measurement's finding that zstd made this stage slower: the sixth reading was that
+the stage is bound by the Iceberg write and paid zstd's encode time, and dropping the
+string dictionary under zstd plus the wider writer pool lines up with the recovery (a
+codec-by-codec run of this stage alone was not made). The default-decode total is 5,183
+ms, 1.27x Spark. mainframeconv's decode on its own is 13.4 s single-threaded and 2.4 s
+12-way, and the stand-in second step is 406 ms on DuckDB and 264 ms on Polars.
+
+**scd2_initial, scd2_merge.** The two phases that were behind Spark are now well ahead.
+Initial: Go 333 ms against Spark 5,442 (16.3x; sixth: 6,079 against 5,148, Go 1.18x
+behind). Merge: Go 2,391 ms against Spark 5,719 (2.4x; sixth: 7,408 against 5,928, 1.25x
+behind). This is the parallel-writer commit: the first load is held in memory and written
+speculatively through the pool, and merge writes partition output straight to data files
+with one transaction committing them. The cost is memory: Go's RSS on the shape rose from
+863 to 2,310 MB, against Spark's 10,658 MB.
+
+### Peak memory, seventh measurement
+
+Go holds less than DuckDB on the wide-output shapes and the join-heavy one: scalar_wide
+5.5 GB against 13.9 GB (and Polars 10.5), scalar_extra 4.6 GB against 14.3 GB, and
+join_window_agg 687 MB against 854 MB. It holds more on the shapes with small output or a
+heavy aggregate: filter_heavy 847 against 278 MB, window_wide 1,815 against 668,
+aggregate_wide 1,956 against 870, explode_agg 1,158 against 795, everything 3,073 against
+2,391, quality_gate 1,568 against 1,219, and ingest 802 against 537 MB. Against the
+sixth measurement Go's footprint fell on scalar_extra (5,843 to 4,557), filter_heavy
+(1,006 to 847), aggregate_wide (2,362 to 1,956), explode_agg (1,406 to 1,158), everything
+(3,608 to 3,073) and was flat elsewhere, except scd2 (863 to 2,310 MB, from the in-memory
+first load). Against Polars Go is lower on scalar_wide, filter_heavy (847 against 925), postgres_ingest
+(802 against 2,199) and postgres_join_agg, and higher on window_wide (1,815 against
+1,631), aggregate_wide, explode_agg, join_window_agg (by 30 MB) and quality_gate. Spark's
+peak is 2.7 to 10.7 GB throughout. For EBCDIC: extract x12 1,079
+MB, engine stage 2,794 MB (3,014 MB for one input file), Spark 5,656 MB. Full per-engine
+RSS is in `rss.tsv` of both result directories.
+
+### Conclusions, seventh measurement
+
+On one box at 5M rows, with the same pipeline documents, the Go engine is now faster than
+DuckDB on five of the eleven shapes both ran (scalar_wide, scalar_extra, aggregate_wide,
+explode_agg, everything), level on postgres_ingest, and within 1.3x on the other five
+(filter_heavy 1.30x, postgres_join_agg 1.25x, window_wide 1.15x, join_window_agg 1.14x,
+quality_gate 1.10x); there is no shape where it is further than 1.30x behind. In the sixth
+measurement the worst was 1.65x, in the fifth 4.0x. Against Polars, the fastest engine on
+most of what it ran, Go is now ahead on scalar_wide, window_wide and postgres_join_agg, level
+on postgres_ingest, and 1.2 to 2.2x behind on filter_heavy, aggregate_wide, explode_agg,
+join_window_agg and quality_gate. Go is the fastest engine on both Iceberg write-heavy
+function shapes, on everything, and on both scd2 phases (16x and 2.4x ahead of Spark, the
+only other engine that plays there); on the EBCDIC pipeline Go's two stages (4,069 ms) are a
+tie with Spark's one (4,092 ms). Spark in local mode is the slowest engine on every query
+shape and pays about 2.9 to 3.6 s of session start before it begins; its aggregate_wide
+outlier is gone (33.5 s to 2.3 s) because the PySpark engine's plan for count(DISTINCT)
+beside heavy aggregates was rewritten, not because Spark got faster.
+
+What is left. First, filter_heavy: the writer close and the scan floor, with no Parquet
+page index in the lakes the writer produces, so pages are decompressed anyway (the working
+diagnosis; not re-profiled in this round). Second, join_window_agg, where Go is 1.14x
+DuckDB and 1.92x Polars and it moved little in the last two waves (109, 103, 100 ms). Third, memory on the
+small-output shapes: Go holds 1.5 to 3.0x DuckDB's footprint on filter_heavy, window_wide,
+aggregate_wide, explode_agg and the ingest shapes, and the scd2 phases now hold 2.3 GB.
+Fourth, the fork upgrade is covered by unit and merge-path tests but not by live checks
+against Unity and Hive catalogs, which remain to be run. The streamed extract-to-engine
+hand-off for EBCDIC (today's total is the two stages added) and the Go bugs of section 9
+are as before.
+
+## Sixth measurement (2026-11-04, night): after the parity phase (superseded by the seventh measurement above)
+
+**Superseded: the seventh measurement above carries the current headline, tables and conclusions; this section is kept as history.**
+When written it superseded the fifth-round headline (section 4) and the fifth-round
 per-engine tables (section 5). Sections 1 to 12 below are kept as history: they are
-what the round said before the parity phase.** The commentary in section 7 and the
+what the round said before the parity phase. The commentary in section 7 and the
 conclusions in section 11 describe the fifth-round standing; the sixth-round
 commentary and conclusions are in this section.
 

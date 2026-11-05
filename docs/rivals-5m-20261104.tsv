@@ -128,3 +128,62 @@ scd2_merge	go4w	scd2_merge	700000	7408	7367	7432	7408;7367;7432	7436	0	7436	863	
 scd2_merge	spark	scd2_merge	5350000	5928	5622	6893	6893;5928;5622	7300	3179	10479	10041	MATCH		6
 ebcdic_ingest_step2	duckdb	ebcdic_ingest_step2	5000000	397	395	413	413;397;395	448	55	503	1746		new	6
 ebcdic_ingest_step2	polars	ebcdic_ingest_step2	5000000	272	267	282	282;267;272	277	67	344	3685		new	6
+scalar_wide	go4w	scalar_wide	5000000	2843	2843	2848	2848;2843;2843	2874	0	2874	5508	reference		7
+scalar_extra	go4w	scalar_extra	5000000	3595	3573	3613	3573;3595;3613	3639	0	3639	4557	reference		7
+filter_heavy	go4w	filter_heavy	106210	118	112	119	118;119;112	147	0	147	847	reference		7
+window_wide	go4w	window_wide	803141	196	194	202	202;194;196	236	0	236	1815	reference		7
+aggregate_wide	go4w	aggregate_wide	1391	260	257	265	260;257;265	299	0	299	1956	reference		7
+explode_agg	go4w	explode_agg	16	126	122	129	122;126;129	159	0	159	1158	reference		7
+join_window_agg	go4w	join_window_agg	8	100	98	105	100;105;98	112	0	112	687	reference		7
+everything	go4w	everything	56	430	410	432	432;410;430	449	0	449	3073	reference		7
+quality_gate	go4w	quality_gate	5000000	269	269	274	269;269;274	277	0	277	1568	reference		7
+postgres_ingest	go4w-r1	postgres_ingest	5000000	2451	1669	2487	2487;2451;1669	1736	0	1736	724	reference		7
+postgres_ingest	go4w-r8	postgres_ingest	5000000	1449	1413	1458	1413;1458;1449	1417	0	1417	802	reference		7
+postgres_join_agg	go4w-r1	postgres_join_agg	276	333	330	334	330;334;333	325	0	325	275	reference		7
+postgres_join_agg	go4w-r8	postgres_join_agg	276	197	183	203	183;197;203	179	0	179	279	reference		7
+scd2_initial	go4w	scd2_initial	5000000	333	331	335	331;333;335	358	0	358	2310	reference		7
+scd2_merge	go4w	scd2_merge	700000	2391	2355	2395	2355;2391;2395	2378	0	2378	2310	reference		7
+scalar_wide	duckdb	scalar_wide	5000000	5231	5147	5884	5231;5147;5884	5317	127	5444	13910	MATCH		7
+scalar_extra	duckdb	scalar_extra	5000000	8207	8034	8709	8034;8709;8207	7909	57	7966	14264	MATCH		7
+filter_heavy	duckdb	filter_heavy	106210	91	90	94	91;90;94	97	57	154	278	MATCH		7
+window_wide	duckdb	window_wide	803141	171	169	181	171;181;169	190	57	247	668	MATCH		7
+aggregate_wide	duckdb	aggregate_wide	1391	328	326	336	336;328;326	355	56	411	870	MATCH		7
+explode_agg	duckdb	explode_agg	16	143	142	145	143;145;142	150	56	206	795	MATCH		7
+join_window_agg	duckdb	join_window_agg	8	88	87	90	90;88;87	101	56	157	854	MATCH		7
+everything	duckdb	everything	56	547	545	560	560;545;547	574	58	632	2391	MATCH		7
+quality_gate	duckdb	quality_gate	5000000	245	242	250	250;242;245	267	55	322	1219	MATCH		7
+postgres_ingest	duckdb	postgres_ingest	5000000	1410	1403	1424	1403;1424;1410	1467	98	1565	537	MATCH		7
+postgres_join_agg	duckdb	postgres_join_agg	276	157	149	176	176;149;157	213	82	295	264	MATCH		7
+scalar_wide	polars	scalar_wide	5000000	3890	3470	4276	4276;3890;3470	3427	137	3564	10520	MATCH		7
+filter_heavy	polars	filter_heavy	106210	84	82	84	84;82;84	160	120	280	925	MATCH		7
+window_wide	polars	window_wide	803141	526	509	532	509;526;532	535	68	603	1631	MATCH		7
+aggregate_wide	polars	aggregate_wide	1391	163	161	182	161;182;163	193	71	264	1782	MATCH		7
+explode_agg	polars	explode_agg	16	103	102	106	103;106;102	115	68	183	789	MATCH		7
+join_window_agg	polars	join_window_agg	8	52	52	53	52;53;52	58	69	127	657	MATCH		7
+quality_gate	polars	quality_gate	5000000	124	123	124	123;124;124	125	68	193	1415	MATCH		7
+postgres_ingest	polars	postgres_ingest	5000000	1469	1450	1495	1450;1495;1469	1595	68	1663	2199	MATCH		7
+postgres_join_agg	polars	postgres_join_agg	276	237	237	244	237;237;244	264	70	334	372	MATCH		7
+scalar_wide	spark	scalar_wide	5000000	17005	16334	17014	17014;17005;16334	19184	3197	22381	6758	MATCH		7
+scalar_extra	spark	scalar_extra	5000000	25574	25333	25987	25987;25333;25574	27995	3632	31627	7507	MATCH		7
+filter_heavy	spark	filter_heavy	106210	371	360	569	569;371;360	2787	3560	6347	2711	MATCH		7
+window_wide	spark	window_wide	803141	1363	1341	1471	1471;1363;1341	3858	3049	6907	6774	MATCH		7
+aggregate_wide	spark	aggregate_wide	1391	2272	2230	2395	2395;2272;2230	5386	3045	8431	5340	MATCH		7
+explode_agg	spark	explode_agg	16	1659	1588	1718	1718;1659;1588	3708	2998	6706	5759	MATCH		7
+join_window_agg	spark	join_window_agg	8	795	785	862	862;795;785	3383	3067	6450	4772	MATCH		7
+everything	spark	everything	56	4567	4550	4591	4591;4567;4550	8266	3067	11333	6940	MATCH		7
+quality_gate	spark	quality_gate	4750000	1382	1371	1498	1498;1382;1371	3493	3099	6592	4098	MATCH		7
+postgres_ingest	spark	postgres_ingest	5000000	1988	1955	2110	2110;1988;1955	3963	2919	6882	6685	MATCH		7
+postgres_join_agg	spark	postgres_join_agg	276	656	623	751	751;656;623	2857	3068	5925	4597	MATCH		7
+scd2_initial	spark	scd2_initial	5000000	5442	5378	5593	5593;5442;5378	7310	3058	10368	10658	MATCH		7
+scd2_merge	spark	scd2_merge	5350000	5719	5654	5857	5857;5719;5654	7013	3058	10071	10658	MATCH		7
+ebcdic_ingest	mfconv1	decode	5000000	13410	13340	13490	13490;13410;13340	13540	0	13540	80		new	7
+ebcdic_ingest	mfconv12	decode	5000000	2440	2410	2440	2440;2410;2440	2430	0	2430	256		new	7
+ebcdic_ingest	x1	extract	5000000	2020	2010	2020	2020;2010;2020	3030	0	3030	130		new	7
+ebcdic_ingest	xengine1	ebcdic_ingest_engine	5000000	3163	3153	3179	3153;3163;3179	3097	0	3097	3014	MATCH	new	7
+ebcdic_ingest	x12	extract	5000000	670	670	680	680;670;670	680	0	680	1079		new	7
+ebcdic_ingest	xengine12	ebcdic_ingest_engine	5000000	3399	3367	3445	3367;3399;3445	3380	0	3380	2794	MATCH	new	7
+ebcdic_ingest_step2	duckdb	ebcdic_ingest_step2	5000000	406	398	413	413;406;398	424	56	480	1619		new	7
+ebcdic_ingest_step2	polars	ebcdic_ingest_step2	5000000	264	255	270	270;264;255	312	115	427	3680		new	7
+ebcdic_ingest	spark	ebcdic_ingest	5000000	4092	4042	4224	4224;4042;4092	6840	3205	10045	5656	MATCH	new	7
+ebcdic_ingest	go-extract+engine-1	ebcdic_ingest	5000000	5183							3014	MATCH	new	7
+ebcdic_ingest	go-extract+engine-12	ebcdic_ingest	5000000	4069							2794	MATCH	new	7

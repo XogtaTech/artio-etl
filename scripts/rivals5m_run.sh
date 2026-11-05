@@ -237,6 +237,11 @@ case ${1:-} in
     go tool pprof -top -nodecount=25 "$SCRATCH/runner.test" "$ROOT/prof/$shape.prof" 2>/dev/null | head -40
     ;;
   run)
+    # Always rebuild the Go side from the working tree: a run after new
+    # commits otherwise measures whatever prep built last (it happened once).
+    go build -o "$SCRATCH/snook-etl" ./cmd/snook-etl
+    go build -o "$SCRATCH/ebcdicgen" ./cmd/ebcdicgen
+    go test -c -o "$SCRATCH/runner.test" ./internal/runner/
     shift
     while [ $# -gt 0 ]; do
       case $1 in

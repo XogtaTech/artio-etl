@@ -523,9 +523,12 @@ pushdown bug on its first run. The
 eight function-heavy shapes at 5M rows then went from 6 to 44 times DuckDB
 to 0.97 to 2.2 times by the third measurement (a column kernel per function, a
 parallel projection, compiled LIKE, a vectorised window and aggregates, a
-parallel row-group Iceberg scan), with filter_heavy and explode_agg at 2.0 to
-2.2 times the remaining cost and peak memory above DuckDB's on the small-output
-shapes. The
+parallel row-group Iceberg scan), and by the seventh measurement (5M rows, four engines, 2026-11-05) the Go engine is
+faster than DuckDB on scalar_wide, scalar_extra, aggregate_wide, explode_agg and
+everything, level on postgres_ingest and within 1.3 times on the other five
+(filter_heavy the furthest at 1.30), with peak memory below DuckDB's on the wide-output
+shapes and above it on the small-output ones; the Iceberg scd2 phases are 16 and 2.4
+times faster than Spark. The
 single-box target the roadmap should be read against, and what remains, is
 written there.
 

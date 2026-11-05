@@ -1122,7 +1122,63 @@ to 4,370 ms between sessions (machine load). The extract is no longer the bottle
 mainframe files; the engine's Iceberg write path is, as in scalar_wide. The round found three Go bugs, listed in section 9
 of the comparison.
 
-### Sixth measurement (2026-11-04, night): after the parity phase
+### Seventh measurement (2026-11-05): after the third parity wave
+
+The sixth measurement's standing below is superseded. Four commits followed: every
+conjunct of a passthrough block in the Iceberg scan's selection pass with lists and fixed
+columns decoded direct; merge and scd2 through the parallel writers, zstd without string
+dictionaries and a six-writer default; PySpark `count(DISTINCT)` beside heavy aggregates
+as `size(collect_set)`; and the iceberg-go fork at v0.7.0 with the copy-on-write delete
+fix. The whole round was re-run on an idle machine with every binary built from HEAD
+(REPS=4, medians of the last three; an earlier pass with stale binaries was discarded and
+the run script now rebuilds on every run). All 42 comparisons in the two `match.tsv`
+files are MATCH (three of them EBCDIC lines from the discarded first pass of that shape;
+the approx_count_distinct and evidence-column exclusions are as before). Full write-up,
+tables with RSS and the per-commit mechanisms: the "Seventh measurement" section at the
+top of `docs/COMPARISON-20261104.md`; rows in `docs/rivals-5m-20261104.tsv` (`round` = 7).
+
+Median ms, Go in the sixth measurement and now, with Go's ratio to DuckDB:
+
+| shape | Go, sixth | Go, now | DuckDB | Polars | Spark | Go / DuckDB |
+|---|---:|---:|---:|---:|---:|---:|
+| scalar_wide | 4,645 | 2,843 | 5,231 | 3,890 | 17,005 | 0.54x |
+| scalar_extra | 5,508 | 3,595 | 8,207 | n/a | 25,574 | 0.44x |
+| filter_heavy | 147 | 118 | 91 | 84 | 371 | 1.30x |
+| window_wide | 203 | 196 | 171 | 526 | 1,363 | 1.15x |
+| aggregate_wide | 285 | 260 | 328 | 163 | 2,272 | 0.79x |
+| explode_agg | 195 | 126 | 143 | 103 | 1,659 | 0.88x |
+| join_window_agg | 103 | 100 | 88 | 52 | 795 | 1.14x |
+| everything | 464 | 430 | 547 | n/a | 4,567 | 0.79x |
+| quality_gate | 360 | 269 | 245 | 124 | 1,382 | 1.10x |
+| postgres_ingest | 1,435 | 1,449 | 1,410 | 1,469 | 1,988 | 1.03x |
+| postgres_join_agg | 193 | 197 | 157 | 237 | 656 | 1.25x |
+| scd2_initial | 6,079 | 333 | n/a | n/a | 5,442 | n/a |
+| scd2_merge | 7,408 | 2,391 | n/a | n/a | 5,719 | n/a |
+
+ebcdic_ingest: Go extract 670 + engine 3,399 = 4,069 ms sequential with the 12-way decode
+(default decode 2,020 + 3,163 = 5,183), Spark's Cobrix stage 4,092 ms (sixth: 690 + 3,864 =
+4,554 against 4,618). Postgres cells are Go with 8 readers. Peak RSS MB, Go / DuckDB
+(decimal MB): scalar_wide 5,508 / 13,910; scalar_extra 4,557 / 14,264; filter_heavy 847 /
+278; window_wide 1,815 / 668; aggregate_wide 1,956 / 870; explode_agg 1,158 / 795;
+join_window_agg 687 / 854; everything 3,073 / 2,391; quality_gate 1,568 / 1,219.
+
+Where it stands: Go is faster than DuckDB on scalar_wide, scalar_extra, aggregate_wide,
+explode_agg and everything; level on postgres_ingest; within 1.3x on the other five, with
+filter_heavy the furthest at 1.30x (was 1.65x). Against Polars it is now ahead on
+scalar_wide, window_wide and postgres_join_agg, level on postgres_ingest, and 1.2 to 2.2x
+behind on filter_heavy, aggregate_wide, explode_agg, join_window_agg and quality_gate. The
+EBCDIC two-stage path (4,069 ms) ties Spark's one stage (4,092 ms). scd2 is 16.3x (initial,
+333 against 5,442 ms) and 2.4x (merge, 2,391 against 5,719 ms) faster than Spark, because
+merge and scd2 now write through the parallel writers; Go's scd2 RSS rose from 863 to 2,310
+MB. Spark's aggregate_wide outlier is gone, 33.5 s to 2.3 s, because the PySpark plan for
+`count(DISTINCT)` beside 21 other aggregates no longer goes through
+`RewriteDistinctAggregates`' 91-column first-level shuffle. Go holds less memory than
+DuckDB on scalar_wide, scalar_extra and join_window_agg and more on the small-output
+shapes. What is left: filter_heavy's writer close and the scan floor (no page index in the
+lakes; the working diagnosis, not re-profiled), join_window_agg (1.14x DuckDB, 1.92x
+Polars), small-shape RSS, and live Unity and Hive checks for the fork upgrade.
+
+### Sixth measurement (2026-11-04, night): after the parity phase (superseded by the seventh)
 
 The fifth round's standing above is what the round found before the parity phase;
 five commits followed (Iceberg targets through the parallel writers with a zstd
