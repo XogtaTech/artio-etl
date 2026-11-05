@@ -98,6 +98,7 @@ def aggregate_expression(
     aggregate: AggregateSpec,
     aggregates: Mapping[str, Mapping[str, Any]],
     path: str = "",
+    set_distinct: bool = False,
 ) -> Any:
     """The Column expression for one aggregate, aliased to its output name.
 
@@ -120,7 +121,19 @@ def aggregate_expression(
         F.col(str(argument.value)) if str(argument.kind) == "column" else F.lit(argument.value)
         for argument in aggregate.arguments
     ]
-    if aggregate.distinct:
+    if aggregate.distinct and set_distinct:
+        # count(DISTINCT ...) as one more buffer of the same aggregation: the
+        # number of distinct rows with no null in them, which is what count
+        # distinct is. See `needs_set_distinct`.
+        row = [owner] + arguments
+        value = row[0] if len(row) == 1 else F.struct(*row)
+        if len(row) > 1:
+            anynull = row[0].isNull()
+            for column in row[1:]:
+                anynull = anynull | column.isNull()
+            value = F.when(anynull, F.lit(None)).otherwise(value)
+        expression = F.size(F.collect_set(value)).cast("bigint")
+    elif aggregate.distinct:
         if not _NAME.match(aggregate.function):
             raise RegistryValidationError([ValidationError(
                 ErrorCode.UNKNOWN_AGGREGATE, path + pointer("fn"),
@@ -210,6 +223,41 @@ def verify_grouping(join: JoinSpec, available: Sequence[str], path: str) -> None
         raise ResolutionError(errors)
 
 
+#: Aggregates whose partial buffer is a few numbers, whatever the group holds.
+LIGHT_AGGREGATES = frozenset({
+    "count", "sum", "avg", "mean", "min", "max", "count_if", "bool_and", "bool_or", "every",
+    "some", "any", "first", "last", "any_value", "stddev", "stddev_samp", "stddev_pop",
+    "variance", "var_samp", "var_pop", "corr", "covar_pop", "covar_samp",
+})
+
+
+def needs_set_distinct(join: JoinSpec) -> bool:
+    """True when `count(DISTINCT ...)` should be computed as `size(collect_set(...))`.
+
+    Spark plans a DISTINCT aggregate beside other aggregates by grouping on the
+    keys *and* the distinct column first, then regrouping on the keys. Every
+    other aggregate's partial buffer then lives once per (keys, distinct value)
+    group, and with percentile, collect_set, listagg or approx_count_distinct in
+    the list (a HyperLogLog buffer of 52 longs) that is millions of heavy
+    buffers: aggregate_wide cost 33 s against 6 s for the same list without the
+    DISTINCT. Computing the distinct count as one more buffer keeps the node a
+    single partial/final aggregation. It is only chosen when a heavy aggregate
+    shares the node; beside cheap ones Spark's own plan is the better one, since
+    the set is bounded by the group's distinct values rather than spread over
+    the shuffle.
+    """
+    distinct_counts = [
+        a for a in join.aggregates
+        if a.distinct and canonical_aggregate(a.function) == "count"
+    ]
+    if not distinct_counts:
+        return False
+    return any(
+        not a.distinct and canonical_aggregate(a.function) not in LIGHT_AGGREGATES
+        for a in join.aggregates
+    )
+
+
 def apply_grouping(
     frame: Any,
     join: JoinSpec,
@@ -225,8 +273,12 @@ def apply_grouping(
         return frame
     verify_grouping(join, frame.columns, path)
     aggregates = index_aggregates(registry)
+    set_distinct = needs_set_distinct(join)
     expressions = [
-        aggregate_expression(aggregate, aggregates, path + pointer("aggregates", position))
+        aggregate_expression(
+            aggregate, aggregates, path + pointer("aggregates", position),
+            set_distinct=set_distinct and canonical_aggregate(aggregate.function) == "count",
+        )
         for position, aggregate in enumerate(join.aggregates)
     ]
     return frame.groupBy(*[frame[key] for key in join.group_by]).agg(*expressions)

@@ -590,3 +590,66 @@ def test_a_join_keeps_the_left_columns_in_place_and_appends_the_right_ones(spark
     assert joined.columns == ["k", "a", "b", "c"]
     assert again.columns == ["a", "k", "b", "c"]
 
+
+
+# --- one grouped node is one aggregation (aggregate_wide: 33 s -> seconds) ---------
+
+def _grouped_frame(facts, aggregates):
+    join = JoinSpec.parse({
+        "name": "g", "left": "f", "type": "passthrough", "filters": ["true"], "groupBy": ["region"],
+        "aggregates": aggregates,
+    })
+    return apply_grouping(facts, join, REGISTRY)
+
+
+WIDE = [
+    {"column": "qty", "fn": "count", "distinct": True, "alias": "n_distinct"},
+    {"column": "label", "fn": "count", "distinct": True, "args": [colref("qty")], "alias": "n_pairs"},
+    {"column": "x", "fn": "median", "alias": "med"},
+    {"column": "x", "fn": "percentile_approx", "args": [lit(0.5)], "alias": "p50"},
+    {"column": "qty", "fn": "collect_set", "alias": "qs"},
+    {"column": "label", "fn": "listagg", "args": [lit(",")], "alias": "ls"},
+    {"column": "qty", "fn": "approx_count_distinct", "alias": "acd"},
+    {"column": "x", "fn": "stddev_samp", "alias": "sd"},
+]
+
+
+def test_a_grouped_node_with_distinct_and_heavy_aggregates_is_one_aggregation(facts) -> None:
+    import io
+    from contextlib import redirect_stdout
+
+    frame = _grouped_frame(facts, WIDE)
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        frame.explain(mode="formatted")
+    plan = buffer.getvalue()
+    # Partial + final: one shuffle, and no second grouping that carries the distinct column.
+    assert plan.count("Exchange (") + plan.count("Exchange hashpartitioning") <= 1, plan
+    assert "count(distinct" not in plan.lower(), plan
+    assert "Expand" not in plan and "CollectLimit" not in plan and "BatchEvalPython" not in plan \
+        and "ArrowEvalPython" not in plan, plan
+    for line in plan.splitlines():
+        if line.startswith("Keys"):
+            assert "qty" not in line and "label" not in line, line
+
+
+def test_count_distinct_beside_heavy_aggregates_means_what_it_meant(facts) -> None:
+    rows = {r["region"]: r for r in _grouped_frame(facts, WIDE).collect()}
+    assert (rows["n"]["n_distinct"], rows["s"]["n_distinct"]) == (2, 1)
+    # Several columns: a row with a null in any of them is not counted.
+    assert (rows["n"]["n_pairs"], rows["s"]["n_pairs"]) == (2, 0)
+    assert rows["n"]["n_distinct"].__class__ is int
+
+
+def test_count_distinct_beside_cheap_aggregates_keeps_sparks_own_plan(facts) -> None:
+    import io
+    from contextlib import redirect_stdout
+
+    frame = _grouped_frame(facts, [
+        {"column": "qty", "fn": "count", "distinct": True, "alias": "n"},
+        {"column": "x", "fn": "sum", "alias": "s"},
+    ])
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        frame.explain(mode="formatted")
+    assert "collect_set" not in buffer.getvalue()
