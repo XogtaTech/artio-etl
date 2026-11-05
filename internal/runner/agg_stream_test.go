@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,9 +66,13 @@ func TestStreamAggregateFallsBackMidStream(t *testing.T) {
 		}
 		j := contract.Join{Name: "g", Filters: []string{"v >= 3"}, GroupBy: []string{"k"},
 			Aggregates: []contract.Aggregate{{Column: "v", Fn: "sum", Alias: "s"}, {Column: "v", Fn: "count", Alias: "n"}}}
-		got, code, err := streamAggregate(stream, fields, j)
+		gotStream, _, code, err := streamAggregate(stream, fields, j)
 		if err != nil {
 			t.Fatalf("%s: %s %v", kind, code, err)
+		}
+		got, err := frame.Collect(gotStream)
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
 		}
 		all, _ := frame.Collect(stream)
 		keep, _ := filterFunc(fields, j.Filters)
@@ -80,11 +85,23 @@ func TestStreamAggregateFallsBackMidStream(t *testing.T) {
 		if got.NumRows() != want.NumRows() {
 			t.Fatalf("%s: %d groups, want %d", kind, got.NumRows(), want.NumRows())
 		}
+		// The streamed groups come out a partition at a time, so rows are
+		// matched by key rather than by position.
+		rowOf := func(f *frame.Frame, r int) string {
+			var sb strings.Builder
+			for c := 0; c < f.NumCols(); c++ {
+				sb.WriteString(f.At(r, c).String())
+				sb.WriteByte('|')
+			}
+			return sb.String()
+		}
+		byKey := map[string]string{}
+		for r := 0; r < got.NumRows(); r++ {
+			byKey[got.At(r, 0).String()] = rowOf(got, r)
+		}
 		for r := 0; r < want.NumRows(); r++ {
-			for c := 0; c < want.NumCols(); c++ {
-				if got.At(r, c).String() != want.At(r, c).String() {
-					t.Fatalf("%s: row %d col %d: %s, want %s", kind, r, c, got.At(r, c), want.At(r, c))
-				}
+			if g, ok := byKey[want.At(r, 0).String()]; !ok || g != rowOf(want, r) {
+				t.Fatalf("%s: group %s: %s, want %s", kind, want.At(r, 0), g, rowOf(want, r))
 			}
 		}
 	}
@@ -113,7 +130,7 @@ func TestStreamAggregateRefusalPastFallbackFails(t *testing.T) {
 	}
 	j := contract.Join{Name: "g", GroupBy: []string{"k"},
 		Aggregates: []contract.Aggregate{{Column: "v", Fn: "sum", Alias: "s"}}}
-	_, code, err := streamAggregate(stream, fields, j)
+	_, _, code, err := streamAggregate(stream, fields, j)
 	if err == nil || code != "AGGREGATE_FAILED" || !errors.Is(err, aggregate.ErrNotStreamable) {
 		t.Fatalf("want a typed AGGREGATE_FAILED wrapping ErrNotStreamable, got %q %v", code, err)
 	}

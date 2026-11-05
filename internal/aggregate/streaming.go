@@ -420,14 +420,75 @@ func (s *StreamingAggregator) Finish() (*frame.Frame, error) {
 	return out, nil
 }
 
+// Fields is the schema of the grouped output.
+func (s *StreamingAggregator) Fields() []frame.Field { return s.fields }
+
+// FinishStream ends the input and yields the grouped rows a partition at a
+// time, in partition order, each partition's groups in the order their first
+// rows were fed, as soon as that partition's whole-group accumulators have
+// run. Finish gives the same rows merged into one frame ordered by first row
+// across partitions; a consumer that writes a table takes this form, because
+// a table has no row order and the write then overlaps the finishing, which
+// for a wide aggregate (median, percentile_approx, listagg over five million
+// rows) is a quarter of the run and ends with one wide column's encode.
+// The order of the whole depends on the partition count, so two machines may
+// write the same rows in a different order; the rows, and the order within
+// a partition, are deterministic.
+func (s *StreamingAggregator) FinishStream() frame.Stream {
+	return func(yield func(*frame.Frame, error) bool) {
+		s.Close()
+		parts := make([]*partition, len(s.workers))
+		for b, w := range s.workers {
+			parts[b] = w.pt
+		}
+		done, wg := s.startFinish()
+		defer wg.Wait() // a consumer that stops early still lets the pool end
+		for b, pt := range parts {
+			<-done[b]
+			if len(pt.keys) == 0 {
+				continue
+			}
+			order := make([]ref, len(pt.keys))
+			for g := range pt.keys {
+				order[g] = ref{int32(b), int32(g), pt.firstRow[g]}
+			}
+			out := frame.NewSized(s.fields, len(order))
+			vals := make([]int64, len(order))
+			nulls := make([]bool, len(order))
+			s.emitKeys(out, order)
+			if err := emitSpecs(out, parts, order, s.plan, s.specs, s.in, s.fields, s.specIdx, len(s.keyIdx), vals, nulls); err != nil {
+				yield(nil, err)
+				return
+			}
+			if !yield(out, nil) {
+				return
+			}
+		}
+	}
+}
+
 // finishShards runs the accumulators that answer from a whole group, a shard
 // at a time on the pool, largest first so the last to finish is a small one.
 func (s *StreamingAggregator) finishShards() {
-	order := make([]*streamWorker, len(s.workers))
-	copy(order, s.workers)
-	sort.SliceStable(order, func(i, j int) bool { return order[i].rows > order[j].rows })
+	_, wg := s.startFinish()
+	wg.Wait()
+}
+
+// startFinish is finishShards on the pool, returning a channel per worker
+// that is closed when that worker's shard is finished, and the group to wait
+// on for all of them.
+func (s *StreamingAggregator) startFinish() ([]chan struct{}, *sync.WaitGroup) {
+	done := make([]chan struct{}, len(s.workers))
+	for i := range done {
+		done[i] = make(chan struct{})
+	}
+	order := make([]int, len(s.workers))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool { return s.workers[order[i]].rows > s.workers[order[j]].rows })
 	var next atomic.Int64
-	var wg sync.WaitGroup
+	wg := &sync.WaitGroup{}
 	for g := 0; g < s.nw; g++ {
 		wg.Add(1)
 		go func() {
@@ -437,11 +498,13 @@ func (s *StreamingAggregator) finishShards() {
 				if i >= len(order) {
 					return
 				}
-				order[i].pt.finish()
+				w := order[i]
+				s.workers[w].pt.finish()
+				close(done[w])
 			}
 		}()
 	}
-	wg.Wait()
+	return done, wg
 }
 
 // emitKeys writes the key columns: each group's key is decoded by the worker

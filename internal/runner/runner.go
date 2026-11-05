@@ -525,14 +525,13 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				// The grouping is fed the rows as they arrive, filtered in
 				// the same pass that prepares them; the join's output is
 				// never held. See streamAggregate.
-				result, code, err := streamAggregate(out, fields, j)
+				grouped, outFields, code, err := streamAggregate(out, fields, j)
 				if err != nil {
 					return failGate(res, started, &gateFailure{code, err})
 				}
-				done := materialised(result)
+				done := streaming(outFields, grouped)
 				watch(opts.Progress, j.Name, done)
 				nodes[j.Name] = done
-				res.Nodes[j.Name] = result.NumRows()
 				continue
 			}
 			filters := j.Filters

@@ -29,19 +29,19 @@ var streamAggregates = true
 //
 // The returned code names the failure when there is one: the stream's own
 // errors keep the code the stage that produced them would have had.
-func streamAggregate(in frame.Stream, fields []frame.Field, j contract.Join) (*frame.Frame, string, error) {
+func streamAggregate(in frame.Stream, fields []frame.Field, j contract.Join) (frame.Stream, []frame.Field, string, error) {
 	specs := make([]aggregate.Spec, len(j.Aggregates))
 	for i, a := range j.Aggregates {
 		specs[i] = aggregateSpec(a)
 	}
 	agg, err := aggregate.NewStreamingAggregator(fields, j.GroupBy, specs, 0)
 	if err != nil {
-		return nil, "AGGREGATE_FAILED", err
+		return nil, nil, "AGGREGATE_FAILED", err
 	}
 	defer agg.Close()
 	keep, err := filterFunc(fields, j.Filters)
 	if err != nil {
-		return nil, "FILTER_FAILED", err
+		return nil, nil, "FILTER_FAILED", err
 	}
 
 	// The first few batches pulled are kept so a refusal in them can be
@@ -91,7 +91,7 @@ func streamAggregate(in frame.Stream, fields []frame.Field, j contract.Join) (*f
 			break
 		}
 		if err := agg.FeedPrepared(r); err != nil {
-			return nil, "AGGREGATE_FAILED", err
+			return nil, nil, "AGGREGATE_FAILED", err
 		}
 		if fed++; fed == retainBatches {
 			rec.release()
@@ -105,35 +105,39 @@ func streamAggregate(in frame.Stream, fields []frame.Field, j contract.Join) (*f
 		switch {
 		case errors.As(upstream, &ae) && errors.Is(ae.err, aggregate.ErrNotStreamable) && rec.held():
 			log.Printf("aggregate %s: streaming refused (%v); grouping the collected rows on the frame path", j.Name, ae.err)
-			return fallbackAggregate(rec, next, keep, fields, j, specs)
+			f, code, err := fallbackAggregate(rec, next, keep, fields, j, specs)
+			if err != nil {
+				return nil, nil, code, err
+			}
+			return frame.Of(f), f.Fields, "", nil
 		case errors.As(upstream, &ae) && errors.Is(ae.err, aggregate.ErrNotStreamable):
-			return nil, "AGGREGATE_FAILED", fmt.Errorf("aggregate %s: streaming refused after %d batches, past the %d the frame-path fallback holds: %w",
+			return nil, nil, "AGGREGATE_FAILED", fmt.Errorf("aggregate %s: streaming refused after %d batches, past the %d the frame-path fallback holds: %w",
 				j.Name, fed, retainBatches, ae.err)
 		case errors.As(upstream, &ae):
-			return nil, "AGGREGATE_FAILED", ae.err
+			return nil, nil, "AGGREGATE_FAILED", ae.err
 		case errors.As(upstream, &fe):
-			return nil, "FILTER_FAILED", fe.err
+			return nil, nil, "FILTER_FAILED", fe.err
 		case errors.As(upstream, &gf):
-			return nil, gf.code, upstream
+			return nil, nil, gf.code, upstream
 		case errors.As(upstream, &exceeded):
-			return nil, "MEMORY_BUDGET_EXCEEDED", upstream
+			return nil, nil, "MEMORY_BUDGET_EXCEEDED", upstream
 		case j.Type != "passthrough":
-			return nil, "JOIN_FAILED", upstream
+			return nil, nil, "JOIN_FAILED", upstream
 		}
-		return nil, "READ_FAILED", upstream
+		return nil, nil, "READ_FAILED", upstream
 	}
-	result, err := agg.Finish()
-	if err != nil {
-		return nil, "AGGREGATE_FAILED", err
-	}
-	// HAVING reads the grouped output, so it runs here and can name an
-	// aggregate's alias.
+	// The groups come out a partition at a time, as each is finished, so the
+	// node downstream (a target, usually) works while the rest finish. HAVING
+	// reads the grouped output, so it runs here and can name an aggregate's
+	// alias; it is a row's own question, so per batch is the same answer.
+	out := agg.FinishStream()
 	if len(j.Having) > 0 {
-		if result, err = applyFilters(result, j.Having); err != nil {
-			return nil, "HAVING_FAILED", err
+		var err error
+		if out, err = filterStream(agg.Fields(), out, j.Having); err != nil {
+			return nil, nil, "HAVING_FAILED", err
 		}
 	}
-	return result, "", nil
+	return out, agg.Fields(), "", nil
 }
 
 // aggregateError marks an error raised by the aggregate's own stage, so it is
