@@ -26,7 +26,8 @@ import (
 // zero-copy wrapping of the frame's columns, row groups sized by bytes. What is
 // Iceberg's is only the file's place and schema (the table's data location and
 // field ids) and the commit, which is ONE transaction that adds the finished
-// files by path.
+// files by path. The merge paths (merge, scd2, the CDC sink) write the same way
+// through the same writers: see mergewrite.go.
 //
 // iceberg-go's own write (Transaction.Append / Overwrite) is a single rolling
 // writer on one goroutine, fed by a record reader that builds every batch as
@@ -128,7 +129,8 @@ func planFast(ctx context.Context, tbl *icetable.Table, fields []frame.Field) (*
 // strings only. The table's write.parquet.compression-codec and
 // write.parquet.compression-level override the codec and level, as they do for
 // every other Iceberg writer, so a table is never written with two defaults:
-// iceberg-go's paths (merge, scd2, the CDC sink, compaction) are zstd -1 too.
+// iceberg-go's own writer, which the paths that cannot write directly still
+// use (a frame that does not fit the table as it stands), is zstd -1 too.
 // Plain Parquet targets stay snappy (parquetProps).
 func icebergParquetProps(fields []frame.Field, tp iceberg.Properties) (*parquet.WriterProperties, bool) {
 	var codec compress.Compression
@@ -151,12 +153,29 @@ func icebergParquetProps(fields []frame.Field, tp iceberg.Properties) (*parquet.
 		parquet.WithCompressionLevel(tp.GetInt(icetable.ParquetCompressionLevelKey, icetable.ParquetCompressionLevelDefault)),
 		parquet.WithDictionaryDefault(false),
 	}
-	for _, fl := range fields {
-		if fl.Kind == frame.KindString {
-			opts = append(opts, parquet.WithDictionaryFor(fl.Name, true))
+	if stringDictionary(codec) {
+		for _, fl := range fields {
+			if fl.Kind == frame.KindString {
+				opts = append(opts, parquet.WithDictionaryFor(fl.Name, true))
+			}
 		}
 	}
 	return parquet.NewWriterProperties(opts...), true
+}
+
+// stringDictionary says whether string columns are dictionary-encoded. Under
+// zstd a dictionary is built, hashed against and then compressed anyway, and
+// measured not to pay (see docs/RIVALS.md, writer defaults); under the cheaper
+// codecs it shrinks the file and is kept. SNOOK_ICEBERG_STRDICT=1 or 0 forces
+// it either way.
+func stringDictionary(codec compress.Compression) bool {
+	switch os.Getenv("SNOOK_ICEBERG_STRDICT") {
+	case "1":
+		return true
+	case "0":
+		return false
+	}
+	return codec != compress.Codecs.Zstd
 }
 
 // icebergFiles is what a direct write produced.
@@ -232,7 +251,7 @@ func (w *fileWorker) close() error {
 // `writers` parallel writers, each dealt batches round-robin as the Parquet
 // target deals them. On failure every file written is removed.
 func (p *fastPlan) writeFiles(ctx context.Context, batches frame.Stream, writers int) (*icebergFiles, error) {
-	writers = max(writers, 1)
+	writers = icebergWriters(writers)
 	run := uuid.NewString()
 	ws := make([]*fileWorker, writers)
 	queues := make([]chan *frame.Frame, writers)
@@ -389,4 +408,24 @@ func (p *fastPlan) writersFor(n int) int {
 
 // defaultFastWriters is the writer count for a frame already in memory (the
 // merge and the collected-frame path), which have no --target-writers to ask.
-var defaultFastWriters = min(runtime.GOMAXPROCS(0), 4)
+var defaultFastWriters = defaultIcebergWriters()
+
+// defaultIcebergWriters is the data files an Iceberg target writes at once when
+// --target-writers is not given: half the cores, at most eight. An Iceberg
+// table promises no row order, so unlike a CSV or Parquet file target it does
+// not need the single writer. Measured at one million rows on twelve cores
+// (docs/RIVALS.md, writer defaults): scalar_wide 1960 ms with one writer, 695
+// with four, 585 with six, 558 with eight; quality_gate 165, 70, 56, 54. Six
+// is where the wall time has nearly stopped falling and the resident set has
+// not yet reached what eight and twelve cost.
+func defaultIcebergWriters() int {
+	return max(1, min(runtime.GOMAXPROCS(0)/2, 8))
+}
+
+// icebergWriters resolves a requested writer count: zero asks for the default.
+func icebergWriters(requested int) int {
+	if requested <= 0 {
+		return defaultIcebergWriters()
+	}
+	return requested
+}

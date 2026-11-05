@@ -610,12 +610,36 @@ func (s *CDCSink) AppendSnapshot(ctx context.Context, driver string, f *frame.Fr
 	if prepared, err = alignToTable(prepared, s.tbl.Schema(), ""); err != nil {
 		return err
 	}
-	rdr := newFrameBatches(prepared, writeBatchRows)
-	defer rdr.Release()
 	txn := s.tbl.NewTransaction()
 	// An empty watermark: until the snapshot completes the table has no position.
 	snapProps, _ := s.props(driver, nil)
 	snapProps[CDCSnapshotProperty(s.block)] = "in-progress"
+	// A batch that fits the table as it stands is written by the direct
+	// writers and added by path, in the one commit that carries the props.
+	if plan, ok := planFast(ctx, s.tbl, prepared.Fields); ok {
+		pool := newFilePool(plan, plan.writersFor(prepared.NumRows()))
+		defer pool.abort()
+		for b := range frameStream(prepared, plan.rowGroup) {
+			if err := pool.write(b); err != nil {
+				return fmt.Errorf("WRITE_FAILED: snapshot append: %v", err)
+			}
+		}
+		files, err := pool.finish()
+		if err != nil {
+			return err
+		}
+		if err := txn.AddFiles(ctx, files.paths, snapProps, true); err != nil {
+			plan.remove(files.paths)
+			return fmt.Errorf("WRITE_FAILED: snapshot append: %v", err)
+		}
+		if _, err := txn.Commit(ctx); err != nil {
+			plan.remove(files.paths)
+			return fmt.Errorf("WRITE_FAILED: %v", err)
+		}
+		return s.Reload(ctx)
+	}
+	rdr := newFrameBatches(prepared, writeBatchRows)
+	defer rdr.Release()
 	if err := txn.Append(ctx, rdr, snapProps); err != nil {
 		return fmt.Errorf("WRITE_FAILED: snapshot append: %v", err)
 	}

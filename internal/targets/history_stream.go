@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"iter"
+	"math"
 	"runtime"
 	"strings"
 	"sync"
@@ -163,6 +164,7 @@ func WriteIcebergStream(ctx context.Context, cat icecatalog.Catalog, t contract.
 			return nil, err
 		}
 		spec.Workers = mergeWorkers
+		spec.Writers = icebergWriters(writers)
 		incoming := func(yield func(*frame.Frame, error) bool) {
 			for b, err := range batches {
 				if err != nil {
@@ -303,13 +305,38 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 	parts := historyParts(budget, ceiling)
 	batchRows := spillBatch(ceiling)
 
-	// The incoming side, partitioned by key as it arrives.
-	inRun, err := spill.NewRun(budget.Dir, "incoming", parts, fields, batchRows)
-	if err != nil {
-		return nil, err
+	// A first load holds what arrives and writes it as it goes (firstload.go)
+	// for as long as it fits; the partitioned merge below is for the rest.
+	plan := fastMergePlan(ctx, tbl, fields, encoding, spec)
+	var (
+		fl        *firstLoad
+		holdLimit int64
+	)
+	if plan != nil && tbl.CurrentSnapshot() == nil {
+		if holdLimit = mergeHold(budget); holdLimit > 0 {
+			fl = newFirstLoad(tbl, plan, spec)
+			defer func() {
+				if fl != nil {
+					fl.release()
+				}
+			}()
+		}
 	}
-	defer inRun.Close()
+
+	// The incoming side, partitioned by key as it arrives.
+	var inRun *spill.Run
+	openInRun := func() error {
+		var err error
+		inRun, err = spill.NewRun(budget.Dir, "incoming", parts, fields, batchRows)
+		return err
+	}
+	defer func() {
+		if inRun != nil {
+			inRun.Close()
+		}
+	}()
 	var received, inBytes int64
+	endIn := stage("incoming spill")
 	for b, err := range incoming {
 		if err != nil {
 			return nil, err
@@ -318,20 +345,66 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 		// been consumed, so it is accumulated here rather than estimated: the
 		// worker count is divided out of it below.
 		inBytes += b.Bytes()
-		for r := 0; r < b.NumRows(); r++ {
-			p := 0
-			if sig, ok := rowKey(b, spec.Keys, r); ok {
-				p = partOf(sig, parts)
+		if fl != nil {
+			if fl.bytes+b.Bytes() <= holdLimit {
+				if err := fl.add(b); err != nil {
+					return nil, err
+				}
+				received += int64(b.NumRows())
+				continue
 			}
-			if err := inRun.Append(p, b, r, received); err != nil {
+			// Too much to hold: what is held goes to the spill, and the load
+			// takes the partitioned merge.
+			if err := openInRun(); err != nil {
 				return nil, err
 			}
-			received++
+			var base int64
+			for _, h := range fl.held {
+				lists, err := splitByKey(h, spec.Keys, parts)
+				if err != nil {
+					return nil, err
+				}
+				if err := appendByKey(inRun, h, lists, base); err != nil {
+					return nil, err
+				}
+				base += int64(h.NumRows())
+			}
+			fl.release()
+			fl = nil
+		}
+		if inRun == nil {
+			if err := openInRun(); err != nil {
+				return nil, err
+			}
+		}
+		lists, err := splitByKey(b, spec.Keys, parts)
+		if err != nil {
+			return nil, err
+		}
+		if err := appendByKey(inRun, b, lists, received); err != nil {
+			return nil, err
+		}
+		received += int64(b.NumRows())
+	}
+	if fl != nil {
+		endIn("rows", received)
+		if received == 0 {
+			return res, nil
+		}
+		held := fl
+		fl = nil
+		defer held.release()
+		return res, held.commit(ctx, encoding, fields, res)
+	}
+	if inRun == nil {
+		if err := openInRun(); err != nil {
+			return nil, err
 		}
 	}
 	if err := inRun.Seal(); err != nil {
 		return nil, err
 	}
+	endIn("rows", received)
 	if received == 0 {
 		return res, nil
 	}
@@ -346,7 +419,8 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 	var openRun *spill.Run
 	var openFields []frame.Field
 	var openBytes int64
-	err = sources.ScanTableBatches(ctx, tbl, filter, func(open *frame.Frame) error {
+	endOpen := stage("open scan+spill")
+	err = scanOpenRows(ctx, tbl, filter, spec, func(open *frame.Frame) error {
 		openBytes += open.Bytes()
 		if openRun == nil {
 			openFields = open.Fields
@@ -355,14 +429,14 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 				return err
 			}
 		}
-		for r := 0; r < open.NumRows(); r++ {
-			sig, ok := rowKey(open, spec.Keys, r)
-			if !ok {
-				continue
-			}
-			if err := openRun.Append(partOf(sig, parts), open, r, 0); err != nil {
-				return err
-			}
+		// A row with no usable key lands in partition 0 and is ignored there,
+		// as the merge ignores it everywhere.
+		lists, err := splitByKey(open, spec.Keys, parts)
+		if err != nil {
+			return err
+		}
+		if err := appendByKey(openRun, open, lists, 0); err != nil {
+			return err
 		}
 		return nil
 	})
@@ -375,14 +449,29 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 			return nil, err
 		}
 	}
+	endOpen("bytes", openBytes)
 
 	// The partitions, merged several at a time: each holds its incoming half,
 	// its open half, the rows it writes to disk and the rows it supersedes.
-	outRun, err := spill.NewRun(budget.Dir, "out", parts, fields, batchRows)
-	if err != nil {
-		return nil, err
+	//
+	// A merge whose rows fit the table as it stands writes them as data files
+	// straight from the workers that merged them (mergewrite.go), through
+	// the parallel writers, and commits the files by path. Otherwise they are
+	// spilled and read back into iceberg-go's writer.
+	var (
+		outRun *spill.Run
+		pool   *filePool
+	)
+	if plan != nil {
+		pool = newFilePool(plan, spec.writers(plan, math.MaxInt))
+		defer pool.abort()
+	} else {
+		outRun, err = spill.NewRun(budget.Dir, "out", parts, fields, batchRows)
+		if err != nil {
+			return nil, err
+		}
+		defer outRun.Close()
 	}
-	defer outRun.Close()
 	workers := mergeWorkers(spec.Workers, ceiling, budget, (inBytes+openBytes)/int64(parts))
 	res.Workers = workers
 	res.Partitions = parts
@@ -431,6 +520,7 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 		mu.Unlock()
 	}
 
+	endMerge := stage("partition merge")
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
 		go func() {
@@ -471,11 +561,20 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 				// A partition's rows go to that partition's file, which no
 				// other worker writes to, and the index is only a row number:
 				// the reader hands the partitions back in turn and ignores it.
-				for r := 0; r < out.NumRows(); r++ {
-					if err := outRun.Append(p, out, r, written.Add(1)-1); err != nil {
+				if pool != nil {
+					if err := pool.write(out); err != nil {
 						inFlight.Add(-held)
 						fail(err)
 						return
+					}
+					written.Add(int64(out.NumRows()))
+				} else {
+					for r := 0; r < out.NumRows(); r++ {
+						if err := outRun.Append(p, out, r, written.Add(1)-1); err != nil {
+							inFlight.Add(-held)
+							fail(err)
+							return
+						}
 					}
 				}
 				if mine == nil {
@@ -501,12 +600,15 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 		}()
 	}
 	wg.Wait()
+	endMerge("parts", parts, "workers", workers)
 	if first != nil {
 		return nil, first
 	}
 	peak := peakBytes.Load()
-	if err := outRun.Seal(); err != nil {
-		return nil, err
+	if outRun != nil {
+		if err := outRun.Seal(); err != nil {
+			return nil, err
+		}
 	}
 	if supersede == nil {
 		supersede = frame.New(fields)
@@ -526,6 +628,10 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 	res.RowsUnchanged = counts.Unchanged
 	if written.Load() == 0 {
 		return res, nil
+	}
+
+	if pool != nil {
+		return res, commitMergeFast(ctx, tbl, plan, pool, encoding, supersede, spec, res)
 	}
 
 	rdr := newSpillBatches(outRun, fields)
@@ -550,6 +656,9 @@ func (c *historyCounts) add(o historyCounts) {
 // share its keys, both resident: the whole merge for a small table, one
 // partition of it for a large one.
 func historyMergeFrames(incoming, open *frame.Frame, spec MergeSpec) (*frame.Frame, *frame.Frame, historyCounts, error) {
+	if open.NumRows() == 0 {
+		return historyIncomingOnly(incoming, open.Fields, spec)
+	}
 	starts, err := startsByKey(incoming, spec)
 	if err != nil {
 		return nil, nil, historyCounts{}, err

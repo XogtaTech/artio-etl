@@ -107,8 +107,9 @@ func main() {
 		"connections one table is read over; 0 or 1 keeps one connection. Reading "+
 			"over several parallelises the read and gives up the order rows arrive in")
 	targetWriters := fs.Int("target-writers", 0,
-		"part files a target writes at once; 0 or 1 keeps one file. Writing several "+
-			"parallelises the encoding and gives up the output's global row order")
+		"part files a target writes at once. 0 is the default: half the cores, at most "+
+			"eight, for an Iceberg table, and one file for any other target; 1 keeps one file. "+
+			"Writing several parallelises the encoding and gives up the output's global row order")
 	mergeWorkers := fs.Int("merge-workers", 0,
 		"key partitions a streamed history merge merges at once; 0 divides the machine "+
 			"within -memory, since each one holds a partition of both sides. 1 is the serial merge")

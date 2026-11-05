@@ -1228,9 +1228,43 @@ Still to do, in order:
 
 Plain Parquet targets are written with Snappy and a dictionary for string
 columns only. Iceberg targets are written with zstd at level -1 (iceberg-go's
-default, klauspost's default speed) and the same string-only dictionary on the
-engine's own writers; the iceberg-go paths (merge, scd2, the CDC sink and
-compaction) also default to zstd -1. The table properties
+default, klauspost's default speed) and, under zstd, no dictionary for any
+column; a table whose codec property is snappy keeps the string dictionary.
+Merge, scd2 and the CDC sink write their data files through the same engine
+writers when the frame fits the table as it stands (internal/targets/mergewrite.go),
+and through iceberg-go (zstd -1 too) when it does not. The table properties
 `write.parquet.compression-codec` and `write.parquet.compression-level`
 override the default for every writer. Iceberg zstd files are about 2.3x
 smaller than the Snappy ones (see internal/targets/icefast.go).
+
+Measured at one million rows on this twelve-core box (Iceberg zstd targets,
+four writers, median of five runs after a warm-up):
+
+| shape | string dictionary | none | output, dictionary | output, none |
+|---|---:|---:|---:|---:|
+| scalar_wide | 1005-1027 ms | 696-704 ms | 107.6 MB | 89.5 MB |
+| quality_gate | 84 ms | 69 ms | 9.4 MB | 9.1 MB |
+| ebcdic_ingest (engine document) | 816-837 ms | 742-761 ms | 18.5 MB | 14.4 MB |
+
+zstd already finds the repeats a dictionary would, so the dictionary is more
+work for a larger file; `SNOOK_ICEBERG_STRDICT=1` forces it back.
+
+`--target-writers 0` (the default) writes an Iceberg table with half the cores,
+at most eight (six here), and any other target with one file; `1` keeps one
+file everywhere. Wall and peak RSS at one million rows (median of five):
+
+| shape | 1 writer | 4 | 6 | 8 | 12 |
+|---|---:|---:|---:|---:|---:|
+| scalar_wide ms / MB | 1960 / 1840 | 695 / 2640 | 585 / 2970 | 558 / 2950 | 546 / 3180 |
+| quality_gate ms / MB | 165 / 355 | 70 / 587 | 56 / 770 | 54 / 835 | 55 / 1000 |
+| filter_heavy ms / MB | 46 / 280 | 44 / 325 | 43 / 295 | 43 / 300 | 44 / 315 |
+| window_wide ms / MB | 75 / 450 | 49 / 630 | 49 / 635 | 46 / 750 | 47 / 800 |
+
+Six takes nearly all of the gain of eight; eight and twelve cost 12-70% more
+resident memory on the shapes that write the most.
+
+Cutting a file's first row group early (a sixteenth of a full group, doubling)
+so a small output is encoded while its input is still arriving was measured
+and not adopted: filter_heavy and join_window_agg at 1M and 5M, with one, two,
+four and six writers, differed by under 2 ms, and a single-writer file grew
+17%.

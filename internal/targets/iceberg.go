@@ -37,7 +37,6 @@ import (
 	icetable "github.com/apache/iceberg-go/table"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/sources"
 )
 
 // Retention says what a merge is allowed to do to the versions already there.
@@ -101,6 +100,9 @@ type MergeSpec struct {
 	// the count and a stated ceiling has to survive it. One is the serial
 	// merge, and the two produce the same table.
 	Workers int
+	// Writers is how many data files the merge writes at once on the direct
+	// write path. Zero means the default for a frame in memory.
+	Writers int
 
 	// TrackedColumns are the columns whose change opens a new version. Empty
 	// means every non-metadata column is tracked.
@@ -383,6 +385,21 @@ func MergeIceberg(ctx context.Context, tbl *icetable.Table, f *frame.Frame, spec
 		return res, nil
 	}
 
+	// A frame that fits the table as it stands is written by the parallel
+	// writers and committed by path, once (mergewrite.go).
+	if plan := fastMergePlan(ctx, tbl, toWrite.Fields, encoding, spec); plan != nil {
+		pool := newFilePool(plan, spec.writers(plan, toWrite.NumRows()))
+		defer pool.abort()
+		endW := stage("data-file write")
+		for b := range frameStream(toWrite, plan.rowGroup) {
+			if err := pool.write(b); err != nil {
+				return res, fmt.Errorf("WRITE_FAILED: %v", err)
+			}
+		}
+		endW("rows", toWrite.NumRows())
+		return res, commitMergeFast(ctx, tbl, plan, pool, encoding, supersede, spec, res)
+	}
+
 	rdr := newFrameBatches(toWrite, writeBatchRows)
 	defer rdr.Release()
 	switch encoding {
@@ -391,6 +408,14 @@ func MergeIceberg(ctx context.Context, tbl *icetable.Table, f *frame.Frame, spec
 	default:
 		return res, copyOnWrite(ctx, tbl, supersede, rdr, spec)
 	}
+}
+
+// writers is how many files this merge writes at once for rows rows.
+func (s MergeSpec) writers(p *fastPlan, rows int) int {
+	if s.Writers > 0 {
+		return s.Writers
+	}
+	return p.writersFor(rows)
 }
 
 // commitProps commits table properties alone: a merge that changed no row
@@ -456,6 +481,7 @@ func copyOnWrite(ctx context.Context, tbl *icetable.Table, incoming *frame.Frame
 			return fmt.Errorf("WRITE_FAILED: truncate: %v", err)
 		}
 	}
+	endOW := stage("cow overwrite (rewrite+write)")
 	if rdr == nil {
 		// Nothing to write back: the keys the batch names are removed.
 		if err := txn.Delete(ctx, filter, spec.SnapshotProps); err != nil {
@@ -469,14 +495,17 @@ func copyOnWrite(ctx context.Context, tbl *icetable.Table, incoming *frame.Frame
 			return err
 		}
 	}
+	endOW()
 	if len(spec.TableProps) > 0 {
 		if err := txn.SetProperties(spec.TableProps); err != nil {
 			return fmt.Errorf("WRITE_FAILED: %v", err)
 		}
 	}
+	endC := stage("commit")
 	if _, err := txn.Commit(ctx); err != nil {
 		return fmt.Errorf("WRITE_FAILED: %v", err)
 	}
+	endC()
 	return nil
 }
 
@@ -520,10 +549,12 @@ func mergeOnRead(ctx context.Context, tbl *icetable.Table, incoming *frame.Frame
 		// snapshot changed nothing. There is then no delete to write, and an
 		// equality delete over zero rows is not an empty delete — the writer
 		// refuses a record with no rows at all.
+		endEq := stage("mor equality-delete write")
 		deletes, err = txn.WriteEqualityDeletes(ctx, fieldIDs, oneBatch(keyRec))
 		if err != nil {
 			return fmt.Errorf("WRITE_FAILED: equality deletes: %v", err)
 		}
+		endEq()
 	}
 	res.DeleteFiles = len(deletes)
 
@@ -543,21 +574,25 @@ func mergeOnRead(ctx context.Context, tbl *icetable.Table, incoming *frame.Frame
 	}
 
 	if rdr != nil {
+		endA := stage("mor append (data write)")
 		if err := txn.Append(ctx, rdr, spec.SnapshotProps); err != nil {
 			return fmt.Errorf("WRITE_FAILED: %v", err)
 		}
 		if err := rdr.Err(); err != nil {
 			return fmt.Errorf("WRITE_FAILED: %v", err)
 		}
+		endA()
 	}
 	if len(spec.TableProps) > 0 {
 		if err := txn.SetProperties(spec.TableProps); err != nil {
 			return fmt.Errorf("WRITE_FAILED: %v", err)
 		}
 	}
+	endC := stage("commit")
 	if _, err := txn.Commit(ctx); err != nil {
 		return fmt.Errorf("WRITE_FAILED: %v", err)
 	}
+	endC()
 	return nil
 }
 
@@ -901,17 +936,16 @@ func closeAndInsert(ctx context.Context, tbl *icetable.Table, incoming *frame.Fr
 	// cannot be pushed into a predicate. Finding what is not there means
 	// reading every open row. That read is the floor for snapshot sources and
 	// no pushdown can lower it.
+	if tbl.CurrentSnapshot() == nil {
+		// No open row can exist, so nothing is closed: the first load of a
+		// table is its incoming rows (firstload.go).
+		return historyIncomingOnly(incoming, incoming.Fields, spec)
+	}
 	var (
 		filter iceberg.BooleanExpression
 		err    error
 	)
 	switch {
-	case tbl.CurrentSnapshot() == nil:
-		// A table with no snapshot holds no open row to close. Nothing to
-		// read, so no predicate to build — which on the first load of a large
-		// dimension is the difference between a merge and a ten-million-term
-		// expression.
-		filter = iceberg.AlwaysFalse{}
 	case spec.Completeness == Snapshot:
 		filter = spec.openRow()
 	default:
@@ -952,7 +986,8 @@ func closeAndInsert(ctx context.Context, tbl *icetable.Table, incoming *frame.Fr
 	// merge keeps of them is the rows it closes, not the table. Held whole, ten
 	// million open rows beside the ten million incoming ones was what a pod
 	// could not hold and a laptop did not notice.
-	err = sources.ScanTableBatches(ctx, tbl, filter, func(open *frame.Frame) error {
+	endScan := stage("closeAndInsert scan of open rows")
+	err = scanOpenRows(ctx, tbl, filter, spec, func(open *frame.Frame) error {
 		if supersede == nil {
 			supersede = frame.New(open.Fields)
 		}
@@ -1013,6 +1048,7 @@ func closeAndInsert(ctx context.Context, tbl *icetable.Table, incoming *frame.Fr
 		}
 		return nil
 	})
+	endScan("closed", counts.Closed)
 	if err != nil {
 		return nil, nil, historyCounts{}, err
 	}

@@ -284,17 +284,19 @@ func withHistoryColumns(f *frame.Frame, load contract.Load) (*frame.Frame, error
 	for _, e := range add {
 		fields = append(fields, e.field)
 	}
-	out := frame.NewSized(fields, f.NumRows())
-	row := make([]frame.Value, len(f.Fields))
-	for r := 0; r < f.NumRows(); r++ {
-		f.RowInto(r, row)
-		full := append(append([]frame.Value{}, row...), make([]frame.Value, 0, len(add))...)
-		for _, e := range add {
-			full = append(full, e.value)
-		}
-		if err := out.Append(full); err != nil {
-			return nil, err
-		}
+	// The columns the frame has are shared, not copied cell by cell; each
+	// added column is one value repeated.
+	n := f.NumRows()
+	cols := make([]*frame.Column, 0, len(fields))
+	for i := range f.Fields {
+		cols = append(cols, f.Col(i).View())
 	}
-	return out, nil
+	for _, e := range add {
+		c := frame.NewColumnFor(e.field, n)
+		for r := 0; r < n; r++ {
+			c.Append(e.value)
+		}
+		cols = append(cols, c)
+	}
+	return frame.NewFromColumns(fields, cols), nil
 }
