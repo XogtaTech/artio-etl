@@ -5,6 +5,7 @@ go 1.26.8
 require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.48.0
 	github.com/XogtaTech/snook-catalog v0.0.0-00010101000000-000000000000
+	github.com/XogtaTech/snook-decode v0.0.0
 	github.com/XogtaTech/snook-secrets v0.0.0
 	github.com/ajitpratap0/GoSQLX v1.14.0
 	github.com/alexbrainman/odbc v0.0.0-20250601004241-49e6b2bc0cf0
@@ -21,6 +22,7 @@ require (
 	github.com/sijms/go-ora/v2 v2.9.0
 	github.com/snowflakedb/gosnowflake v1.19.1
 	github.com/trinodb/trino-go-client v0.333.0
+	github.com/xogtatech/gomainframe v1.0.4
 	github.com/xeipuuv/gojsonschema v1.2.0
 	go.mongodb.org/mongo-driver/v2 v2.9.3
 	golang.org/x/oauth2 v0.36.0
@@ -231,3 +233,7 @@ replace github.com/XogtaTech/snook-secrets => ../snook/snook-secrets
 replace github.com/apache/iceberg-go => ../snook/third_party/iceberg-go
 
 replace github.com/XogtaTech/snook-catalog => ../snook/snook-catalog
+
+replace github.com/XogtaTech/snook-decode => ../snook/snook-decode
+
+replace github.com/xogtatech/gomainframe => ../mainframego
