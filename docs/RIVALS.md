@@ -1095,7 +1095,7 @@ but they are not strictly "no slower"; the other three are faster.
 4 November 2026. The Go engine, the PySpark engine on Spark 4.2, DuckDB and Polars
 over thirteen shapes at 5M rows, including Spark as a measured engine and the
 first Postgres, EBCDIC, Iceberg-merge and quality-gate shapes. Full write-up:
-`docs/COMPARISON-20261104.md`; raw numbers `docs/rivals-5m-20261104.tsv`;
+`docs/COMPARISON-20261104-history.md`; raw numbers `docs/rivals-5m-20261104.tsv`;
 harness `scripts/rivals5m_run.sh`, documents `bench/rivals5m/docs/`.
 
 (Superseded for the Go engine's standing by the sixth measurement below; the paragraph is the round as first measured.)
@@ -1134,8 +1134,8 @@ fix. The whole round was re-run on an idle machine with every binary built from 
 the run script now rebuilds on every run). All 42 comparisons in the two `match.tsv`
 files are MATCH (three of them EBCDIC lines from the discarded first pass of that shape;
 the approx_count_distinct and evidence-column exclusions are as before). Full write-up,
-tables with RSS and the per-commit mechanisms: the "Seventh measurement" section at the
-top of `docs/COMPARISON-20261104.md`; rows in `docs/rivals-5m-20261104.tsv` (`round` = 7).
+tables with RSS and the per-commit mechanisms: the published write-up is
+`docs/COMPARISON-20261104.md`; rows in `docs/rivals-5m-20261104.tsv` (`round` = 7).
 
 Median ms, Go in the sixth measurement and now, with Go's ratio to DuckDB:
 
@@ -1190,7 +1190,7 @@ machine (REPS=4, medians of the last three, all four engines in the same session
 new `snook-extract` binary). Every one of the 36 output comparisons is MATCH (the
 approx_count_distinct errors and the DuckDB/Polars evidence-column exclusions are as in
 the fifth round). Full write-up, tables with RSS and the per-commit mechanisms: the
-"Sixth measurement" section at the top of `docs/COMPARISON-20261104.md`; rows in
+"Sixth measurement" section of `docs/COMPARISON-20261104-history.md`; rows in
 `docs/rivals-5m-20261104.tsv` (new `round` column, 5 or 6).
 
 Median ms, Go before (fifth round) and now, with Go's ratio to DuckDB:
