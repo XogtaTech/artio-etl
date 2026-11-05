@@ -90,7 +90,7 @@ func (c countingFile) ReadAt(p []byte, off int64) (int, error) {
 // faster (fewer hand-offs, less per-batch overhead) and cost memory in
 // proportion; 131072 is iceberg-go's own default. A variable only so a test
 // can make batches smaller than a row group.
-var fastBatchRows = 1 << 17
+var fastBatchRows = envInt("SNOOK_FAST_BATCH_ROWS", 1<<17)
 
 const (
 	// fastAhead is how many decoded batches of one row group may be waiting

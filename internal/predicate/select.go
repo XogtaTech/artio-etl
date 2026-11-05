@@ -183,6 +183,41 @@ func selectCond(c condition, f *frame.Frame, index map[string]int, n int, live [
 	return selectRowwise(c, f, index, n, live, rw)
 }
 
+// kernelShaped says whether v is an operand select_arith.go can evaluate as a
+// column: a literal, a column, integer arithmetic over those, or a searched
+// CASE whose conditions are cheap and whose branches are literals.
+func kernelShaped(v valueNode) bool {
+	switch v := v.(type) {
+	case *litNode, *colNode:
+		return true
+	case *arithNode:
+		switch v.op {
+		case "+", "-", "*", "%":
+			return kernelShaped(v.l) && kernelShaped(v.r)
+		}
+		return false
+	case *caseNode:
+		if v.operand != nil || len(v.whens) == 0 {
+			return false
+		}
+		for _, w := range v.whens {
+			if w.cond == nil || costOf(w.cond) > 0 {
+				return false
+			}
+			if _, ok := w.then.(*litNode); !ok {
+				return false
+			}
+		}
+		if v.els != nil {
+			if _, ok := v.els.(*litNode); !ok {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // costOf ranks a condition by what it costs per row, so a conjunction can run
 // the cheap typed tests first and the costly ones only on the survivors.
 func costOf(c condition) int {
@@ -197,19 +232,29 @@ func costOf(c condition) int {
 		return 1
 	case *nullCond, *boolCond, *cmpCond, *inCond, *betweenCond:
 		if cc, ok := c.(*cmpCond); ok && !(isPlainOperand(cc.l) && isPlainOperand(cc.r)) {
-			return 2
+			// Integer arithmetic and a searched CASE of literals have column
+			// kernels (select_arith.go) that cost about what a typed compare
+			// does, so they sort ahead of LIKE and RLIKE, which then see
+			// fewer rows. Not zero, though: arithmetic can raise (overflow, a
+			// zero divisor), and a cost above zero is what keeps the right
+			// side of an AND to the rows its left side allowed, so a guard
+			// such as b <> 0 AND a % b = 1 holds whichever path answers.
+			if kernelShaped(cc.l) && kernelShaped(cc.r) {
+				return 1
+			}
+			return 3
 		}
 		return 0
 	case *likeCond:
 		if c.m != nil {
-			return 1
+			return 2
 		}
 	case *rlikeCond:
 		if c.re != nil {
-			return 1
+			return 2
 		}
 	}
-	return 2
+	return 3
 }
 
 func isPlainOperand(v valueNode) bool {
