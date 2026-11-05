@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/pprof"
+	"runtime/trace"
 	"strconv"
 	"strings"
 	"testing"
@@ -34,6 +35,7 @@ import (
 //	R5M_ENGINE   label written to the TSV (go4w, go4w-r4 ...)
 //	R5M_TSV      file the result lines are appended to
 //	R5M_REPS, R5M_WRITERS, R5M_READERS, R5M_CPUPROFILE (a directory)
+//	R5M_TRACE    a directory; the last rep is recorded with runtime/trace (go tool trace)
 //
 // A line is: shape, engine, phase (the document's name), rep, rows_out, ms.
 func TestRivals5mRun(t *testing.T) {
@@ -92,6 +94,20 @@ func TestRivals5mRun(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, doc := range parsed {
+			if dir := os.Getenv("R5M_TRACE"); dir != "" && rep == reps-1 {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				f, err := os.Create(filepath.Join(dir, name+".trace"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := trace.Start(f); err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				defer trace.Stop()
+			}
 			started := time.Now()
 			res, err := Run(doc, Options{
 				Connections: conns, Catalogs: cats, Warehouse: filepath.Join(out, "_landed"), Format: "parquet",

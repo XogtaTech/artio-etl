@@ -19,7 +19,6 @@ import (
 	arrowmem "github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/apache/arrow-go/v18/parquet"
 	"github.com/apache/arrow-go/v18/parquet/compress"
-	"github.com/apache/arrow-go/v18/parquet/pqarrow"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
 )
@@ -54,7 +53,7 @@ type Writer struct {
 
 	csv  *csv.Writer
 	json *json.Encoder
-	pq   *pqarrow.FileWriter
+	pq   rowGroupEncoder
 	sink *asyncSink
 	// Row groups are encoded on their own goroutine: Write hands a finished
 	// record down enc and carries on building the next, so the Parquet
@@ -358,7 +357,7 @@ func openWriterSpec(fields []frame.Field, table, dir, mode string, opts Options,
 		// page off and carries on; the disk is kept busy by the last page
 		// while the next one is made.
 		w.sink = newAsyncSink(fh)
-		pq, err := pqarrow.NewFileWriter(schema, w.sink, props, pqarrow.DefaultWriterProps())
+		pq, err := newRowGroupEncoder(schema, w.sink, props)
 		if err != nil {
 			fh.Close()
 			return nil, fmt.Errorf("WRITE_FAILED: %v", err)
@@ -373,7 +372,7 @@ func openWriterSpec(fields []frame.Field, table, dir, mode string, opts Options,
 			defer close(w.encDone)
 			for rg := range w.enc {
 				if w.encFailed() == nil {
-					if err := writeRowGroup(pq, rg); err != nil {
+					if err := pq.writeRowGroup(rg); err != nil {
 						w.encMu.Lock()
 						w.encErr = err
 						w.encMu.Unlock()
@@ -541,16 +540,6 @@ func (rg rowGroupData) release() {
 	for _, c := range rg.cols {
 		c.Release()
 	}
-}
-
-func writeRowGroup(pq *pqarrow.FileWriter, rg rowGroupData) error {
-	pq.NewRowGroup()
-	for _, c := range rg.cols {
-		if err := pq.WriteColumnChunked(c, 0, int64(rg.rows)); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // columnArray is the batch's column i as an Arrow array: wrapped around the
