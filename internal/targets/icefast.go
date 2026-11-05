@@ -266,6 +266,10 @@ func (w *fileWorker) close() error {
 	return nil
 }
 
+// writerRampRows is how many rows the dealer gives the writers already open
+// before it opens the next.
+const writerRampRows = 1 << 16
+
 // writeFiles lands the stream as data files in the table's location through
 // `writers` parallel writers, each dealt batches round-robin as the Parquet
 // target deals them. On failure every file written is removed.
@@ -309,7 +313,15 @@ func (p *fastPlan) writeFiles(ctx context.Context, batches frame.Stream, writers
 		}(w, queues[i])
 	}
 
-	var seq int
+	// The writers open one at a time as the rows arrive: round-robin among
+	// the first one until writerRampRows have been dealt, then among the
+	// first two, and so on. A small output (an aggregate's groups, a join's
+	// roll-up) lands as one file instead of one per writer, each with its
+	// footer, its page index and a compressor per column for a few hundred
+	// rows; a large one has every writer busy within its first quarter
+	// million rows. Measured on aggregate_wide (1,391 rows, 22 columns): the
+	// write phase was 20 ms of a 227 ms run with four files.
+	var seq, dealt int
 	for b, err := range batches {
 		if err == nil {
 			err = ctx.Err()
@@ -318,7 +330,9 @@ func (p *fastPlan) writeFiles(ctx context.Context, batches frame.Stream, writers
 			fail(err)
 			break
 		}
-		queues[seq%writers] <- b
+		open := min(dealt/writerRampRows+1, writers)
+		queues[seq%open] <- b
+		dealt += b.NumRows()
 		seq++
 	}
 	for _, q := range queues {
