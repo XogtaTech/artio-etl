@@ -78,6 +78,7 @@ type Writer struct {
 	// row group was handed over at once.
 	pending     [][]arrow.Array
 	pendingRows int
+	pendingKeep []*frame.Frame
 	// rgBytes is the byte target the row-group row count follows. The first
 	// batch re-derives rowGroup from its own bytes per row (rgSized records
 	// that it has), which is truer than the schema's nominal row for strings;
@@ -391,7 +392,7 @@ func openWriterSpec(fields []frame.Field, table, dir, mode string, opts Options,
 					continue
 				}
 				if job.cols != nil {
-					if err := pq.writeBatch(job.cols, job.rows); err != nil {
+					if err := pq.writeBatch(job.cols, job.rows, job.keep); err != nil {
 						fail(err)
 						continue
 					}
@@ -524,8 +525,16 @@ func (w *Writer) writeParquetBatch(f *frame.Frame) error {
 	if w.pending == nil {
 		w.pending = make([][]arrow.Array, len(w.fields))
 	}
+	aliased := false
 	for i := range w.fields {
-		w.pending[i] = append(w.pending[i], w.columnArray(i, f.Col(i)))
+		arr, alias := w.columnArray(i, f.Col(i))
+		w.pending[i] = append(w.pending[i], arr)
+		aliased = aliased || alias
+	}
+	if aliased {
+		// a text column's array is a view of the frame's bytes: the frame
+		// stays referenced until the encoder has released the arrays
+		w.pendingKeep = append(w.pendingKeep, f)
 	}
 	n := f.NumRows()
 	w.pendingRows += n
@@ -545,8 +554,8 @@ const encodeBatchRows = 1 << 16
 // sendPending hands the gathered batches to the encoder; end also closes
 // the row group they complete.
 func (w *Writer) sendPending(end bool) {
-	w.enc <- encJob{cols: w.pending, rows: w.pendingRows, end: end}
-	w.pending, w.pendingRows = nil, 0
+	w.enc <- encJob{cols: w.pending, rows: w.pendingRows, end: end, keep: w.pendingKeep}
+	w.pending, w.pendingRows, w.pendingKeep = nil, 0, nil
 	if end {
 		w.buffered = 0
 	}
@@ -572,19 +581,27 @@ type encJob struct {
 	cols [][]arrow.Array
 	rows int
 	end  bool
+	// keep holds the frames whose bytes the arrays alias (wrapText), until
+	// the encoder has released the arrays.
+	keep []*frame.Frame
 }
 
 // columnArray is the batch's column i as an Arrow array: wrapped around the
 // frame's own values where the layout matches, built through the column's
 // builder otherwise.
-func (w *Writer) columnArray(i int, c *frame.Column) arrow.Array {
+func (w *Writer) columnArray(i int, c *frame.Column) (arrow.Array, bool) {
 	k := w.fields[i].Kind
 	if wrappable(c, k) {
-		return wrapFixed(c, k, w.dtypes[i], 0, c.Len())
+		return wrapFixed(c, k, w.dtypes[i], 0, c.Len()), false
+	}
+	if k == frame.KindString && w.dtypes[i].ID() == arrow.STRING {
+		if arr, ok := wrapText(c, 0, c.Len()); ok {
+			return arr, true
+		}
 	}
 	bld := w.arrow.Field(i)
 	appendColumn(bld, c, k)
-	return bld.NewArray()
+	return bld.NewArray(), false
 }
 
 // encFailed is the first error the encoding goroutine met, if any.

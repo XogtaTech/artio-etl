@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"sync/atomic"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -14,6 +15,8 @@ import (
 	"github.com/apache/arrow-go/v18/parquet/file"
 	"github.com/apache/arrow-go/v18/parquet/metadata"
 	"github.com/apache/arrow-go/v18/parquet/pqarrow"
+
+	"github.com/xogtatech/snook-etl/internal/frame"
 )
 
 // Column-parallel, batch-at-a-time Parquet encoding.
@@ -58,8 +61,9 @@ var encodeSlots = make(chan struct{}, max(runtime.GOMAXPROCS(0), 1))
 // are handed over one at a time; endRowGroup closes the group they filled.
 type rowGroupEncoder interface {
 	// writeBatch takes ownership of cols (per field, its arrays in batch
-	// order) and releases them once they are encoded or gathered.
-	writeBatch(cols [][]arrow.Array, rows int) error
+	// order) and releases them once they are encoded or gathered; keep is
+	// what the arrays alias and is let go with them.
+	writeBatch(cols [][]arrow.Array, rows int, keep []*frame.Frame) error
 	endRowGroup() error
 	Close() error
 }
@@ -70,13 +74,15 @@ type serialEncoder struct {
 	pq     *pqarrow.FileWriter
 	dtypes []arrow.DataType
 	chunks [][]arrow.Array
+	keep   []*frame.Frame
 	rows   int
 }
 
-func (e *serialEncoder) writeBatch(cols [][]arrow.Array, rows int) error {
+func (e *serialEncoder) writeBatch(cols [][]arrow.Array, rows int, keep []*frame.Frame) error {
 	for i, arrs := range cols {
 		e.chunks[i] = append(e.chunks[i], arrs...)
 	}
+	e.keep = append(e.keep, keep...)
 	e.rows += rows
 	return nil
 }
@@ -100,6 +106,7 @@ func (e *serialEncoder) endRowGroup() error {
 		}
 		c.Release()
 	}
+	e.keep = nil
 	e.rows = 0
 	return first
 }
@@ -131,30 +138,50 @@ type parallelEncoder struct {
 // few batches instead of letting arrays pile up, and the columns of a batch
 // are not made to finish together: a wide row's cheap columns run ahead.
 type columnFeed struct {
-	ch   chan []arrow.Array
+	ch   chan feedItem
 	done chan error
+}
+
+// feedItem is one hand-off to a column goroutine: the column's arrays of a
+// job and the job's release record, counted down as each column finishes
+// with its arrays so that the frames they alias are let go once.
+type feedItem struct {
+	arrs []arrow.Array
+	rel  *jobRelease
+}
+
+type jobRelease struct {
+	left atomic.Int32
+	keep []*frame.Frame
+}
+
+func (r *jobRelease) done() {
+	if r != nil && r.left.Add(-1) == 0 {
+		r.keep = nil
+	}
 }
 
 const columnFeedDepth = 4
 
 func (e *parallelEncoder) startColumn(cw file.ColumnChunkWriter, nullable bool) *columnFeed {
-	f := &columnFeed{ch: make(chan []arrow.Array, columnFeedDepth), done: make(chan error, 1)}
+	f := &columnFeed{ch: make(chan feedItem, columnFeedDepth), done: make(chan error, 1)}
 	go func() {
 		var first error
-		for arrs := range f.ch {
+		for it := range f.ch {
 			if first == nil {
 				encodeSlots <- struct{}{}
 				ctx := pqarrow.NewArrowWriteContext(context.Background(), &e.arrProps)
-				for _, arr := range arrs {
+				for _, arr := range it.arrs {
 					if first = writeColumnChunk(ctx, cw, arr, nullable); first != nil {
 						break
 					}
 				}
 				<-encodeSlots
 			}
-			for _, arr := range arrs {
+			for _, arr := range it.arrs {
 				arr.Release()
 			}
+			it.rel.done()
 		}
 		f.done <- first
 	}()
@@ -243,7 +270,7 @@ func (e *parallelEncoder) endRowGroup() error {
 	return rgw.Close()
 }
 
-func (e *parallelEncoder) writeBatch(cols [][]arrow.Array, rows int) error {
+func (e *parallelEncoder) writeBatch(cols [][]arrow.Array, rows int, keep []*frame.Frame) error {
 	release := func() {
 		for _, arrs := range cols {
 			for _, c := range arrs {
@@ -272,8 +299,13 @@ func (e *parallelEncoder) writeBatch(cols [][]arrow.Array, rows int) error {
 		}
 		e.rgw, e.cols = rgw, feeds
 	}
+	var rel *jobRelease
+	if len(keep) > 0 {
+		rel = &jobRelease{keep: keep}
+		rel.left.Store(int32(len(cols)))
+	}
 	for i, c := range cols {
-		e.cols[i].ch <- c
+		e.cols[i].ch <- feedItem{arrs: c, rel: rel}
 	}
 	return nil
 }

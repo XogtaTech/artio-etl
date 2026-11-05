@@ -1,6 +1,7 @@
 package targets
 
 import (
+	"math"
 	"math/bits"
 	"unsafe"
 
@@ -107,4 +108,69 @@ func validityFrom(nulls []uint64, from, n int) (*memory.Buffer, int) {
 		buf[i] = byte(out[i>>3] >> (uint(i&7) * 8))
 	}
 	return memory.NewBufferBytes(buf), count
+}
+
+// wrapText returns rows [from, to) of a string column as an Arrow array over
+// the frame's own bytes when the cells sit end to end in memory, which is
+// how the readers and the transforms lay a column's text out (one buffer,
+// each cell the next slice of it). The offsets are the only thing built;
+// the values buffer is the cells' own span, so nothing is copied. A column
+// whose cells are not laid out that way (a gathered or filtered frame, whose
+// cells point into their source with gaps between them; a column assembled
+// cell by cell) reports false and is copied through the builder as before.
+// The span of touching cells lies within one allocation in practice, and the
+// caller keeps the frame referenced for as long as the array lives, so the
+// bytes stay valid either way.
+func wrapText(c *frame.Column, from, to int) (arrow.Array, bool) {
+	n := to - from
+	if n == 0 || !c.Uniform() || c.Kind() != frame.KindString {
+		return nil, false
+	}
+	d := c.Data()
+	if len(d.Text) != c.Len() {
+		return nil, false
+	}
+	text := d.Text[from:to]
+	offs := make([]int32, n+1)
+	var base *byte
+	var baseAddr, end uintptr
+	for i, s := range text {
+		if len(s) == 0 {
+			offs[i] = int32(end - baseAddr)
+			continue
+		}
+		r := from + i
+		if r>>6 < len(d.Nulls) && d.Nulls[r>>6]&(1<<(uint(r)&63)) != 0 {
+			offs[i] = int32(end - baseAddr)
+			continue
+		}
+		p := unsafe.StringData(s)
+		a := uintptr(unsafe.Pointer(p))
+		if base == nil {
+			base, baseAddr, end = p, a, a
+		}
+		if a != end || end-baseAddr+uintptr(len(s)) > math.MaxInt32 {
+			return nil, false
+		}
+		offs[i] = int32(a - baseAddr)
+		end = a + uintptr(len(s))
+	}
+	offs[n] = int32(end - baseAddr)
+	var vals *memory.Buffer
+	if base != nil {
+		vals = memory.NewBufferBytes(unsafe.Slice(base, end-baseAddr))
+	} else {
+		vals = memory.NewBufferBytes(nil)
+	}
+	offBuf := memory.NewBufferBytes(unsafe.Slice((*byte)(unsafe.Pointer(&offs[0])), (n+1)*4))
+	validity, nulls := validityFrom(d.Nulls, from, n)
+	data := array.NewData(arrow.BinaryTypes.String, n, []*memory.Buffer{validity, offBuf, vals}, nil, nulls, 0)
+	if validity != nil {
+		validity.Release()
+	}
+	offBuf.Release()
+	vals.Release()
+	arr := array.MakeFromData(data)
+	data.Release()
+	return arr, true
 }
