@@ -113,8 +113,9 @@ func TestSelectAgreesWithEvalRowByRow(t *testing.T) {
 		}
 	}
 	// A shape Select does not cover declines rather than guessing — and the
-	// row path still answers it.
-	for _, text := range []string{"lower(s) = 'a1'", "i + 1 > 5", "CASE WHEN i > 0 THEN 1 ELSE 0 END = 1"} {
+	// row path still answers it (integer + - * % and a CASE over column
+	// kernels have kernels now: select_arith.go; / is a double, and stays here).
+	for _, text := range []string{"lower(s) = 'a1'", "i / 2 > 5", "CASE WHEN lower(s) = 'a' THEN 1 ELSE 0 END = 1"} {
 		e, err := Compile(text)
 		if err != nil {
 			t.Fatal(err)
