@@ -28,9 +28,35 @@ func mixedFixture(t *testing.T, rows int) *frame.Frame {
 		{Name: "at", Kind: frame.KindTimestamp},
 		frame.DecimalField("price", 12, 2),
 		{Name: "gone", Kind: frame.KindString},
+		{Name: "tags", Kind: frame.KindList, Elem: &frame.Field{Kind: frame.KindString}},
+		{Name: "nums", Kind: frame.KindList, Elem: &frame.Field{Kind: frame.KindInt}},
 	}
 	f := frame.NewSized(fields, rows)
 	t0 := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	// list cells: null lists, empty lists, lists with null elements and plain
+	// lists, each in runs and singly
+	tags := frame.NewColumnFor(fields[8], rows)
+	nums := frame.NewColumnFor(fields[9], rows)
+	for i := 0; i < rows; i++ {
+		switch {
+		case i%17 == 0 || (i%1000 >= 100 && i%1000 < 130):
+			tags.AppendList(nil)
+		case i%5 == 0:
+			tags.AppendList([]frame.Value{})
+		case i%3 == 0:
+			tags.AppendList([]frame.Value{frame.Str("x"), frame.NullOf(frame.KindString), frame.Str(itoa(i))})
+		default:
+			tags.AppendList([]frame.Value{frame.Str(itoa(i % 50))})
+		}
+		switch {
+		case i%1000 < 20:
+			nums.AppendList([]frame.Value{})
+		case i%23 == 0:
+			nums.AppendList(nil)
+		default:
+			nums.AppendList([]frame.Value{frame.Int(int64(i)), frame.Int(int64(i) * 2)})
+		}
+	}
 	for i := 0; i < rows; i++ {
 		row := []frame.Value{
 			frame.Int(int64(i)),
@@ -41,6 +67,8 @@ func mixedFixture(t *testing.T, rows int) *frame.Frame {
 			frame.Time(t0.Add(time.Duration(i) * time.Minute)),
 			frame.Decimal(int64(i)*100+int64(i%100), 2),
 			frame.NullOf(frame.KindString),
+			tags.At(i),
+			nums.At(i),
 		}
 		// nulls: a run in the middle of each thousand, every seventh float,
 		// every eleventh name, every thirteenth day and decimal
@@ -122,15 +150,22 @@ func TestParallelColumnsWriteTheSerialFile(t *testing.T) {
 	}
 }
 
-// A schema with a container column keeps the serial front end.
+// Scalars and lists of scalars take the parallel path; a map, a struct or a
+// nested list keeps the serial front end.
 func TestNestedSchemaKeepsTheSerialEncoder(t *testing.T) {
-	flat := arrowSchemaOf([]frame.Field{{Name: "a", Kind: frame.KindInt}, {Name: "s", Kind: frame.KindString}})
-	if !flatSchema(flat) {
-		t.Fatal("a schema of scalars is flat")
+	ok := []frame.Field{{Name: "a", Kind: frame.KindInt}, {Name: "s", Kind: frame.KindString},
+		{Name: "l", Kind: frame.KindList, Elem: &frame.Field{Kind: frame.KindString}}}
+	if !parallelSchema(arrowSchemaOf(ok)) {
+		t.Fatal("scalars and a list of strings are parallel-encodable")
 	}
-	nested := arrowSchemaOf([]frame.Field{{Name: "a", Kind: frame.KindInt}, {Name: "l", Kind: frame.KindList, Elem: &frame.Field{Kind: frame.KindString}}})
-	if flatSchema(nested) {
-		t.Fatal("a schema with a list is not flat")
+	for _, f := range []frame.Field{
+		{Name: "m", Kind: frame.KindMap, Elem: &frame.Field{Kind: frame.KindStruct, Child: []frame.Field{{Name: "key", Kind: frame.KindString}, {Name: "value", Kind: frame.KindInt}}}},
+		{Name: "st", Kind: frame.KindStruct, Child: []frame.Field{{Name: "x", Kind: frame.KindFloat}}},
+		{Name: "ll", Kind: frame.KindList, Elem: &frame.Field{Kind: frame.KindList, Elem: &frame.Field{Kind: frame.KindInt}}},
+	} {
+		if parallelSchema(arrowSchemaOf(append(ok, f))) {
+			t.Fatalf("%s (%v) should keep the serial encoder", f.Name, f.Kind)
+		}
 	}
 	for _, id := range []arrow.Type{arrow.LIST, arrow.MAP, arrow.STRUCT} {
 		if !arrow.IsNested(id) {

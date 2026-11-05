@@ -58,7 +58,7 @@ type Writer struct {
 	// Row groups are encoded on their own goroutine: Write hands a finished
 	// record down enc and carries on building the next, so the Parquet
 	// encoding runs beside the pipeline instead of on its critical path.
-	enc     chan rowGroupData
+	enc     chan encJob
 	encDone chan struct{}
 	encMu   sync.Mutex
 	encErr  error
@@ -68,9 +68,16 @@ type Writer struct {
 	// number, and tying them together makes a wide pipeline write a Parquet
 	// file of hundreds of tiny row groups.
 	arrow    *array.RecordBuilder
-	chunks   [][]arrow.Array
 	rowGroup int
 	buffered int
+	// pending is the converted batches not yet handed to the encoder: small
+	// batches (a record-at-a-time source, a morsel's worth of filtered rows)
+	// are gathered to encodeBatchRows so that the per-batch cost of the
+	// column goroutines (a slot, a channel hand-off, a write context) is
+	// paid once per few tens of thousands of rows, as it was when a whole
+	// row group was handed over at once.
+	pending     [][]arrow.Array
+	pendingRows int
 	// rgBytes is the byte target the row-group row count follows. The first
 	// batch re-derives rowGroup from its own bytes per row (rgSized records
 	// that it has), which is truer than the schema's nominal row for strings;
@@ -365,20 +372,35 @@ func openWriterSpec(fields []frame.Field, table, dir, mode string, opts Options,
 		w.pq = pq
 		w.arrow = array.NewRecordBuilder(arrowmem.NewGoAllocator(), schema)
 		w.rowGroup, w.rgBytes, w.rgLimit = rowGroup, rgBytes, rgLimit
-		w.chunks = make([][]arrow.Array, len(fields))
-		w.enc = make(chan rowGroupData, 1)
+		w.enc = make(chan encJob, 2)
 		w.encDone = make(chan struct{})
 		go func() {
 			defer close(w.encDone)
-			for rg := range w.enc {
-				if w.encFailed() == nil {
-					if err := pq.writeRowGroup(rg); err != nil {
-						w.encMu.Lock()
-						w.encErr = err
-						w.encMu.Unlock()
+			fail := func(err error) {
+				w.encMu.Lock()
+				w.encErr = err
+				w.encMu.Unlock()
+			}
+			for job := range w.enc {
+				if w.encFailed() != nil {
+					for _, arrs := range job.cols {
+						for _, c := range arrs {
+							c.Release()
+						}
+					}
+					continue
+				}
+				if job.cols != nil {
+					if err := pq.writeBatch(job.cols, job.rows); err != nil {
+						fail(err)
+						continue
 					}
 				}
-				rg.release()
+				if job.end {
+					if err := pq.endRowGroup(); err != nil {
+						fail(err)
+					}
+				}
 			}
 		}()
 	case "jsonl":
@@ -493,19 +515,45 @@ func (w *Writer) writeParquetBatch(f *frame.Frame) error {
 			}
 		}
 	}
-	for i := range w.fields {
-		w.chunks[i] = append(w.chunks[i], w.columnArray(i, f.Col(i)))
+	if err := w.encFailed(); err != nil {
+		return fmt.Errorf("WRITE_FAILED: %v", err)
 	}
-	w.buffered += f.NumRows()
-	w.rows += f.NumRows()
-	if w.buffered >= w.rowGroup {
-		return w.flushRowGroup()
+	// The arrays are immutable once built, so the encoder works on this
+	// batch while the next is converted. The batch ends its row group when
+	// the group has reached its row target.
+	if w.pending == nil {
+		w.pending = make([][]arrow.Array, len(w.fields))
+	}
+	for i := range w.fields {
+		w.pending[i] = append(w.pending[i], w.columnArray(i, f.Col(i)))
+	}
+	n := f.NumRows()
+	w.pendingRows += n
+	w.buffered += n
+	w.rows += n
+	end := w.buffered >= w.rowGroup
+	if end || w.pendingRows >= encodeBatchRows {
+		w.sendPending(end)
 	}
 	return nil
 }
 
-// flushRowGroup writes what has accumulated as one row group. NewRecord resets
-// the builder, so it is reused rather than rebuilt per group.
+// encodeBatchRows is how many rows the writer gathers before handing them to
+// the encoder.
+const encodeBatchRows = 1 << 16
+
+// sendPending hands the gathered batches to the encoder; end also closes
+// the row group they complete.
+func (w *Writer) sendPending(end bool) {
+	w.enc <- encJob{cols: w.pending, rows: w.pendingRows, end: end}
+	w.pending, w.pendingRows = nil, 0
+	if end {
+		w.buffered = 0
+	}
+}
+
+// flushRowGroup hands over what is gathered and closes the row group being
+// filled, if any.
 func (w *Writer) flushRowGroup() error {
 	if w.buffered == 0 {
 		return nil
@@ -513,33 +561,17 @@ func (w *Writer) flushRowGroup() error {
 	if err := w.encFailed(); err != nil {
 		return fmt.Errorf("WRITE_FAILED: %v", err)
 	}
-	// The arrays are immutable once built, so the next row group can be
-	// gathered while this one is encoded. The channel holds one, so at most
-	// three row groups exist at a time: being built, waiting, being written.
-	rg := rowGroupData{rows: w.buffered, cols: make([]*arrow.Chunked, len(w.fields))}
-	for i, arrs := range w.chunks {
-		rg.cols[i] = arrow.NewChunked(w.dtypes[i], arrs)
-		for _, a := range arrs {
-			a.Release()
-		}
-		w.chunks[i] = nil
-	}
-	w.enc <- rg
-	w.buffered = 0
+	w.sendPending(true)
 	return nil
 }
 
-// rowGroupData is one row group on its way to the encoder: a chunked column
-// per field, one chunk per batch.
-type rowGroupData struct {
+// encJob is a run of batches on its way to the encoder (cols, the arrays of
+// each field in batch order, owned by the encoder from here) and whether its
+// row group ends with it; a job with no columns only ends the group.
+type encJob struct {
+	cols [][]arrow.Array
 	rows int
-	cols []*arrow.Chunked
-}
-
-func (rg rowGroupData) release() {
-	for _, c := range rg.cols {
-		c.Release()
-	}
+	end  bool
 }
 
 // columnArray is the batch's column i as an Arrow array: wrapped around the
@@ -577,12 +609,6 @@ func (w *Writer) Close() (*Written, error) {
 		<-w.encDone
 		if err := w.encFailed(); err != nil && closeErr == nil {
 			closeErr = err
-		}
-		for i := range w.chunks {
-			for _, a := range w.chunks[i] {
-				a.Release()
-			}
-			w.chunks[i] = nil
 		}
 		if w.arrow != nil {
 			w.arrow.Release()
