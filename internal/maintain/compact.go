@@ -254,9 +254,17 @@ func summaryCarry(head *icetable.Snapshot) iceberg.Properties {
 // retry re-sends the same update on top of the new head after running its own,
 // narrower validator, and a rewrite must not be re-sent on top of anything
 // this package has not validated.
+// beforeCommit is a test seam, nil in production: it runs after a rewrite has
+// read its snapshot and written its files, before each look at the table to
+// commit, so a test can let another writer commit in that window.
+var beforeCommit func(readSnapshotID int64)
+
 func commitRewrite(ctx context.Context, cat icecatalog.Catalog, ident icetable.Identifier, read *live, old []*fileRef, added []iceberg.DataFile, dead []*fileRef) (int64, error) {
 	attempts := 8
 	for i := 0; i < attempts; i++ {
+		if beforeCommit != nil {
+			beforeCommit(read.SnapshotID)
+		}
 		tbl, err := cat.LoadTable(ctx, ident)
 		if err != nil {
 			return 0, fmt.Errorf("CONNECTION_UNAVAILABLE: %v", err)

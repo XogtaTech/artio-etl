@@ -152,6 +152,35 @@ func TestTheDirectMergeWriteLandsWhatIcebergGoLands(t *testing.T) {
 			t.Fatalf("got %s, want %s", got, want)
 		}
 	})
+
+	// The same sequence with the direct write switched off, so the copy-on-write
+	// merge is iceberg-go's own rewrite. That rewrite used to read a data file
+	// without its delete files, bringing the row a merge-on-read merge had
+	// removed (2=Paris) back; the vendored fork carries the upstream fix
+	// (apache/iceberg-go 1df76d8). Nothing here may take the direct path.
+	t.Run("mor-then-cow/iceberg-go-fallback", func(t *testing.T) {
+		got, n := fastMergeOutcome(t, false, func(t *testing.T) []string {
+			cat, tbl := customerFixture(t, 2)
+			if _, err := MergeIceberg(ctx, tbl, frameOf(t, [][2]any{{int64(2), "Lyon"}, {int64(7), "Rome"}}), MergeSpec{
+				Keys: []string{"cust_id"}, Strategy: EncodingMergeOnRead, Retention: RetainNothing,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			tbl = reload(t, cat)
+			if _, err := MergeIceberg(ctx, tbl, frameOf(t, [][2]any{{int64(3), "Bonn"}, {int64(8), "Kyiv"}}), MergeSpec{
+				Keys: []string{"cust_id"}, Strategy: EncodingCopyOnWrite, Retention: RetainNothing,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return contents(t, reload(t, cat))
+		})
+		if n != 0 {
+			t.Fatalf("the direct write ran %d times with it switched off", n)
+		}
+		if want := "1=London,2=Lyon,3=Bonn,7=Rome,8=Kyiv"; strings.Join(got, ",") != want {
+			t.Fatalf("got %s, want %s (a deleted row came back through iceberg-go's rewrite)", strings.Join(got, ","), want)
+		}
+	})
 }
 
 // emptyHistorized is historizedFixture's table with nothing in it.

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,7 +65,51 @@ func TestCompactionRacingTheSinkLosesNothing(t *testing.T) {
 			twin := mk("c.twin", "merge-on-read")
 			cow := mk("c.cow", "copy-on-write")
 
+			// The race is forced, not left to timing: until a conflict has been
+			// caught, the compactor is held between its read and its commit until
+			// the sink has committed another batch, so its first attempt looks at
+			// a table that moved after the snapshot it read.
+			var caught atomic.Int64
 			stop := make(chan struct{})
+			beforeCommit = func(readID int64) {
+				if caught.Load() > 0 {
+					return
+				}
+				// Hold until the sink has committed a delete the rewrite did not
+				// read, which is exactly what its validation must catch.
+				for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					tbl, err := cat.LoadTable(ctx, ident("c.raced"))
+					if err != nil || tbl.CurrentSnapshot() == nil || tbl.CurrentSnapshot().SnapshotID == readID {
+						continue
+					}
+					fs, err := tbl.FS(ctx)
+					if err != nil {
+						return
+					}
+					rs := tbl.SnapshotByID(readID)
+					if rs == nil {
+						return
+					}
+					was, err1 := loadLive(ctx, fs, rs)
+					now, err2 := loadLive(ctx, fs, tbl.CurrentSnapshot())
+					if err1 != nil || err2 != nil {
+						return
+					}
+					for p := range now.Deletes {
+						if _, ok := was.Deletes[p]; !ok {
+							return
+						}
+					}
+				}
+			}
+			TestingDisableValidation = os.Getenv("SNOOK_MAINTAIN_BREAK_VALIDATION") != ""
+			t.Cleanup(func() { beforeCommit = nil; TestingDisableValidation = false })
+
 			var wg sync.WaitGroup
 			var cycles, conflicts, rewritten, gaveUp int
 			var cerr error
@@ -84,6 +130,7 @@ func TestCompactionRacingTheSinkLosesNothing(t *testing.T) {
 					time.Sleep(2 * time.Millisecond)
 					cycles++
 					conflicts += rep.Conflicts
+					caught.Add(int64(rep.Conflicts))
 					if err != nil {
 						gaveUp++
 					} else if !rep.Nothing {
