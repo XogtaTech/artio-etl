@@ -327,8 +327,7 @@ func kernelArraySort(k *kctx) (*frame.Column, bool, error) {
 			scratch = append(scratch, cell{l.child.Text[j], l.elemNull(j)})
 		}
 		// compareValues: a null sorts after every value, strings by bytes.
-		sort.SliceStable(scratch, func(a, b int) bool {
-			x, y := scratch[a], scratch[b]
+		less := func(x, y cell) bool {
 			switch {
 			case x.null:
 				return false
@@ -336,7 +335,20 @@ func kernelArraySort(k *kctx) (*frame.Column, bool, error) {
 				return true
 			}
 			return x.s < y.s
-		})
+		}
+		if len(scratch) <= 12 { // stable insertion sort: most lists are short
+			for a := 1; a < len(scratch); a++ {
+				c := scratch[a]
+				b := a
+				for b > 0 && less(c, scratch[b-1]) {
+					scratch[b] = scratch[b-1]
+					b--
+				}
+				scratch[b] = c
+			}
+		} else {
+			sort.SliceStable(scratch, func(a, b int) bool { return less(scratch[a], scratch[b]) })
+		}
 		for _, c := range scratch {
 			if c.null {
 				if elemNulls == nil {

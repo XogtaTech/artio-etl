@@ -30,7 +30,7 @@ import (
 // found=false with ok=true is a missing path or a JSON null; both are SQL null.
 func jsonFastGet(s string, keys []string) (val string, found, ok bool) {
 	b := unsafe.Slice(unsafe.StringData(s), len(s))
-	if !json.Valid(b) || !utf8.ValidString(s) {
+	if !(jsonValidFast(s) || json.Valid(b)) || !utf8.ValidString(s) {
 		return "", false, false
 	}
 	i := skipJSONSpace(s, 0)
@@ -159,4 +159,172 @@ func jsonObjectMember(s string, i int, key string) (vs, ve int, hit, clean bool)
 		}
 	}
 	return vs, ve, hit, true
+}
+
+// jsonValidFast reports true only for text that is certainly one valid JSON
+// value (RFC 8259, as encoding/json reads it, the UTF-8 check aside). False
+// means "not proven": the caller asks json.Valid, which stays the authority
+// for the documents this strict single pass declines (nesting beyond 64, or
+// anything malformed).
+func jsonValidFast(s string) bool {
+	i := skipJSONSpace(s, 0)
+	i, ok := jsonValidValue(s, i, 0)
+	if !ok {
+		return false
+	}
+	return skipJSONSpace(s, i) == len(s)
+}
+
+func jsonValidValue(s string, i, depth int) (int, bool) {
+	if i >= len(s) || depth > 64 {
+		return 0, false
+	}
+	switch c := s[i]; {
+	case c == '{':
+		i = skipJSONSpace(s, i+1)
+		if i < len(s) && s[i] == '}' {
+			return i + 1, true
+		}
+		for {
+			if i >= len(s) || s[i] != '"' {
+				return 0, false
+			}
+			var ok bool
+			if i, ok = jsonValidString(s, i); !ok {
+				return 0, false
+			}
+			i = skipJSONSpace(s, i)
+			if i >= len(s) || s[i] != ':' {
+				return 0, false
+			}
+			i = skipJSONSpace(s, i+1)
+			if i, ok = jsonValidValue(s, i, depth+1); !ok {
+				return 0, false
+			}
+			i = skipJSONSpace(s, i)
+			if i >= len(s) {
+				return 0, false
+			}
+			if s[i] == '}' {
+				return i + 1, true
+			}
+			if s[i] != ',' {
+				return 0, false
+			}
+			i = skipJSONSpace(s, i+1)
+		}
+	case c == '[':
+		i = skipJSONSpace(s, i+1)
+		if i < len(s) && s[i] == ']' {
+			return i + 1, true
+		}
+		for {
+			var ok bool
+			if i, ok = jsonValidValue(s, i, depth+1); !ok {
+				return 0, false
+			}
+			i = skipJSONSpace(s, i)
+			if i >= len(s) {
+				return 0, false
+			}
+			if s[i] == ']' {
+				return i + 1, true
+			}
+			if s[i] != ',' {
+				return 0, false
+			}
+			i = skipJSONSpace(s, i+1)
+		}
+	case c == '"':
+		return jsonValidString(s, i)
+	case c == '-' || (c >= '0' && c <= '9'):
+		return jsonValidNumber(s, i)
+	case c == 't':
+		if len(s)-i >= 4 && s[i:i+4] == "true" {
+			return i + 4, true
+		}
+	case c == 'f':
+		if len(s)-i >= 5 && s[i:i+5] == "false" {
+			return i + 5, true
+		}
+	case c == 'n':
+		if len(s)-i >= 4 && s[i:i+4] == "null" {
+			return i + 4, true
+		}
+	}
+	return 0, false
+}
+
+func jsonValidString(s string, i int) (int, bool) {
+	for j := i + 1; j < len(s); j++ {
+		switch c := s[j]; {
+		case c == '"':
+			return j + 1, true
+		case c < 0x20:
+			return 0, false
+		case c == '\\':
+			j++
+			if j >= len(s) {
+				return 0, false
+			}
+			switch s[j] {
+			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+			case 'u':
+				if len(s)-j < 5 {
+					return 0, false
+				}
+				for _, h := range []byte(s[j+1 : j+5]) {
+					if !(h >= '0' && h <= '9' || h >= 'a' && h <= 'f' || h >= 'A' && h <= 'F') {
+						return 0, false
+					}
+				}
+				j += 4
+			default:
+				return 0, false
+			}
+		}
+	}
+	return 0, false
+}
+
+func jsonValidNumber(s string, i int) (int, bool) {
+	if s[i] == '-' {
+		i++
+	}
+	if i >= len(s) {
+		return 0, false
+	}
+	if s[i] == '0' {
+		i++
+	} else if s[i] >= '1' && s[i] <= '9' {
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	} else {
+		return 0, false
+	}
+	if i < len(s) && s[i] == '.' {
+		i++
+		d := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i == d {
+			return 0, false
+		}
+	}
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		d := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i == d {
+			return 0, false
+		}
+	}
+	return i, true
 }

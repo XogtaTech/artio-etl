@@ -2,6 +2,7 @@ package transforms
 
 import (
 	"fmt"
+	"os"
 	"sync/atomic"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
@@ -56,7 +57,7 @@ func EvalColumn(call Call, owner *frame.Column, in *frame.Frame, index map[strin
 	kc.nullPoisons = !e.nullSafe
 	kc.argsPoison = !e.nullSafe && nullIntolerantGroups[e.group] && !nullTolerantFns[call.Fn]
 
-	if k := colKernels[call.Fn]; k != nil && kc.n > 0 {
+	if k := colKernels[call.Fn]; k != nil && kc.n > 0 && !kernelsOff.Load() {
 		col, ok, err := k(kc)
 		if err != nil {
 			return nil, err
@@ -98,6 +99,16 @@ func (k *kctx) allNull() bool {
 // kernelHits counts the evaluations a kernel answered, for the tests that must
 // know a kernel ran rather than the per-cell fallback.
 var kernelHits atomic.Int64
+
+// kernelsOff sends every column to the generic path; the benchmarks use it to
+// time a kernel against what it replaces.
+var kernelsOff atomic.Bool
+
+func init() {
+	if os.Getenv("SNOOK_KERNELS_OFF") != "" {
+		kernelsOff.Store(true)
+	}
+}
 
 var colKernels = map[string]func(*kctx) (*frame.Column, bool, error){}
 
