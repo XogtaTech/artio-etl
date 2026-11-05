@@ -99,8 +99,18 @@ const (
 	// fastInitialUnits is how many row groups decode at first, and
 	// fastStarveEvery how many times the consumer must find its batch not
 	// ready before one more is admitted; see stream.
-	fastInitialUnitsDefault = 1
-	fastStarveEveryDefault  = 4
+	//
+	// Two units at first and one more every second starvation: a consumer
+	// that keeps up still admits nothing beyond the second, and a scan-bound
+	// shape reaches its row groups sooner. Measured on filter_heavy (5M rows,
+	// one file of five 1M-row groups, 12 cores): from one unit growing every
+	// fourth starvation the fifth row group started at 54 ms of a 94 ms run;
+	// from two growing every second the run is about 90 ms. Growing every
+	// starvation was no faster and held about 150 MB more; the write-bound
+	// shapes (quality_gate, aggregate_wide, window_wide) are unchanged
+	// within noise either way.
+	fastInitialUnitsDefault = 2
+	fastStarveEveryDefault  = 2
 )
 
 var (
