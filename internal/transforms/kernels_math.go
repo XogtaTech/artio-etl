@@ -183,6 +183,22 @@ func init() {
 	colKernels["nullifzero"] = kernelNullIfZero
 	colKernels["zeroifnull"] = kernelZeroIfNull
 	colKernels["cast"] = func(k *kctx) (*frame.Column, bool, error) { return kernelCast(k) }
+	// The named casts (spark_cast.go: date(x) is cast(x as date), and so on)
+	// take the same kernel with the target fixed. Measured on aggregate_wide
+	// (5M rows): date(updated_at) through the row path was 350 ms of CPU per
+	// run, a quarter of the shape's projection.
+	for _, nc := range [][2]string{{"date", "date"}, {"timestamp", "timestamp"}, {"string", "string"}, {"boolean", "boolean"}, {"double", "double"}, {"float", "double"}} {
+		t, ok := parseCastTarget(nc[1])
+		if !ok {
+			continue
+		}
+		colKernels[nc[0]] = func(k *kctx) (*frame.Column, bool, error) {
+			if len(k.args) != 0 {
+				return nil, false, nil
+			}
+			return kernelCastTo(k, t)
+		}
+	}
 	prev := colKernels["try_cast"]
 	colKernels["try_cast"] = func(k *kctx) (*frame.Column, bool, error) {
 		if col, ok, err := prev(k); ok || err != nil {
@@ -753,7 +769,15 @@ func kernelCast(k *kctx) (*frame.Column, bool, error) {
 		return nil, false, nil
 	}
 	t, ok := parseCastTarget(name)
-	if !ok || t.name == "binary" || t.kind != k.out.Kind {
+	if !ok {
+		return nil, false, nil
+	}
+	return kernelCastTo(k, t)
+}
+
+// kernelCastTo is the cast kernel for a parsed target.
+func kernelCastTo(k *kctx, t castTarget) (*frame.Column, bool, error) {
+	if t.name == "binary" || t.kind != k.out.Kind {
 		return nil, false, nil
 	}
 	nulls := k.ownerNulls()
