@@ -244,6 +244,7 @@ func (t *groupTable) id(k int64, next int32) (int32, bool) {
 // partition is one set of groups and their accumulators: a hash partition's,
 // or one worker's share of the rows, or the merge of all of them.
 type partition struct {
+	gidBuf   *[vectorRows]int32 // scratch for resolve, kept across morsels
 	table    *groupTable
 	keys     []int64 // the packed key of each group
 	keyNull  []bool
@@ -334,7 +335,13 @@ const vectorRows = 4096
 // resolve runs steps 1 and 2 over rows, which are in row order, one vector at
 // a time.
 func (pt *partition) resolve(key frame.ColumnData, cols []frame.ColumnData, rows []int32) {
-	var gids [vectorRows]int32
+	// The id vector is the partition's own: a local array escapes to the heap
+	// here (it goes to an interface method), and a streaming run calls resolve
+	// once per morsel per shard, 16 KB each time.
+	if pt.gidBuf == nil {
+		pt.gidBuf = new([vectorRows]int32)
+	}
+	gids := pt.gidBuf
 	for len(rows) > 0 {
 		chunk := rows[:min(vectorRows, len(rows))]
 		rows = rows[len(chunk):]

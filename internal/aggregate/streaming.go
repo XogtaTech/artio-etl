@@ -97,6 +97,42 @@ type Routed struct {
 	cols   []frame.ColumnData
 	perm   []int32 // row numbers, grouped by partition, in row order within one
 	starts []int32 // partition b's rows are perm[starts[b]:starts[b+1]]
+
+	refs atomic.Int32 // goroutines still to fold it; the last returns its buffers
+}
+
+// The per-morsel buffers (row hashes, the row-to-partition map, the row
+// permutation) are the size of the morsel and live for one Feed. Allocating
+// them anew each time was over a hundred megabytes of garbage per 5M rows;
+// they are pooled instead. A pooled slice is fully overwritten before it is
+// read, so none is cleared.
+var (
+	u64Pool sync.Pool // *[]uint64
+	u32Pool sync.Pool // *[]int32
+	u16Pool sync.Pool // *[]uint16
+)
+
+func getBuf[T any](pool *sync.Pool, n int) []T {
+	if p, _ := pool.Get().(*[]T); p != nil && cap(*p) >= n {
+		return (*p)[:n]
+	}
+	return make([]T, n)
+}
+
+func putBuf[T any](pool *sync.Pool, b []T) {
+	if cap(b) > 0 {
+		pool.Put(&b)
+	}
+}
+
+// recycle returns r's buffers once every worker is done with it.
+func (r *Routed) recycle() {
+	for k, h := range r.hashes {
+		putBuf(&u64Pool, h)
+		r.hashes[k] = nil
+	}
+	putBuf(&u32Pool, r.perm)
+	r.perm = nil
 }
 
 // NewStreamingAggregator starts an aggregation over batches of the schema in.
@@ -141,6 +177,9 @@ func NewStreamingAggregator(in []frame.Field, groupBy []string, specs []Spec, wo
 						s.workers[b].process(r, sc)
 					}
 				}
+				if r.refs.Add(-1) == 0 {
+					r.recycle()
+				}
 			}
 		}(g)
 	}
@@ -180,9 +219,11 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 	// are folded into one hash per row first.
 	var hash []uint64
 	if len(s.keyIdx) > 1 {
-		hash = make([]uint64, n)
+		hash = getBuf[uint64](&u64Pool, n)
+		defer putBuf(&u64Pool, hash)
 	}
-	part := make([]uint16, n)
+	part := getBuf[uint16](&u16Pool, n)
+	defer putBuf(&u16Pool, part)
 	p := uint64(s.p)
 	counts := make([]int32, s.p+1)
 	for k, ki := range s.keyIdx {
@@ -193,10 +234,12 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 		d := padNulls(col.Data(), n)
 		switch d.Kind {
 		case frame.KindString:
-			h := make([]uint64, n)
+			h := getBuf[uint64](&u64Pool, n)
 			for i := 0; i < n; i++ {
 				if !isNull(d.Nulls, i) {
 					h[i] = maphash.String(dictSeed, d.Text[i])
+				} else {
+					h[i] = 0
 				}
 			}
 			r.hashes[k] = h
@@ -257,7 +300,7 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 		counts[b+1] += counts[b]
 	}
 	r.starts = append([]int32(nil), counts...)
-	r.perm = make([]int32, n)
+	r.perm = getBuf[int32](&u32Pool, n)
 	for i := 0; i < n; i++ {
 		b := part[i]
 		r.perm[counts[b]] = int32(i)
@@ -313,13 +356,21 @@ func (s *StreamingAggregator) FeedPrepared(r *Routed) error {
 	}
 	r.base = int32(s.rows)
 	s.rows += int64(r.n)
+	var to []int
 	for g := 0; g < s.nw; g++ {
 		for b := g; b < s.p; b += s.nw {
 			if r.starts[b+1] > r.starts[b] {
-				s.queues[g] <- r
+				to = append(to, g)
 				break
 			}
 		}
+	}
+	r.refs.Store(int32(len(to)))
+	if len(to) == 0 {
+		r.recycle()
+	}
+	for _, g := range to {
+		s.queues[g] <- r
 	}
 	return nil
 }
@@ -637,10 +688,8 @@ type distinctBuckets struct {
 	slot  int
 	text_ bool
 	float bool
-	gid   [distinctBucketCount][]int32
-	fx    [distinctBucketCount][]int64
-	tx    [distinctBucketCount][]string
-	hs    [distinctBucketCount][]uint64
+	buf   [distinctBucketCount]pairBuf
+	begun bool
 	n     []int64
 	pairs int
 }
@@ -657,6 +706,12 @@ func (a *distinctBuckets) fixed(_, g int) (int64, bool) {
 }
 
 func (a *distinctBuckets) accumulate(cols []frame.ColumnData, rows, gids []int32) {
+	if !a.begun {
+		a.begun = true
+		for b := range a.buf {
+			a.buf[b] = pairBuf{text: a.text_, hashes: a.text_}
+		}
+	}
 	col := cols[a.slot]
 	nulls := col.Nulls
 	if a.text_ {
@@ -668,9 +723,7 @@ func (a *distinctBuckets) accumulate(cols []frame.ColumnData, rows, gids []int32
 			str := col.Text[i]
 			h := mix(int64(maphash.String(dictSeed, str)) + int64(uint64(g)*distinctSalt))
 			b := h >> (64 - distinctBucketBits)
-			a.gid[b] = append(a.gid[b], g)
-			a.tx[b] = append(a.tx[b], str)
-			a.hs[b] = append(a.hs[b], h)
+			a.buf[b].addHashed(g, str, uint64(h))
 		}
 		return
 	}
@@ -681,8 +734,7 @@ func (a *distinctBuckets) accumulate(cols []frame.ColumnData, rows, gids []int32
 		g := gids[j]
 		x := keyBits(a.float, col.Fixed[i])
 		b := mix(x+int64(uint64(g)*distinctSalt)) >> (64 - distinctBucketBits)
-		a.gid[b] = append(a.gid[b], g)
-		a.fx[b] = append(a.fx[b], x)
+		a.buf[b].addFixed(g, x)
 	}
 }
 
@@ -723,8 +775,9 @@ func (s *pairSet) begin(n int, text bool) {
 // finish counts each bucket's distinct pairs to their groups.
 func (a *distinctBuckets) finish(groups int) {
 	total := 0
-	for b := range a.gid {
-		total += len(a.gid[b])
+	for b := range a.buf {
+		a.buf[b].done()
+		total += a.buf[b].n
 	}
 	// With a few groups a bucket's counts are a small dense array of its own,
 	// and the buckets run side by side; with many, a bucket adds to the shared
@@ -747,43 +800,49 @@ func (a *distinctBuckets) finish(groups int) {
 			local[b] = make([]int64, groups)
 			counts = local[b]
 		}
-		gs := a.gid[b]
-		set.begin(len(gs), a.text_)
+		pb := &a.buf[b]
+		set.begin(pb.n, a.text_)
 		if a.text_ {
-			hs, ts := a.hs[b], a.tx[b]
-			for i, g := range gs {
-				at := hs[i] & set.mask
-				for {
-					if set.stamp[at] != set.epoch {
-						set.stamp[at], set.gid[at], set.tx[at] = set.epoch, g, ts[i]
-						counts[g]++
-						break
+			for c, gs := range pb.gid {
+				hs, ts := pb.hs[c], pb.tx[c]
+				for i, g := range gs {
+					at := hs[i] & set.mask
+					for {
+						if set.stamp[at] != set.epoch {
+							set.stamp[at], set.gid[at], set.tx[at] = set.epoch, g, ts[i]
+							counts[g]++
+							break
+						}
+						if set.gid[at] == g && set.tx[at] == ts[i] {
+							break
+						}
+						at = (at + 1) & set.mask
 					}
-					if set.gid[at] == g && set.tx[at] == ts[i] {
-						break
-					}
-					at = (at + 1) & set.mask
 				}
+				pb.release(c)
 			}
 		} else {
-			xs := a.fx[b]
-			for i, g := range gs {
-				x := xs[i]
-				at := mix(x+int64(uint64(g)*distinctSalt)) & set.mask
-				for {
-					if set.stamp[at] != set.epoch {
-						set.stamp[at], set.gid[at], set.fx[at] = set.epoch, g, x
-						counts[g]++
-						break
+			for c, gs := range pb.gid {
+				xs := pb.fx[c]
+				for i, g := range gs {
+					x := xs[i]
+					at := mix(x+int64(uint64(g)*distinctSalt)) & set.mask
+					for {
+						if set.stamp[at] != set.epoch {
+							set.stamp[at], set.gid[at], set.fx[at] = set.epoch, g, x
+							counts[g]++
+							break
+						}
+						if set.gid[at] == g && set.fx[at] == x {
+							break
+						}
+						at = (at + 1) & set.mask
 					}
-					if set.gid[at] == g && set.fx[at] == x {
-						break
-					}
-					at = (at + 1) & set.mask
 				}
+				pb.release(c)
 			}
 		}
-		a.gid[b], a.fx[b], a.tx[b], a.hs[b] = nil, nil, nil, nil
+		pb.reset()
 	}
 	if parallel {
 		runBuckets(distinctBucketCount, total, one)

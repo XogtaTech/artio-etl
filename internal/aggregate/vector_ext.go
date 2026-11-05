@@ -496,9 +496,8 @@ type gatherAcc struct {
 	text_ bool
 	want  int // rows the partition will see, to size the buffers
 	subs  []gatherer
-	gid   []int32
-	fx    []int64
-	tx    []string
+	buf   pairBuf
+	begun bool
 }
 
 func (a *gatherAcc) grow()                        {}
@@ -511,37 +510,35 @@ func (a *gatherAcc) list(k, g int, out *frame.Column) {
 func (a *gatherAcc) failure(k, g int, s Spec) error { return a.subs[k].failure(g, s) }
 
 func (a *gatherAcc) accumulate(cols []frame.ColumnData, rows, gids []int32) {
-	if a.gid == nil && a.want > 0 {
-		a.gid = make([]int32, 0, a.want)
-		if a.text_ {
-			a.tx = make([]string, 0, a.want)
-		} else {
-			a.fx = make([]int64, 0, a.want)
-		}
+	if !a.begun {
+		a.begun = true
+		a.buf = pairBuf{text: a.text_, first: a.want}
 	}
 	col := cols[a.slot]
 	nulls := col.Nulls
 	if a.text_ {
 		for j, i := range rows {
 			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 {
-				a.gid = append(a.gid, gids[j])
-				a.tx = append(a.tx, col.Text[i])
+				a.buf.addText(gids[j], col.Text[i])
 			}
 		}
 		return
 	}
 	for j, i := range rows {
 		if nulls[i>>6]&(1<<(uint(i)&63)) == 0 {
-			a.gid = append(a.gid, gids[j])
-			a.fx = append(a.fx, col.Fixed[i])
+			a.buf.addFixed(gids[j], col.Fixed[i])
 		}
 	}
 }
 
 func (a *gatherAcc) finish(groups int) {
+	b := &a.buf
+	b.done()
 	off := make([]int32, groups+1)
-	for _, g := range a.gid {
-		off[g+1]++
+	for _, gs := range b.gid {
+		for _, g := range gs {
+			off[g+1]++
+		}
 	}
 	for g := 0; g < groups; g++ {
 		off[g+1] += off[g]
@@ -551,19 +548,27 @@ func (a *gatherAcc) finish(groups int) {
 	var sf []int64
 	var st []string
 	if a.text_ {
-		st = make([]string, len(a.gid))
-		for i, g := range a.gid {
-			st[pos[g]] = a.tx[i]
-			pos[g]++
+		st = make([]string, b.n)
+		for c, gs := range b.gid {
+			ts := b.tx[c]
+			for i, g := range gs {
+				st[pos[g]] = ts[i]
+				pos[g]++
+			}
+			b.release(c)
 		}
 	} else {
-		sf = make([]int64, len(a.gid))
-		for i, g := range a.gid {
-			sf[pos[g]] = a.fx[i]
-			pos[g]++
+		sf = make([]int64, b.n)
+		for c, gs := range b.gid {
+			xs := b.fx[c]
+			for i, g := range gs {
+				sf[pos[g]] = xs[i]
+				pos[g]++
+			}
+			b.release(c)
 		}
 	}
-	a.gid, a.fx, a.tx = nil, nil, nil
+	b.reset()
 	for _, s := range a.subs {
 		s.begin(groups)
 	}
