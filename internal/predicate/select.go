@@ -620,6 +620,21 @@ func selectAll(exprs []*Expr, f *frame.Frame, index map[string]int, rw bool) ([]
 	// unknown for it ends its chance, and nothing later reads its answer.
 	var live []bool
 	for _, e := range order {
+		if live == nil {
+			// A conjunct with a fused kernel (select_fused.go) is ANDed into an
+			// all-true live set in one branch-free pass, with no mask built.
+			fresh := getLive(n)
+			for i := range fresh {
+				fresh[i] = true
+			}
+			if andInto(e.root, f, index, n, fresh) {
+				live = fresh
+				continue
+			}
+			putLive(fresh)
+		} else if andInto(e.root, f, index, n, live) {
+			continue
+		}
 		m, ok := selectCond(e.root, f, index, n, live, rw)
 		if !ok {
 			if live != nil {
