@@ -133,7 +133,7 @@ func mergeWorkers(requested, ceiling int, budget memory.Budget, partBytes int64)
 // Appends and overwrites go straight through to the table; a history merge
 // streams through the partitioned merge above; any other mode collects the
 // stream and takes the frame path.
-func WriteIcebergStream(ctx context.Context, cat icecatalog.Catalog, t contract.Target, batches frame.Stream, fields []frame.Field, params map[string]string, budget memory.Budget, mergeWorkers int) (*IcebergWrite, error) {
+func WriteIcebergStream(ctx context.Context, cat icecatalog.Catalog, t contract.Target, batches frame.Stream, fields []frame.Field, params map[string]string, budget memory.Budget, mergeWorkers, writers int) (*IcebergWrite, error) {
 	ident := identifier(t.Table)
 	if len(ident) < 2 {
 		return nil, fmt.Errorf("INVALID_TARGET: iceberg table %q must be namespace.table", t.Table)
@@ -200,6 +200,15 @@ func WriteIcebergStream(ctx context.Context, cat icecatalog.Catalog, t contract.
 				return nil, fmt.Errorf("UNSUPPORTED_FILTER: overwriteFilter %q: %v", load.OverwriteFilter, err)
 			}
 			scope = expr
+		}
+		// A table the frame fits as it stands is written by the Parquet
+		// target's own writers and committed by path, once. A filtered
+		// overwrite keeps iceberg-go's copy-on-write, which rewrites the
+		// partly matching files.
+		if _, whole := scope.(iceberg.AlwaysTrue); whole || load.Mode == "append" {
+			if plan, ok := planFast(ctx, tbl, fields); ok {
+				return writeIcebergFast(ctx, plan, t, load, batches, scope, writers)
+			}
 		}
 		rdr := newStreamBatches(batches, fields)
 		defer rdr.Release()

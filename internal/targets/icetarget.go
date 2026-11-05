@@ -112,6 +112,11 @@ func WriteIceberg(ctx context.Context, cat icecatalog.Catalog, t contract.Target
 			}
 			return out, nil
 		}
+		if _, whole := scope.(iceberg.AlwaysTrue); whole || load.Mode == "append" {
+			if plan, ok := planFast(ctx, tbl, f.Fields); ok {
+				return writeIcebergFast(ctx, plan, t, load, frameStream(f, writeBatchRows), scope, plan.writersFor(f.NumRows()))
+			}
+		}
 		rdr := newFrameBatches(f, writeBatchRows)
 		defer rdr.Release()
 		txn := tbl.NewTransaction()

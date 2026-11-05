@@ -1,0 +1,392 @@
+package targets
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"strings"
+	"sync"
+
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/parquet"
+	"github.com/apache/arrow-go/v18/parquet/compress"
+	"github.com/apache/iceberg-go"
+	iceio "github.com/apache/iceberg-go/io"
+	icetable "github.com/apache/iceberg-go/table"
+	"github.com/google/uuid"
+
+	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/frame"
+)
+
+// The Iceberg target's data files are written by the same machinery as the
+// Parquet target's: Writer's async sink, an encoder goroutine per row group,
+// zero-copy wrapping of the frame's columns, row groups sized by bytes. What is
+// Iceberg's is only the file's place and schema (the table's data location and
+// field ids) and the commit, which is ONE transaction that adds the finished
+// files by path.
+//
+// iceberg-go's own write (Transaction.Append / Overwrite) is a single rolling
+// writer on one goroutine, fed by a record reader that builds every batch as
+// Arrow and then converts it to the table's schema a second time. It defaults
+// to zstd (kept here), data page v2, and no dictionary for strings. Measured at one
+// million rows of scalar_wide that writer was the whole difference between an
+// Iceberg and a Parquet target (docs/COMPARISON-20261105.md).
+//
+// The statistics a reader prunes on are not computed here. The commit
+// (Transaction.AddFiles) reads each file's footer and builds the manifest entry
+// from the column chunks' own min, max and null counts, which is also what
+// iceberg-go does at the end of its own writer; nothing is computed per cell.
+//
+// The fast path is taken only when the frame can be written as the table's
+// schema as it stands: same columns in the same order, the same types, every
+// column optional, an unpartitioned table, Parquet files, no bloom filters or
+// encryption asked for. Anything else (a table whose column is an int where the
+// frame has a long, a reordered column, a partition) goes through iceberg-go
+// exactly as before, which knows how to convert. SNOOK_ICEBERG_FASTWRITE=0
+// turns the path off.
+
+// fastWriteEnabled reports whether the direct write path is allowed.
+func fastWriteEnabled() bool { return os.Getenv("SNOOK_ICEBERG_FASTWRITE") != "0" }
+
+// fastPlan is a table's side of the direct write.
+type fastPlan struct {
+	tbl        *icetable.Table
+	fields     []frame.Field
+	schema     *arrow.Schema
+	props      *parquet.WriterProperties
+	rowGroup   int
+	targetSize int64
+	prov       icetable.LocationProvider
+	fs         iceio.WriteFileIO
+}
+
+// planFast decides whether f's columns can be written straight into tbl's data
+// files, and if so, how.
+func planFast(ctx context.Context, tbl *icetable.Table, fields []frame.Field) (*fastPlan, bool) {
+	if !fastWriteEnabled() || len(fields) == 0 {
+		return nil, false
+	}
+	if !tbl.Spec().IsUnpartitioned() {
+		return nil, false
+	}
+	tp := tbl.Properties()
+	if f := tp.Get(icetable.WriteFormatDefaultKey, icetable.WriteFormatDefaultDefault); !strings.EqualFold(f, "parquet") {
+		return nil, false
+	}
+	for k := range tp {
+		if strings.HasPrefix(k, icetable.ParquetBloomFilterColumnEnabledKeyPrefix) || strings.HasPrefix(k, "encryption.") {
+			return nil, false
+		}
+	}
+	sc := tbl.Schema()
+	tf := sc.Fields()
+	if len(tf) != len(fields) {
+		return nil, false
+	}
+	arrowSchema, err := icetable.SchemaToArrowSchema(sc, nil, true, false)
+	if err != nil || arrowSchema.NumFields() != len(fields) {
+		return nil, false
+	}
+	for i, fl := range fields {
+		af := arrowSchema.Field(i)
+		if af.Name != fl.Name || !af.Nullable || !arrow.TypeEqual(af.Type, arrowTypeOf(fl)) {
+			return nil, false
+		}
+	}
+	fsys, err := tbl.FS(ctx)
+	if err != nil {
+		return nil, false
+	}
+	wfs, ok := fsys.(iceio.WriteFileIO)
+	if !ok {
+		return nil, false
+	}
+	prov, err := tbl.LocationProvider()
+	if err != nil {
+		return nil, false
+	}
+	props, ok := icebergParquetProps(fields, tp)
+	if !ok {
+		return nil, false
+	}
+	rowGroup := rowGroupRowsFor(fields)
+	if v := tp.GetInt(icetable.ParquetRowGroupLimitKey, 0); v > 0 && v < rowGroup {
+		rowGroup = max(v, 1)
+	}
+	return &fastPlan{
+		tbl: tbl, fields: fields, schema: arrowSchema, props: props, rowGroup: rowGroup,
+		targetSize: int64(tp.GetInt(icetable.WriteTargetFileSizeBytesKey, icetable.WriteTargetFileSizeBytesDefault)),
+		prov:       prov, fs: wfs,
+	}, true
+}
+
+// icebergParquetProps is the encoding of an Iceberg table's data files: zstd at
+// level -1 (iceberg-go's own default, klauspost's default speed), dictionary for
+// strings only. The table's write.parquet.compression-codec and
+// write.parquet.compression-level override the codec and level, as they do for
+// every other Iceberg writer, so a table is never written with two defaults:
+// iceberg-go's paths (merge, scd2, the CDC sink, compaction) are zstd -1 too.
+// Plain Parquet targets stay snappy (parquetProps).
+func icebergParquetProps(fields []frame.Field, tp iceberg.Properties) (*parquet.WriterProperties, bool) {
+	var codec compress.Compression
+	switch strings.ToLower(tp.Get(icetable.ParquetCompressionKey, icetable.ParquetCompressionDefault)) {
+	case "snappy":
+		codec = compress.Codecs.Snappy
+	case "zstd":
+		codec = compress.Codecs.Zstd
+	case "gzip":
+		codec = compress.Codecs.Gzip
+	case "uncompressed", "none":
+		codec = compress.Codecs.Uncompressed
+	case "lz4":
+		codec = compress.Codecs.Lz4Raw
+	default:
+		return nil, false
+	}
+	opts := []parquet.WriterProperty{
+		parquet.WithCompression(codec),
+		parquet.WithCompressionLevel(tp.GetInt(icetable.ParquetCompressionLevelKey, icetable.ParquetCompressionLevelDefault)),
+		parquet.WithDictionaryDefault(false),
+	}
+	for _, fl := range fields {
+		if fl.Kind == frame.KindString {
+			opts = append(opts, parquet.WithDictionaryFor(fl.Name, true))
+		}
+	}
+	return parquet.NewWriterProperties(opts...), true
+}
+
+// icebergFiles is what a direct write produced.
+type icebergFiles struct {
+	paths []string
+	rows  int
+	bytes int64
+}
+
+// fileWorker owns the data files of one writer: it rolls to a new file when the
+// current one reaches the table's target size.
+type fileWorker struct {
+	p     *fastPlan
+	id    int
+	run   string
+	cur   *Writer
+	n     int
+	files icebergFiles
+}
+
+func (w *fileWorker) open() error {
+	w.n++
+	name := fmt.Sprintf("%05d-%d-%s-%05d.parquet", w.id, w.n, w.run, w.n)
+	path := w.p.prov.NewDataLocation(name)
+	cur, err := openWriterSpec(w.p.fields, "", "", "append", Options{Format: "parquet"}, &parquetSpec{
+		schema: w.p.schema, props: w.p.props, rowGroup: w.p.rowGroup, path: path,
+		create: func(p string) (io.WriteCloser, error) { return w.p.fs.Create(p) },
+	})
+	if err != nil {
+		return err
+	}
+	w.cur = cur
+	return nil
+}
+
+func (w *fileWorker) write(b *frame.Frame) error {
+	if b == nil || b.NumRows() == 0 {
+		return nil
+	}
+	if w.cur == nil {
+		if err := w.open(); err != nil {
+			return err
+		}
+	}
+	if err := w.cur.Write(b); err != nil {
+		return err
+	}
+	if w.cur.sink.bytes.Load() >= w.p.targetSize {
+		return w.close()
+	}
+	return nil
+}
+
+func (w *fileWorker) close() error {
+	if w.cur == nil {
+		return nil
+	}
+	cur := w.cur
+	w.cur = nil
+	// The path is remembered before the close so a failed file is still
+	// removed by the caller.
+	w.files.paths = append(w.files.paths, cur.path)
+	written, err := cur.Close()
+	if err != nil {
+		return err
+	}
+	w.files.rows += written.RowCount
+	w.files.bytes += written.Bytes
+	return nil
+}
+
+// writeFiles lands the stream as data files in the table's location through
+// `writers` parallel writers, each dealt batches round-robin as the Parquet
+// target deals them. On failure every file written is removed.
+func (p *fastPlan) writeFiles(ctx context.Context, batches frame.Stream, writers int) (*icebergFiles, error) {
+	writers = max(writers, 1)
+	run := uuid.NewString()
+	ws := make([]*fileWorker, writers)
+	queues := make([]chan *frame.Frame, writers)
+	for i := range ws {
+		ws[i] = &fileWorker{p: p, id: i, run: run}
+		queues[i] = make(chan *frame.Frame, queueDepth)
+	}
+
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		first error
+	)
+	fail := func(err error) {
+		mu.Lock()
+		if first == nil {
+			first = err
+		}
+		mu.Unlock()
+	}
+	for i, w := range ws {
+		wg.Add(1)
+		go func(w *fileWorker, in <-chan *frame.Frame) {
+			defer wg.Done()
+			for b := range in {
+				if err := w.write(b); err != nil {
+					fail(err)
+					for range in {
+					}
+					break
+				}
+			}
+			if err := w.close(); err != nil {
+				fail(err)
+			}
+		}(w, queues[i])
+	}
+
+	var seq int
+	for b, err := range batches {
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			fail(err)
+			break
+		}
+		queues[seq%writers] <- b
+		seq++
+	}
+	for _, q := range queues {
+		close(q)
+	}
+	wg.Wait()
+
+	out := &icebergFiles{}
+	for _, w := range ws {
+		out.paths = append(out.paths, w.files.paths...)
+		out.rows += w.files.rows
+		out.bytes += w.files.bytes
+	}
+	if first != nil {
+		p.remove(out.paths)
+		return nil, first
+	}
+	return out, nil
+}
+
+// remove deletes files a failed write or commit left, best effort.
+func (p *fastPlan) remove(paths []string) {
+	for _, f := range paths {
+		_ = p.fs.Remove(f)
+	}
+}
+
+// commitFiles adds the files to the table in txn: appended, or, when replace is
+// set, in place of every data file the table holds now, as one snapshot either
+// way. props are the snapshot summary properties.
+func (p *fastPlan) commitFiles(ctx context.Context, txn *icetable.Transaction, files []string, replace bool, props iceberg.Properties) error {
+	if replace {
+		var old []string
+		if p.tbl.CurrentSnapshot() != nil {
+			tasks, err := p.tbl.Scan().PlanFiles(ctx)
+			if err != nil {
+				return err
+			}
+			old = make([]string, 0, len(tasks))
+			for _, t := range tasks {
+				old = append(old, t.File.FilePath())
+			}
+		}
+		if len(old) > 0 {
+			return txn.ReplaceDataFiles(ctx, old, files, props)
+		}
+	}
+	// The files carry fresh names, so the duplicate check, which reads every
+	// manifest of the table, has nothing to find.
+	return txn.AddFiles(ctx, files, props, true)
+}
+
+// writeIcebergFast is the append and whole-table overwrite of WriteIcebergStream
+// and WriteIceberg on a table planFast accepted: the stream lands as data files,
+// then one transaction adds them.
+func writeIcebergFast(ctx context.Context, plan *fastPlan, t contract.Target, load contract.Load, batches frame.Stream, scope iceberg.BooleanExpression, writers int) (*IcebergWrite, error) {
+	files, err := plan.writeFiles(ctx, batches, writers)
+	if err != nil {
+		return nil, fmt.Errorf("WRITE_FAILED: %s: %v", load.Mode, err)
+	}
+	out := &IcebergWrite{Written: Written{Table: t.Table, Format: "iceberg", Mode: load.Mode, RowCount: files.rows, Bytes: files.bytes}}
+	txn := plan.tbl.NewTransaction()
+	if len(files.paths) == 0 {
+		// Nothing arrived. An overwrite of nothing still means the rows in
+		// scope are gone; a delete of them is that commit.
+		if load.Mode == "overwrite" {
+			if err := txn.Delete(ctx, scope, nil); err != nil {
+				return nil, fmt.Errorf("WRITE_FAILED: %v", err)
+			}
+			if _, err := txn.Commit(ctx); err != nil {
+				return nil, fmt.Errorf("WRITE_FAILED: %v", err)
+			}
+		}
+		return out, nil
+	}
+	if err := plan.commitFiles(ctx, txn, files.paths, load.Mode == "overwrite", nil); err != nil {
+		plan.remove(files.paths)
+		return nil, fmt.Errorf("WRITE_FAILED: %s: %v", load.Mode, err)
+	}
+	if _, err := txn.Commit(ctx); err != nil {
+		plan.remove(files.paths)
+		return nil, fmt.Errorf("WRITE_FAILED: %v", err)
+	}
+	return out, nil
+}
+
+// frameStream is f as a stream of batches of at most rows rows, zero-copy where
+// the columns allow.
+func frameStream(f *frame.Frame, rows int) frame.Stream {
+	return func(yield func(*frame.Frame, error) bool) {
+		for lo := 0; lo < f.NumRows(); lo += rows {
+			hi := min(lo+rows, f.NumRows())
+			if !yield(f.Slice(lo, hi), nil) {
+				return
+			}
+		}
+	}
+}
+
+// writersFor is how many writers a frame of n rows is worth: one per row group
+// it can fill, up to the default parallelism, so a small frame is not scattered
+// across files.
+func (p *fastPlan) writersFor(n int) int {
+	return max(1, min(defaultFastWriters, n/max(p.rowGroup, 1)))
+}
+
+// defaultFastWriters is the writer count for a frame already in memory (the
+// merge and the collected-frame path), which have no --target-writers to ask.
+var defaultFastWriters = min(runtime.GOMAXPROCS(0), 4)

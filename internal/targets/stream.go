@@ -41,8 +41,15 @@ type Writer struct {
 	path   string
 	fields []frame.Field
 
-	file *os.File
+	file io.WriteCloser
 	buf  *bufio.Writer
+	// custom is set when the file was opened by a caller-supplied create (an
+	// Iceberg table's FileIO), so its size comes from the bytes written and
+	// not from a stat of the local filesystem.
+	custom bool
+	// dtypes is the Arrow type of each column as the Parquet schema declares
+	// it: arrowTypeOf's, or the table's own when a spec supplied a schema.
+	dtypes []arrow.DataType
 
 	csv  *csv.Writer
 	json *json.Encoder
@@ -230,27 +237,52 @@ func Open(fields []frame.Field, table, mode string, opts Options) (*Writer, erro
 }
 
 func openWriter(fields []frame.Field, table, dir, mode string, opts Options) (*Writer, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("WRITE_FAILED: %v", err)
-	}
+	return openWriterSpec(fields, table, dir, mode, opts, nil)
+}
 
+// parquetSpec is what an Iceberg table asks of the Parquet writer that the
+// plain Parquet target does not: the file schema carrying the table's field
+// ids, the table's own encoding properties, and a FileIO to create the file
+// in. Everything else (the async sink, the encoder goroutine per row group,
+// zero-copy wrapping, row group sizing) is shared with the Parquet target.
+type parquetSpec struct {
+	schema   *arrow.Schema
+	props    *parquet.WriterProperties
+	rowGroup int
+	path     string
+	create   func(path string) (io.WriteCloser, error)
+}
+
+func openWriterSpec(fields []frame.Field, table, dir, mode string, opts Options, spec *parquetSpec) (*Writer, error) {
 	format := opts.Format
 	if format == "" {
 		format = "csv"
+	}
+	if spec != nil {
+		format = "parquet"
+	} else if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("WRITE_FAILED: %v", err)
 	}
 	// The sequence number is what makes several writers safe: a nanosecond is
 	// not fine enough to separate files opened in the same instant.
 	path := filepath.Join(dir, fmt.Sprintf("part-%d-%05d.%s",
 		time.Now().UTC().UnixNano(), atomic.AddUint64(&partSeq, 1), format))
 
-	fh, err := os.Create(path)
+	var fh io.WriteCloser
+	var err error
+	if spec != nil {
+		path = spec.path
+		fh, err = spec.create(path)
+	} else {
+		fh, err = os.Create(path)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("WRITE_FAILED: %v", err)
 	}
 
 	w := &Writer{
 		table: table, mode: mode, format: format, path: path,
-		fields: fields, file: fh,
+		fields: fields, file: fh, custom: spec != nil,
 		names: make([]string, len(fields)),
 		row:   make([]string, len(fields)),
 	}
@@ -262,6 +294,17 @@ func openWriter(fields []frame.Field, table, dir, mode string, opts Options) (*W
 	case "parquet":
 		schema := arrowSchemaOf(fields)
 		props := parquetProps(fields)
+		rowGroup := rowGroupRowsFor(fields)
+		if spec != nil {
+			schema, props = spec.schema, spec.props
+			if spec.rowGroup > 0 {
+				rowGroup = spec.rowGroup
+			}
+		}
+		w.dtypes = make([]arrow.DataType, len(fields))
+		for i := range fields {
+			w.dtypes[i] = schema.Field(i).Type
+		}
 		// Through a sink that writes on its own goroutine. The Parquet writer
 		// hands pages to its sink as it encodes them, and with the file as
 		// the sink every page was a system call on the goroutine that was
@@ -277,7 +320,7 @@ func openWriter(fields []frame.Field, table, dir, mode string, opts Options) (*W
 		}
 		w.pq = pq
 		w.arrow = array.NewRecordBuilder(arrowmem.NewGoAllocator(), schema)
-		w.rowGroup = rowGroupRowsFor(fields)
+		w.rowGroup = rowGroup
 		w.chunks = make([][]arrow.Array, len(fields))
 		w.enc = make(chan rowGroupData, 1)
 		w.encDone = make(chan struct{})
@@ -422,7 +465,7 @@ func (w *Writer) flushRowGroup() error {
 	// three row groups exist at a time: being built, waiting, being written.
 	rg := rowGroupData{rows: w.buffered, cols: make([]*arrow.Chunked, len(w.fields))}
 	for i, arrs := range w.chunks {
-		rg.cols[i] = arrow.NewChunked(arrowTypeOf(w.fields[i]), arrs)
+		rg.cols[i] = arrow.NewChunked(w.dtypes[i], arrs)
 		for _, a := range arrs {
 			a.Release()
 		}
@@ -462,7 +505,7 @@ func writeRowGroup(pq *pqarrow.FileWriter, rg rowGroupData) error {
 func (w *Writer) columnArray(i int, c *frame.Column) arrow.Array {
 	k := w.fields[i].Kind
 	if wrappable(c, k) {
-		return wrapFixed(c, k, arrowTypeOf(w.fields[i]), 0, c.Len())
+		return wrapFixed(c, k, w.dtypes[i], 0, c.Len())
 	}
 	bld := w.arrow.Field(i)
 	appendColumn(bld, c, k)
@@ -533,7 +576,9 @@ func (w *Writer) Close() (*Written, error) {
 	}
 
 	var size int64
-	if info, err := os.Stat(w.path); err == nil {
+	if w.custom && w.sink != nil {
+		size = w.sink.bytes.Load()
+	} else if info, err := os.Stat(w.path); err == nil {
 		size = info.Size()
 	}
 	return &Written{
@@ -615,7 +660,9 @@ func WriteStream(s frame.Stream, fields []frame.Field, table, mode string, opts 
 	return out, nil
 }
 
-// parquetProps is how every Parquet file this package writes is encoded.
+// parquetProps is how every plain Parquet file this package writes is encoded.
+// An Iceberg table's data files are zstd instead (icebergParquetProps), so that
+// one table never mixes codecs; the table's codec property overrides it.
 //
 // Snappy is what the rest of the tooling reads by default and is the cheapest
 // codec every Iceberg reader supports. Dictionaries are kept for strings,
@@ -653,6 +700,9 @@ type asyncSink struct {
 	err   error
 	mu    sync.Mutex
 	close sync.Once
+	// bytes is what has been handed to Write: the file's size once the sink
+	// is closed, and a running measure of it while pages are still coming.
+	bytes atomic.Int64
 }
 
 // asyncSinkDepth is how many writes may be queued ahead of the disk.
@@ -706,6 +756,7 @@ func (s *asyncSink) Write(p []byte) (int, error) {
 	}
 	buf := make([]byte, len(p))
 	copy(buf, p)
+	s.bytes.Add(int64(len(p)))
 	s.ch <- buf
 	return len(p), nil
 }

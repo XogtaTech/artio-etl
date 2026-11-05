@@ -1171,3 +1171,14 @@ Still to do, in order:
 3. Postgres source → join → Parquet on the estate boxes, where the JDBC
    staging can be measured at the same time.
 4. Startup to first row on a 10k-row job.
+
+## Writer defaults by target
+
+Plain Parquet targets are written with Snappy and a dictionary for string
+columns only. Iceberg targets are written with zstd at level -1 (iceberg-go's
+default, klauspost's default speed) and the same string-only dictionary on the
+engine's own writers; the iceberg-go paths (merge, scd2, the CDC sink and
+compaction) also default to zstd -1. The table properties
+`write.parquet.compression-codec` and `write.parquet.compression-level`
+override the default for every writer. Iceberg zstd files are about 2.3x
+smaller than the Snappy ones (see internal/targets/icefast.go).
