@@ -832,6 +832,9 @@ func kernelCast(k *kctx) (*frame.Column, bool, error) {
 		}
 		return frame.AdoptText(k.out, out.finish(), onulls), true, nil
 	}
+	if src == frame.KindDecimal && t.kind == frame.KindDecimal {
+		return kernelCastDecimal(k, t, in, nulls)
+	}
 	out := make([]int64, k.n)
 	var onulls []uint64
 	var args []resolved
@@ -893,6 +896,96 @@ func kernelCast(k *kctx) (*frame.Column, bool, error) {
 		}
 		if ok, err := k.slowFixed(i, &args, out, &onulls); err != nil || !ok {
 			return nil, false, err
+		}
+	}
+	return k.fixedOut(out, onulls)
+}
+
+// pow10i is 10^0 .. 10^18, every power an int64 holds.
+var pow10i = [19]int64{1, 10, 100, 1_000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000,
+	1_000_000_000, 10_000_000_000, 100_000_000_000, 1_000_000_000_000, 10_000_000_000_000,
+	100_000_000_000_000, 1_000_000_000_000_000, 10_000_000_000_000_000,
+	100_000_000_000_000_000, 1_000_000_000_000_000_000}
+
+// kernelCastDecimal is cast(decimal as decimal(p,s)) on the unscaled int64s,
+// never leaving int64: the cell function goes through big.Rat and big.Int,
+// which allocates several values per cell. A scale increase multiplies by
+// 10^k, a decrease divides by it rounding half away from zero (HALF_UP, as
+// Spark's Decimal.changePrecision), and the result must stay under 10^p. A
+// cell that would overflow, or a shape this does not handle (a precision above
+// 18, a scale difference above 18), goes to the cell function, which raises
+// CAST_OVERFLOW (or gives null under try_cast) exactly as before.
+func kernelCastDecimal(k *kctx, t castTarget, in []int64, nulls []uint64) (*frame.Column, bool, error) {
+	from := k.owner.Data().Scale
+	if t.prec < 1 || t.prec > 18 || t.scale < 0 || t.scale > t.prec || from < 0 || from > 18 {
+		return nil, false, nil
+	}
+	diff := t.scale - from
+	if diff > 18 || diff < -18 {
+		return nil, false, nil
+	}
+	limit := pow10i[t.prec] // |v| must stay below this
+	out := make([]int64, k.n)
+	var onulls []uint64
+	var args []resolved
+	switch {
+	case diff == 0:
+		for i := 0; i < k.n; i++ {
+			if bitSet(nulls, i) {
+				setBit(&onulls, k.n, i)
+				continue
+			}
+			v := in[i]
+			if v <= -limit || v >= limit {
+				if ok, err := k.slowFixed(i, &args, out, &onulls); err != nil || !ok {
+					return nil, false, err
+				}
+				continue
+			}
+			out[i] = v
+		}
+	case diff > 0:
+		m := pow10i[diff]
+		bound := limit / m // v*m < limit exactly when |v| < ceil(limit/m)
+		if limit%m != 0 {
+			bound++
+		}
+		for i := 0; i < k.n; i++ {
+			if bitSet(nulls, i) {
+				setBit(&onulls, k.n, i)
+				continue
+			}
+			v := in[i]
+			if v <= -bound || v >= bound {
+				if ok, err := k.slowFixed(i, &args, out, &onulls); err != nil || !ok {
+					return nil, false, err
+				}
+				continue
+			}
+			out[i] = v * m
+		}
+	default:
+		d := pow10i[-diff]
+		half := d / 2 // d is even for every -diff >= 1
+		for i := 0; i < k.n; i++ {
+			if bitSet(nulls, i) {
+				setBit(&onulls, k.n, i)
+				continue
+			}
+			v := in[i]
+			q, r := v/d, v%d
+			if r >= half {
+				q++
+			} else if r <= -half {
+				q--
+			}
+			if q <= -limit || q >= limit {
+				if ok, err := k.slowFixed(i, &args, out, &onulls); err != nil || !ok {
+					return nil, false, err
+				}
+				continue
+			}
+			out[i] = q
 		}
 	}
 	return k.fixedOut(out, onulls)
