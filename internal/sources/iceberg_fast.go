@@ -73,6 +73,12 @@ const (
 	fastStarveEvery  = 4
 )
 
+// directStrings switches the direct string decode (pqstrings.go); the Arrow
+// path remains for comparison.
+var lateScan = os.Getenv("SNOOK_PQ_LATE") != "0"
+
+var directStrings = os.Getenv("SNOOK_PQ_DIRECT_STRINGS") != "0"
+
 // fastScan is the state shared by every unit of one read.
 type fastScan struct {
 	scan    *icetable.Scan
@@ -297,7 +303,7 @@ func (s *fastScan) plan(ctx context.Context, t icetable.FileScanTask) (*taskUnit
 		rdr.Close()
 		return nil, false, nil
 	}
-	cols, ok := s.leafColumns(fr)
+	cols, ok := s.leafColumns(fr, rdr)
 	if !ok {
 		rdr.Close()
 		return nil, false, nil
@@ -319,7 +325,7 @@ func (s *fastScan) plan(ctx context.Context, t icetable.FileScanTask) (*taskUnit
 		of.refs++
 		of.mu.Unlock()
 		u.runs = append(u.runs, func(emit func(*frame.Frame) bool) error {
-			return s.readRowGroup(ctx, fr, cols.leaves, rg, emit)
+			return s.readRowGroup(ctx, fr, rdr, cols, rg, emit)
 		})
 	}
 	return u, true, nil
@@ -327,20 +333,34 @@ func (s *fastScan) plan(ctx context.Context, t icetable.FileScanTask) (*taskUnit
 
 // fileColumns is how a data file's columns line up with the projection.
 type fileColumns struct {
-	leaves []int // parquet leaf indices to decode
+	leaves []int // parquet leaf indices the Arrow record reader decodes
 	byID   map[int]int
+	// direct maps a projected field's position to the leaf of a flat string
+	// column that readStringBatch decodes in the Arrow reader's place.
+	direct map[int]int
+	// late are the columns no filter reads, decoded for surviving rows only
+	// (pqlate.go), in field order.
+	late []lateColumn
 }
 
 // leafColumns matches the projected fields to the file's own columns by field
 // id and checks the Arrow types agree with the table's, so what is decoded is
 // what iceberg-go would have produced.
-func (s *fastScan) leafColumns(fr *pqarrow.FileReader) (fileColumns, bool) {
-	out := fileColumns{byID: map[int]int{}}
+func (s *fastScan) leafColumns(fr *pqarrow.FileReader, rdr *file.Reader) (fileColumns, bool) {
+	out := fileColumns{byID: map[int]int{}, direct: map[int]int{}}
 	byID := map[int]*pqarrow.SchemaField{}
 	for i := range fr.Manifest.Fields {
 		sf := &fr.Manifest.Fields[i]
 		if id, ok := parquetFieldID(sf.Field); ok {
 			byID[id] = sf
+		}
+	}
+	filterPos := map[int]bool{}
+	for _, e := range s.exprs {
+		for _, name := range e.Columns() {
+			if pos, ok := s.index[name]; ok {
+				filterPos[pos] = true
+			}
 		}
 	}
 	for i, pf := range s.proj.Fields() {
@@ -359,8 +379,32 @@ func (s *fastScan) leafColumns(fr *pqarrow.FileReader) (fileColumns, bool) {
 		} else if !arrow.TypeEqual(sf.Field.Type, want) || sf.ColIndex < 0 {
 			return out, false
 		}
-		out.leaves = append(out.leaves, leaf.ColIndex)
 		out.byID[pf.ID] = leaf.ColIndex
+		if lateScan && len(s.exprs) > 0 && !filterPos[i] {
+			if k := lateKindOf(rdr, leaf.ColIndex, want, s.fields[i]); k != 0 {
+				out.late = append(out.late, lateColumn{pos: i, leaf: leaf.ColIndex, kind: k})
+				continue
+			}
+		}
+		if directStrings && s.fields[i].Kind == frame.KindString && arrow.TypeEqual(want, arrow.BinaryTypes.String) &&
+			flatStringChunk(rdr, leaf.ColIndex) {
+			out.direct[i] = leaf.ColIndex
+			continue
+		}
+		out.leaves = append(out.leaves, leaf.ColIndex)
+	}
+	if len(out.leaves) == 0 && len(out.late) > 0 {
+		// The record reader drives the batch boundaries: give it one column.
+		out.leaves = append(out.leaves, out.late[0].leaf)
+		out.late = out.late[1:]
+	}
+	if len(out.leaves) == 0 {
+		// The record reader drives the batch boundaries; with nothing left
+		// for it, the whole projection goes through it.
+		for _, pf := range s.proj.Fields() {
+			out.leaves = append(out.leaves, out.byID[pf.ID])
+		}
+		out.direct = map[int]int{}
 	}
 	return out, true
 }
@@ -387,8 +431,10 @@ func parquetFieldID(f *arrow.Field) (int, bool) {
 // ahead, so a file with few row groups still keeps every core busy. An emitter
 // goroutine hands each batch on, in decode order, as soon as it is ready, so
 // the consumer starts on the first batch while the rest are still decoding.
-func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, leaves []int, rg int, emit func(*frame.Frame) bool) error {
-	rr, err := fr.GetRecordReader(ctx, leaves, []int{rg})
+func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr *file.Reader, cols fileColumns, rg int, emit func(*frame.Frame) bool) error {
+	ctx, cancelStrings := context.WithCancel(ctx)
+	defer cancelStrings()
+	rr, err := fr.GetRecordReader(ctx, cols.leaves, []int{rg})
 	if err != nil {
 		return fmt.Errorf("READ_FAILED: %v", err)
 	}
@@ -422,6 +468,48 @@ func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, lea
 		emitted <- failed
 	}()
 
+	// The direct string columns each decode on their own goroutine, in step
+	// with the record reader's batches.
+	strChans := map[int]chan strBatch{}
+	var strWG sync.WaitGroup
+	rgRows := rdr.MetaData().RowGroup(rg).NumRows()
+	for pos, leaf := range cols.direct {
+		ch := make(chan strBatch, fastAhead)
+		strChans[pos] = ch
+		strWG.Add(1)
+		go func(leaf int) {
+			defer strWG.Done()
+			streamStrings(ctx, rdr, rg, leaf, rgRows, fastBatchRows, ch)
+		}(leaf)
+	}
+	defer strWG.Wait()
+	defer cancelStrings()
+
+	// The late columns, each on its own goroutine, served in batch order.
+	lateAt := map[int]int{}
+	var lateWG sync.WaitGroup
+	var lateState *lateScanState
+	late := append([]lateColumn(nil), cols.late...) // per row group: the queues are its own
+	if len(late) > 0 {
+		lateState = s.newLateState(late)
+		queueCap := 2*s.workers + fastAhead + 2
+		for j := range late {
+			lateAt[late[j].pos] = j
+			late[j].queue = make(chan *lateBatch, queueCap)
+			lateWG.Add(1)
+			go func(j int) {
+				defer lateWG.Done()
+				serveLate(ctx, rdr, rg, j, late[j], s.fields[late[j].pos])
+			}(j)
+		}
+	}
+	closeLate := func() {
+		for j := range late {
+			close(late[j].queue)
+		}
+		lateWG.Wait()
+	}
+
 	var wg sync.WaitGroup
 	var order []int
 	var decodeErr error
@@ -434,7 +522,29 @@ decoding:
 		}
 		rec := rr.RecordBatch()
 		if order == nil {
-			if order, decodeErr = s.recordOrder(rec); decodeErr != nil {
+			if order, decodeErr = s.recordOrder(rec, cols.direct, lateAt); decodeErr != nil {
+				break
+			}
+		}
+		var strs map[int]strBatch
+		if len(strChans) > 0 {
+			strs = make(map[int]strBatch, len(strChans))
+			for pos, ch := range strChans {
+				b, ok := <-ch
+				switch {
+				case !ok:
+					decodeErr = fmt.Errorf("READ_FAILED: string column %q ended early", s.fields[pos].Name)
+				case b.err != nil:
+					decodeErr = fmt.Errorf("READ_FAILED: %v", b.err)
+				case len(b.cells) != int(rec.NumRows()):
+					decodeErr = fmt.Errorf("READ_FAILED: string column %q batch has %d cells, the batch %d", s.fields[pos].Name, len(b.cells), rec.NumRows())
+				}
+				if decodeErr != nil {
+					break
+				}
+				strs[pos] = b
+			}
+			if decodeErr != nil {
 				break
 			}
 		}
@@ -442,12 +552,25 @@ decoding:
 		rec.Retain()
 		slot := make(chan result, 1)
 		slots <- slot
+		var lb *lateBatch
+		if lateState != nil {
+			lb = &lateBatch{n: int(rec.NumRows()), ready: make(chan struct{}), out: make([]chan lateRes, len(late))}
+			for j := range lb.out {
+				lb.out[j] = make(chan lateRes, 1)
+				late[j].queue <- lb
+			}
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { <-s.sem }()
 			defer rec.Release()
-			b, err := frameFromRecordOrdered(rec, order, s.fields)
+			if lb != nil {
+				b, err := s.lateFrame(ctx, lateState, rec, order, strs, lb)
+				slot <- result{b, err}
+				return
+			}
+			b, err := frameFromRecordOrdered(rec, order, s.fields, strs)
 			if err == nil {
 				b, err = s.keep(b)
 			}
@@ -457,6 +580,9 @@ decoding:
 	close(slots)
 	failed := <-emitted
 	wg.Wait()
+	if lateState != nil {
+		closeLate()
+	}
 	if decodeErr != nil {
 		return decodeErr
 	}
@@ -470,7 +596,7 @@ decoding:
 }
 
 // recordOrder maps projected position to record column, by field id.
-func (s *fastScan) recordOrder(rec arrow.RecordBatch) ([]int, error) {
+func (s *fastScan) recordOrder(rec arrow.RecordBatch, direct map[int]int, late map[int]int) ([]int, error) {
 	pos := map[int]int{}
 	for i, f := range rec.Schema().Fields() {
 		if id, ok := parquetFieldID(&f); ok {
@@ -479,6 +605,14 @@ func (s *fastScan) recordOrder(rec arrow.RecordBatch) ([]int, error) {
 	}
 	order := make([]int, len(s.fields))
 	for i, pf := range s.proj.Fields() {
+		if _, ok := direct[i]; ok {
+			order[i] = -1
+			continue
+		}
+		if _, ok := late[i]; ok {
+			order[i] = -1
+			continue
+		}
 		p, ok := pos[pf.ID]
 		if !ok {
 			return nil, fmt.Errorf("READ_FAILED: column %q is missing from a decoded batch", pf.Name)
@@ -529,25 +663,48 @@ func (s *fastScan) fallback(ctx context.Context, t icetable.FileScanTask, emit f
 
 // frameFromRecordOrdered is frameFromRecord for a record whose columns are in
 // the file's order: order[i] is the record column of field i.
-func frameFromRecordOrdered(rec arrow.RecordBatch, order []int, fields []frame.Field) (*frame.Frame, error) {
+func frameFromRecordOrdered(rec arrow.RecordBatch, order []int, fields []frame.Field, strs map[int]strBatch) (*frame.Frame, error) {
+	cols, err := columnsFromRecord(rec, order, fields, strs)
+	if err != nil {
+		return nil, err
+	}
+	return frame.NewFromColumns(fields, cols), nil
+}
+
+// columnsFromRecord converts the columns of a decoded batch. A position whose
+// order is -1 is a direct string column (taken from strs) or, when strs has
+// nothing for it, a late column, which is left nil.
+func columnsFromRecord(rec arrow.RecordBatch, order []int, fields []frame.Field, strs map[int]strBatch) ([]*frame.Column, error) {
 	n := int(rec.NumRows())
-	b := frame.NewSized(fields, n)
+	cols := make([]*frame.Column, len(fields))
 	for c := range fields {
+		if order[c] < 0 {
+			if sb, ok := strs[c]; ok {
+				cols[c] = frame.AdoptText(fields[c], sb.cells, sb.nulls)
+			}
+			continue
+		}
 		col := rec.Column(order[c])
+		if adopted := adoptFromArrow(col, fields[c]); adopted != nil {
+			cols[c] = adopted
+			continue
+		}
+		dst := frame.NewColumnFor(fields[c], n)
+		cols[c] = dst
 		if isContainerArrow(col.DataType()) {
-			if err := fillColumn(b.Col(c), col, fields[c]); err != nil {
+			if err := fillColumn(dst, col, fields[c]); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		if bulkFromArrow(b.Col(c), col, fields[c]) {
+		if bulkFromArrow(dst, col, fields[c]) {
 			continue
 		}
 		for r := 0; r < n; r++ {
-			b.Col(c).Append(valueFromArrow(col, r, fields[c]))
+			dst.Append(valueFromArrow(col, r, fields[c]))
 		}
 	}
-	return b, nil
+	return cols, nil
 }
 
 // ---- row-group pruning ------------------------------------------------------

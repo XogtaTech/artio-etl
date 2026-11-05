@@ -258,6 +258,8 @@ func main() {
 		if err != nil {
 			fatalErr(err)
 		}
+		// GC percentage and soft memory limit; see internal/memory/gcpolicy.go.
+		memory.ApplyGCPolicy(budget.Allocated)
 		// A run told to stop must be able to stop: the context reaches the
 		// database reads, so SIGINT or a pod's SIGTERM closes the cursors
 		// instead of leaving them until the process is killed.

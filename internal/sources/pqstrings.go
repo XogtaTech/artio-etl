@@ -1,0 +1,164 @@
+package sources
+
+// String columns, decoded straight into the frame's storage.
+//
+// arrow-go reads a Parquet byte-array column through an Arrow BinaryBuilder:
+// each value is appended to a buffer that grows by doubling, offsets are
+// appended one at a time, and the result is an Arrow array the engine then
+// views as []string. On this engine's lakes that was most of the scan's
+// allocation (the builders' buffers were 60% of the bytes allocated reading a
+// 5M-row table) and a good part of its CPU.
+//
+// This reads the column chunk with the typed chunk reader instead: values come
+// back as slices of the page buffer, are copied once into a buffer sized from
+// the previous batch, and the strings handed to the frame are views of that
+// buffer. Dictionary pages need no separate handling: the chunk reader
+// resolves them, and the copy is the same.
+//
+// Only flat columns qualify (no repetition levels, at most one definition
+// level). Everything else keeps the Arrow path, which is what the equality
+// tests compare against.
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"sync"
+	"unsafe"
+
+	"github.com/apache/arrow-go/v18/parquet"
+	"github.com/apache/arrow-go/v18/parquet/file"
+)
+
+// strBatch is one decoded batch of a string column: n cells, views of a buffer
+// it owns, and a null bitmap (bit set = null) that is nil when nothing is null.
+type strBatch struct {
+	cells []string
+	nulls []uint64
+	err   error
+}
+
+var strScratch = sync.Pool{New: func() any { return &strScratchBufs{} }}
+
+type strScratchBufs struct {
+	vals []parquet.ByteArray
+	defs []int16
+	offs []int
+}
+
+// flatStringChunk reports whether a leaf can be read by streamStrings.
+func flatStringChunk(rdr *file.Reader, leaf int) bool {
+	col := rdr.MetaData().Schema.Column(leaf)
+	return col.PhysicalType() == parquet.Types.ByteArray && col.MaxRepetitionLevel() == 0 && col.MaxDefinitionLevel() <= 1
+}
+
+// streamStrings decodes one string column chunk in batches of batchRows and
+// sends them, in order, until the chunk is read or ctx is cancelled. The
+// channel is closed at the end.
+func streamStrings(ctx context.Context, rdr *file.Reader, rg, leaf int, rows int64, batchRows int, out chan<- strBatch) {
+	defer close(out)
+	send := func(b strBatch) bool {
+		select {
+		case out <- b:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	rgr := rdr.RowGroup(rg)
+	cc, err := rgr.Column(leaf)
+	if err != nil {
+		send(strBatch{err: err})
+		return
+	}
+	if c, ok := cc.(io.Closer); ok {
+		defer c.Close()
+	}
+	cr, ok := cc.(*file.ByteArrayColumnChunkReader)
+	if !ok {
+		send(strBatch{err: fmt.Errorf("column %d is not a byte-array chunk", leaf)})
+		return
+	}
+	maxDef := cc.Descriptor().MaxDefinitionLevel()
+	// bytes per value, from the chunk's own metadata, to size the first buffer.
+	hint := 16
+	if cm, err := rgr.MetaData().ColumnChunk(leaf); err == nil && cm.NumValues() > 0 {
+		hint = int(cm.TotalUncompressedSize()/cm.NumValues()) + 1
+	}
+	sc := strScratch.Get().(*strScratchBufs)
+	defer strScratch.Put(sc)
+	for done := int64(0); done < rows; {
+		n := int(min(int64(batchRows), rows-done))
+		b, used, err := readStringBatch(cr, n, maxDef, sc, hint)
+		if err != nil {
+			send(strBatch{err: err})
+			return
+		}
+		hint = max(used, 1)
+		done += int64(n)
+		if !send(b) {
+			return
+		}
+	}
+}
+
+// readStringBatch reads n cells. used is the bytes per cell it took, as the
+// next batch's size hint.
+func readStringBatch(cr *file.ByteArrayColumnChunkReader, n int, maxDef int16, sc *strScratchBufs, hint int) (strBatch, int, error) {
+	if cap(sc.vals) < n {
+		sc.vals = make([]parquet.ByteArray, n)
+		sc.defs = make([]int16, n)
+		sc.offs = make([]int, n+1)
+	}
+	vals, defs, offs := sc.vals[:n], sc.defs[:n], sc.offs[:n+1]
+	var defArg []int16
+	if maxDef > 0 {
+		defArg = defs
+	}
+	buf := make([]byte, 0, n*hint+n/2)
+	var nulls []uint64
+	offs[0] = 0
+	for done := 0; done < n; {
+		var d []int16
+		if defArg != nil {
+			d = defArg[done:]
+		}
+		total, nv, err := cr.ReadBatchInPage(int64(n-done), vals, d, nil)
+		if err != nil {
+			return strBatch{}, 0, err
+		}
+		if total == 0 {
+			if err := cr.Err(); err != nil {
+				return strBatch{}, 0, err
+			}
+			return strBatch{}, 0, fmt.Errorf("column chunk ended after %d of %d cells", done, n)
+		}
+		vi := 0
+		for r := done; r < done+int(total); r++ {
+			if maxDef > 0 && defs[r] < maxDef {
+				if nulls == nil {
+					nulls = make([]uint64, (n+63)/64)
+				}
+				nulls[r>>6] |= 1 << (uint(r) & 63)
+			} else {
+				buf = append(buf, vals[vi]...)
+				vi++
+			}
+			offs[r+1] = len(buf)
+		}
+		if vi != nv {
+			return strBatch{}, 0, fmt.Errorf("decoded %d values for %d non-null cells", nv, vi)
+		}
+		done += int(total)
+	}
+	cells := make([]string, n)
+	if len(buf) > 0 {
+		base := unsafe.Pointer(unsafe.SliceData(buf))
+		for r := 0; r < n; r++ {
+			if l := offs[r+1] - offs[r]; l > 0 {
+				cells[r] = unsafe.String((*byte)(unsafe.Add(base, offs[r])), l)
+			}
+		}
+	}
+	return strBatch{cells: cells, nulls: nulls}, len(buf)/n + 1, nil
+}
