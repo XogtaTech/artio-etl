@@ -59,7 +59,7 @@ func andInto(c condition, f *frame.Frame, index map[string]int, n int, live []bo
 	case *cmpCond:
 		col, ok := selectSubject(c.l, f, index)
 		if !ok || !col.Uniform() {
-			return false
+			return andComputed(c, f, index, n, live)
 		}
 		lit, ok := c.r.(*litNode)
 		if !ok || lit.v.Null {
@@ -281,4 +281,23 @@ func andTextIn(live []bool, vals []string, keys []string, negated bool) {
 		}
 		lv[i] &= b2u(hit == want)
 	}
+}
+
+// andComputed is andInto for a comparison whose subject is not a bare column:
+// integer arithmetic (select_arith.go) is ANDed in as the other kernels are,
+// and a CASE, which has only the mask form, is built and merged.
+func andComputed(c *cmpCond, f *frame.Frame, index map[string]int, n int, live []bool) bool {
+	if nulls, ok := andArithCmp(c, f, index, n, live); ok {
+		clearWhereNull(live, nulls)
+		return true
+	}
+	m, ok := selectCaseCmp(c, f, index, n)
+	if !ok {
+		return false
+	}
+	for i, t := range m {
+		live[i] = live[i] && t == tvTrue
+	}
+	putMask(m)
+	return true
 }

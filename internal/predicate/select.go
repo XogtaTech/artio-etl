@@ -135,6 +135,12 @@ func selectCond(c condition, f *frame.Frame, index map[string]int, n int, live [
 		if m, ok := selectCompare(c, f, index, n); ok {
 			return m, true
 		}
+		if m, ok := selectArithCmp(c, f, index, n); ok {
+			return m, true
+		}
+		if m, ok := selectCaseCmp(c, f, index, n); ok {
+			return m, true
+		}
 	case *inCond:
 		if m, ok := selectIn(c, f, index, n); ok {
 			return m, true
