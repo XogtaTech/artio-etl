@@ -53,7 +53,11 @@ same pipeline documents the PySpark engine runs:
   own URL scheme (`clickhouse://`, `snowflake://`, …), with a leading `jdbc:`
   stripped for documents written against the other engine. The projection is
   pushed into the database; partitioned reads split one table across
-  connections on Postgres.
+  connections on Postgres. An EBCDIC file is a source too: `kind: file` with a
+  copybook `layout` is decoded in process through `snook-decode` (fixed, RDW
+  and BDW framing; the code page and framing come from `source.options` under
+  Cobrix's names), so a mainframe document runs in one stage with no
+  intermediate Parquet. The connection is a directory (`file://` URL or path).
 - **Targets**: landed CSV/JSONL files plus a run manifest.
 - **Casting**: `cast(x, 'type')` and `try_cast`, over string, boolean/bool,
   int/integer, bigint/long, double, float, decimal, date and timestamp.
@@ -123,7 +127,9 @@ same pipeline documents the PySpark engine runs:
 - **`when` guards** on blocks, joins and targets; a skipped target leaves no
   lineage edge.
 - **Quality gates**: six column rule kinds, row predicates, tolerance, and a
-  dead-letter that appends.
+  dead-letter that appends, as landed files or, declared `format: iceberg`
+  with a `catalog`, as an Iceberg table created from the rejected rows'
+  schema with the `_dq_*` evidence columns.
 - **Iceberg catalogs**: `hadoop`, `rest`, `glue`, `biglake` and `hive`, each carrying its own
   properties, so a warehouse on `s3://`, `gs://` or `abfss://` is reachable —
   a hadoop catalog is local-filesystem only by construction. REST covers
@@ -188,7 +194,15 @@ same pipeline documents the PySpark engine runs:
   version deleted by absence ends at the snapshot instant in the column's own
   kind. A container image (`Dockerfile`, amd64 by default) runs the engine as
   a job pod.
-- **Parquet output**, verified readable by Spark with nulls intact.
+- **Parquet output**, verified readable by Spark with nulls intact, and
+  written with the page index (column and offset indexes; pages stay 1 MiB,
+  which costs nothing, because this writer's row groups are about 32K rows and
+  already prune at that grain; a table that wants finer pages sets
+  `write.parquet.page-size-bytes`, a run sets `SNOOK_PQ_PAGE_SIZE`, and
+  `SNOOK_PQ_PAGE_INDEX=0` writes no index). The fast Iceberg reader uses the index to read only the
+  pages an integer filter can reach, seeking by byte range through the
+  offset index (`SNOOK_PQ_PAGE_PRUNE=0` turns it off, `SNOOK_PQ_STATS=1`
+  prints row groups and pages skipped and bytes read per scan).
 - **Nested types end to end**: lists, structs and maps stored child-column
   style, read from Iceberg/Parquet container columns, navigated by ~20
   container functions and by filter expressions, declared in documents as

@@ -1122,6 +1122,84 @@ to 4,370 ms between sessions (machine load). The extract is no longer the bottle
 mainframe files; the engine's Iceberg write path is, as in scalar_wide. The round found three Go bugs, listed in section 9
 of the comparison.
 
+### Eighth measurement (2026-11-05, morning): page index, in-process EBCDIC, Iceberg dead letters, aggregator memory
+
+Internal measurement after four changes landed together: the Parquet writers write the
+page index (column and offset indexes) and the fast Iceberg reader prunes pages and seeks
+by byte range through the offset index (`ec5d9f0`, `0628e72`); the engine runs an EBCDIC
+`file` source with a copybook layout in process through snook-decode, so the mainframe
+document is one stage with no intermediate Parquet (`02b66bb`, `82b88ed`); a quality gate's
+dead letter declared `format: iceberg` is appended to a real Iceberg table through both
+gate paths and the harness no longer drops those fields for Go (`1415697`), and a nil
+`Options.Ctx` means Background (`b049834`); the streaming aggregator keeps its gather
+buffers in chunks and pools its per-morsel scratch (`3ed3893`). Go and DuckDB only, REPS=4,
+medians of the last three, binaries from HEAD; the machine was NOT idle (macOS indexing
+daemons at load 5 to 7 throughout), so both engines read 10 to 18% slower than the seventh
+measurement on the long shapes and the ratios are what to compare. All 10 comparisons
+MATCH, including the quarantine table, now an Iceberg table of 250,000 rows, and the
+single-stage EBCDIC output against the reference decode (5,000,000 rows, 18 columns).
+Rows in `docs/rivals-5m-20261104.tsv` (`round` = 8).
+
+| shape | Go, seventh | Go, now | DuckDB, seventh | DuckDB, now | Go / DuckDB | Go RSS MB, seventh | Go RSS MB, now |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| scalar_wide | 2,843 | 2,991 | 5,231 | 6,182 | 0.48x | 5,508 | 4,658 |
+| filter_heavy | 118 | 115 | 91 | 89 | 1.29x | 847 | 864 |
+| window_wide | 196 | 208 | 171 | 167 | 1.25x | 1,815 | 1,766 |
+| aggregate_wide | 260 | 218 | 328 | 326 | 0.67x | 1,956 | 1,648 |
+| explode_agg | 126 | 110 | 143 | 141 | 0.78x | 1,158 | 1,174 |
+| join_window_agg | 100 | 98 | 88 | 88 | 1.11x | 687 | 670 |
+| everything | 430 | 394 | 547 | 517 | 0.76x | 3,073 | 3,237 |
+| quality_gate | 269 | 227 | 245 | 243 | 0.93x | 1,568 | 1,181 |
+
+ebcdic_ingest, single stage (`go-single`, the same document Spark runs): **2,835 ms, peak RSS
+1,108 MB**, against the two-stage 4,069 ms (extract 670 + engine 3,399) and Spark's 4,092.
+Four decode workers by default; 2, 6 and 12 were no faster. About 30% of its CPU is the
+transform row path, 80% of that the decimal(11,2) to decimal(18,2) cast through big-int
+math, the next target there.
+
+What the measurement says per change:
+
+- **Page index.** The writers' files carry it; the reader prunes and seeks. filter_heavy
+  does not move because the benchmark lake is written by iceberg-go without an index and
+  its filters are nearly unselective (`event_id` between 1,000 and 4,999,000 prunes two
+  pages). On a page-indexed copy of the lake (`/tmp/rivals5m/lake-pageidx`, kept) a
+  selective filter (`event_id` in a 10,000-row range) reads 550 KB instead of 10.2 MB and
+  runs in 11 ms instead of 35, most of it from the copy's smaller row groups and about 3 ms
+  and half the bytes from the page index itself. Page size: interleaved A/B on scalar_wide
+  (the write-heavy shape) put 64 KiB pages at +14% bytes (541 against 475 MB) and about
+  +10% time, 256 KiB at +4 to 8% time for no fewer pages on the fixed columns, and 1 MiB
+  with the index on within noise of no index and the same size. The reason is that this
+  writer cuts one row group per incoming batch, about 32K rows on a projected stream, so a
+  column chunk is already a page-sized byte range and the row-group statistics prune at
+  that grain. The default is therefore 1 MiB with the index on (free); a table sets
+  `write.parquet.page-size-bytes` for finer pages. Open: coalescing batches into larger row
+  groups would cut per-row-group overhead for every downstream reader and is where a finer
+  page would then earn its keep; columns that still go through the Arrow record reader
+  (int32, bool, nested other than list<string>) get no page pruning; only integer
+  comparisons are judged per page.
+- **In-process EBCDIC.** 2,835 ms single stage against 4,069 two-stage, one write instead of
+  two, 1.44x faster than Spark's one stage. Fixed-width flat layouts take snook-decode's
+  exported `FlatPlan.DecodeBlock` straight into typed columns; RDW/BDW framing and a block
+  the fast kernel declines go through the record writer with a capturing `Transform` hook
+  (correct, slower, not on the benchmark path). `to_date(int, pattern)` now reads the
+  integer as its digits, as Spark does by casting to string first. A bad record fails the
+  run with READ_FAILED naming the record; `on_record_error=skip` is refused until the run
+  result can carry a skipped count. Local directory connections only.
+- **Aggregator memory.** The hypothesis that per-worker shard slots were the cost did not
+  hold (16 shards of 1,024-slot tables are about 5 MB). The footprint was allocation churn
+  becoming GC headroom under GOGC 100: gather buffers for median, percentile, collect_set
+  and the by-functions grew by repeated copy (1.1 GB allocated a rep to hold 242 MB), the
+  bucketed DISTINCT and `resolve`'s 16 KiB id vector escaped per morsel, and `Prepare`
+  allocated hashes, partition map and permutation per batch. Chunked gather buffers freed
+  as they are consumed, pooled morsel scratch and a per-partition id vector took
+  aggregate_wide from 1,956 to 1,648 MB and 260 to 218 ms; 1,000-group bytes per op fell
+  from 21 MB to 1.8 MB, million-group benches unchanged or slightly faster. What remains is
+  read-path batch churn in `streamFixed` and `readStringBatch` (about 460 MB a rep) and the
+  GC headroom itself.
+- **quality_gate** is now ahead of DuckDB (227 against 243) with the dead letter written as
+  an Iceberg table, and its RSS fell from 1,568 to 1,181 MB with the aggregator and gate
+  changes.
+
 ### Seventh measurement (2026-11-05): after the third parity wave
 
 The sixth measurement's standing below is superseded. Four commits followed: every

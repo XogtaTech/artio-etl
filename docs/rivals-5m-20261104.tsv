@@ -187,3 +187,21 @@ ebcdic_ingest_step2	polars	ebcdic_ingest_step2	5000000	264	255	270	270;264;255	3
 ebcdic_ingest	spark	ebcdic_ingest	5000000	4092	4042	4224	4224;4042;4092	6840	3205	10045	5656	MATCH	new	7
 ebcdic_ingest	go-extract+engine-1	ebcdic_ingest	5000000	5183							3014	MATCH	new	7
 ebcdic_ingest	go-extract+engine-12	ebcdic_ingest	5000000	4069							2794	MATCH	new	7
+aggregate_wide	go4w	aggregate_wide	1391	218	216	224	218;216;224	250	0	250	1648	reference		8
+ebcdic_ingest	go-single	ebcdic_ingest	5000000	2835	2821	2867	2821;2835;2867	2811	0	2811	1108	reference	in-process	8
+everything	go4w	everything	56	394	391	399	391;394;399	435	0	435	3237	reference		8
+explode_agg	go4w	explode_agg	16	110	107	116	110;107;116	132	0	132	1174	reference		8
+filter_heavy	go4w	filter_heavy	106210	115	114	120	120;115;114	147	0	147	864	reference		8
+join_window_agg	go4w	join_window_agg	8	98	95	102	102;95;98	108	0	108	670	reference		8
+quality_gate	go4w	quality_gate	5000000	227	222	232	222;232;227	236	0	236	1181	reference		8
+scalar_wide	go4w	scalar_wide	5000000	2991	2989	3006	2989;2991;3006	3077	0	3077	4658	reference		8
+window_wide	go4w	window_wide	803141	208	205	212	212;205;208	238	0	238	1766	reference		8
+aggregate_wide	duckdb	aggregate_wide	1391	326	325	330	330;326;325	351	55	351	877	MATCH		8
+ebcdic_ingest_step2	duckdb	ebcdic_ingest_step2	5000000	392	389	404	404;392;389	437	57	437	1637	MATCH		8
+everything	duckdb	everything	56	517	508	526	526;508;517	542	55	542	2417	MATCH		8
+explode_agg	duckdb	explode_agg	16	141	141	143	143;141;141	149	57	149	670	MATCH		8
+filter_heavy	duckdb	filter_heavy	106210	89	89	91	91;89;89	95	56	95	263	MATCH		8
+join_window_agg	duckdb	join_window_agg	8	88	88	88	88;88;88	97	55	97	855	MATCH		8
+quality_gate	duckdb	quality_gate	5000000	243	241	244	244;243;241	260	56	260	1170	MATCH		8
+scalar_wide	duckdb	scalar_wide	5000000	6182	5822	6725	6182;5822;6725	6128	132	6128	10551	MATCH		8
+window_wide	duckdb	window_wide	803141	167	160	169	167;169;160	180	55	180	676	MATCH		8

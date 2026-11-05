@@ -707,7 +707,19 @@ func parquetProps(fields []frame.Field) *parquet.WriterProperties {
 // more (the index itself grows) and compresses no better. The size cost is
 // zstd seeing less of a column at a time and is largest on highly repetitive
 // columns; SNOOK_PQ_PAGE_INDEX=0 returns to the old layout.
-const defaultPageBytes = 64 << 10
+//
+// The default stays at 1 MiB all the same, because of how this writer cuts
+// row groups: one per incoming batch, about 32K rows on a projected stream,
+// so a row group's column chunk is already a page-sized byte range and the
+// row-group statistics prune at that grain. Measured on scalar_wide (5M rows,
+// 52 columns, zstd, interleaved runs): 64 KiB pages cost 14% more bytes
+// (541 MB against 475) and about 10% more time; 256 KiB cut nothing further
+// on the fixed columns (one page per row group either way) and still cost 4
+// to 8%; 1 MiB with the index on was within noise of no index at all and the
+// same size. The index is therefore free at 1 MiB and is what a reader uses
+// on files whose row groups are large; a table that wants finer pages sets
+// write.parquet.page-size-bytes (or SNOOK_PQ_PAGE_SIZE for a run).
+const defaultPageBytes = 1 << 20
 
 // pageIndexOpts is what the Parquet writers add to their properties so the
 // files carry a page index (a column index with per-page min/max and null

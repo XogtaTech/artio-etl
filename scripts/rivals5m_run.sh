@@ -191,9 +191,13 @@ run_shape() {
         extract_engine 1 0
         extract_engine 12 12
         # out/go now holds the engine stage's output (12-way input); it is gated against the reference below
+        compare go duckdb ebcdic_ingest
       else
         echo "skip: ebcdic_ingest extract+engine (no --snook-extract <binary> / SNOOK_EXTRACT)" >&2
       fi
+      # single stage: the engine decodes the file in process through snook-decode (source kind file,
+      # layout copybook) and writes the target; no intermediate Parquet. The same document Spark runs.
+      go_run ebcdic_ingest go-single "$DOCS/ebcdic_ingest.pipeline.json" $lake
       spark_run ebcdic_ingest "$DOCS/ebcdic_ingest.pipeline.json" ""
       ;;
     scd2_merge)
@@ -219,7 +223,7 @@ run_shape() {
   esac
   if [ "$shape" = ebcdic_ingest ]; then
     compare duckdb duckdb ebcdic_ingest; compare spark duckdb ebcdic_ingest; compare polars duckdb ebcdic_ingest
-    # out/go is the engine stage's output when --snook-extract was given
+    # out/go is the single-stage run's output (the two-stage output was gated above)
     [ -d "$ROOT/out/go" ] && compare go duckdb ebcdic_ingest
   else
     compare spark go "$shape"; compare duckdb go "$shape"; compare polars go "$shape"

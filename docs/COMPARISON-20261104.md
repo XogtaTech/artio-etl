@@ -406,11 +406,16 @@ None silently worked around.
    two stage times add up in this measurement. The extract is not the bottleneck for
    mainframe files (670 ms on 12 cores, 2.0 s on one); the engine's Iceberg write path
    is (3.2 to 3.4 s for 5M rows by 18 columns).
+   *Since this measurement:* the engine runs the single-stage document itself
+   (`kind: file`, copybook layout, decoded in process through snook-decode; commits
+   `02b66bb`, `82b88ed`), so the two stages no longer add; the harness runs it as
+   `go-single` and its figures are recorded in `docs/RIVALS.md`.
 2. **`runner.Options.Ctx` nil panics for an Iceberg target.** The field is
    documented "nil means context.Background", but `Run` hands it to iceberg-go
    (`table.newRollingDataWriter`), which panics `cannot create context from nil
    parent`. `snook-etl run` always sets it; a library caller does not. The
-   harness sets `context.Background()`. Not fixed.
+   harness sets `context.Background()`. *Fixed since this measurement* (commit
+   `b049834`): `Run`, `Serve` and `CDCStatus` default a nil context.
 3. **Partitioned Postgres reads (`SourceReaders` > 1) failed on every
    table until the schema-describe query in `internal/sources/jdbc.go` was
    fixed.** It built the query as
@@ -424,7 +429,9 @@ None silently worked around.
    `part-<n>-00001.iceberg` under `--warehouse`. For the Go run the harness drops
    the two fields (`R5M_GO_DEADLETTER_AS_FILES`), which makes it land as Parquet;
    this is the only difference between the documents the two engines ran, and
-   `scripts/engine_diff.py` does the same.
+   `scripts/engine_diff.py` does the same. *Fixed since this measurement* (commit
+   `1415697`): an iceberg dead letter is appended to the named catalog's table
+   through both gate paths, and the harness workaround is gone.
 5. **The PySpark engine's Cobrix reader compares declared columns to Cobrix's
    output names exactly, and Cobrix upper-cases the copybook's names.** A column
    declared `txn_id` fails with `COLUMN_NOT_FOUND: Column 'txn_id' is declared
