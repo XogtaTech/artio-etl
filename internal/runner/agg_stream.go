@@ -2,8 +2,10 @@ package runner
 
 import (
 	"errors"
+	"fmt"
 	"iter"
 	"log"
+	"sync"
 
 	"github.com/xogtatech/snook-etl/internal/aggregate"
 	"github.com/xogtatech/snook-etl/internal/contract"
@@ -42,10 +44,12 @@ func streamAggregate(in frame.Stream, fields []frame.Field, j contract.Join) (*f
 		return nil, "FILTER_FAILED", err
 	}
 
-	// Every batch pulled from the source is kept (up to retainBytes) so a
-	// refusal part-way through can be answered by the frame path over the
-	// same rows. Past the budget nothing more is kept and a refusal is a
-	// failure, since holding the input is what streaming exists to avoid.
+	// The first few batches pulled are kept so a refusal in them can be
+	// answered by the frame path over the same rows. Once retainBatches have
+	// been folded (or retainBytes pulled) the recorder lets go of everything
+	// and a refusal is a typed failure: holding the input is what streaming
+	// exists to avoid, and the stream cannot be re-read here, because it is a
+	// join's (or a generator's) output, not a source.
 	rec := &recorder{}
 	next, stop := iter.Pull2(in)
 	defer stop()
@@ -80,6 +84,7 @@ func streamAggregate(in frame.Stream, fields []frame.Field, j contract.Join) (*f
 		}
 		return r, nil
 	})
+	fed := 0
 	for r, err := range prepared {
 		if err != nil {
 			upstream = err
@@ -88,6 +93,9 @@ func streamAggregate(in frame.Stream, fields []frame.Field, j contract.Join) (*f
 		if err := agg.FeedPrepared(r); err != nil {
 			return nil, "AGGREGATE_FAILED", err
 		}
+		if fed++; fed == retainBatches {
+			rec.release()
+		}
 	}
 	if upstream != nil {
 		var ae *aggregateError
@@ -95,9 +103,12 @@ func streamAggregate(in frame.Stream, fields []frame.Field, j contract.Join) (*f
 		var gf *gateFailure
 		var exceeded *memory.Exceeded
 		switch {
-		case errors.As(upstream, &ae) && errors.Is(ae.err, aggregate.ErrNotStreamable) && !rec.overflow:
+		case errors.As(upstream, &ae) && errors.Is(ae.err, aggregate.ErrNotStreamable) && rec.held():
 			log.Printf("aggregate %s: streaming refused (%v); grouping the collected rows on the frame path", j.Name, ae.err)
 			return fallbackAggregate(rec, next, keep, fields, j, specs)
+		case errors.As(upstream, &ae) && errors.Is(ae.err, aggregate.ErrNotStreamable):
+			return nil, "AGGREGATE_FAILED", fmt.Errorf("aggregate %s: streaming refused after %d batches, past the %d the frame-path fallback holds: %w",
+				j.Name, fed, retainBatches, ae.err)
 		case errors.As(upstream, &ae):
 			return nil, "AGGREGATE_FAILED", ae.err
 		case errors.As(upstream, &fe):
@@ -138,31 +149,61 @@ type filterError struct{ err error }
 func (e *filterError) Error() string { return e.err.Error() }
 func (e *filterError) Unwrap() error { return e.err }
 
-// retainBytes bounds what a streamed aggregate keeps for a fallback.
-const retainBytes = 512 << 20
+// The fallback holds at most retainBatches batches, and no more than
+// retainBytes, from the start of the stream. Every way the streaming
+// aggregator refuses a batch (a column of mixed cell kinds, a date key that is
+// not a midnight) is a property of the data, so cannot be known before the
+// first batch; but such columns arise from the source's first rows (a widened
+// column stays widened), so a refusal is nearly always in the first batch.
+const (
+	retainBatches = 4
+	retainBytes   = 64 << 20
+)
 
+// recorder keeps the batches pulled until release. It is written by the
+// source's puller and released by the feeding loop, hence the lock.
 type recorder struct {
+	mu       sync.Mutex
 	batches  []*frame.Frame
 	bytes    int64
-	overflow bool
+	released bool
 }
 
 func (r *recorder) add(b *frame.Frame) {
-	if r.overflow {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.released {
 		return
 	}
 	if r.bytes += b.Bytes(); r.bytes > retainBytes {
-		r.overflow, r.batches = true, nil
+		r.released, r.batches = true, nil
 		return
 	}
 	r.batches = append(r.batches, b)
+}
+
+// release drops everything held and stops recording.
+func (r *recorder) release() {
+	r.mu.Lock()
+	r.released, r.batches = true, nil
+	r.mu.Unlock()
+}
+
+// held reports whether the recorder still has every batch pulled so far.
+func (r *recorder) held() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.released
 }
 
 // fallbackAggregate groups the rows already pulled and the rest of the
 // stream on the frame path, which is what the engine did before streaming.
 func fallbackAggregate(rec *recorder, next func() (*frame.Frame, error, bool), keep func(*frame.Frame) (*frame.Frame, error),
 	fields []frame.Field, j contract.Join, specs []aggregate.Spec) (*frame.Frame, string, error) {
+	rec.mu.Lock()
 	all := append([]*frame.Frame(nil), rec.batches...)
+	rec.batches = nil
+	rec.mu.Unlock()
 	for {
 		b, err, ok := next()
 		if !ok {

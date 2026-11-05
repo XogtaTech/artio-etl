@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -23,9 +24,11 @@ func init() {
 	}
 }
 
-// A batch the streaming aggregator refuses part-way through (a column that
-// holds cells of two kinds, or a date key that is not a midnight) is answered
-// by the frame path over the same rows, filter included.
+// A batch the streaming aggregator refuses early (a column that holds cells
+// of two kinds, or a date key that is not a midnight) is answered by the
+// frame path over the same rows, filter included. Past retainBatches the
+// rows are no longer held, so the refusal is a typed failure instead; see
+// TestStreamAggregateRefusalPastFallbackFails.
 func TestStreamAggregateFallsBackMidStream(t *testing.T) {
 	for _, kind := range []string{"mixed", "date"} {
 		fields := []frame.Field{{Name: "k", Kind: frame.KindString}, {Name: "v", Kind: frame.KindInt}}
@@ -84,5 +87,34 @@ func TestStreamAggregateFallsBackMidStream(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A refusal after the recorder has let go cannot be answered, and says so
+// rather than grouping a partial input.
+func TestStreamAggregateRefusalPastFallbackFails(t *testing.T) {
+	fields := []frame.Field{{Name: "k", Kind: frame.KindString}, {Name: "v", Kind: frame.KindInt}}
+	stream := func(yield func(*frame.Frame, error) bool) {
+		for b := 0; b < 40; b++ {
+			f := frame.New(fields)
+			for i := 0; i < 100; i++ {
+				val := frame.Int(int64(i))
+				if b == 30 && i == 5 {
+					val = frame.Float(2.5)
+				}
+				if err := f.Append([]frame.Value{frame.Str(fmt.Sprint("g", i%7)), val}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !yield(f, nil) {
+				return
+			}
+		}
+	}
+	j := contract.Join{Name: "g", GroupBy: []string{"k"},
+		Aggregates: []contract.Aggregate{{Column: "v", Fn: "sum", Alias: "s"}}}
+	_, code, err := streamAggregate(stream, fields, j)
+	if err == nil || code != "AGGREGATE_FAILED" || !errors.Is(err, aggregate.ErrNotStreamable) {
+		t.Fatalf("want a typed AGGREGATE_FAILED wrapping ErrNotStreamable, got %q %v", code, err)
 	}
 }
