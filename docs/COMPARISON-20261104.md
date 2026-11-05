@@ -185,6 +185,17 @@ postgres_ingest (1,449 against 1,469), and behind on filter_heavy 1.40x, aggrega
 the slowest engine on every query shape (1.4x the best on postgres_ingest, 4 to 16x on the
 function, window, join and Postgres shapes), and its aggregate_wide is 2.3 s, 13.9x the fastest.
 
+*Since this measurement* (tenth, 2026-11-05 afternoon, Go and DuckDB only, all comparisons
+MATCH): after a fourth wave on the writer (column-parallel, batch-at-a-time Parquet
+encoding), the window planner, the predicate kernels and the reader's admission, the Go
+engine is faster than DuckDB on every shared query shape but filter_heavy, where it is level
+(89 against 90 ms): scalar_wide 2,551 against 5,908, window_wide 145 against 174,
+aggregate_wide 233 against 332, explode_agg 104 against 142, join_window_agg 71 against 89,
+everything 404 against 539, quality_gate 204 against 247. The Postgres shapes were not
+re-measured. The table, the commits and what was measured and not taken are in
+`docs/RIVALS.md` under "Tenth measurement"; rows in `docs/rivals-5m-20261104.tsv`
+(`round` = 10).
+
 ## 5. Per-engine tables
 
 "rows/s" is input rows (5M; 500k for the scd2 merge phase) over the median. Peak RSS is
@@ -521,4 +532,4 @@ Documents: [scalar_wide](../bench/rivals5m/docs/scalar_wide.pipeline.json),
 
 ## 14. Earlier measurements
 
-Earlier measurements of this round (the fifth and sixth) and the narrative of what changed between them are kept for internal reference in `docs/COMPARISON-20261104-history.md`. Their raw rows are in `docs/rivals-5m-20261104.tsv` with `round` = 5 or 6.
+Earlier measurements of this round (the fifth and sixth) and the narrative of what changed between them are kept for internal reference in `docs/COMPARISON-20261104-history.md`. Their raw rows are in `docs/rivals-5m-20261104.tsv` with `round` = 5 or 6. The Go-and-DuckDB measurements made after this one (the eighth, ninth and tenth, all on 2026-11-05) are recorded in `docs/RIVALS.md` under the fifth round, with their rows at `round` = 8, 9 and 10.

@@ -1122,6 +1122,78 @@ to 4,370 ms between sessions (machine load). The extract is no longer the bottle
 mainframe files; the engine's Iceberg write path is, as in scalar_wide. The round found three Go bugs, listed in section 9
 of the comparison.
 
+### Tenth measurement (2026-11-05, afternoon): parity or better against DuckDB on every shared shape
+
+The fourth wave of the day went after the four shapes still behind DuckDB (filter_heavy,
+window_wide, join_window_agg, quality_gate), from traces rather than profiles: on this Mac a
+multi-threaded pprof charges a third of its samples to runtime wake-ups that `/usr/bin/time`
+shows are not there (0.38 s of system time against a claimed 1.7 s), so each shape was
+profiled on one thread (`GOMAXPROCS=1`, exact attribution) and traced for its critical path
+(`R5M_TRACE`, the harness's new runtime/trace hook; `go tool trace -d=parsed` and forty
+lines of Python give the phase timeline per goroutine family). What the traces said, and
+what was done:
+
+- **The Parquet writer encoded a row group one column at a time on one goroutine.** Four
+  writers used four cores of twelve, and quality_gate's wall time was the writer count (254
+  ms at four, 184 at eight). A file of scalars and lists of scalars now goes through
+  arrow-go's buffered row group with a goroutine per column, fed batch by batch as the
+  batches arrive, and the file is byte for byte the serial file (`578c4cc`, `5c30644`; a
+  test compares the bytes across row groups of every flat kind and of list columns with
+  null, empty and null-element lists; `SNOOK_PQ_PARALLEL_COLS=0` restores the old path).
+  quality_gate 254 to 180 ms at four writers; one writer 737 to 270.
+- **Window partitioning was memory-bound.** The per-bucket grouping read the key, the
+  order column and the hash at random positions of a five-million-row frame, and its CPU
+  doubled when parallel. One flat fixed key with a fast order now carries 24-byte records
+  through the scatter and derives the peer flags from the sorted pairs (`a36fbe1`):
+  buildPlan 43 to 18 ms in the package benchmark, identical `perm`, `starts` and `peer` to
+  the generic path by test. A block's window columns are computed concurrently over the
+  shared plan instead of one after another (`a4318d5`).
+- **Predicates.** The ten block filters of filter_heavy cost 53 ms of CPU per run in mask
+  plumbing, not comparisons: a column-vs-literal conjunct is now ANDed straight into the
+  live set, branch-free (`341791c`; 22 ms). Integer arithmetic and searched-CASE
+  comparisons have column kernels that decline the batch on an overflow or a zero divisor
+  so the row path raises the identical error (`3096a85`; window_wide's
+  `amount_cents - w_lag > 49000` from about 90 ns to 1.5 ns per row). Kernel-shaped
+  arithmetic ranks ahead of LIKE and RLIKE in a conjunction, so the regexes see fewer rows
+  (`dee7995`), and a passthrough no longer re-evaluates the filters its block's read took
+  whole (`4253f9a`).
+- **The fast reader admits two row groups at first and grows every second starvation**
+  (`184443e`): on one file of five 1M-row groups the fifth group had started at 54 ms of a
+  94 ms run.
+- **Measured and not taken.** A copy-free string decode (the memmove and malloc went away
+  and the time moved to first-touch page faults and GC marking of the cells; the lake has
+  no dictionary pages; left on branch `perf/string-decode`); GOGC 200, 400 and off (no
+  wall change on filter_heavy); reader batches of 64K rows (neutral); admitting all row
+  groups at once (no faster than two, 150 MB more).
+
+Go and DuckDB, REPS=4, medians of the last three, every comparison MATCH (ten of ten,
+the quarantine table and the EBCDIC decode included). The machine carried `fseventsd` at
+1.6 cores throughout (load average 8 to 10); DuckDB's figures today are within 3% of the
+seventh measurement's on an idle machine, so the Go figures are, if anything, pessimistic.
+Rows in `docs/rivals-5m-20261104.tsv` (`round` = 10).
+
+| shape | Go, before the wave | Go, now | DuckDB, now | Go / DuckDB | Go RSS MB | DuckDB RSS MB |
+|---|---:|---:|---:|---:|---:|---:|
+| scalar_wide | 2,991 | **2,551** | 5,908 | 0.43x | 7,291 | 12,000 |
+| filter_heavy | 115 | 89 | 90 | 0.99x | 859 | 274 |
+| window_wide | 208 | **145** | 174 | 0.83x | 1,712 | 558 |
+| aggregate_wide | 224 | **233** | 332 | 0.70x | 1,287 | 840 |
+| explode_agg | 111 | **104** | 142 | 0.73x | 716 | 687 |
+| join_window_agg | 98 | **71** | 89 | 0.80x | 774 | 802 |
+| everything | 398 | **404** | 539 | 0.75x | 3,478 | 2,287 |
+| quality_gate | 254 | **204** | 247 | 0.83x | 2,095 | 1,663 |
+| ebcdic_ingest, single stage | 971 | 1,077 | n/a (DuckDB's step two alone 390) | n/a | 1,658 | 1,521 |
+
+filter_heavy is a tie: 84 to 97 ms across the afternoon's runs against DuckDB's 89 to 91.
+What remains there is decode CPU per row group (five 1M-row groups, one goroutine per
+column, email's 25 MB the long pole of every group) and the first-touch cost of fresh heap,
+which GC settings do not move; a page-parallel decode of one column chunk would help here
+and on Spark-written lakes (one or two 128 MB row groups per file) but needs the offset
+index, which this lake does not have. The EBCDIC single stage is 5 to 10% slower than the
+ninth measurement: 2 to 3% from the streaming encoder in an interleaved A/B, the rest the
+machine. In isolation on the same afternoon, between rounds, quality_gate measured 175 to
+190, window_wide 140 to 165, filter_heavy 84 to 97 and join_window_agg 68 to 76.
+
 ### Ninth measurement (2026-11-05, late morning): decimal kernel, recorder bound, skipped records, row groups
 
 Internal measurement after the second wave of the day: an int64 column kernel for

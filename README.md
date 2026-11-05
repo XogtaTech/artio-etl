@@ -551,7 +551,11 @@ faster than DuckDB on scalar_wide, scalar_extra, aggregate_wide, explode_agg and
 everything, level on postgres_ingest and within 1.3 times on the other five
 (filter_heavy the furthest at 1.30), with peak memory below DuckDB's on the wide-output
 shapes and above it on the small-output ones; the Iceberg scd2 phases are 16 and 2.4
-times faster than Spark. The
+times faster than Spark. A fourth wave the same afternoon (column-parallel Parquet
+encoding, a carried-record window partition, fused predicate kernels, arithmetic and
+CASE kernels, a faster reader ramp) put the Go engine ahead of DuckDB on every shared
+query shape it re-measured and level on filter_heavy (89 against 90 ms); the tenth
+measurement in `docs/RIVALS.md` has the table. The
 single-box target the roadmap should be read against, and what remains, is
 written there.
 
