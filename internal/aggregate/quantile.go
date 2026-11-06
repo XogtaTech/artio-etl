@@ -48,6 +48,14 @@ type quantileSummaries struct {
 	sampled       []stat
 	count         int64
 	head          []float64
+	// headSorted says the caller already sorted head with the same sort
+	// withHeadBufferInserted would use, so the sort can be skipped (the
+	// streaming finish sorts a group once for median and for the sketch).
+	headSorted bool
+	// spare is the sample array the last fold replaced, kept so the next
+	// fold, and the next group when the sketch is reused, builds into it
+	// rather than allocating a new one.
+	spare []stat
 }
 
 func newQuantileSummaries(relativeError float64) *quantileSummaries {
@@ -100,10 +108,16 @@ func (q *quantileSummaries) withHeadBufferInserted() {
 	}
 	// Sorted in place: the head is emptied below, and the samples copy values.
 	sorted := q.head
-	sort.Float64s(sorted)
+	if !q.headSorted {
+		sort.Float64s(sorted)
+	}
+	q.headSorted = false
 
 	currentCount := q.count
-	newSamples := make([]stat, 0, len(q.sampled)+len(sorted))
+	newSamples := q.spare[:0]
+	if need := len(q.sampled) + len(sorted); cap(newSamples) < need {
+		newSamples = make([]stat, 0, need)
+	}
 	sampleIdx := 0
 	for opsIdx := 0; opsIdx < len(sorted); opsIdx++ {
 		current := sorted[opsIdx]
@@ -124,6 +138,7 @@ func (q *quantileSummaries) withHeadBufferInserted() {
 		newSamples = append(newSamples, q.sampled[sampleIdx])
 		sampleIdx++
 	}
+	q.spare = q.sampled[:0]
 	q.sampled = newSamples
 	q.count = currentCount
 	q.head = q.head[:0]
@@ -133,10 +148,15 @@ func (q *quantileSummaries) withHeadBufferInserted() {
 // weight stays inside the error budget.
 func (q *quantileSummaries) compress() {
 	q.withHeadBufferInserted()
-	q.sampled = compressImmut(q.sampled, 2*q.relativeError*float64(q.count))
+	// compressInto builds into the spare array and the old samples become
+	// the spare: with 1,400 groups of 1,400 values each the two arrays were
+	// the per-group allocations of the finish.
+	merged := compressInto(q.spare[:0], q.sampled, 2*q.relativeError*float64(q.count))
+	q.spare = q.sampled[:0]
+	q.sampled = merged
 }
 
-// compressImmut walks the samples from the back, merging each into the running
+// compressInto walks the samples from the back, merging each into the running
 // head while their combined weight stays under the threshold.
 //
 // Two boundaries are deliberate and both come from Spark: the walk stops at
@@ -144,11 +164,16 @@ func (q *quantileSummaries) compress() {
 // first element is prepended afterwards only when it is still distinct from
 // what the walk ended on. Between them they keep the running minimum and
 // maximum exact, which is what lets query answer the tails from the ends.
-func compressImmut(samples []stat, mergeThreshold float64) []stat {
+//
+// It builds into res (emptied, and grown if too small) so a caller that owns
+// a spare array allocates nothing; res must not alias samples.
+func compressInto(res, samples []stat, mergeThreshold float64) []stat {
 	if len(samples) == 0 {
 		return nil
 	}
-	res := make([]stat, 0, len(samples))
+	if cap(res) < len(samples) {
+		res = make([]stat, 0, len(samples))
+	}
 	head := samples[len(samples)-1]
 	for i := len(samples) - 2; i >= 1; i-- {
 		sample := samples[i]

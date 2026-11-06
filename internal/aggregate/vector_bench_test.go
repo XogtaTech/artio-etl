@@ -79,23 +79,7 @@ func benchWideFrame(n int) *frame.Frame {
 func BenchmarkAggregateWide(b *testing.B) {
 	n := benchRows()
 	f := benchWideFrame(n)
-	by := func(c string) []Arg { return []Arg{colArg(c)} }
-	specs := []Spec{
-		{Column: "event_id", Fn: "count", Alias: "n_rows"}, {Column: "amount_cents", Fn: "count", Alias: "n_amount"},
-		{Column: "cust_id", Fn: "count", Distinct: true, Alias: "n_cust"}, {Column: "amount_cents", Fn: "sum", Alias: "sum_amount"},
-		{Column: "price", Fn: "avg", Alias: "avg_price"}, {Column: "amount_cents", Fn: "min", Alias: "min_amount"},
-		{Column: "price", Fn: "max", Alias: "max_price"}, {Column: "price", Fn: "stddev_samp", Alias: "sd_price"},
-		{Column: "price", Fn: "var_pop", Alias: "var_price"}, {Column: "price", Fn: "median", Alias: "med_price"},
-		{Column: "price", Fn: "percentile_approx", Args: []Arg{lit(0.5)}, Alias: "p50_price"},
-		{Column: "qty", Fn: "collect_set", Alias: "set_qty"}, {Column: "region", Fn: "any_value", Alias: "any_region"},
-		{Column: "price", Fn: "max_by", Args: by("event_id"), Alias: "price_at_last"},
-		{Column: "cust_id", Fn: "min_by", Args: by("updated_at"), Alias: "cust_at_first"},
-		{Column: "flag", Fn: "count_if", Alias: "n_flag"}, {Column: "code", Fn: "listagg", Args: []Arg{lit(",")}, Alias: "codes"},
-		{Column: "price", Fn: "corr", Args: by("amount_cents"), Alias: "corr_price_amount"},
-		{Column: "flag", Fn: "bool_and", Alias: "all_flag"}, {Column: "flag", Fn: "bool_or", Alias: "any_flag"},
-		{Column: "cust_id", Fn: "approx_count_distinct", Alias: "approx_cust"},
-		{Column: "price", Fn: "covar_pop", Args: by("qty"), Alias: "cov_price_qty"},
-	}
+	specs := wideSpecs()
 	if !vectorTakes(&testing.T{}, f, []string{"region", "day"}, specs) {
 		b.Fatal("aggregate_wide is not on the vector path")
 	}
@@ -192,5 +176,26 @@ func BenchmarkDistinctCount(b *testing.B) {
 				_ = total
 			}
 		})
+	}
+}
+
+// wideSpecs is the aggregate list of the aggregate_wide shape.
+func wideSpecs() []Spec {
+	by := func(c string) []Arg { return []Arg{colArg(c)} }
+	return []Spec{
+		{Column: "event_id", Fn: "count", Alias: "n_rows"}, {Column: "amount_cents", Fn: "count", Alias: "n_amount"},
+		{Column: "cust_id", Fn: "count", Distinct: true, Alias: "n_cust"}, {Column: "amount_cents", Fn: "sum", Alias: "sum_amount"},
+		{Column: "price", Fn: "avg", Alias: "avg_price"}, {Column: "amount_cents", Fn: "min", Alias: "min_amount"},
+		{Column: "price", Fn: "max", Alias: "max_price"}, {Column: "price", Fn: "stddev_samp", Alias: "sd_price"},
+		{Column: "price", Fn: "var_pop", Alias: "var_price"}, {Column: "price", Fn: "median", Alias: "med_price"},
+		{Column: "price", Fn: "percentile_approx", Args: []Arg{lit(0.5)}, Alias: "p50_price"},
+		{Column: "qty", Fn: "collect_set", Alias: "set_qty"}, {Column: "region", Fn: "any_value", Alias: "any_region"},
+		{Column: "price", Fn: "max_by", Args: by("event_id"), Alias: "price_at_last"},
+		{Column: "cust_id", Fn: "min_by", Args: by("updated_at"), Alias: "cust_at_first"},
+		{Column: "flag", Fn: "count_if", Alias: "n_flag"}, {Column: "code", Fn: "listagg", Args: []Arg{lit(",")}, Alias: "codes"},
+		{Column: "price", Fn: "corr", Args: by("amount_cents"), Alias: "corr_price_amount"},
+		{Column: "flag", Fn: "bool_and", Alias: "all_flag"}, {Column: "flag", Fn: "bool_or", Alias: "any_flag"},
+		{Column: "cust_id", Fn: "approx_count_distinct", Alias: "approx_cust"},
+		{Column: "price", Fn: "covar_pop", Args: by("qty"), Alias: "cov_price_qty"},
 	}
 }
