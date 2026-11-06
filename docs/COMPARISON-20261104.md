@@ -201,7 +201,13 @@ against 108, filter_heavy 86 against 88, aggregate_wide 183 against 177) and beh
 quality_gate 183 against 129, which is the Go zstd encoder against the C library's at equal
 output size and stays so by decision (one static binary, no cgo), and join_window_agg 70
 against 55, a pipeline-fusion gap recorded in `docs/RIVALS.md` under "Eleventh
-measurement".
+measurement". A twelfth, the next morning (`round` = 12, Postgres included), after the
+remaining engine items (integer `to_date` kernel, shared-sort aggregate finish, page-parallel
+column decode, fused window passes, parallel tail-page compression): aggregate_wide 169 against
+Polars' 193 and DuckDB's 334, window_wide 139, scalar_wide 2,290, the EBCDIC single stage 557
+ms (7.3x Spark's Cobrix stage), postgres_ingest 1,408 (level with DuckDB, ahead of Polars),
+postgres_join_agg 189 (1.23x DuckDB, ahead of Polars); and the memory findings (peak RSS is
+twice the live set at the default GOGC; the knobs and their costs) under "Twelfth measurement".
 
 ## 5. Per-engine tables
 
@@ -539,4 +545,4 @@ Documents: [scalar_wide](../bench/rivals5m/docs/scalar_wide.pipeline.json),
 
 ## 14. Earlier measurements
 
-Earlier measurements of this round (the fifth and sixth) and the narrative of what changed between them are kept for internal reference in `docs/COMPARISON-20261104-history.md`. Their raw rows are in `docs/rivals-5m-20261104.tsv` with `round` = 5 or 6. The measurements made after this one (the eighth, ninth and tenth against DuckDB and the eleventh against Polars and DuckDB, all on 2026-11-05) are recorded in `docs/RIVALS.md` under the fifth round, with their rows at `round` = 8 to 11.
+Earlier measurements of this round (the fifth and sixth) and the narrative of what changed between them are kept for internal reference in `docs/COMPARISON-20261104-history.md`. Their raw rows are in `docs/rivals-5m-20261104.tsv` with `round` = 5 or 6. The measurements made after this one (the eighth, ninth and tenth against DuckDB and the eleventh against Polars and DuckDB, all on 2026-11-05) are recorded in `docs/RIVALS.md` under the fifth round, with their rows at `round` = 8 to 12.

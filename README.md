@@ -558,7 +558,10 @@ query shape it re-measured and level on filter_heavy (89 against 90 ms), and an 
 the same evening ahead of or level with Polars on five of the seven shapes Polars runs,
 behind on the quality gate (the Go zstd encoder against the C library's, kept by
 decision: one static binary) and the join roll-up (a pipeline-fusion gap, recorded);
-the tenth and eleventh measurements in `docs/RIVALS.md` have the tables. The
+a twelfth the next morning, after the remaining engine items, ahead of or level with
+Polars on seven of nine and with the EBCDIC single stage at 557 ms, 7.3x Spark's Cobrix
+stage; the tenth to twelfth measurements in `docs/RIVALS.md` have the tables and the memory
+findings. The
 single-box target the roadmap should be read against, and what remains, is
 written there.
 

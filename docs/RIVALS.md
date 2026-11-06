@@ -1122,6 +1122,75 @@ to 4,370 ms between sessions (machine load). The extract is no longer the bottle
 mainframe files; the engine's Iceberg write path is, as in scalar_wide. The round found three Go bugs, listed in section 9
 of the comparison.
 
+### Twelfth measurement (2026-11-06, morning): the remaining engine items, and memory
+
+The list from the day before, worked through in parallel worktrees and merged: `to_date`
+and `to_timestamp` over an integer owner take the parse kernel, and the pattern `yyyyMMdd`
+compiles at all (the kernel refused a four-digit year next to a numeric field, so even the
+string case ran per row; `7facb68`); the aggregate finish sorts each group once for median
+and percentile_approx of the same column and reuses the sketch's buffers, the GK port
+untouched (`61e69ac`); a large column chunk with an offset index decodes in page ranges in
+parallel (`036c154`); the ranking and navigation window columns of one plan are evaluated
+in one interleaved pass (`c8c42f7`); each column goroutine compresses its own last page
+instead of arrow-go doing all of them serially at row-group close, and the sink keeps
+large buffers instead of copying them (`b760122`). Also: the harness now applies the
+engine's collector policy (`edd6507`), because `SNOOK_GOGC` and `SNOOK_MEMORY_LIMIT` were
+applied only by the CLI and the GC experiments reported with the eleventh measurement had
+measured nothing. Not done, with reasons: group-range tasks inside a partition's finish
+(twelve balanced partitions already end within 3 ms; nothing to overlap), a radix sort
+for the median (12 to 18% on a 1,400-value group, not worth its code), writing owned
+buffers past the bufio (no gain).
+
+Go, Polars and DuckDB, REPS=4, medians of the last three, every comparison MATCH (14 of
+14, Postgres included). Load 6 to 9 throughout (the indexing daemon again). Rows in
+`docs/rivals-5m-20261104.tsv` (`round` = 12).
+
+| shape | Go, eleventh | Go, now | Polars | DuckDB | Go RSS MB | Polars RSS MB | DuckDB RSS MB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| scalar_wide | 2,513 | **2,290** | 4,097 | 6,278 | 8,245 | 8,822 | 9,310 |
+| filter_heavy | 86 | 90 | **87** | 91 | 886 | 875 | 269 |
+| window_wide | 159 | **139** | 534 | 172 | 2,520 | 1,531 | 634 |
+| aggregate_wide | 183 | **169** | 193 | 334 | 1,255 | 1,555 | 866 |
+| explode_agg | 103 | **106** | 110 | 143 | 741 | 760 | 866 |
+| join_window_agg | 70 | 73 | **55** | 89 | 669 | 619 | 913 |
+| quality_gate | 183 | 185 | **129** | 244 | 2,180 | 1,342 | 1,131 |
+| everything | 404 | **384** | n/a | 537 | 3,188 | n/a | 2,198 |
+| ebcdic_ingest, single stage | 1,077 | **557** | no reader | step two alone 402 | 1,731 | n/a | 1,422 |
+| postgres_ingest, 8 readers | 1,449 (7th) | **1,408** | 1,545 | 1,431 | 923 | 2,018 | 558 |
+| postgres_join_agg, 8 readers | 197 (7th) | 189 | 243 | **154** | 224 | 353 | 252 |
+
+Ahead of or level with Polars on seven of nine shared shapes now (aggregate_wide crossed:
+169 against 193), still behind on the two decided ones (quality_gate, the zstd encoder;
+join_window_agg, pipeline fusion). The EBCDIC single stage is 7.3x Spark's Cobrix stage
+(557 against 4,092). postgres_join_agg stays 1.23x DuckDB, the one shape DuckDB still leads
+by more than noise; its read is 8 partitioned JDBC readers and the rest is the same stage
+hand-offs as join_window_agg.
+
+**Memory, measured properly.** Peak RSS on every shape is the collector's heap goal, which at
+the default GOGC is twice the live set: from `GODEBUG=gctrace=1`, quality_gate 1,056 MB live
+after collection against 2.1 GB RSS, window_wide 1,052 against 1.58 GB, aggregate_wide 656
+against 1.29 GB, filter_heavy 437 against 874 MB. The knobs, on four shapes, interleaved
+with the default:
+
+- GOGC=50: RSS 13 to 28% lower, time 15 to 20% higher on three of four shapes. Not taken.
+- GOGC=75: RSS 4 to 10% lower, time 5 to 8% higher. Not taken.
+- Read-ahead 2 and 2 (`SNOOK_FAST_AHEAD`, `SNOOK_FAST_CHAN`): neutral but on aggregate_wide
+  (RSS 14% lower, time the same). Not changed; the gain is one shape.
+- Reader batches of 64K rows: filter_heavy RSS 10% lower, elsewhere neutral. Not changed.
+- Pages of 256 KiB (`SNOOK_PQ_PAGE_SIZE`): quality_gate 171 to 152 ms and RSS 9% lower,
+  window_wide RSS 16% lower, at 28 to 30% more output bytes on the narrow tables (the page
+  index grows with the page count and zstd sees less at a time); scalar_wide and the EBCDIC
+  stage unchanged in time. The default stays 1 MiB: output bytes are paid on every read for
+  the life of the table, 20 ms once. The knob and this table are the record.
+
+So the memory column is the live set, and the live set is the reader's read-ahead, the
+writer's pages and compressors, and for the window the whole frame plus its plan and
+outputs. Against Polars the engine holds about the same on filter_heavy, explode_agg and
+aggregate_wide, 1.4x on window_wide and 1.6x on quality_gate; against DuckDB 1.3 to 4x on
+the small-output shapes. Reference-counted column storage (the pooling the ownership rule
+rules out today, see `internal/frame/ownership.go`) would cut the reader's share and is
+parked: several days for a fraction of a column that is already close to Polars.
+
 ### Eleventh measurement (2026-11-05, evening): against Polars
 
 With DuckDB met on every shared shape, the same afternoon continued against Polars,
@@ -1171,7 +1240,9 @@ reason that was measured and decided rather than left:
   the engine's claim is one static binary that runs anywhere, and a faster build that needs a
   C toolchain is not that binary. Level 1 was measured too: 20% more bytes for 9% of time,
   not taken. snappy per table stays available through `write.parquet.compression-codec`
-  (5 to 8 ms here, 2.8x the bytes). GC settings (200, 400, off) do not move the shape.
+  (5 to 8 ms here, 2.8x the bytes). The GC runs reported with it at the time were void
+  (SNOOK_GOGC was applied only by the CLI, not by the harness; corrected in the twelfth
+  measurement below).
 - **join_window_agg's 15 ms is spread thin**: read 21 ms, the collect for the window 6, the
   window plan 15, then a filter, a join and an aggregate whose hand-offs between stages cost
   more than their work on a 750K-row tail. Closing it means fusing those stages into one
