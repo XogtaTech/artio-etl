@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/snook-etl/internal/memory"
 	"github.com/xogtatech/snook-etl/internal/sources"
 )
 
@@ -43,6 +44,11 @@ func TestRivals5mRun(t *testing.T) {
 	if name == "" {
 		t.Skip("set R5M_NAME, R5M_DOCS, R5M_LAKE, R5M_OUT and R5M_TSV to run a fifth-round shape")
 	}
+	// The collector policy `snook-etl run` applies (internal/memory): the
+	// soft limit, and the SNOOK_GOGC / SNOOK_MEMORY_LIMIT overrides. Without
+	// this the harness measured the runtime's defaults and the overrides
+	// changed nothing, which went unnoticed for a day.
+	memory.ApplyGCPolicy(0)
 	docs := strings.Split(os.Getenv("R5M_DOCS"), ",")
 	reps, _ := strconv.Atoi(os.Getenv("R5M_REPS"))
 	reps = max(reps, 1)
