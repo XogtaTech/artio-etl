@@ -164,92 +164,122 @@ func (pl *winPlan) forChunks(workers int, fn func(ch planChunk)) {
 	parallelFor(len(pl.chunks), workers, func(c int) { fn(pl.chunks[c]) })
 }
 
-func intColumn(out []int64) *frame.Column {
-	c, _ := frame.ColumnFromData(frame.ColumnData{Kind: frame.KindInt, N: len(out), Fixed: out})
-	return c
-}
+// partEval evaluates one function over one partition of the plan, writing its
+// answers at the input row positions. It is the unit the fused pass composes:
+// ranking and navigate each wrap one partEval in their own pass, and
+// ComputeWindowColumns runs several back to back per partition so that perm,
+// starts and peer are read once while every output is being written.
+//
+// An evaluator writes row r's answer to buf[r*st+of]. Alone, st is 1 and the
+// buffer is the column. Fused, the group's outputs share one buffer with st
+// the number of outputs, so a row's answers sit side by side: the scatter at
+// perm[i] is random, and writing eleven separate 40 MB arrays at random rows
+// touched eleven times the pages the TLB can hold (measured on window_wide,
+// 5M rows: three ranking columns in one pass took 12 ms against 2.5 ms for
+// one), where one interleaved buffer is one line and one page per row. The
+// columns are then split out by a sequential pass.
+type partEval func(p int)
 
-func floatColumn(out []float64) *frame.Column {
-	fx := make([]int64, len(out))
-	for i, f := range out {
-		fx[i] = frame.PackFloat(f)
+// rankingEval returns the per-partition evaluator for a ranking function,
+// writing into out at stride st, offset of. percent_rank and cume_dist write
+// the float's packed bits, which is what a float column stores.
+func (pl *winPlan) rankingEval(fn string, wa winArgs, out []int64, st, of int) partEval {
+	perm, starts, peer := pl.perm, pl.starts, pl.peer
+	if fn == "percent_rank" || fn == "cume_dist" {
+		if fn == "percent_rank" {
+			return func(p int) {
+				s, e := int(starts[p]), int(starts[p+1])
+				den := float64(max(e-s-1, 1)) // a single-row partition answers 0, not NaN
+				rank := 1
+				for i := s; i < e; i++ {
+					if peer[i] {
+						rank = i - s + 1
+					}
+					out[int(perm[i])*st+of] = frame.PackFloat(float64(rank-1) / den)
+				}
+			}
+		}
+		// cume_dist: the fraction of the partition at or below the row's peer
+		// group, one division per group.
+		return func(p int) {
+			s, e := int(starts[p]), int(starts[p+1])
+			m := e - s
+			for i := s; i < e; {
+				j := pl.groupEnd(i, e)
+				frac := float64(j-s) / float64(m)
+				for k := i; k < j; k++ {
+					out[int(perm[k])*st+of] = frame.PackFloat(frac)
+				}
+				i = j
+			}
+		}
 	}
-	c, _ := frame.ColumnFromData(frame.ColumnData{Kind: frame.KindFloat, N: len(out), Fixed: fx})
-	return c
+	switch fn {
+	case "row_number":
+		return func(p int) {
+			s, e := int(starts[p]), int(starts[p+1])
+			for i := s; i < e; i++ {
+				out[int(perm[i])*st+of] = int64(i - s + 1)
+			}
+		}
+	case "rank":
+		return func(p int) {
+			s, e := int(starts[p]), int(starts[p+1])
+			var rank int64
+			for i := s; i < e; i++ {
+				if peer[i] {
+					rank = int64(i - s + 1)
+				}
+				out[int(perm[i])*st+of] = rank
+			}
+		}
+	case "dense_rank":
+		return func(p int) {
+			s, e := int(starts[p]), int(starts[p+1])
+			var d int64
+			for i := s; i < e; i++ {
+				if peer[i] {
+					d++
+				}
+				out[int(perm[i])*st+of] = d
+			}
+		}
+	case "ntile":
+		// Even split, bucket sizes differing by at most one, the larger
+		// buckets first, as Spark does.
+		return func(p int) {
+			s, e := int(starts[p]), int(starts[p+1])
+			m := e - s
+			for i := s; i < e; i++ {
+				out[int(perm[i])*st+of] = int64(((i-s)*wa.k)/m + 1)
+			}
+		}
+	}
+	return func(int) {}
 }
 
 // ranking evaluates row_number, rank, dense_rank, percent_rank, cume_dist and
 // ntile from run lengths alone.
 func (pl *winPlan) ranking(fn string, wa winArgs, workers int) *frame.Column {
-	n := pl.n
-	perm, starts, peer := pl.perm, pl.starts, pl.peer
-	if fn == "percent_rank" || fn == "cume_dist" {
-		out := make([]float64, n)
-		pl.forChunks(workers, func(ch planChunk) {
-			for p := ch.p0; p < ch.p1; p++ {
-				s, e := int(starts[p]), int(starts[p+1])
-				m := e - s
-				if fn == "percent_rank" {
-					den := float64(max(m-1, 1)) // a single-row partition answers 0, not NaN
-					rank := 1
-					for i := s; i < e; i++ {
-						if peer[i] {
-							rank = i - s + 1
-						}
-						out[perm[i]] = float64(rank-1) / den
-					}
-					continue
-				}
-				// cume_dist: the fraction of the partition at or below the
-				// row's peer group, one division per group.
-				for i := s; i < e; {
-					j := pl.groupEnd(i, e)
-					frac := float64(j-s) / float64(m)
-					for k := i; k < j; k++ {
-						out[perm[k]] = frac
-					}
-					i = j
-				}
-			}
-		})
-		return floatColumn(out)
-	}
-	out := make([]int64, n)
+	out := make([]int64, pl.n)
+	ev := pl.rankingEval(fn, wa, out, 1, 0)
 	pl.forChunks(workers, func(ch planChunk) {
 		for p := ch.p0; p < ch.p1; p++ {
-			s, e := int(starts[p]), int(starts[p+1])
-			m := e - s
-			switch fn {
-			case "row_number":
-				for i := s; i < e; i++ {
-					out[perm[i]] = int64(i - s + 1)
-				}
-			case "rank":
-				var rank int64
-				for i := s; i < e; i++ {
-					if peer[i] {
-						rank = int64(i - s + 1)
-					}
-					out[perm[i]] = rank
-				}
-			case "dense_rank":
-				var d int64
-				for i := s; i < e; i++ {
-					if peer[i] {
-						d++
-					}
-					out[perm[i]] = d
-				}
-			case "ntile":
-				// Even split, bucket sizes differing by at most one, the larger
-				// buckets first, as Spark does.
-				for i := s; i < e; i++ {
-					out[perm[i]] = int64(((i-s)*wa.k)/m + 1)
-				}
-			}
+			ev(p)
 		}
 	})
-	return intColumn(out)
+	return rankingColumn(fn, out)
+}
+
+// rankingColumn wraps a ranking output: the float family as a float column,
+// the rest as int.
+func rankingColumn(fn string, out []int64) *frame.Column {
+	kind := frame.KindInt
+	if fn == "percent_rank" || fn == "cume_dist" {
+		kind = frame.KindFloat
+	}
+	c, _ := frame.ColumnFromData(frame.ColumnData{Kind: kind, N: len(out), Fixed: out})
+	return c
 }
 
 const (
@@ -257,8 +287,8 @@ const (
 	idxDefault = -2 // the answer is lag/lead's default
 )
 
-// navigate builds the index vector for lag, lead, first_value, last_value and
-// nth_value: for every input row, the input row that supplies its answer.
+// navigateEval returns the per-partition evaluator for lag, lead, first_value,
+// last_value and nth_value together with the index vector it fills.
 //
 // first_value, last_value and nth_value answer over Spark's default frame for
 // an ordered window, RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW: the
@@ -266,104 +296,122 @@ const (
 // last_value is the last peer's value (the column itself when there are no
 // ties), first_value the partition's first, and nth_value(k) the k-th row of
 // the partition if the frame has reached it and null before that.
-func (pl *winPlan) navigate(call Call, wa winArgs, owner *tcol, workers int) []int32 {
-	n := pl.n
+func (pl *winPlan) navigateEval(call Call, wa winArgs, owner *tcol, idx []int32, st, of int) partEval {
 	perm, starts := pl.perm, pl.starts
-	idx := make([]int32, n)
 	oob := int32(idxNull)
 	if wa.dflt != dfltNull {
 		oob = idxDefault
 	}
-	pl.forChunks(workers, func(ch planChunk) {
-		for p := ch.p0; p < ch.p1; p++ {
+	switch call.Fn {
+	case "lag", "lead":
+		step := -wa.offset
+		if call.Fn == "lead" {
+			step = wa.offset
+		}
+		return func(p int) {
 			s, e := int(starts[p]), int(starts[p+1])
-			switch call.Fn {
-			case "lag", "lead":
-				step := -wa.offset
-				if call.Fn == "lead" {
-					step = wa.offset
-				}
-				for i := s; i < e; i++ {
-					j := i + step
-					if j < s || j >= e {
-						idx[perm[i]] = oob
-					} else {
-						idx[perm[i]] = perm[j]
-					}
-				}
-			case "first_value":
-				if !wa.ignoreNulls {
-					first := perm[s]
-					for i := s; i < e; i++ {
-						idx[perm[i]] = first
-					}
-					continue
-				}
-				first := -1 // position of the first non-null
-				for i := s; i < e; i++ {
-					if first < 0 && !owner.isNullAny(perm[i]) {
-						first = i
-					}
-				}
-				for i := s; i < e; {
-					j := pl.groupEnd(i, e)
-					v := int32(idxNull)
-					if first >= 0 && first < j {
-						v = perm[first]
-					}
-					for k := i; k < j; k++ {
-						idx[perm[k]] = v
-					}
-					i = j
-				}
-			case "last_value":
-				last := -1 // position of the last non-null seen so far
-				for i := s; i < e; {
-					j := pl.groupEnd(i, e)
-					v := int32(idxNull)
-					if wa.ignoreNulls {
-						for k := i; k < j; k++ {
-							if !owner.isNullAny(perm[k]) {
-								last = k
-							}
-						}
-						if last >= 0 {
-							v = perm[last]
-						}
-					} else {
-						v = perm[j-1]
-					}
-					for k := i; k < j; k++ {
-						idx[perm[k]] = v
-					}
-					i = j
-				}
-			case "nth_value":
-				kth, seen := -1, 0
-				for i := s; i < e; {
-					j := pl.groupEnd(i, e)
-					v := int32(idxNull)
-					if wa.ignoreNulls {
-						for k := i; k < j && kth < 0; k++ {
-							if !owner.isNullAny(perm[k]) {
-								seen++
-								if seen == wa.k {
-									kth = k
-								}
-							}
-						}
-						if kth >= 0 {
-							v = perm[kth]
-						}
-					} else if pos := s + wa.k - 1; pos < j {
-						v = perm[pos]
-					}
-					for k := i; k < j; k++ {
-						idx[perm[k]] = v
-					}
-					i = j
+			for i := s; i < e; i++ {
+				j := i + step
+				if j < s || j >= e {
+					idx[int(perm[i])*st+of] = oob
+				} else {
+					idx[int(perm[i])*st+of] = perm[j]
 				}
 			}
+		}
+	case "first_value":
+		return func(p int) {
+			s, e := int(starts[p]), int(starts[p+1])
+			if !wa.ignoreNulls {
+				first := perm[s]
+				for i := s; i < e; i++ {
+					idx[int(perm[i])*st+of] = first
+				}
+				return
+			}
+			first := -1 // position of the first non-null
+			for i := s; i < e; i++ {
+				if first < 0 && !owner.isNullAny(perm[i]) {
+					first = i
+				}
+			}
+			for i := s; i < e; {
+				j := pl.groupEnd(i, e)
+				v := int32(idxNull)
+				if first >= 0 && first < j {
+					v = perm[first]
+				}
+				for k := i; k < j; k++ {
+					idx[int(perm[k])*st+of] = v
+				}
+				i = j
+			}
+		}
+	case "last_value":
+		return func(p int) {
+			s, e := int(starts[p]), int(starts[p+1])
+			last := -1 // position of the last non-null seen so far
+			for i := s; i < e; {
+				j := pl.groupEnd(i, e)
+				v := int32(idxNull)
+				if wa.ignoreNulls {
+					for k := i; k < j; k++ {
+						if !owner.isNullAny(perm[k]) {
+							last = k
+						}
+					}
+					if last >= 0 {
+						v = perm[last]
+					}
+				} else {
+					v = perm[j-1]
+				}
+				for k := i; k < j; k++ {
+					idx[int(perm[k])*st+of] = v
+				}
+				i = j
+			}
+		}
+	case "nth_value":
+		return func(p int) {
+			s, e := int(starts[p]), int(starts[p+1])
+			kth, seen := -1, 0
+			for i := s; i < e; {
+				j := pl.groupEnd(i, e)
+				v := int32(idxNull)
+				if wa.ignoreNulls {
+					for k := i; k < j && kth < 0; k++ {
+						if !owner.isNullAny(perm[k]) {
+							seen++
+							if seen == wa.k {
+								kth = k
+							}
+						}
+					}
+					if kth >= 0 {
+						v = perm[kth]
+					}
+				} else if pos := s + wa.k - 1; pos < j {
+					v = perm[pos]
+				}
+				for k := i; k < j; k++ {
+					idx[int(perm[k])*st+of] = v
+				}
+				i = j
+			}
+		}
+	}
+	return func(int) {}
+}
+
+// navigate builds the index vector for lag, lead, first_value, last_value and
+// nth_value: for every input row, the input row that supplies its answer.
+func (pl *winPlan) navigate(call Call, wa winArgs, owner *tcol, workers int) []int32 {
+	idx := make([]int32, pl.n)
+	ev := pl.navigateEval(call, wa, owner, idx, 1, 0)
+	pl.forChunks(workers, func(ch planChunk) {
+		for p := ch.p0; p < ch.p1; p++ {
+			ev(p)
 		}
 	})
 	return idx

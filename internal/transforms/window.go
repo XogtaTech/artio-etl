@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
 )
@@ -152,66 +153,253 @@ func ComputeWindowColumn(
 	call Call, w Window, ownerIdx int,
 	in *frame.Frame, index map[string]int, field frame.Field,
 ) (*frame.Column, error) {
-	if !WindowKnown(call.Fn) {
-		return nil, fmt.Errorf("UNKNOWN_TRANSFORM: %q is not a window function", call.Fn)
-	}
-	if len(w.OrderBy) == 0 && !windowAggregate(call.Fn) {
-		return nil, fmt.Errorf(
-			"WINDOW_INVALID: %s requires an orderBy; every window function answers a question about position", call.Fn)
-	}
-	orderIdx := make([]windowOrderCol, len(w.OrderBy))
-	for i, o := range w.OrderBy {
-		j, ok := index[o.Column]
-		if !ok {
-			return nil, fmt.Errorf(
-				"COLUMN_NOT_FOUND: window orderBy references unknown column %q", o.Column)
-		}
-		orderIdx[i] = windowOrderCol{idx: j, desc: o.Desc}
-	}
-	partIdx := make([]int, len(w.PartitionBy))
-	for i, name := range w.PartitionBy {
-		j, ok := index[name]
-		if !ok {
-			return nil, fmt.Errorf(
-				"COLUMN_NOT_FOUND: window partitionBy references unknown column %q", name)
-		}
-		partIdx[i] = j
-	}
-	wa, err := parseWinArgs(call, index)
+	cols, err := ComputeWindowColumns(
+		[]WindowCall{{Call: call, Window: w, OwnerIdx: ownerIdx, Field: field}}, in, index)
 	if err != nil {
 		return nil, err
 	}
-	n := in.NumRows()
-	if n > math.MaxInt32 {
-		return nil, fmt.Errorf("WINDOW_INVALID: a window block holds at most %d rows", math.MaxInt32)
-	}
-	owner := in.Col(ownerIdx)
-	if n == 0 {
-		return frame.NewColumnFor(field, 0), nil
-	}
+	return cols[0], nil
+}
 
-	pl := planFor(in, partIdx, orderIdx)
-	workers := windowWorkers()
-	var col *frame.Column
-	switch {
-	case windowAggregate(call.Fn):
-		ot := lower(owner, n)
-		col, err = pl.aggregateOver(call.Fn, owner, &ot, workers)
+// WindowCall is one window column to evaluate: the call, its OVER clause, the
+// owning column's position and the field of the answer.
+type WindowCall struct {
+	Call     Call
+	Window   Window
+	OwnerIdx int
+	Field    frame.Field
+}
+
+// winTask is a validated WindowCall with its plan resolved.
+type winTask struct {
+	call  Call
+	wa    winArgs
+	owner *frame.Column
+	field frame.Field
+	pl    *winPlan
+	ot    tcol
+	// fused evaluation, ranking and navigation only
+	nav bool
+	ev  partEval
+	rk  []int64 // a ranking answer, once the fused pass has run
+	idx []int32 // a navigation answer's index vector
+}
+
+// ComputeWindowColumns evaluates every call over the frame and returns the
+// answers in call order. Calls that share a plan (same partitionBy and
+// orderBy) are evaluated in one pass over its partitions: per partition each
+// ranking function and each navigation function's index computation run back
+// to back, so perm, starts and peer are read once per row and the outputs are
+// written together instead of one scatter pass per column. Aggregates over a
+// window keep their own pass. Every answer is bit-identical to what
+// ComputeWindowColumn gives the call alone.
+func ComputeWindowColumns(
+	calls []WindowCall, in *frame.Frame, index map[string]int,
+) ([]*frame.Column, error) {
+	n := in.NumRows()
+	tasks := make([]winTask, len(calls))
+	for k, wc := range calls {
+		call, w := wc.Call, wc.Window
+		if !WindowKnown(call.Fn) {
+			return nil, fmt.Errorf("UNKNOWN_TRANSFORM: %q is not a window function", call.Fn)
+		}
+		if len(w.OrderBy) == 0 && !windowAggregate(call.Fn) {
+			return nil, fmt.Errorf(
+				"WINDOW_INVALID: %s requires an orderBy; every window function answers a question about position", call.Fn)
+		}
+		orderIdx := make([]windowOrderCol, len(w.OrderBy))
+		for i, o := range w.OrderBy {
+			j, ok := index[o.Column]
+			if !ok {
+				return nil, fmt.Errorf(
+					"COLUMN_NOT_FOUND: window orderBy references unknown column %q", o.Column)
+			}
+			orderIdx[i] = windowOrderCol{idx: j, desc: o.Desc}
+		}
+		partIdx := make([]int, len(w.PartitionBy))
+		for i, name := range w.PartitionBy {
+			j, ok := index[name]
+			if !ok {
+				return nil, fmt.Errorf(
+					"COLUMN_NOT_FOUND: window partitionBy references unknown column %q", name)
+			}
+			partIdx[i] = j
+		}
+		wa, err := parseWinArgs(call, index)
 		if err != nil {
 			return nil, err
 		}
-	case call.Fn == "lag" || call.Fn == "lead" || call.Fn == "first_value" ||
-		call.Fn == "last_value" || call.Fn == "nth_value":
-		ot := lower(owner, n)
-		idx := pl.navigate(call, wa, &ot, workers)
-		return gatherColumn(idx, owner, &ot, wa, in, field, workers), nil
-	default:
-		col = pl.ranking(call.Fn, wa, workers)
+		if n > math.MaxInt32 {
+			return nil, fmt.Errorf("WINDOW_INVALID: a window block holds at most %d rows", math.MaxInt32)
+		}
+		t := &tasks[k]
+		t.call, t.wa, t.field = call, wa, wc.Field
+		t.owner = in.Col(wc.OwnerIdx)
+		if n > 0 {
+			t.pl = planFor(in, partIdx, orderIdx)
+		}
 	}
-	if col.Kind() == field.Kind && field.Kind != frame.KindDecimal {
+	outs := make([]*frame.Column, len(calls))
+	if n == 0 {
+		for k := range calls {
+			outs[k] = frame.NewColumnFor(tasks[k].field, 0)
+		}
+		return outs, nil
+	}
+
+	workers := windowWorkers()
+	// Group the fusable calls by plan, keeping call order inside a group.
+	groups := map[*winPlan][]*winTask{}
+	var order []*winPlan
+	for k := range tasks {
+		t := &tasks[k]
+		if windowAggregate(t.call.Fn) {
+			continue
+		}
+		t.nav = t.call.Fn == "lag" || t.call.Fn == "lead" || t.call.Fn == "first_value" ||
+			t.call.Fn == "last_value" || t.call.Fn == "nth_value"
+		if t.nav {
+			t.ot = lower(t.owner, n)
+		}
+		if _, ok := groups[t.pl]; !ok {
+			order = append(order, t.pl)
+		}
+		groups[t.pl] = append(groups[t.pl], t)
+	}
+	for _, pl := range order {
+		pl.fusedPass(groups[pl], workers)
+	}
+	// The gathers and aggregates are independent of one another, and each is
+	// random reads from its owner column: run back to back they measured 20 ms
+	// for five navigation columns of window_wide, overlapped they hide each
+	// other's cache misses, as the per-column goroutines of the runner did.
+	errs := make([]error, len(tasks))
+	var wg sync.WaitGroup
+	for k := range tasks {
+		wg.Add(1)
+		go func(k int) {
+			defer wg.Done()
+			outs[k], errs[k] = tasks[k].finish(in, n, workers)
+		}(k)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return outs, nil
+}
+
+// fusedPass evaluates the ranking and navigation tasks of one plan in a single
+// pass over its partitions. The ranking answers of the group share one
+// interleaved buffer and so do the navigation index vectors (see partEval for
+// why); afterwards a sequential pass splits each buffer into its columns. A
+// group with one task of a kind writes its column directly.
+func (pl *winPlan) fusedPass(ts []*winTask, workers int) {
+	n := pl.n
+	var rks, navs []*winTask
+	for _, t := range ts {
+		if t.nav {
+			navs = append(navs, t)
+		} else {
+			rks = append(rks, t)
+		}
+	}
+	var rbuf []int64
+	var nbuf []int32
+	if len(rks) > 0 {
+		rbuf = make([]int64, n*len(rks))
+	}
+	if len(navs) > 0 {
+		nbuf = make([]int32, n*len(navs))
+	}
+	evs := make([]partEval, 0, len(ts))
+	for i, t := range rks {
+		evs = append(evs, pl.rankingEval(t.call.Fn, t.wa, rbuf, len(rks), i))
+	}
+	for i, t := range navs {
+		evs = append(evs, pl.navigateEval(t.call, t.wa, &t.ot, nbuf, len(navs), i))
+	}
+	if len(evs) == 1 {
+		ev := evs[0]
+		pl.forChunks(workers, func(ch planChunk) {
+			for p := ch.p0; p < ch.p1; p++ {
+				ev(p)
+			}
+		})
+	} else {
+		pl.forChunks(workers, func(ch planChunk) {
+			for p := ch.p0; p < ch.p1; p++ {
+				for _, ev := range evs {
+					ev(p)
+				}
+			}
+		})
+	}
+	if len(rks) == 1 {
+		rks[0].rk = rbuf
+	}
+	if len(navs) == 1 {
+		navs[0].idx = nbuf
+	}
+	if len(rks) < 2 && len(navs) < 2 {
+		return
+	}
+	// Split the interleaved buffers by row range, one sequential pass that
+	// writes every column's stream.
+	for _, t := range rks {
+		if len(rks) > 1 {
+			t.rk = make([]int64, n)
+		}
+	}
+	for _, t := range navs {
+		if len(navs) > 1 {
+			t.idx = make([]int32, n)
+		}
+	}
+	const rowsPerTask = 1 << 15
+	parallelFor((n+rowsPerTask-1)/rowsPerTask, workers, func(c int) {
+		lo, hi := c*rowsPerTask, min((c+1)*rowsPerTask, n)
+		if kr := len(rks); kr > 1 {
+			for i, t := range rks {
+				dst := t.rk
+				for r := lo; r < hi; r++ {
+					dst[r] = rbuf[r*kr+i]
+				}
+			}
+		}
+		if kn := len(navs); kn > 1 {
+			for i, t := range navs {
+				dst := t.idx
+				for r := lo; r < hi; r++ {
+					dst[r] = nbuf[r*kn+i]
+				}
+			}
+		}
+	})
+}
+
+// finish produces the task's answer column once the fused pass has run.
+func (t *winTask) finish(in *frame.Frame, n, workers int) (*frame.Column, error) {
+	var col *frame.Column
+	switch {
+	case windowAggregate(t.call.Fn):
+		ot := lower(t.owner, n)
+		var err error
+		col, err = t.pl.aggregateOver(t.call.Fn, t.owner, &ot, workers)
+		if err != nil {
+			return nil, err
+		}
+	case t.nav:
+		return gatherColumn(t.idx, t.owner, &t.ot, t.wa, in, t.field, workers), nil
+	default:
+		col = rankingColumn(t.call.Fn, t.rk)
+	}
+	if col.Kind() == t.field.Kind && t.field.Kind != frame.KindDecimal {
 		return col, nil
 	}
-	out := frame.NewColumnFor(field, n)
+	out := frame.NewColumnFor(t.field, n)
 	for r := 0; r < n; r++ {
 		out.Append(col.At(r))
 	}

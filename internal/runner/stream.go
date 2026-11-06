@@ -1211,32 +1211,32 @@ func (p *projection) windowColumns(in *frame.Frame) (*frame.Frame, map[int]int, 
 	if len(windows) == 0 {
 		return in, at, nil
 	}
-	// The columns are computed together, not one after another. Each
-	// evaluation is a pass over the plan's partitions scattering its answers
-	// back to input order, which is memory-bound rather than core-bound, and
-	// the twelve such passes of a wide window block overlap well; the plan
-	// they share is built once (planFor: the first caller builds, the rest
-	// wait). Measured on window_wide (5M rows, 12 window columns): the
-	// ranking and navigation passes took 40 ms one after another.
-	outs := make([]*frame.Column, len(windows))
-	errs := make([]error, len(windows))
-	var wg sync.WaitGroup
+	// The columns are computed in one call. Evaluated one column at a time,
+	// each ranking or navigation function is its own pass over the plan's
+	// partitions that re-reads perm/starts/peer and scatters into its own
+	// output; run concurrently (the plan they share is built once, see
+	// planFor) the passes overlap but inflate CPU about 3x over the single
+	// thread cost. ComputeWindowColumns runs the block's functions that share
+	// a plan in one pass over the partitions. window_wide (5M rows, 12 window
+	// columns): see the commit that introduced it for the measurement.
+	calls := make([]transforms.WindowCall, len(windows))
 	for k, i := range windows {
-		wg.Add(1)
-		go func(k, i int) {
-			defer wg.Done()
-			c := p.kept[i]
-			outs[k], errs[k] = transforms.ComputeWindowColumn(transforms.Call{
+		c := p.kept[i]
+		calls[k] = transforms.WindowCall{
+			Call: transforms.Call{
 				Fn:   c.Transform.Fn,
 				Args: literalArgs(c.Transform.Args),
-			}, windowOf(c.Transform.Window), p.src[i], in, p.index, p.fields[i])
-		}(k, i)
-	}
-	wg.Wait()
-	for k, i := range windows {
-		if errs[k] != nil {
-			return nil, nil, errs[k]
+			},
+			Window:   windowOf(c.Transform.Window),
+			OwnerIdx: p.src[i],
+			Field:    p.fields[i],
 		}
+	}
+	outs, err := transforms.ComputeWindowColumns(calls, in, p.index)
+	if err != nil {
+		return nil, nil, err
+	}
+	for k, i := range windows {
 		f := p.fields[i]
 		f.Name = fmt.Sprintf("\x00window:%d", i)
 		fields = append(fields, f)
