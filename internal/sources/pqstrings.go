@@ -79,7 +79,7 @@ func flatStringChunk(rdr *file.Reader, leaf int) bool {
 // segmentRanges), and sends them, in order, until the chunk is read or ctx is
 // cancelled. A segment that does not begin where the last ended is reached
 // with a seek. The channel is closed at the end.
-func streamStrings(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs []rowRange, out chan<- strBatch) {
+func streamStrings(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs []rowRange, split pageSplit, out chan<- strBatch) {
 	defer close(out)
 	send := func(b strBatch) bool {
 		select {
@@ -87,6 +87,19 @@ func streamStrings(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs
 			return true
 		case <-ctx.Done():
 			return false
+		}
+	}
+	// bytes per value, from the chunk's own metadata, to size the first buffer.
+	hint := 16
+	if cm, err := rgr.MetaData().ColumnChunk(leaf); err == nil && cm.NumValues() > 0 {
+		hint = int(cm.TotalUncompressedSize()/cm.NumValues()) + 1
+	}
+	dec := func(cc file.ColumnChunkReader, segs []rowRange, send func(strBatch) bool) bool {
+		return decodeStrings(cc, leaf, hint, segs, send)
+	}
+	if split != nil {
+		if runs := split(leaf, segs); runs != nil && decodeRuns(ctx, rgr, leaf, runs, out, dec) {
+			return
 		}
 	}
 	cc, err := rgr.Column(leaf)
@@ -97,17 +110,19 @@ func streamStrings(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs
 	if c, ok := cc.(io.Closer); ok {
 		defer c.Close()
 	}
+	dec(cc, segs, send)
+}
+
+// decodeStrings reads segs from a chunk reader positioned at row 0, seeking
+// where a segment does not begin where the last ended, and sends a batch per
+// segment. It reports false when it stopped early.
+func decodeStrings(cc file.ColumnChunkReader, leaf, hint int, segs []rowRange, send func(strBatch) bool) bool {
 	cr, ok := cc.(*file.ByteArrayColumnChunkReader)
 	if !ok {
 		send(strBatch{err: fmt.Errorf("column %d is not a byte-array chunk", leaf)})
-		return
+		return false
 	}
 	maxDef := cc.Descriptor().MaxDefinitionLevel()
-	// bytes per value, from the chunk's own metadata, to size the first buffer.
-	hint := 16
-	if cm, err := rgr.MetaData().ColumnChunk(leaf); err == nil && cm.NumValues() > 0 {
-		hint = int(cm.TotalUncompressedSize()/cm.NumValues()) + 1
-	}
 	sc := strScratch.Get().(*strScratchBufs)
 	defer strScratch.Put(sc)
 	pos := int64(0)
@@ -115,7 +130,7 @@ func streamStrings(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs
 		if sg.start != pos {
 			if err := cr.SeekToRow(sg.start); err != nil {
 				send(strBatch{err: err})
-				return
+				return false
 			}
 		}
 		pos = sg.end()
@@ -123,13 +138,14 @@ func streamStrings(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs
 		b, used, err := readStringBatch(cr, n, maxDef, sc, hint)
 		if err != nil {
 			send(strBatch{err: err})
-			return
+			return false
 		}
 		hint = max(used, 1)
 		if !send(b) {
-			return
+			return false
 		}
 	}
+	return true
 }
 
 // readStringBatch reads n cells. used is the bytes per cell it took, as the
