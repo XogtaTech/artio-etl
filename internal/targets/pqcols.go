@@ -163,16 +163,53 @@ func (r *jobRelease) done() {
 
 const columnFeedDepth = 4
 
+// flushTailPage encodes, compresses and stages the column's last, part-filled
+// page on the column's own goroutine, so that rowGroupWriter.Close, which
+// closes the columns one after another on a single goroutine, finds nothing
+// left to compress. Without this every column's last page was compressed
+// serially at the group's close: on the 800K-row, 16-column benchmark
+// (zstd, five groups) Close took 5.8 ms for the last group and 25 to 29 ms
+// for each full one, nearly all of it that serial compression, while the
+// column goroutines sat idle.
+//
+// The bytes do not change: Close would flush the same page first thing
+// (after writing the dictionary page, which a dictionary column stages
+// behind it either way), and the page is flushed only when the encoder holds
+// values, because flushing an empty page would write one. The encoder is
+// asked rather than counted. A dictionary encoder reports the raw bytes seen
+// since its last flush, a plain one the bytes it holds; either is non-zero
+// only if a value arrived after the last flush. A column of nulls only, or of
+// empty strings, reports zero and is left to Close, which is a lost
+// opportunity and never a wrong page.
+func flushTailPage(cw file.ColumnChunkWriter) error {
+	f, ok := cw.(interface{ FlushCurrentPage() error })
+	if !ok {
+		return nil
+	}
+	var pending bool
+	switch enc := cw.CurrentEncoder().(type) {
+	case interface{ ObservedRawSize() int64 }:
+		pending = enc.ObservedRawSize() > 0
+	default:
+		pending = enc.EstimatedDataEncodedSize() > 0
+	}
+	if !pending {
+		return nil
+	}
+	return f.FlushCurrentPage()
+}
+
 func (e *parallelEncoder) startColumn(cw file.ColumnChunkWriter, nullable bool) *columnFeed {
 	f := &columnFeed{ch: make(chan feedItem, columnFeedDepth), done: make(chan error, 1)}
 	go func() {
 		var first error
+		var def []int16 // the column's level scratch, reused by every chunk
 		for it := range f.ch {
 			if first == nil {
 				encodeSlots <- struct{}{}
 				ctx := pqarrow.NewArrowWriteContext(context.Background(), &e.arrProps)
 				for _, arr := range it.arrs {
-					if first = writeColumnChunk(ctx, cw, arr, nullable); first != nil {
+					if first = writeColumnChunk(ctx, cw, arr, nullable, &def); first != nil {
 						break
 					}
 				}
@@ -182,6 +219,11 @@ func (e *parallelEncoder) startColumn(cw file.ColumnChunkWriter, nullable bool) 
 				arr.Release()
 			}
 			it.rel.done()
+		}
+		if first == nil {
+			encodeSlots <- struct{}{}
+			first = flushTailPage(cw)
+			<-encodeSlots
 		}
 		f.done <- first
 	}()
@@ -322,7 +364,12 @@ func (e *parallelEncoder) writeBatch(cols [][]arrow.Array, rows int, keep []*fra
 // each list's first entry and one after. leafFieldNullable follows the same
 // rule as the builder's, so the column writer takes the branch (dense or
 // spaced) it would have taken through the front end.
-func writeColumnChunk(ctx context.Context, cw file.ColumnChunkWriter, arr arrow.Array, nullable bool) error {
+//
+// scratch is the column's definition-level slice, kept across chunks: the
+// column writer encodes the levels before WriteArrowToColumn returns and
+// holds no reference to them, so one slice sized for the largest chunk
+// serves them all instead of a fresh n-int16 allocation per chunk.
+func writeColumnChunk(ctx context.Context, cw file.ColumnChunkWriter, arr arrow.Array, nullable bool, scratch *[]int16) error {
 	n := arr.Len()
 	if n == 0 {
 		return nil
@@ -330,7 +377,10 @@ func writeColumnChunk(ctx context.Context, cw file.ColumnChunkWriter, arr arrow.
 	if la, ok := arr.(*array.List); ok {
 		return writeListChunk(ctx, cw, la, nullable)
 	}
-	def := make([]int16, n)
+	if cap(*scratch) < n {
+		*scratch = make([]int16, n)
+	}
+	def := (*scratch)[:n]
 	var maxDef int16
 	if nullable {
 		maxDef = 1

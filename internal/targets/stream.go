@@ -371,6 +371,13 @@ func openWriterSpec(fields []frame.Field, table, dir, mode string, opts Options,
 			return nil, fmt.Errorf("WRITE_FAILED: %v", err)
 		}
 		w.pq = pq
+		if _, ok := pq.(*parallelEncoder); ok {
+			if _, goAlloc := props.Allocator().(*arrowmem.GoAllocator); goAlloc {
+				if sinkOwnsLargeWrites {
+					w.sink.ownFrom = asyncSinkOwnMin
+				}
+			}
+		}
 		w.arrow = array.NewRecordBuilder(arrowmem.NewGoAllocator(), schema)
 		w.rowGroup, w.rgBytes, w.rgLimit = rowGroup, rgBytes, rgLimit
 		w.enc = make(chan encJob, 2)
@@ -849,7 +856,41 @@ type asyncSink struct {
 	// bytes is what has been handed to Write: the file's size once the sink
 	// is closed, and a running measure of it while pages are still coming.
 	bytes atomic.Int64
+	// ownFrom, when above zero, is the write size from which Write keeps the
+	// caller's slice instead of copying it (see asyncSinkOwnMin). It is set
+	// once, before the first large write, by the writer that knows its
+	// encoder never reuses what it hands over.
+	ownFrom int
 }
+
+// asyncSinkOwnMin is the size from which a write to a sink whose encoder
+// hands over buffers it will not touch again is queued without a copy.
+//
+// The column-parallel encoder (parallelEncoder) writes a buffered row group:
+// each column's pages are staged in a buffer of their own, and when the row
+// group closes bufferedPageWriter.Close takes that buffer out of its writer
+// (BufferWriter.Finish leaves the writer with a fresh one), writes it to the
+// sink whole, then releases it. With the Go allocator, which the writers use
+// because nothing here sets another, Release frees nothing and the bytes stay
+// valid for as long as the sink holds them; nobody writes to them again. The
+// other large writes are the page index, the bloom filters and the footer,
+// each serialised by a thrift serializer made for that one call. The serial
+// encoder (pqarrow's own row group writer) writes each page from a buffer it
+// reuses, so it never gets this: sink.ownFrom stays zero for it, and for any
+// writer whose properties name another allocator.
+//
+// Measured on the 800K-row, 16-column benchmark (one file, zstd, 12 cores):
+// 45 MB less allocated per file (the file's size, no longer copied; median of
+// ten runs 818 MB to 773 MB), and with GOMAXPROCS=1 about 5% less time (500
+// ms to 472 ms median). On twelve cores the wall time did not move beyond the
+// run-to-run noise. Writing the owned slices straight to the file past the
+// bufio (flushing it first, for order) was measured too and did not pay: the
+// copy into a 4 MiB buffer is small beside the write itself.
+const asyncSinkOwnMin = 64 << 10
+
+// sinkOwnsLargeWrites is asyncSinkOwnMin's switch; a test turns it off to
+// write the same file the copying way and compare the bytes.
+var sinkOwnsLargeWrites = true
 
 // asyncSinkDepth is how many writes may be queued ahead of the disk.
 const asyncSinkDepth = 8
@@ -900,8 +941,11 @@ func (s *asyncSink) Write(p []byte) (int, error) {
 	if err := s.failed(); err != nil {
 		return 0, err
 	}
-	buf := make([]byte, len(p))
-	copy(buf, p)
+	buf := p
+	if s.ownFrom == 0 || len(p) < s.ownFrom {
+		buf = make([]byte, len(p))
+		copy(buf, p)
+	}
 	s.bytes.Add(int64(len(p)))
 	s.ch <- buf
 	return len(p), nil

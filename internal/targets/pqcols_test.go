@@ -228,3 +228,26 @@ func TestWrappedTextWritesTheBuiltFile(t *testing.T) {
 		t.Fatalf("wrapped text file differs from the built one: %d vs %d bytes", len(a), len(b))
 	}
 }
+
+// A sink that keeps the large buffers the column-parallel encoder hands it
+// writes the file the copying sink wrote, byte for byte, and both are the
+// serial encoder's file: several row groups, a dictionary column, nulls, a
+// list, page boundaries that fall at different rows (the batch sizes differ),
+// which is what the tail-page flush at each group's end has to get right.
+func TestSinkOwningLargeWritesWritesTheSameBytes(t *testing.T) {
+	t.Setenv("SNOOK_PQ_ROW_GROUP_BYTES", itoa(1<<20))
+	f := mixedFixture(t, 50_000)
+	for _, batch := range []int{1_000, 4_096, 7_000, 50_000} {
+		serial := writeParquetWith(t, false, f, batch)
+		sinkOwnsLargeWrites = false
+		copied := writeParquetWith(t, true, f, batch)
+		sinkOwnsLargeWrites = true
+		owned := writeParquetWith(t, true, f, batch)
+		if !bytes.Equal(copied, owned) {
+			t.Fatalf("batch %d: owning sink wrote %d bytes, copying sink %d, and they differ", batch, len(owned), len(copied))
+		}
+		if !bytes.Equal(serial, owned) {
+			t.Fatalf("batch %d: parallel file differs from the serial one", batch)
+		}
+	}
+}
