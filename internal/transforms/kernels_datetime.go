@@ -2,6 +2,7 @@ package transforms
 
 import (
 	"strings"
+	"unsafe"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
 )
@@ -671,6 +672,8 @@ type parseOp struct {
 	letter byte // 0: literal
 	count  int
 	lit    string // lower-cased
+	// adj marks a year run into the numeric field after it (yyyyMMdd).
+	adj bool
 }
 
 // compileParse is the plan for the fixed-width numeric patterns: yyyy MM dd HH
@@ -681,6 +684,7 @@ func compileParse(pattern string) []parseOp {
 		return nil
 	}
 	var ops []parseOp
+	adj := false
 	seen := map[byte]bool{}
 	for i, t := range toks {
 		if t.letter == 0 {
@@ -694,9 +698,16 @@ func compileParse(pattern string) []parseOp {
 		}
 		switch {
 		case t.letter == 'y' && t.count == 4:
-			// variable width (4 to 19 digits): refuse a numeric neighbour
-			if i+1 < len(toks) && toks[i+1].letter != 0 {
-				return nil
+			// The year is 4 to 19 digits, and next to a numeric field (the
+			// mainframe yyyyMMdd) Java gives the later fields their fixed
+			// widths first and the year the rest. The plan reads exactly four
+			// digits and then the fixed fields; any text with another digit
+			// count then fails to land on the end or on the next literal and
+			// goes to the per-cell function, so only the one case where the
+			// two readings coincide is answered here.
+			adj = i+1 < len(toks) && toks[i+1].letter != 0
+			if adj && toks[i+1].letter == 'S' {
+				return nil // a fraction is not an adjacent-value field
 			}
 		case (t.letter == 'M' || t.letter == 'd' || t.letter == 'H' || t.letter == 'm' || t.letter == 's') && t.count == 2:
 		case t.letter == 'S' && t.count >= 1 && t.count <= 9:
@@ -707,7 +718,7 @@ func compileParse(pattern string) []parseOp {
 			return nil
 		}
 		seen[t.letter] = true
-		ops = append(ops, parseOp{letter: t.letter, count: t.count})
+		ops = append(ops, parseOp{letter: t.letter, count: t.count, adj: t.letter == 'y' && adj})
 	}
 	return ops
 }
@@ -759,7 +770,7 @@ func parseMicros(s string, ops []parseOp) (int64, bool) {
 				}
 				v = v*10 + int64(c-'0')
 			}
-			if pos+4 < len(s) && s[pos+4] >= '0' && s[pos+4] <= '9' {
+			if !op.adj && pos+4 < len(s) && s[pos+4] >= '0' && s[pos+4] <= '9' {
 				return 0, false
 			}
 			year = v
@@ -810,8 +821,40 @@ func parseMicros(s string, ops []parseOp) (int64, bool) {
 	return days*microsPerDay + int64(hour)*3_600_000_000 + int64(minute)*60_000_000 + int64(second)*1_000_000 + int64(nano/1000), true
 }
 
+// renderInt is v as decimal digits with a leading minus for a negative, the
+// text Spark's cast to string gives, in buf. The result aliases buf and is
+// only good until the next call; parseMicros keeps nothing of it. A negative
+// or short value simply fails the plan and goes to the per-cell function.
+func renderInt(buf *[20]byte, v int64) string {
+	i := len(buf)
+	u := uint64(v)
+	if v < 0 {
+		u = -u
+	}
+	for {
+		i--
+		buf[i] = byte('0' + u%10)
+		u /= 10
+		if u == 0 {
+			break
+		}
+	}
+	if v < 0 {
+		i--
+		buf[i] = '-'
+	}
+	return unsafe.String(&buf[i], len(buf)-i)
+}
+
 func kernelParseTime(k *kctx, toDate bool) (*frame.Column, bool, error) {
 	text, ok := k.ownerText()
+	var ints []int64
+	if !ok {
+		// A mainframe PIC 9(8) date is an integer, and Spark (and the row
+		// path) parses its decimal rendering with the pattern. The same
+		// parser runs over the digits rendered into a scratch buffer.
+		ints, ok = k.ownerFixed(frame.KindInt)
+	}
 	wantKind := frame.KindTimestamp
 	if toDate {
 		wantKind = frame.KindDate
@@ -831,12 +874,19 @@ func kernelParseTime(k *kctx, toDate bool) (*frame.Column, bool, error) {
 	out := make([]int64, k.n)
 	var onulls []uint64
 	var args []resolved
+	var scratch [20]byte
 	for i := 0; i < k.n; i++ {
 		if bitSet(nulls, i) {
 			setBit(&onulls, k.n, i)
 			continue
 		}
-		if v, ok := parseMicros(text[i], ops); ok {
+		var cell string
+		if ints != nil {
+			cell = renderInt(&scratch, ints[i])
+		} else {
+			cell = text[i]
+		}
+		if v, ok := parseMicros(cell, ops); ok {
 			if toDate {
 				v = floorDiv(v, microsPerDay) * microsPerDay
 			}
