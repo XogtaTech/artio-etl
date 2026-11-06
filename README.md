@@ -658,3 +658,13 @@ individual driver properties) rather than `url`: a credential reference —
 `awssm:<name>#<key>`, `azkv:<vault>/<secret>` — that the engine resolves at
 run time against the backends the environment configures. See
 `snook/snook-secrets/README.md`.
+
+## Licence
+
+**Business Source License 1.1**, converting to Apache-2.0 on 2030-08-31. You may
+read, modify and run it anywhere for development, testing and evaluation.
+Production use is free for an organization that, with its affiliates, has
+fewer than 50 employees and less than US$50 million in annual revenue; any
+other production deployment needs a commercial licence from Xogta Technologies
+Limited, and no one may offer it as a hosted service under the grant. See
+[LICENSE](LICENSE).
