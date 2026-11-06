@@ -42,7 +42,7 @@ var directFixedBatches atomic.Int64
 // batch per segment (see segmentRanges), and sends them in order, like
 // streamStrings. A segment that does not begin where the last ended is reached
 // with a seek.
-func streamFixed(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs []rowRange, out chan<- strBatch) {
+func streamFixed(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs []rowRange, split pageSplit, out chan<- strBatch) {
 	defer close(out)
 	send := func(b strBatch) bool {
 		select {
@@ -50,6 +50,14 @@ func streamFixed(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs [
 			return true
 		case <-ctx.Done():
 			return false
+		}
+	}
+	dec := func(cc file.ColumnChunkReader, segs []rowRange, send func(strBatch) bool) bool {
+		return decodeFixed(cc, leaf, segs, send)
+	}
+	if split != nil {
+		if runs := split(leaf, segs); runs != nil && decodeRuns(ctx, rgr, leaf, runs, out, dec) {
+			return
 		}
 	}
 	cc, err := rgr.Column(leaf)
@@ -60,6 +68,13 @@ func streamFixed(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs [
 	if c, ok := cc.(io.Closer); ok {
 		defer c.Close()
 	}
+	dec(cc, segs, send)
+}
+
+// decodeFixed reads segs from a chunk reader positioned at row 0, seeking
+// where a segment does not begin where the last ended, and sends a batch per
+// segment. It reports false when it stopped early.
+func decodeFixed(cc file.ColumnChunkReader, leaf int, segs []rowRange, send func(strBatch) bool) bool {
 	maxDef := cc.Descriptor().MaxDefinitionLevel()
 	var defs []int16
 	if maxDef > 0 {
@@ -70,7 +85,7 @@ func streamFixed(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs [
 		if sg.start != pos {
 			if err := cc.SeekToRow(sg.start); err != nil {
 				send(strBatch{err: err})
-				return
+				return false
 			}
 		}
 		pos = sg.end()
@@ -97,15 +112,15 @@ func streamFixed(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs [
 			}
 			if err != nil {
 				send(strBatch{err: err})
-				return
+				return false
 			}
 			if total == 0 {
 				if err := cc.Err(); err != nil {
 					send(strBatch{err: err})
-					return
+					return false
 				}
 				send(strBatch{err: fmt.Errorf("column chunk ended after %d of %d cells", filled, n)})
-				return
+				return false
 			}
 			if maxDef > 0 && nv < int(total) {
 				// Spread the dense values to their cells, from the back so no
@@ -131,7 +146,8 @@ func streamFixed(ctx context.Context, rgr *file.RowGroupReader, leaf int, segs [
 		}
 		directFixedBatches.Add(1)
 		if !send(strBatch{isFixed: true, fixed: vals, nulls: nulls}) {
-			return
+			return false
 		}
 	}
+	return true
 }

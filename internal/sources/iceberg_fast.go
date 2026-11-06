@@ -566,6 +566,13 @@ func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr
 		pir := pageIndexReaderOf(rdr, rg)
 		pages = func(leaf int) []int64 { return pageStarts(pir, leaf) }
 	}
+	// Page-range parallel decode of a big chunk (pqpagepar.go); the page index
+	// is read the first time a chunk is big enough to ask for it.
+	pageIdx := sync.OnceValue(func() func(leaf int) []int64 {
+		pir := pageIndexReaderOf(rdr, rg)
+		return func(leaf int) []int64 { return pageStarts(pir, leaf) }
+	})
+	split := splitterFor(rgr, pageIdx, len(cols.direct)+len(cols.late))
 	var nextBatch func() (arrow.RecordBatch, int, bool)
 	readErr := func() error { return nil }
 	if len(cols.leaves) > 0 {
@@ -632,14 +639,14 @@ func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr
 		go func(pos, leaf int) {
 			defer strWG.Done()
 			if _, ok := cols.fixed[pos]; ok {
-				streamFixed(ctx, rgr, leaf, segs, ch)
+				streamFixed(ctx, rgr, leaf, segs, split, ch)
 				return
 			}
 			if sh, ok := cols.lists[pos]; ok {
 				streamLists(ctx, rgr, leaf, sh, segs, ch)
 				return
 			}
-			streamStrings(ctx, rgr, leaf, segs, ch)
+			streamStrings(ctx, rgr, leaf, segs, split, ch)
 		}(pos, leaf)
 	}
 	defer strWG.Wait()
