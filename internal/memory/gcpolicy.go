@@ -23,13 +23,28 @@ import (
 // bounds what the operators hold; the rest is the scan's read-ahead and the
 // runtime's own).
 //
+// On a large machine the trade changes. Measured at 50M rows on a 48-thread,
+// 755 GB host (docs/RIVALS.md, thirteenth round), GOGC 400 bought 6 to 20% on
+// the shapes that allocate most (everything, explode_agg, join_window_agg) and
+// nothing was slower, for roughly twice the RSS, which is free when the heap
+// is a small fraction of the host. So the default percentage follows the
+// memory the process may use (the host, or the cgroup limit when lower):
+//
+//	under 32 GiB     100  (laptops and small containers, unchanged)
+//	32 to 127 GiB    200
+//	128 GiB and up   400
+//
+// The soft limit above is what keeps a bigger heap from paging: the collector
+// works harder as the heap nears 80% of the memory, whatever the percentage.
+//
 // Overrides, read once at start:
 //
 //	SNOOK_GOGC          an integer percentage, or "off" (only sensible with a limit)
 //	SNOOK_MEMORY_LIMIT  bytes, or a size such as 6g; "off" removes the limit
 //
 // The standard GOGC and GOMEMLIMIT variables still work and win over the
-// defaults, but not over the SNOOK_ ones.
+// defaults, but not over the SNOOK_ ones. An explicit GOGC also switches the
+// size-based default percentage off.
 
 // ApplyGCPolicy sets the process's GC percentage and soft memory limit.
 // budget is the run's declared memory budget in bytes, or zero.
@@ -39,6 +54,10 @@ func ApplyGCPolicy(budget int64) {
 			debug.SetGCPercent(-1)
 		} else if n, err := strconv.Atoi(v); err == nil {
 			debug.SetGCPercent(n)
+		}
+	} else if os.Getenv("GOGC") == "" {
+		if pct := DefaultGCPercent(Available()); pct != 100 {
+			debug.SetGCPercent(pct)
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv("SNOOK_MEMORY_LIMIT")); v != "" {
@@ -62,4 +81,17 @@ func ApplyGCPolicy(budget int64) {
 			debug.SetMemoryLimit(avail / 10 * 8)
 		}
 	}
+}
+
+// DefaultGCPercent is the collector percentage used when neither SNOOK_GOGC
+// nor GOGC is set, for a process that may use avail bytes (0 when unknown).
+func DefaultGCPercent(avail int64) int {
+	const gib = 1 << 30
+	switch {
+	case avail >= 128*gib:
+		return 400
+	case avail >= 32*gib:
+		return 200
+	}
+	return 100
 }
