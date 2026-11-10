@@ -152,3 +152,76 @@ func NewFromColumns(fields []Field, cols []*Column) *Frame {
 // UnpackFloat is the inverse of PackFloat, for a reader working on a float
 // column's array directly.
 func UnpackFloat(p int64) float64 { return math.Float64frombits(uint64(p)) }
+
+// bulkFill fills an empty flat column from the same column of every batch, the
+// copies spread over workers: the batches land at known offsets, so they need
+// no order, and a 50M-row column is 400 MB of memmove and first-touch page
+// faults that one goroutine did serially. It reports false, leaving c
+// untouched, for anything but an empty, uniform, flat column whose sources are
+// the same.
+func (c *Column) bulkFill(srcs []*Column, total, workers int, spread func(n int, fn func(i int))) bool {
+	if c.n != 0 || c.kinds != nil || c.children != nil || c.child != nil || len(c.nulls) != 0 {
+		return false
+	}
+	text := c.kind == KindString
+	for _, s := range srcs {
+		if s.n == 0 {
+			continue
+		}
+		if s.kinds != nil || s.kind != c.kind || s.scale != c.scale || s.children != nil || s.child != nil {
+			return false
+		}
+		if text && len(s.text) != s.n || !text && len(s.fixed) != s.n {
+			return false
+		}
+	}
+	offs := make([]int, len(srcs))
+	at := 0
+	for i, s := range srcs {
+		offs[i] = at
+		at += s.n
+	}
+	if at != total {
+		return false
+	}
+	// NewSized already reserved the room, zeroed and untouched.
+	if text {
+		if cap(c.text) >= total && len(c.text) == 0 {
+			c.text = c.text[:total]
+		} else {
+			c.text = make([]string, total)
+		}
+	} else {
+		if cap(c.fixed) >= total && len(c.fixed) == 0 {
+			c.fixed = c.fixed[:total]
+		} else {
+			c.fixed = make([]int64, total)
+		}
+	}
+	spread(len(srcs), func(i int) {
+		s := srcs[i]
+		if text {
+			copy(c.text[offs[i]:], s.text)
+		} else {
+			copy(c.fixed[offs[i]:], s.fixed)
+		}
+	})
+	c.n = total
+	for i, s := range srcs {
+		if len(s.nulls) == 0 {
+			continue
+		}
+		for j := 0; j < s.n; j++ {
+			w := j >> 6
+			if w < len(s.nulls) && s.nulls[w]&(1<<(uint(j)&63)) != 0 {
+				c.markNull(offs[i] + j)
+				if text {
+					c.text[offs[i]+j] = ""
+				} else {
+					c.fixed[offs[i]+j] = 0
+				}
+			}
+		}
+	}
+	return true
+}

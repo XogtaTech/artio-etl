@@ -4,6 +4,7 @@ import (
 	"iter"
 	"runtime"
 	"sync"
+	"sync/atomic"
 )
 
 // Stream is a sequence of frames, each a batch of rows, ending at the first
@@ -111,7 +112,42 @@ func Collect(s Stream) (*Frame, error) {
 		}
 		return out, nil
 	}
+	workers := max(runtime.GOMAXPROCS(0), 1)
+	// spread runs fn(0..n-1) on up to workers goroutines.
+	spread := func(n int, fn func(i int)) {
+		if n < 2 || workers < 2 {
+			for i := 0; i < n; i++ {
+				fn(i)
+			}
+			return
+		}
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		for w := 0; w < min(workers, n); w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					i := int(next.Add(1)) - 1
+					if i >= n {
+						return
+					}
+					fn(i)
+				}
+			}()
+		}
+		wg.Wait()
+	}
 	fill := func(c int) {
+		if total >= 1<<16 {
+			srcs := make([]*Column, len(batches))
+			for i, b := range batches {
+				srcs[i] = b.cols[c]
+			}
+			if out.cols[c].bulkFill(srcs, total, workers, spread) {
+				return
+			}
+		}
 		for _, b := range batches {
 			out.cols[c].AppendColumn(b.cols[c])
 		}
@@ -122,21 +158,15 @@ func Collect(s Stream) (*Frame, error) {
 		}
 		return out, nil
 	}
+	// Columns are independent; each also spreads its own copy over the workers.
 	var wg sync.WaitGroup
-	next := make(chan int)
-	for w := 0; w < min(runtime.GOMAXPROCS(0), len(out.cols)); w++ {
+	for c := range out.cols {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for c := range next {
-				fill(c)
-			}
+			fill(c)
 		}()
 	}
-	for c := range out.cols {
-		next <- c
-	}
-	close(next)
 	wg.Wait()
 	return out, nil
 }
