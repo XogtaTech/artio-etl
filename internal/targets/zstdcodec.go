@@ -47,6 +47,34 @@ func init() {
 	compress.RegisterCodec(compress.Codecs.Zstd, &fastZstd{fullCodec: full})
 }
 
+// Decoding. arrow-go decodes every page through one process-wide zstd.Decoder
+// built with klauspost's default concurrency, min(4, GOMAXPROCS): DecodeAll
+// takes one of that many internal decoders and waits when they are in use. On
+// the 48-thread box a scan of a 50M-row zstd lake therefore ran four page
+// decodes at a time (the scan held 6.5 cores busy for 250 ms of
+// join_window_agg while 41 sat idle). Here every caller draws a single-use
+// decoder from a pool, so decoding scales with the callers; the bytes decoded
+// are the same.
+var zstdDecoders = sync.Pool{New: func() any {
+	d, _ := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
+	return d
+}}
+
+func (c *fastZstd) Decode(dst, src []byte) []byte {
+	out, err := c.DecodeWithError(dst, src)
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
+
+func (c *fastZstd) DecodeWithError(dst, src []byte) ([]byte, error) {
+	d := zstdDecoders.Get().(*zstd.Decoder)
+	out, err := d.DecodeAll(src, dst[:0])
+	zstdDecoders.Put(d)
+	return out, err
+}
+
 func (c *fastZstd) encoder(level zstd.EncoderLevel) *zstd.Encoder {
 	if level < zstd.SpeedFastest || level > zstd.SpeedBestCompression {
 		level = zstd.SpeedDefault

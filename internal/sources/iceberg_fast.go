@@ -116,9 +116,21 @@ const (
 var (
 	fastAhead        = envInt("SNOOK_FAST_AHEAD", 4)
 	fastChan         = envInt("SNOOK_FAST_CHAN", 3)
-	fastInitialUnits = envInt("SNOOK_FAST_INIT", fastInitialUnitsDefault)
+	fastInitialUnits = envInt("SNOOK_FAST_INIT", initialUnitsFor(runtime.GOMAXPROCS(0)))
 	fastStarveEvery  = envInt("SNOOK_FAST_STARVE", fastStarveEveryDefault)
 )
+
+// initialUnitsFor is the row groups admitted before any starvation: two on a
+// machine of up to 23 threads, a quarter of the threads above that. Growing by
+// one per two starvations from two reaches 48 units only after ~90 waits, and
+// at 50M rows on 48 threads filter_heavy went from 65 ms (two) to 48 ms (12 or
+// more); join_window_agg did not move.
+func initialUnitsFor(procs int) int {
+	if procs < 24 {
+		return fastInitialUnitsDefault
+	}
+	return procs / 4
+}
 
 func envInt(name string, def int) int {
 	if v, err := strconv.Atoi(os.Getenv(name)); err == nil && v > 0 {
