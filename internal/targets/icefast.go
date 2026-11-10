@@ -19,6 +19,7 @@ import (
 
 	"github.com/xogtatech/snook-etl/internal/contract"
 	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/sources"
 )
 
 // The Iceberg target's data files are written by the same machinery as the
@@ -376,7 +377,7 @@ func (p *fastPlan) commitFiles(ctx context.Context, txn *icetable.Transaction, f
 	if replace {
 		var old []string
 		if p.tbl.CurrentSnapshot() != nil {
-			tasks, err := p.tbl.Scan().PlanFiles(ctx)
+			tasks, err := sources.PlanWholeFiles(ctx, p.tbl.Scan())
 			if err != nil {
 				return err
 			}

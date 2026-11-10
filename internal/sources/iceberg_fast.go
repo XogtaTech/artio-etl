@@ -1087,7 +1087,7 @@ func newFastScan(tbl *icetable.Table, scan *icetable.Scan, cols []contract.Colum
 	if err != nil {
 		return nil, nil
 	}
-	tasks, err := scan.PlanFiles(ctx)
+	tasks, err := PlanWholeFiles(ctx, scan)
 	if err != nil {
 		return nil, fmt.Errorf("READ_FAILED: %v", err)
 	}

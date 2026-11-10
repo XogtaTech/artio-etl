@@ -229,7 +229,13 @@ func writeGapsTable(
 ) {
 	t.Helper()
 	ctx := context.Background()
-	tbl, err := cat.CreateTable(ctx, icetable.Identifier{"bench", name}, schema)
+	// SNOOK_GAPS_TARGET_BYTES lowers write.target-file-size-bytes so a small
+	// lake rolls to several data files, as a 50M-row lake does at the default.
+	var createOpts []icecatalog.CreateTableOpt
+	if v := os.Getenv("SNOOK_GAPS_TARGET_BYTES"); v != "" {
+		createOpts = append(createOpts, icecatalog.WithProperties(iceberg.Properties{"write.target-file-size-bytes": v}))
+	}
+	tbl, err := cat.CreateTable(ctx, icetable.Identifier{"bench", name}, schema, createOpts...)
 	if err != nil {
 		t.Fatalf("create %s: %v", name, err)
 	}

@@ -65,7 +65,7 @@ func OpenFiles(ctx context.Context, tbl *icetable.Table, plan iceberg.BooleanExp
 	if err != nil || fast == nil {
 		return nil, false, err
 	}
-	tasks, err := tbl.Scan(icetable.WithRowFilter(plan)).PlanFiles(ctx)
+	tasks, err := PlanWholeFiles(ctx, tbl.Scan(icetable.WithRowFilter(plan)))
 	if err != nil {
 		return nil, false, fmt.Errorf("READ_FAILED: %v", err)
 	}
@@ -86,4 +86,48 @@ func finishRows(ctx context.Context, fast *fastScan) (*TableRows, bool, error) {
 		files[i] = t.File.FilePath()
 	}
 	return &TableRows{Fields: fields, Files: files, Batches: fast.stream(ctx)}, true, nil
+}
+
+// PlanWholeFiles is scan.PlanFiles with one task per data file.
+//
+// iceberg-go cuts a Parquet file larger than read.split.target-size (128 MiB)
+// into byte-range tasks, one per run of row groups, all naming the same file.
+// A reader that opens the file itself (the fast path here, which takes a task
+// with Start 0 to mean the whole file) reads it once per task and returns its
+// leading row groups again, and a caller that lists the plan's paths (a
+// copy-on-write replace) names the same path twice. Both are wrong for this
+// engine, which splits a file into row-group units itself. The ranges of a
+// file are merged back into the whole file: the first task, widened to the
+// file's size. Everything else a task carries (its deletes, its residual) is
+// the same on every range of a file.
+func PlanWholeFiles(ctx context.Context, scan *icetable.Scan) ([]icetable.FileScanTask, error) {
+	tasks, err := scan.PlanFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return wholeFileTasks(tasks), nil
+}
+
+func wholeFileTasks(tasks []icetable.FileScanTask) []icetable.FileScanTask {
+	first := make(map[string]int, len(tasks))
+	split := map[string]bool{}
+	out := make([]icetable.FileScanTask, 0, len(tasks))
+	for _, t := range tasks {
+		p := t.File.FilePath()
+		if i, ok := first[p]; ok {
+			split[p] = true
+			if t.Start < out[i].Start {
+				out[i] = t
+			}
+			continue
+		}
+		first[p] = len(out)
+		out = append(out, t)
+	}
+	for i := range out {
+		if p := out[i].File.FilePath(); split[p] {
+			out[i].Start, out[i].Length = 0, out[i].File.FileSizeBytes()
+		}
+	}
+	return out
 }

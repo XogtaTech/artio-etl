@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/snook-etl/internal/sources"
 )
 
 // Options configures a maintenance pass.
@@ -142,7 +143,7 @@ func compactOnce(ctx context.Context, cat icecatalog.Catalog, ident icetable.Ide
 	if err != nil {
 		return err
 	}
-	tasks, err := tbl.Scan().PlanFiles(ctx)
+	tasks, err := sources.PlanWholeFiles(ctx, tbl.Scan())
 	if err != nil {
 		return fmt.Errorf("MAINTENANCE_READ_FAILED: planning %s: %v", rep.Table, err)
 	}
