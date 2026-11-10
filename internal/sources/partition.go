@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"runtime"
 
 	"github.com/xogtatech/snook-etl/internal/contract"
 	"github.com/xogtatech/snook-etl/internal/frame"
@@ -24,10 +25,20 @@ import (
 const (
 	// Below this the connections cost more than the split saves.
 	minPagesToSplit = 1024 // 8MiB at the default 8KiB page
-	// The read saturated at 4 connections in benchmarking and 8 gave nothing
-	// more, so this is where the server, not the client, becomes the limit.
-	maxReaders = 8
+	// The read saturated at 4 connections in benchmarking on a 12-core
+	// machine and 8 gave nothing more there. On 48 threads against a local
+	// server it does not: 50M rows over 8, 16 and 24 readers took 3.4, 2.3 and
+	// 2.2 s (before the native read; 2.9, 1.9 and 1.6 s after), because one
+	// server backend produces about 2.5M rows a second. The cap is therefore
+	// the machine's thread count, between 8 and 64.
+	minReaderCap = 8
+	maxReaderCap = 64
 )
+
+// readerCap is the most connections one table is read over.
+func readerCap() int {
+	return min(max(runtime.GOMAXPROCS(0), minReaderCap), maxReaderCap)
+}
 
 // planPartitions returns one WHERE clause per reader, or nil when the source
 // should be read on a single connection.
@@ -42,8 +53,8 @@ func planPartitions(
 	if readers <= 1 || driver != "pgx" || src.Mode == "sql" || src.Table == "" {
 		return nil
 	}
-	if readers > maxReaders {
-		readers = maxReaders
+	if limit := readerCap(); readers > limit {
+		readers = limit
 	}
 
 	// relpages is maintained by VACUUM and ANALYZE, so it is an estimate. That

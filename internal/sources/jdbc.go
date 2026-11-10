@@ -849,7 +849,11 @@ func readParts(
 						return false
 					}
 				}
-				rows, err := db.QueryContext(ctx, partQuery(query, joiner, where))
+				q := partQuery(query, joiner, where)
+				if scanPgx(ctx, db, q, fields, kinds, batchRows, send) {
+					return
+				}
+				rows, err := db.QueryContext(ctx, q)
 				if err != nil {
 					// A cancelled read is the consumer stopping, not a failure.
 					if ctx.Err() == nil {
