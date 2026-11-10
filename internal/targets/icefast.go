@@ -461,8 +461,14 @@ var defaultFastWriters = defaultIcebergWriters()
 // with four, 585 with six, 558 with eight; quality_gate 165, 70, 56, 54. Six
 // is where the wall time has nearly stopped falling and the resident set has
 // not yet reached what eight and twelve cost.
+//
+// From 48 threads up a quarter of them, at most twelve: at 50M rows on 48
+// threads the scan is fast enough for quality_gate to be writer-bound, and 8,
+// 12, 16 and 24 writers took 879, 779, 800 and 790 ms (best of six timed
+// reps; the other shapes did not move and the resident set did not grow).
 func defaultIcebergWriters() int {
-	return max(1, min(runtime.GOMAXPROCS(0)/2, 8))
+	p := runtime.GOMAXPROCS(0)
+	return max(1, min(p/2, 8), min(p/4, 12))
 }
 
 // icebergWriters resolves a requested writer count: zero asks for the default.
