@@ -1696,3 +1696,87 @@ the row-group size times three (building, queued, encoding) times the writers:
 +0.6 GB at 64 MiB and +1.5 GB at 128 MiB on four writers. Eight and 16 MiB
 targets only multiply the group count. The 32 MiB figures here are the same
 files the engine wrote before the byte target was derived from the first batch.
+
+## Thirteenth round: 50M rows on 48 threads
+
+The 50M-row inputs on the 48-thread, 755 GB box (AMD EPYC 9255, Postgres 16 in a local
+container), measured with the Linux copy of the fifth-round script, profiled with `perf` and
+`pprof` on the box (never on the Mac, whose pprof misattributes). Best of timed reps 1 to 3 (rep 0
+is the warm-up), 8 writers unless stated. The "before" column is the state at the start of the
+round (GOGC 100). The final table was taken on a lake regenerated with the generator of
+`d60d1ec` (unique `updated_at` past 31.5M rows) and every shape was gated against DuckDB and
+Polars: all comparisons MATCH.
+
+| shape | Go before | Go now | DuckDB | Polars |
+|---|---:|---:|---:|---:|
+| join_window_agg | 744 | **451** | 609 | 437 |
+| filter_heavy | 109 | **52** | 64 | 98 |
+| quality_gate | 1,250 | **893** (778 with 12 writers) | 1,967 | 832 |
+| postgres_ingest, 8 readers | 3,710 | 3,087 | 2,485 | 4,924 |
+| postgres_ingest, 24 readers | n/a (capped at 8) | **1,596** | 2,485 | 4,924 |
+| postgres_join_agg, 8 readers | 777 | 764 | 610 | 1,132 |
+| postgres_join_agg, 24 readers | n/a (capped at 8) | **442** | 610 | 1,132 |
+| explode_agg | 829 | 874 (648 to 740 interleaved) | 837 | 1,017 |
+| everything | 2,863 | **1,686** | 3,904 | n/a |
+| window_wide | 1,186 | **705** | 1,158 | 4,925 |
+
+Peak RSS is higher: everything 82 GB, window_wide 43 GB, quality_gate 25 GB, join_window_agg
+14.7 GB (DuckDB 14, 3, 8, 8 GB). It is a larger heap goal and a faster, wider scan; the soft
+limit (80% of memory) is what bounds it.
+
+**What was found, in the order it paid.**
+
+1. *One zstd decoder, four at a time.* The first profile said join_window_agg spent 460 ms of
+   750 reading and collecting its three columns, and `/proc/stat` sampled every 20 ms showed
+   that phase running on 6.5 of 48 cores whatever the read-ahead was (`SNOOK_FAST_INIT`,
+   `SNOOK_FAST_CHAN` and `SNOOK_FAST_AHEAD` were each tried and none moved it). arrow-go
+   decodes every page through one process-wide `zstd.Decoder` built with klauspost's default
+   decoder concurrency, `min(4, GOMAXPROCS)`; `DecodeAll` waits for one of four internal
+   decoders. The registered codec now draws a single-use decoder from a pool per call (the
+   encoder is untouched, so quality_gate's output bytes do not change). The scan of the events
+   lake went from 250 ms to 60 ms; filter_heavy 103 to 45 ms in the same run. Everything that
+   reads a zstd lake moved: window_wide 1,088 to 694, everything 2,208 to 1,486, quality_gate
+   1,080 to 864 (`dfd55ad`).
+2. *Row-group admission.* The scan admitted two row groups and one more per two consumer
+   stalls, so reaching 48 took about 90 stalls. The initial admission is a quarter of the
+   threads from 24 up (two below). filter_heavy 65 to 48 ms once the decoder was fixed;
+   join_window_agg did not move (`dfd55ad`).
+3. *Collect.* The collected columns were filled by one goroutine per column; batches land at
+   known offsets, so flat int and string columns are now copied by every core, nulls marked
+   after. The fill went from 113 to 56 ms, join_window_agg 735 to 663 before the decoder fix
+   (`184f038`). The window itself is 125 to 140 ms of the 451: the plan (hash, scatter, per
+   bucket group and sort) is 85 to 95 ms on 48 workers and the interleaved ranking pass 35 ms.
+   Both already run across all workers, so no new sort was written; the row-number scatter is
+   the random-write cost of 50M rows and the radix and parallel-sort candidates in the plan
+   buy nothing against a phase that is 20% of the run.
+4. *GC policy.* `memory.ApplyGCPolicy` took GOGC 100 on every machine. The default percentage
+   now follows the memory the process may use (host, or the cgroup limit when lower): 100 below
+   32 GiB, 200 from 32 GiB, 400 from 128 GiB; `SNOOK_GOGC` and `GOGC` still win, and the 80%
+   soft limit is unchanged. Before the decoder fix, best of six, GOGC 100 to 400: everything
+   2,689 to 2,208, quality_gate 1,211 to 1,080, window_wide 1,183 to 1,088, postgres_ingest
+   3,607 to 3,329, join_window_agg 738 to 701, filter_heavy 108 to 103, explode_agg 665 to 710
+   (the one shape that did not gain; it varies from run to run by more than that, 570 to 870
+   ms across sessions, and at 100, 200, 400 and 800 measured 814, 767, 597 and 665 in one
+   sitting) (`33844a2`).
+5. *Postgres.* One server backend produces about 2.5M rows a second, so 8 readers is a
+   server-side ceiling on this box, not a client one: ingest was 3.4 s at 8 readers and flat at
+   16, 24 and 32 only because `maxReaders` was 8. The cap is now the thread count (8 to 64),
+   and a partitioned read decodes binary results straight into the staging columns for the
+   declared-kind and type pairs `convert` handles, instead of boxing every cell through
+   database/sql (54% of the client CPU before). A differential test against a live Postgres
+   (`SNOOK_TEST_PG_DSN`) checks nulls, NaN, infinities and pre-2000 dates cell for cell. With
+   the native read, 8, 16 and 24 readers took ingest 2,911, 1,916 and 1,588 ms and join_agg 748,
+   513 and 449 ms (`345710b`). `--source-readers` stays opt-in (batches arrive unordered); the
+   24-reader rows are what the flag gives on this box. At 8 readers the engine remains 1.2x
+   DuckDB on ingest and 1.25x on join_agg: DuckDB's reader is not held to 8.
+6. *Writers.* With the scan fast, quality_gate is writer-bound again: 4, 8, 12, 16 and 24
+   writers took 1,210, 879, 779, 800 and 790 ms; the other shapes did not move with the writer
+   count and RSS did not grow. The default is a quarter of the threads, at most twelve, from
+   48 threads up (half the cores, at most eight, below). The comparison table above keeps 8 for
+   like-for-like with the earlier rounds; at 12 quality_gate is 778 ms against Polars' 832.
+
+Not done: a radix or parallel sort for the window (the sort is 6% of CPU in a phase that is
+20% of the wall), page-parallel decode changes (`splitterFor`) and statistics short-circuiting
+(filter_heavy is ahead of DuckDB without them), COPY BINARY for the Postgres read (the
+server's backend, not the client, is the limit at 8 readers). The remaining wall in
+join_window_agg is the Iceberg commit and the join and aggregate tail, about 60 ms at 6 cores.
