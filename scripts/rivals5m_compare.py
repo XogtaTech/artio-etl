@@ -130,7 +130,15 @@ def main() -> int:
                     if mode.startswith("approx:"):
                         ex = f"d.{mode.split(':')[1]}"
                         e = f"NOT (({a} IS NULL AND {ex} IS NULL) OR abs({a} - {ex}) <= {args.approx} * greatest({ex}, 1))"
-                    elif mode == "split":
+                    elif mode == "gk":
+                    # percentile_approx is Spark's Greenwald-Khanna sketch (accuracy 10000),
+                    # exact only while a group is under about 5,000 rows; above that it answers
+                    # a value within n/10000 ranks of the exact quantile, which DuckDB's
+                    # quantile_disc and Polars' quantile are not. Equal below the threshold; above
+                    # it within a few rank steps (the value range spread over the group).
+                    e = (f"NOT (({a} IS NULL AND {b} IS NULL) OR {a} = {b} OR (d.n_rows >= 5000 AND "
+                         f"abs({a} - {b}) <= 4 * (d.n_rows / 10000.0 + 1) * d.max_price / d.n_rows))")
+                elif mode == "split":
                         e = f"list_sort(string_split({a}, ',')) IS DISTINCT FROM list_sort(string_split({b}, ','))"
                     elif mode == "set":
                         e = f"list_sort({a})::VARCHAR IS DISTINCT FROM list_sort({b})::VARCHAR"

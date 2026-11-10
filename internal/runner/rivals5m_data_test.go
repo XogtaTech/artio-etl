@@ -194,7 +194,8 @@ func genPostgres(t *testing.T, dsn string, n int) {
 			}
 			buf = append(buf, ',')
 			secs := base + int64((i*7919)%(365*86400))
-			buf = time.Unix(secs, 0).UTC().AppendFormat(buf, "2006-01-02 15:04:05+00")
+			// The lap's microsecond keeps updated_at unique past 31,536,000 rows.
+			buf = time.Unix(secs, int64(i/(365*86400))*1000).UTC().AppendFormat(buf, "2006-01-02 15:04:05.000000+00")
 			buf = append(buf, ',')
 			buf = append(buf, fnRegions[i%len(fnRegions)]...)
 			buf = append(buf, ',')

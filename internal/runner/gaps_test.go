@@ -175,7 +175,7 @@ func writeGapsTables(t *testing.T, cats sources.Catalogs, n int) {
 			custs[j] = int64((i * 7919) % customers)
 			amounts[j] = int64(i%100000) - 50000
 			amountValid[j] = i%40 != 0
-			ts[j] = arrow.Timestamp(base + int64((i*7919)%(365*86400))*1_000_000)
+			ts[j] = arrow.Timestamp(base + int64((i*7919)%(365*86400))*1_000_000 + int64(i/(365*86400)))
 			regs[j] = regions[i%len(regions)]
 			emails[j] = "User" + strconv.Itoa(i) + "@Example.COM"
 			emailValid[j] = i%20 != 0

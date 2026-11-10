@@ -106,8 +106,11 @@ func writeFnTables(t *testing.T, cats sources.Catalogs, n int) {
 			} else {
 				bi(2).Append(int64(i%100000) - 50000)
 			}
+			// i*7919 mod a year of seconds repeats every 31,536,000 rows; the
+			// microsecond of the lap keeps updated_at unique at any row count,
+			// which the max_by/min_by and window shapes rely on (RIVALS.md).
 			secs := base + int64((i*7919)%(365*86400))
-			bt(3).Append(arrow.Timestamp(secs * 1_000_000))
+			bt(3).Append(arrow.Timestamp(secs*1_000_000 + int64(i/(365*86400))))
 			bs(4).Append(fnRegions[i%len(fnRegions)])
 			if i%20 == 0 {
 				bs(5).AppendNull()

@@ -698,6 +698,16 @@ DuckDB's on every other one, and than Polars' on all but filter_heavy.
   uses the same expression.
 - `percentile_approx` and `approx_count_distinct` are gated as above, not for
   equality with an estimator.
+- Above 31,536,000 rows the generator's `(i*7919) mod a year` repeated, so
+  `updated_at` was not unique and `cust_at_first` (min_by) tied in the
+  groups whose first second is held by two rows (1,709 of 2,920 at 50,000,000
+  rows; DuckDB and Polars each pick their own row of the pair). The generators
+  now add the lap number in microseconds, which leaves every row at or under
+  31,536,000 unchanged. `p50_price` is Spark's Greenwald-Khanna
+  `percentile_approx` (accuracy 10,000), which is exact only below about 5,000
+  rows a group; the engine matches Spark 4.2 local[1] on every size tried
+  (1,700 to 120,000 rows), and the gate accepts a few rank steps of
+  DuckDB's exact `quantile_disc` once a group passes that size.
 - `max_by` and `min_by` order by `event_id` and `updated_at`, which are unique,
   because the engines break ties differently (Go: the later row). Likewise
   every window orders by `updated_at`, which is unique per row, so no tie is
