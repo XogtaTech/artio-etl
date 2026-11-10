@@ -1778,5 +1778,6 @@ limit (80% of memory) is what bounds it.
 Not done: a radix or parallel sort for the window (the sort is 6% of CPU in a phase that is
 20% of the wall), page-parallel decode changes (`splitterFor`) and statistics short-circuiting
 (filter_heavy is ahead of DuckDB without them), COPY BINARY for the Postgres read (the
-server's backend, not the client, is the limit at 8 readers). The remaining wall in
-join_window_agg is the Iceberg commit and the join and aggregate tail, about 60 ms at 6 cores.
+server's backend, not the client, is the limit at 8 readers). After the window,
+join_window_agg spends about 200 ms in the join, aggregate and write tail, with a stretch of
+60 to 100 ms per run on 6 of 48 cores that was sampled but not yet attributed.
