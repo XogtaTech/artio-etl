@@ -82,6 +82,20 @@ func Batches(f *Frame, n int) Stream {
 // a test, or where a caller genuinely needs the whole answer at once, and the
 // wrong thing anywhere in the middle of a pipeline.
 func Collect(s Stream) (*Frame, error) {
+	return collect(s, false)
+}
+
+// CollectOwned is Collect for a stream whose batches nothing else holds: a
+// batch's column is let go as soon as it is copied, so the peak is the
+// batches plus one column of the result rather than the batches plus the
+// whole result (at 50M narrow rows, two gigabytes held for nothing). A
+// caller that keeps a batch elsewhere (the aggregate's recorder does, for
+// its frame-path fallback) must use Collect.
+func CollectOwned(s Stream) (*Frame, error) {
+	return collect(s, true)
+}
+
+func collect(s Stream, release bool) (*Frame, error) {
 	// Two passes: the batches are taken first, so the result is allocated once
 	// at its final size instead of grown by doubling (which copies every cell
 	// again at each step), and then each column is filled by its own goroutine,
@@ -138,7 +152,16 @@ func Collect(s Stream) (*Frame, error) {
 		}
 		wg.Wait()
 	}
+	// Columns fill concurrently and each touches only its own index, so an
+	// owned batch's column can be let go by the goroutine that copied it.
 	fill := func(c int) {
+		if release {
+			defer func() {
+				for _, b := range batches {
+					b.cols[c] = nil
+				}
+			}()
+		}
 		if total >= 1<<16 {
 			srcs := make([]*Column, len(batches))
 			for i, b := range batches {

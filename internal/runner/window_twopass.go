@@ -51,11 +51,21 @@ var twoPassBlocks atomic.Int64
 // reads, so its columns must be among them). ok is false when a filter names
 // something the block does not declare, which the whole-frame path reports.
 func narrowColumns(b contract.Block, p *projection, early []*predicate.Expr, readFilters []string) (cols []contract.Column, names []string, ok bool) {
+	cols, names, _, ok = narrowColumnsHeld(b, p, early, readFilters)
+	return cols, names, ok
+}
+
+// narrowColumnsHeld is narrowColumns and, separately, the columns the first
+// pass has to hold once the source has applied its filters: the windows'
+// and the early filter's, not the source filters' own, which are read for
+// the selection and dropped batch by batch.
+func narrowColumnsHeld(b contract.Block, p *projection, early []*predicate.Expr, readFilters []string) (cols []contract.Column, names []string, held map[string]bool, ok bool) {
 	declared := map[string]contract.Column{}
 	for _, c := range b.Columns {
 		declared[strings.ToLower(c.Name)] = contract.Column{Name: c.Name, Type: c.Type, Keep: true}
 	}
 	seen := map[string]bool{}
+	held = map[string]bool{}
 	add := func(name string) bool {
 		l := strings.ToLower(name)
 		d, found := declared[l]
@@ -67,6 +77,7 @@ func narrowColumns(b contract.Block, p *projection, early []*predicate.Expr, rea
 			cols = append(cols, d)
 			names = append(names, d.Name)
 		}
+		held[l] = true
 		return true
 	}
 	for i, c := range p.kept {
@@ -74,23 +85,23 @@ func narrowColumns(b contract.Block, p *projection, early []*predicate.Expr, rea
 			continue
 		}
 		if !add(c.Name) {
-			return nil, nil, false
+			return nil, nil, nil, false
 		}
 		for _, name := range c.Transform.Window.PartitionBy {
 			if !add(name) {
-				return nil, nil, false
+				return nil, nil, nil, false
 			}
 		}
 		for _, o := range c.Transform.Window.OrderBy {
 			if !add(o.Column) {
-				return nil, nil, false
+				return nil, nil, nil, false
 			}
 		}
 		for _, a := range c.Transform.Args {
 			if a.Kind == "column" {
 				name, _ := a.Value.(string)
 				if !add(name) {
-					return nil, nil, false
+					return nil, nil, nil, false
 				}
 			}
 		}
@@ -103,24 +114,31 @@ func narrowColumns(b contract.Block, p *projection, early []*predicate.Expr, rea
 			for _, c := range p.kept {
 				if c.Transform == nil && p.outputName(c) == name {
 					if !add(c.Name) {
-						return nil, nil, false
+						return nil, nil, nil, false
 					}
 				}
 			}
 		}
 	}
+	// The source's own filters: read, not held.
 	for _, text := range readFilters {
 		e, err := predicate.Compile(text)
 		if err != nil {
-			return nil, nil, false
+			return nil, nil, nil, false
 		}
 		for _, name := range e.Columns() {
-			if !add(name) {
-				return nil, nil, false
+			l := strings.ToLower(name)
+			if _, found := declared[l]; !found {
+				return nil, nil, nil, false
+			}
+			if !seen[l] {
+				seen[l] = true
+				cols = append(cols, declared[l])
+				names = append(names, declared[l].Name)
 			}
 		}
 	}
-	return cols, names, len(cols) > 0
+	return cols, names, held, len(cols) > 0
 }
 
 // outputName is the name a kept column carries in the block's output.
@@ -150,7 +168,7 @@ func twoPassWindow(
 	if !computed || len(early) == 0 {
 		return nil, false, nil
 	}
-	ncols, nnames, ok := narrowColumns(b, p, early, readFilters)
+	ncols, nnames, held, ok := narrowColumnsHeld(b, p, early, readFilters)
 	if !ok || len(ncols)*5 > len(wide.Fields)*3 {
 		return nil, false, nil
 	}
@@ -158,7 +176,37 @@ func twoPassWindow(
 	if err != nil {
 		return nil, false, err
 	}
-	nf, err := frame.Collect(first.Batches)
+	// Hold only the columns the windows and the early filter need (and the
+	// positions); the ones read for the source's filters have done their work.
+	var hold []int
+	for i, f := range first.Fields {
+		if held[strings.ToLower(f.Name)] || f.Name == sources.PositionField {
+			hold = append(hold, i)
+		}
+	}
+	batches := first.Batches
+	if len(hold) < len(first.Fields) {
+		fields := make([]frame.Field, len(hold))
+		for i, c := range hold {
+			fields[i] = first.Fields[c]
+		}
+		batches = func(yield func(*frame.Frame, error) bool) {
+			for batch, err := range first.Batches {
+				if err != nil {
+					yield(nil, err)
+					return
+				}
+				cols := make([]*frame.Column, len(hold))
+				for i, c := range hold {
+					cols[i] = batch.Col(c)
+				}
+				if !yield(frame.NewFromColumns(fields, cols), nil) {
+					return
+				}
+			}
+		}
+	}
+	nf, err := frame.CollectOwned(batches)
 	if err != nil {
 		return nil, false, err
 	}
