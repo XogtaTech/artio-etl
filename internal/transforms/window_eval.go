@@ -183,7 +183,13 @@ type partEval func(p int)
 // rankingEval returns the per-partition evaluator for a ranking function,
 // writing into out at stride st, offset of. percent_rank and cume_dist write
 // the float's packed bits, which is what a float column stores.
-func (pl *winPlan) rankingEval(fn string, wa winArgs, out []int64, st, of int) partEval {
+func (pl *winPlan) rankingEval(fn string, wa winArgs, out *chunkedI64, st, of int) partEval {
+	return rankingEvalT(pl, fn, wa, out, st, of)
+}
+
+// rankingEvalT is rankingEval over a store of either width. The fractional
+// rankings pack a float64 and are only ever given an int64 store.
+func rankingEvalT[T int32 | int64](pl *winPlan, fn string, wa winArgs, out *chunked[T], st, of int) partEval {
 	perm, starts, peer := pl.perm, pl.starts, pl.peer
 	if fn == "percent_rank" || fn == "cume_dist" {
 		if fn == "percent_rank" {
@@ -195,7 +201,7 @@ func (pl *winPlan) rankingEval(fn string, wa winArgs, out []int64, st, of int) p
 					if peer[i] {
 						rank = i - s + 1
 					}
-					out[int(perm[i])*st+of] = frame.PackFloat(float64(rank-1) / den)
+					*out.at(perm[i], st, of) = T(frame.PackFloat(float64(rank-1) / den))
 				}
 			}
 		}
@@ -208,7 +214,7 @@ func (pl *winPlan) rankingEval(fn string, wa winArgs, out []int64, st, of int) p
 				j := pl.groupEnd(i, e)
 				frac := float64(j-s) / float64(m)
 				for k := i; k < j; k++ {
-					out[int(perm[k])*st+of] = frame.PackFloat(frac)
+					*out.at(perm[k], st, of) = T(frame.PackFloat(frac))
 				}
 				i = j
 			}
@@ -219,7 +225,7 @@ func (pl *winPlan) rankingEval(fn string, wa winArgs, out []int64, st, of int) p
 		return func(p int) {
 			s, e := int(starts[p]), int(starts[p+1])
 			for i := s; i < e; i++ {
-				out[int(perm[i])*st+of] = int64(i - s + 1)
+				*out.at(perm[i], st, of) = T(i - s + 1)
 			}
 		}
 	case "rank":
@@ -230,7 +236,7 @@ func (pl *winPlan) rankingEval(fn string, wa winArgs, out []int64, st, of int) p
 				if peer[i] {
 					rank = int64(i - s + 1)
 				}
-				out[int(perm[i])*st+of] = rank
+				*out.at(perm[i], st, of) = T(rank)
 			}
 		}
 	case "dense_rank":
@@ -241,7 +247,7 @@ func (pl *winPlan) rankingEval(fn string, wa winArgs, out []int64, st, of int) p
 				if peer[i] {
 					d++
 				}
-				out[int(perm[i])*st+of] = d
+				*out.at(perm[i], st, of) = T(d)
 			}
 		}
 	case "ntile":
@@ -251,7 +257,7 @@ func (pl *winPlan) rankingEval(fn string, wa winArgs, out []int64, st, of int) p
 			s, e := int(starts[p]), int(starts[p+1])
 			m := e - s
 			for i := s; i < e; i++ {
-				out[int(perm[i])*st+of] = int64(((i-s)*wa.k)/m + 1)
+				*out.at(perm[i], st, of) = T(((i-s)*wa.k)/m + 1)
 			}
 		}
 	}
@@ -261,14 +267,14 @@ func (pl *winPlan) rankingEval(fn string, wa winArgs, out []int64, st, of int) p
 // ranking evaluates row_number, rank, dense_rank, percent_rank, cume_dist and
 // ntile from run lengths alone.
 func (pl *winPlan) ranking(fn string, wa winArgs, workers int) *frame.Column {
-	out := make([]int64, pl.n)
+	out := newChunkedI64(pl.n, pl.n, 1)
 	ev := pl.rankingEval(fn, wa, out, 1, 0)
 	pl.forChunks(workers, func(ch planChunk) {
 		for p := ch.p0; p < ch.p1; p++ {
 			ev(p)
 		}
 	})
-	return rankingColumn(fn, out)
+	return rankingColumn(fn, out.chunks[0])
 }
 
 // rankingColumn wraps a ranking output: the float family as a float column,
@@ -296,7 +302,7 @@ const (
 // last_value is the last peer's value (the column itself when there are no
 // ties), first_value the partition's first, and nth_value(k) the k-th row of
 // the partition if the frame has reached it and null before that.
-func (pl *winPlan) navigateEval(call Call, wa winArgs, owner *tcol, idx []int32, st, of int) partEval {
+func (pl *winPlan) navigateEval(call Call, wa winArgs, owner *tcol, idx *chunkedI32, st, of int) partEval {
 	perm, starts := pl.perm, pl.starts
 	oob := int32(idxNull)
 	if wa.dflt != dfltNull {
@@ -313,9 +319,9 @@ func (pl *winPlan) navigateEval(call Call, wa winArgs, owner *tcol, idx []int32,
 			for i := s; i < e; i++ {
 				j := i + step
 				if j < s || j >= e {
-					idx[int(perm[i])*st+of] = oob
+					*idx.at(perm[i], st, of) = oob
 				} else {
-					idx[int(perm[i])*st+of] = perm[j]
+					*idx.at(perm[i], st, of) = perm[j]
 				}
 			}
 		}
@@ -325,7 +331,7 @@ func (pl *winPlan) navigateEval(call Call, wa winArgs, owner *tcol, idx []int32,
 			if !wa.ignoreNulls {
 				first := perm[s]
 				for i := s; i < e; i++ {
-					idx[int(perm[i])*st+of] = first
+					*idx.at(perm[i], st, of) = first
 				}
 				return
 			}
@@ -342,7 +348,7 @@ func (pl *winPlan) navigateEval(call Call, wa winArgs, owner *tcol, idx []int32,
 					v = perm[first]
 				}
 				for k := i; k < j; k++ {
-					idx[int(perm[k])*st+of] = v
+					*idx.at(perm[k], st, of) = v
 				}
 				i = j
 			}
@@ -367,7 +373,7 @@ func (pl *winPlan) navigateEval(call Call, wa winArgs, owner *tcol, idx []int32,
 					v = perm[j-1]
 				}
 				for k := i; k < j; k++ {
-					idx[int(perm[k])*st+of] = v
+					*idx.at(perm[k], st, of) = v
 				}
 				i = j
 			}
@@ -395,7 +401,7 @@ func (pl *winPlan) navigateEval(call Call, wa winArgs, owner *tcol, idx []int32,
 					v = perm[pos]
 				}
 				for k := i; k < j; k++ {
-					idx[int(perm[k])*st+of] = v
+					*idx.at(perm[k], st, of) = v
 				}
 				i = j
 			}
@@ -407,14 +413,14 @@ func (pl *winPlan) navigateEval(call Call, wa winArgs, owner *tcol, idx []int32,
 // navigate builds the index vector for lag, lead, first_value, last_value and
 // nth_value: for every input row, the input row that supplies its answer.
 func (pl *winPlan) navigate(call Call, wa winArgs, owner *tcol, workers int) []int32 {
-	idx := make([]int32, pl.n)
+	idx := newChunkedI32(pl.n, pl.n, 1)
 	ev := pl.navigateEval(call, wa, owner, idx, 1, 0)
 	pl.forChunks(workers, func(ch planChunk) {
 		for p := ch.p0; p < ch.p1; p++ {
 			ev(p)
 		}
 	})
-	return idx
+	return idx.chunks[0]
 }
 
 func (t *tcol) isNullAny(r int32) bool {
@@ -707,4 +713,75 @@ func (pl *winPlan) aggregateOver(fn string, owner *frame.Column, ot *tcol, worke
 		}
 	})
 	return finishColumn(resKind, n, out, nil, packNulls(nul, workers)), nil
+}
+
+// A chunked buffer is a row-indexed store laid out in chunks of 2^shift
+// rows, each chunk holding width values per row, so the fused pass's
+// interleaved answers can be split and let go a chunk at a time, and the
+// answers handed on in the same chunks: what is held at any moment is the
+// chunks not yet written, not every answer of every row (fourteenth round,
+// window_wide at 50M: 6.3 GB of answers and their interleaved copy at the
+// peak before). A buffer of one chunk is the whole-frame form. The integer
+// rankings (row_number, rank, dense_rank, ntile) are kept as int32 until a
+// chunk's column is built, since a frame holds at most 2^31 rows; the two
+// fractional ones carry packed float64.
+type chunked[T int32 | int64] struct {
+	chunks [][]T
+	shift  uint
+	mask   int
+}
+
+type chunkedI64 = chunked[int64]
+type chunkedI32 = chunked[int32]
+
+// chunkShift is the power of two of a chunk of chunkRows rows, or 62 for a
+// single chunk of any size (so r>>shift is 0 and r&mask is r).
+func chunkShift(n, chunkRows int) (shift uint, mask int, chunks int) {
+	if chunkRows <= 0 || chunkRows >= n {
+		return 62, 1<<62 - 1, 1
+	}
+	shift = 0
+	for 1<<shift < chunkRows {
+		shift++
+	}
+	return shift, 1<<shift - 1, (n + 1<<shift - 1) >> shift
+}
+
+func newChunked[T int32 | int64](n, chunkRows, width int) *chunked[T] {
+	shift, mask, k := chunkShift(n, chunkRows)
+	c := &chunked[T]{chunks: make([][]T, k), shift: shift, mask: mask}
+	for i := range c.chunks {
+		rows := n - i<<shift
+		if k > 1 {
+			rows = min(1<<shift, rows)
+		}
+		c.chunks[i] = make([]T, rows*width)
+	}
+	return c
+}
+
+func newChunkedI64(n, chunkRows, width int) *chunkedI64 {
+	return newChunked[int64](n, chunkRows, width)
+}
+func newChunkedI32(n, chunkRows, width int) *chunkedI32 {
+	return newChunked[int32](n, chunkRows, width)
+}
+
+func (c *chunked[T]) at(r int32, st, of int) *T {
+	return &c.chunks[int(r)>>c.shift][(int(r)&c.mask)*st+of]
+}
+
+// rankingInt32 says whether fn's answer fits an int32 store.
+func rankingInt32(fn string) bool {
+	return fn != "percent_rank" && fn != "cume_dist"
+}
+
+// rankingColumnI32 is rankingColumn for an int32 chunk: the int64 column a
+// frame holds is built here, when the chunk is wanted.
+func rankingColumnI32(out []int32) *frame.Column {
+	w := make([]int64, len(out))
+	for i, v := range out {
+		w[i] = int64(v)
+	}
+	return rankingColumn("row_number", w)
 }

@@ -153,6 +153,12 @@ type Options struct {
 
 // Run executes the document.
 func Run(doc *contract.Document, opts Options) (*Result, error) {
+	// A process that runs pipelines back to back starts each on the heap the
+	// last one left: collect it first when there is a lot of it, so the run's
+	// peak is its own (the harness runs four reps in one process, and the
+	// second rep's resident set carried the first's frames until the
+	// collector got to them).
+	memory.Reclaim()
 	// Options.Ctx is documented as "nil means context.Background", and the
 	// iceberg-go writers panic on a nil parent rather than treating it so.
 	if opts.Ctx == nil {
@@ -377,12 +383,12 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			// else in the block is a function of one row, so it runs a morsel
 			// at a time on every core and streams on to whatever reads the
 			// block, rather than being materialised for all rows at once.
-			ext, winAt, err := p.windowColumns(raw)
+			batches, winAt, err := p.windowBatches(raw, windowChunkRows)
 			if err != nil {
 				return fail(res, started, "PROJECTION_FAILED", "", err)
 			}
 			early, earlyIndex := p.earlyFilters(wanted, winAt)
-			n = streaming(p.fields, parallelMap(sliceBatches(ext, 1<<17), projectWorkers(),
+			n = streaming(p.fields, parallelMap(batches, projectWorkers(),
 				func(batch *frame.Frame) (*frame.Frame, error) {
 					if len(early) > 0 {
 						var err error

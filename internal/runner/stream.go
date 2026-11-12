@@ -2,6 +2,8 @@ package runner
 
 import (
 	"fmt"
+	"os"
+	"strconv"
 
 	"runtime"
 	"strings"
@@ -1193,23 +1195,62 @@ func observed(s frame.Stream, report func(rows int, bytes int64)) frame.Stream {
 // returns frame in with those columns appended, plus the position of each in
 // the result, ready for applyWindowed. A frame with no window column comes
 // back as it was.
-func (p *projection) windowColumns(in *frame.Frame) (*frame.Frame, map[int]int, error) {
-	fields := append([]frame.Field{}, in.Fields...)
-	cols := make([]*frame.Column, 0, len(fields))
-	for i := range in.Fields {
-		cols = append(cols, in.Col(i))
+// windowChunkRows is the chunk a window block is streamed in; a test sets
+// it small to exercise many chunks over a small frame.
+var windowChunkRows = envInt("SNOOK_WINDOW_CHUNK_ROWS", 1<<17)
+
+// windowBatches is the block's frame with its window columns, a batch of
+// chunkRows rows at a time: the frame's own columns as views, the window
+// answers as the chunk computed for those rows (windowChunks), which the
+// batch owns and lets go of when it is done. Nothing holds every row's
+// answers at once past the computation itself.
+func (p *projection) windowBatches(in *frame.Frame, chunkRows int) (frame.Stream, map[int]int, error) {
+	fields, at, wc, err := p.windowChunks(in, chunkRows)
+	if err != nil {
+		return nil, nil, err
 	}
+	if wc == nil {
+		return sliceBatches(in, chunkRows), at, nil
+	}
+	chunkRows = max(wc.ChunkRows, 1)
+	return func(yield func(*frame.Frame, error) bool) {
+		total := in.NumRows()
+		for c, lo := 0, 0; lo < total; c, lo = c+1, lo+chunkRows {
+			sl := in.Slice(lo, min(lo+chunkRows, total))
+			cols := make([]*frame.Column, 0, len(fields))
+			for i := 0; i < sl.NumCols(); i++ {
+				cols = append(cols, sl.Col(i))
+			}
+			wcols, err := wc.Get(c)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			cols = append(cols, wcols...)
+			if !yield(frame.NewFromColumns(fields, cols), nil) {
+				return
+			}
+		}
+	}, at, nil
+}
+
+// windowChunks computes the block's window columns over the whole frame and
+// returns the extended schema (the frame's fields then one per window
+// column), the kept position to extended position map, and the answers in
+// chunks of chunkRows rows (nil when the block has no window column).
+func (p *projection) windowChunks(in *frame.Frame, chunkRows int) ([]frame.Field, map[int]int, *transforms.WindowChunks, error) {
+	fields := append([]frame.Field{}, in.Fields...)
 	at := map[int]int{}
 	var windows []int
 	for i, c := range p.kept {
 		if c.Transform == nil || c.Transform.Window == nil {
 			continue
 		}
-		at[i] = len(cols) + len(windows)
+		at[i] = len(fields) + len(windows)
 		windows = append(windows, i)
 	}
 	if len(windows) == 0 {
-		return in, at, nil
+		return fields, at, nil, nil
 	}
 	// The columns are computed in one call. Evaluated one column at a time,
 	// each ranking or navigation function is its own pass over the plan's
@@ -1232,17 +1273,16 @@ func (p *projection) windowColumns(in *frame.Frame) (*frame.Frame, map[int]int, 
 			Field:    p.fields[i],
 		}
 	}
-	outs, err := transforms.ComputeWindowColumns(calls, in, p.index)
+	wc, err := transforms.ComputeWindowColumnsChunked(calls, in, p.index, chunkRows)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	for k, i := range windows {
+	for _, i := range windows {
 		f := p.fields[i]
 		f.Name = fmt.Sprintf("\x00window:%d", i)
 		fields = append(fields, f)
-		cols = append(cols, outs[k])
 	}
-	return frame.NewFromColumns(fields, cols), at, nil
+	return fields, at, wc, nil
 }
 
 // sliceBatches walks a frame in windows of n rows that share its columns, so
@@ -1290,4 +1330,11 @@ func (p *projection) earlyFilters(conjuncts []*predicate.Expr, winAt map[int]int
 		}
 	}
 	return keep, index
+}
+
+func envInt(name string, def int) int {
+	if v, err := strconv.Atoi(os.Getenv(name)); err == nil && v > 0 {
+		return v
+	}
+	return def
 }

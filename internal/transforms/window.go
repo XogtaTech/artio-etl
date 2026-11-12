@@ -185,10 +185,12 @@ type winTask struct {
 	pl    *winPlan
 	ot    tcol
 	// fused evaluation, ranking and navigation only
-	nav bool
-	ev  partEval
-	rk  []int64 // a ranking answer, once the fused pass has run
-	idx []int32 // a navigation answer's index vector
+	nav  bool
+	ev   partEval
+	rk   [][]int64     // a fractional ranking answer by chunk, once the fused pass has run
+	rk32 [][]int32     // an integer ranking answer by chunk
+	idx  [][]int32     // a navigation answer's index vector by chunk
+	agg  *frame.Column // an aggregate's whole answer, built on first use
 }
 
 // ComputeWindowColumns evaluates every call over the frame and returns the
@@ -202,7 +204,43 @@ type winTask struct {
 func ComputeWindowColumns(
 	calls []WindowCall, in *frame.Frame, index map[string]int,
 ) ([]*frame.Column, error) {
+	wc, err := ComputeWindowColumnsChunked(calls, in, index, 0)
+	if err != nil {
+		return nil, err
+	}
+	return wc.Get(0)
+}
+
+// WindowChunks holds a block's window answers computed over the whole frame,
+// handed out a chunk of rows at a time: Get(c) builds the answer columns of
+// chunk c (calls in order) and lets go of what it was built from, so a caller
+// that streams the frame a chunk at a time holds the answers of the chunks
+// still to come and nothing of the ones written.
+type WindowChunks struct {
+	N         int
+	ChunkRows int
+	Chunks    int
+	tasks     []winTask
+	in        *frame.Frame
+	workers   int
+	empty     bool
+}
+
+// ComputeWindowColumnsChunked is ComputeWindowColumns with the answers cut
+// into chunks of chunkRows rows of the frame (0: one chunk, the whole). Only
+// the plan and the fused pass run here; a chunk's columns are built by Get.
+func ComputeWindowColumnsChunked(
+	calls []WindowCall, in *frame.Frame, index map[string]int, chunkRows int,
+) (*WindowChunks, error) {
 	n := in.NumRows()
+	shift, _, nchunks := chunkShift(n, chunkRows)
+	// The chunk is a power of two of rows (chunkShift rounds up); the caller
+	// reads it back from ChunkRows.
+	if nchunks == 1 {
+		chunkRows = n
+	} else {
+		chunkRows = 1 << shift
+	}
 	tasks := make([]winTask, len(calls))
 	for k, wc := range calls {
 		call, w := wc.Call, wc.Window
@@ -245,12 +283,10 @@ func ComputeWindowColumns(
 			t.pl = planFor(in, partIdx, orderIdx)
 		}
 	}
-	outs := make([]*frame.Column, len(calls))
+	wc := &WindowChunks{N: n, ChunkRows: chunkRows, Chunks: nchunks, tasks: tasks, in: in}
 	if n == 0 {
-		for k := range calls {
-			outs[k] = frame.NewColumnFor(tasks[k].field, 0)
-		}
-		return outs, nil
+		wc.empty = true
+		return wc, nil
 	}
 
 	workers := windowWorkers()
@@ -278,20 +314,50 @@ func ComputeWindowColumns(
 	// are what remains.
 	memory.Reclaim()
 	for _, pl := range order {
-		pl.fusedPass(groups[pl], workers)
+		pl.fusedPass(groups[pl], workers, chunkRows)
 	}
 	memory.Reclaim()
-	// The gathers and aggregates are independent of one another, and each is
-	// random reads from its owner column: run back to back they measured 20 ms
-	// for five navigation columns of window_wide, overlapped they hide each
-	// other's cache misses, as the per-column goroutines of the runner did.
-	errs := make([]error, len(tasks))
-	var wg sync.WaitGroup
+	// An aggregate over a window is answered whole, once, here; its chunks
+	// are views of that answer.
 	for k := range tasks {
+		t := &tasks[k]
+		if !windowAggregate(t.call.Fn) {
+			continue
+		}
+		ot := lower(t.owner, n)
+		col, err := t.pl.aggregateOver(t.call.Fn, t.owner, &ot, workers)
+		if err != nil {
+			return nil, err
+		}
+		t.agg = col
+	}
+	wc.workers = workers
+	memory.Reclaim()
+	return wc, nil
+}
+
+// Get builds chunk c's answer columns, one per call, and lets go of the
+// chunk's working data. Each chunk is built once; the gathers and conversions
+// run on the pool.
+func (wc *WindowChunks) Get(c int) ([]*frame.Column, error) {
+	cols := make([]*frame.Column, len(wc.tasks))
+	if wc.empty {
+		for k := range wc.tasks {
+			cols[k] = frame.NewColumnFor(wc.tasks[k].field, 0)
+		}
+		return cols, nil
+	}
+	lo, hi := c*wc.ChunkRows, min((c+1)*wc.ChunkRows, wc.N)
+	if wc.Chunks == 1 {
+		lo, hi = 0, wc.N
+	}
+	errs := make([]error, len(wc.tasks))
+	var wg sync.WaitGroup
+	for k := range wc.tasks {
 		wg.Add(1)
 		go func(k int) {
 			defer wg.Done()
-			outs[k], errs[k] = tasks[k].finish(in, n, workers)
+			cols[k], errs[k] = wc.tasks[k].finishChunk(wc.in, c, lo, hi, max(wc.workers/len(wc.tasks), 1))
 		}(k)
 	}
 	wg.Wait()
@@ -300,8 +366,7 @@ func ComputeWindowColumns(
 			return nil, err
 		}
 	}
-	memory.Reclaim()
-	return outs, nil
+	return cols, nil
 }
 
 // fusedPass evaluates the ranking and navigation tasks of one plan in a single
@@ -309,13 +374,16 @@ func ComputeWindowColumns(
 // interleaved buffer and so do the navigation index vectors (see partEval for
 // why); afterwards a sequential pass splits each buffer into its columns. A
 // group with one task of a kind writes its column directly.
-func (pl *winPlan) fusedPass(ts []*winTask, workers int) {
+func (pl *winPlan) fusedPass(ts []*winTask, workers int, chunkRows int) {
 	n := pl.n
-	var rks, navs []*winTask
+	var rks, rk32s, navs []*winTask
 	for _, t := range ts {
-		if t.nav {
+		switch {
+		case t.nav:
 			navs = append(navs, t)
-		} else {
+		case rankingInt32(t.call.Fn):
+			rk32s = append(rk32s, t)
+		default:
 			rks = append(rks, t)
 		}
 	}
@@ -329,27 +397,40 @@ func (pl *winPlan) fusedPass(ts []*winTask, workers int) {
 	// are held to the end either way; interleaved stays the default and
 	// SNOOK_WINDOW_DIRECT=1 is the other.
 	direct := windowDirect
-	var rbuf []int64
-	var nbuf []int32
+	var rbuf *chunkedI64
+	var r32buf, nbuf *chunkedI32
 	evs := make([]partEval, 0, len(ts))
 	if direct {
 		for _, t := range rks {
-			t.rk = make([]int64, n)
-			evs = append(evs, pl.rankingEval(t.call.Fn, t.wa, t.rk, 1, 0))
+			c := newChunkedI64(n, chunkRows, 1)
+			t.rk = c.chunks
+			evs = append(evs, pl.rankingEval(t.call.Fn, t.wa, c, 1, 0))
+		}
+		for _, t := range rk32s {
+			c := newChunkedI32(n, chunkRows, 1)
+			t.rk32 = c.chunks
+			evs = append(evs, rankingEvalT(pl, t.call.Fn, t.wa, c, 1, 0))
 		}
 		for _, t := range navs {
-			t.idx = make([]int32, n)
-			evs = append(evs, pl.navigateEval(t.call, t.wa, &t.ot, t.idx, 1, 0))
+			c := newChunkedI32(n, chunkRows, 1)
+			t.idx = c.chunks
+			evs = append(evs, pl.navigateEval(t.call, t.wa, &t.ot, c, 1, 0))
 		}
 	} else {
 		if len(rks) > 0 {
-			rbuf = make([]int64, n*len(rks))
+			rbuf = newChunkedI64(n, chunkRows, len(rks))
+		}
+		if len(rk32s) > 0 {
+			r32buf = newChunkedI32(n, chunkRows, len(rk32s))
 		}
 		if len(navs) > 0 {
-			nbuf = make([]int32, n*len(navs))
+			nbuf = newChunkedI32(n, chunkRows, len(navs))
 		}
 		for i, t := range rks {
 			evs = append(evs, pl.rankingEval(t.call.Fn, t.wa, rbuf, len(rks), i))
+		}
+		for i, t := range rk32s {
+			evs = append(evs, rankingEvalT(pl, t.call.Fn, t.wa, r32buf, len(rk32s), i))
 		}
 		for i, t := range navs {
 			evs = append(evs, pl.navigateEval(t.call, t.wa, &t.ot, nbuf, len(navs), i))
@@ -374,70 +455,103 @@ func (pl *winPlan) fusedPass(ts []*winTask, workers int) {
 	if direct {
 		return
 	}
+	// Split each interleaved buffer by chunk; a buffer of one answer is that
+	// answer's store as it stands.
 	if len(rks) == 1 {
-		rks[0].rk = rbuf
+		rks[0].rk = rbuf.chunks
+	} else if len(rks) > 1 {
+		split := splitChunked(rbuf, len(rks), workers)
+		for i, t := range rks {
+			t.rk = split[i]
+		}
+	}
+	if len(rk32s) == 1 {
+		rk32s[0].rk32 = r32buf.chunks
+	} else if len(rk32s) > 1 {
+		split := splitChunked(r32buf, len(rk32s), workers)
+		for i, t := range rk32s {
+			t.rk32 = split[i]
+		}
 	}
 	if len(navs) == 1 {
-		navs[0].idx = nbuf
-	}
-	if len(rks) < 2 && len(navs) < 2 {
-		return
-	}
-	// Split the interleaved buffers by row range, one sequential pass that
-	// writes every column's stream.
-	for _, t := range rks {
-		if len(rks) > 1 {
-			t.rk = make([]int64, n)
+		navs[0].idx = nbuf.chunks
+	} else if len(navs) > 1 {
+		split := splitChunked(nbuf, len(navs), workers)
+		for i, t := range navs {
+			t.idx = split[i]
 		}
 	}
-	for _, t := range navs {
-		if len(navs) > 1 {
-			t.idx = make([]int32, n)
-		}
-	}
-	const rowsPerTask = 1 << 15
-	parallelFor((n+rowsPerTask-1)/rowsPerTask, workers, func(c int) {
-		lo, hi := c*rowsPerTask, min((c+1)*rowsPerTask, n)
-		if kr := len(rks); kr > 1 {
-			for i, t := range rks {
-				dst := t.rk
-				for r := lo; r < hi; r++ {
-					dst[r] = rbuf[r*kr+i]
-				}
-			}
-		}
-		if kn := len(navs); kn > 1 {
-			for i, t := range navs {
-				dst := t.idx
-				for r := lo; r < hi; r++ {
-					dst[r] = nbuf[r*kn+i]
-				}
-			}
-		}
-	})
 }
 
-// finish produces the task's answer column once the fused pass has run.
-func (t *winTask) finish(in *frame.Frame, n, workers int) (*frame.Column, error) {
+// splitChunked turns an interleaved buffer of width answers into width
+// chunked stores, a chunk at a time, letting each interleaved chunk go once
+// its answers are out: what is held is the answers plus one chunk's
+// interleaved copy per worker, not two copies of every answer. A single
+// chunk (the whole frame) is split in row ranges across the workers.
+func splitChunked[T int32 | int64](buf *chunked[T], width, workers int) [][][]T {
+	nchunks := len(buf.chunks)
+	out := make([][][]T, width)
+	for i := range out {
+		out[i] = make([][]T, nchunks)
+	}
+	if nchunks == 1 {
+		src := buf.chunks[0]
+		n := len(src) / width
+		for i := range out {
+			out[i][0] = make([]T, n)
+		}
+		const rowsPerTask = 1 << 15
+		parallelFor((n+rowsPerTask-1)/rowsPerTask, workers, func(c int) {
+			lo, hi := c*rowsPerTask, min((c+1)*rowsPerTask, n)
+			for i := range out {
+				dst := out[i][0]
+				for r := lo; r < hi; r++ {
+					dst[r] = src[r*width+i]
+				}
+			}
+		})
+		buf.chunks[0] = nil
+		return out
+	}
+	parallelFor(nchunks, workers, func(c int) {
+		src := buf.chunks[c]
+		rows := len(src) / width
+		for i := range out {
+			dst := make([]T, rows)
+			for r := 0; r < rows; r++ {
+				dst[r] = src[r*width+i]
+			}
+			out[i][c] = dst
+		}
+		buf.chunks[c] = nil
+	})
+	return out
+}
+
+// finishChunk produces the task's answer column for rows lo..hi (chunk c)
+// and lets go of the chunk's working data.
+func (t *winTask) finishChunk(in *frame.Frame, c, lo, hi, workers int) (*frame.Column, error) {
 	var col *frame.Column
 	switch {
 	case windowAggregate(t.call.Fn):
-		ot := lower(t.owner, n)
-		var err error
-		col, err = t.pl.aggregateOver(t.call.Fn, t.owner, &ot, workers)
-		if err != nil {
-			return nil, err
-		}
+		whole := frame.NewFromColumns([]frame.Field{{Name: "a", Kind: t.agg.Kind()}}, []*frame.Column{t.agg})
+		col = whole.Slice(lo, hi).Col(0)
 	case t.nav:
-		return gatherColumn(t.idx, t.owner, &t.ot, t.wa, in, t.field, workers), nil
+		col = gatherColumn(t.idx[c], t.owner, &t.ot, t.wa, in, t.field, workers)
+		t.idx[c] = nil
+	case t.rk32 != nil:
+		col = rankingColumnI32(t.rk32[c])
+		t.rk32[c] = nil
 	default:
-		col = rankingColumn(t.call.Fn, t.rk)
+		col = rankingColumn(t.call.Fn, t.rk[c])
+		t.rk[c] = nil
 	}
 	if col.Kind() == t.field.Kind && t.field.Kind != frame.KindDecimal {
 		return col, nil
 	}
-	out := frame.NewColumnFor(t.field, n)
-	for r := 0; r < n; r++ {
+	m := col.Len()
+	out := frame.NewColumnFor(t.field, m)
+	for r := 0; r < m; r++ {
 		out.Append(col.At(r))
 	}
 	return out, nil
