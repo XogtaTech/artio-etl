@@ -1781,3 +1781,82 @@ Not done: a radix or parallel sort for the window (the sort is 6% of CPU in a ph
 server's backend, not the client, is the limit at 8 readers). After the window,
 join_window_agg spends about 200 ms in the join, aggregate and write tail, with a stretch of
 60 to 100 ms per run on 6 of 48 cores that was sampled but not yet attributed.
+
+## Fourteenth round: peak memory at 50M rows
+
+The thirteenth round's tables carried one figure that was red against DuckDB: everything at
+50M rows held 82 GB resident (DuckDB 12.9 GB), window_wide 43 GB (2.9 GB). This round is
+about where that memory was and what it costs to hold less. Measured on a leased 48-thread
+EPYC 9255 with 377 GB (Ubuntu 26.04, Go 1.26.8, DuckDB 2.0.0, Polars 2.1.0), 50M rows, the
+same documents, `/usr/bin/time` for the peak RSS, best of three timed reps after the warm-up.
+On this box the state at the start of the round measured everything 74.2 GB, window_wide
+31.8 GB, quality_gate 24.2 GB, join_window_agg 15.0 GB, scalar_wide 83.7 GB, scalar_extra
+92.0 GB.
+
+**Where it was.** Two new switches made the question answerable: `SNOOK_MEMPROFILE` writes
+the heap profile nearest the run's peak (with `SNOOK_MEMPROFILE_GC=live` the profile is of the
+live heap's highs, after a forced collection each sample), and `SNOOK_MEMTRACE` logs the
+heap's course. The live heap at everything's peak on this box was about 10 GB; the resident
+set was five to seven times that, which is the collector's percentage (400 on a host this
+size, from the thirteenth round) over a heap that is mostly in-flight batches. The in-flight
+batches were the scan's read-ahead: each row-group unit may hold four decoded batches, three
+converted ones and one converting, and the order channel keeps up to 49 units alive on 48
+threads, so the scan could hold about 390 batches of 131,072 rows, which at 50M rows is most
+of the table decoded at once. The late string columns made it worse: a batch read for a
+scattered selection decoded whole into a fresh buffer and pointed its surviving cells into it,
+so a batch that kept a fifth of its rows held every byte of every late string column for as
+long as the rows lived.
+
+**What changed** (`fd54072`).
+
+1. *An in-flight gate over the whole scan.* A unit takes a place before it decodes a batch;
+   the consumer gives it back when it has the batch. Two places per thread
+   (`SNOOK_FAST_INFLIGHT`), with the unit at the head of the delivery order and the two behind
+   it exempt: without the exemption the units ahead could hold every place while the consumer
+   waited on the one unit that could not get one, a deadlock the seven-row-batch decode test
+   found at once; without the lookahead the consumer stalled at every unit boundary.
+2. *The late reader's scratch.* The whole-batch decode goes into a buffer the reader reuses
+   from batch to batch, and `compact` copies the survivors' bytes out, so what a column keeps
+   is the bytes of its rows.
+3. *GC percentage 200 on every host of 32 GiB and up; the 400 tier is gone.* Measured with
+   the gate in place, GOGC 200 against 400: everything 1,844 against 1,978 ms for 34 against
+   54 GB, quality_gate 849 against 883 ms for 14 against 21 GB, join_window_agg 566 against
+   635 ms for 9 against 13 GB, window_wide and filter_heavy level.
+4. *A soft limit that follows the live heap* (`SNOOK_LIVE_FACTOR`, `internal/memory/livelimit.go`)
+   was built and measured and is off: at three times the live heap the collector runs all the
+   time (everything 3,076 ms for the same 34 GB that GOGC 200 gives at 1,844); at five it saved
+   5 GB of 54 and cost nothing, which the percentage does better. It stays as a knob for a host
+   where a hard ceiling matters more than the time.
+
+**Measured, this box, before and after** (peak RSS / best of three timed reps; the DuckDB gate
+MATCH on every row):
+
+| shape | before | after | after, one place per thread |
+|---|---:|---:|---:|
+| everything | 74.2 GB / 1,805 ms | **37.6 GB** / 2,066 ms | 29.3 GB / 1,967 ms |
+| quality_gate | 24.2 GB / 806 ms | **14.0 GB** / 831 ms | 14.4 GB / 827 ms |
+| join_window_agg | 15.0 GB / 471 ms | **10.0 GB** / 478 ms | 10.0 GB / 532 ms |
+| window_wide | 31.8 GB / 737 ms | **16.1 GB** / 740 ms | 15.8 GB / 722 ms |
+| filter_heavy | 2.3 GB / 52 ms | **1.6 GB** / 54 ms | 1.7 GB / 59 ms |
+
+Two places per thread is the default: one place costs join_window_agg 12% over six reps
+(507 against 461 ms; the state before the round, 450) for 8 GB on everything and nothing on
+the others. Batches of 65,536 rows (`SNOOK_FAST_BATCH_ROWS`) take everything to 19.9 GB and
+cost it 14%, join_window_agg 38% and filter_heavy 20%, so the batch stays at 131,072. GOGC
+100 takes everything to 24.1 GB at 2,129 ms and quality_gate to 10.1 GB at 940 ms.
+
+**What is still held.** At the peak the live heap on this box is in-flight batches:
+`lateReader.compact` 2.3 GB (the survivors' bytes of the late string columns), `newGathered`
+1.4 GB (the survivors of every other column), the direct decoders' outputs and the scalar
+block's text outputs about 0.5 GB each. The window's own storage in window_wide (the fused
+ranking buffers, the navigation gathers, the collected frame) is about 6 GB at 50M rows and is
+the shape's floor while the output is written in input order. The next cut on everything is the
+per-batch allocation (a batch's survivors are gathered once for the eager columns and once for
+the window filter) or fewer batches in flight at no cost in time, which this round did not
+find; on window_wide it is a partition-ordered output, which changes the row order a reader
+sees and is not taken lightly.
+
+**Caveat.** The DuckDB script derives filter_heavy's thresholds from `--rows`; run at the
+default (5M) the thresholds equal the document's literals and the gate is MATCH, run at
+50M DuckDB keeps a hundred times as many rows and the gate says so. The harness passes the
+default.
