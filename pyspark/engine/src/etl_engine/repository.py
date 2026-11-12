@@ -3,7 +3,7 @@
 This engine is one of two that run the same pipeline document, and both read
 the one schema in `<repository>/schemas/`. There is no copy of it under
 `pyspark/`: a second copy is how this engine came to stop at schema 1.5 while
-the document format moved to 1.10.
+the document format moved to 1.11.
 
 The two registries in that directory are not interchangeable:
 

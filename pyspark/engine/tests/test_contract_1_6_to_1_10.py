@@ -1,6 +1,6 @@
-"""Contract versions 1.6 to 1.10: read, run natively, or refused by name.
+"""Contract versions 1.6 to 1.11: read, run natively, or refused by name.
 
-The schema moved from 1.5 to 1.10 while this engine stood still. What each step
+The schema moved from 1.5 to 1.11 while this engine stood still. What each step
 unlocks is either implemented here in Spark's own terms (block generator, limit
 and filters, window functions, aggregate arguments and DISTINCT, overwrite
 filters, target guarantees) or refused with the typed code the Go engine uses for
@@ -74,18 +74,18 @@ def test_one_ten_is_newer_than_one_nine() -> None:
     assert version_before("1.5", "1.7") and not version_before("1.7", "1.7")
 
 
-def test_every_version_to_one_ten_is_read() -> None:
-    assert SUPPORTED_VERSIONS == tuple("1.{}".format(n) for n in range(11))
-    assert all(is_supported(v) for v in ("1.6", "1.7", "1.8", "1.9", "1.10"))
-    assert not is_supported("1.11") and not is_supported("2.0") and not is_supported("1.x")
+def test_every_version_to_one_eleven_is_read() -> None:
+    assert SUPPORTED_VERSIONS == tuple("1.{}".format(n) for n in range(12))
+    assert all(is_supported(v) for v in ("1.6", "1.7", "1.8", "1.9", "1.10", "1.11"))
+    assert not is_supported("1.12") and not is_supported("2.0") and not is_supported("1.x")
 
 
-@pytest.mark.parametrize("version", ["1.6", "1.7", "1.8", "1.9", "1.10"])
+@pytest.mark.parametrize("version", ["1.6", "1.7", "1.8", "1.9", "1.10", "1.11"])
 def test_the_schema_accepts_the_new_versions(version) -> None:
     assert structural_errors(doc(version)) == []
 
 
-@pytest.mark.parametrize("version", ["1.11", "1.100", "2.0", "1.", "1.a"])
+@pytest.mark.parametrize("version", ["1.12", "1.100", "2.0", "1.", "1.a"])
 def test_the_schema_rejects_what_is_not_a_version(version) -> None:
     assert [e.path for e in structural_errors(doc(version))] == ["/version"]
 
@@ -93,11 +93,11 @@ def test_the_schema_rejects_what_is_not_a_version(version) -> None:
 def test_the_engine_resolves_the_repository_schema_not_a_copy() -> None:
     path = pipeline_schema_path()
     assert path.parent.name == "schemas" and path.parent.parent.name == "snooketl"
-    assert json.loads(path.read_text())["properties"]["version"]["pattern"] == r"^1\.([0-9]|10)$"
+    assert json.loads(path.read_text())["properties"]["version"]["pattern"] == r"^1\.([0-9]|1[01])$"
 
 
 def test_an_unsupported_version_is_refused_by_name_if_it_got_past_the_schema() -> None:
-    assert ErrorCode.UNSUPPORTED_VERSION in codes(doc("1.11"))
+    assert ErrorCode.UNSUPPORTED_VERSION in codes(doc("1.12"))
 
 
 # --- the registry the engine reads ------------------------------------------
@@ -144,6 +144,37 @@ def test_maintenance_on_a_cdc_target_is_refused_with_its_stream() -> None:
 def test_maintenance_below_1_10_is_undeclared() -> None:
     document = doc("1.9", targets=[target("df", maintenance={"compactEvery": "10m"})])
     assert ErrorCode.UNDECLARED_FEATURE in codes(document)
+
+
+# --- block preserveOrder (1.11) ----------------------------------------------
+
+WINDOWED = [col("id", "bigint"), col("rn", "bigint", transform={
+    "fn": "row_number", "window": {"partitionBy": ["id"], "orderBy": [{"column": "id"}]}})]
+
+
+def test_preserve_order_at_1_11_is_accepted_and_parsed() -> None:
+    document = doc("1.11", blocks=[block(columns=WINDOWED, preserveOrder=True)])
+    assert structural_errors(document) == []
+    pipeline = parse_pipeline(document)
+    assert pipeline.blocks[0].preserve_order is True
+    assert pipeline.blocks[0].to_dict()["preserveOrder"] is True
+    assert ErrorCode.UNDECLARED_FEATURE not in codes(document)
+
+
+def test_preserve_order_below_1_11_is_undeclared_at_its_pointer() -> None:
+    document = doc("1.10", blocks=[block(columns=WINDOWED, preserveOrder=True)])
+    errors = validate_semantics(parse_pipeline(document), registry=REGISTRY).errors
+    refusal = next(e for e in errors if e.code is ErrorCode.UNDECLARED_FEATURE)
+    assert refusal.path == "/pipeline/blocks/0/preserveOrder"
+    assert refusal.message == "A block's preserveOrder needs version 1.11; this document declares 1.10."
+
+
+def test_a_1_11_document_without_preserve_order_is_fine() -> None:
+    document = doc("1.11", blocks=[block(columns=WINDOWED)])
+    assert structural_errors(document) == []
+    assert parse_pipeline(document).blocks[0].preserve_order is False
+    assert "preserveOrder" not in parse_pipeline(document).blocks[0].to_dict()
+    assert ErrorCode.UNDECLARED_FEATURE not in codes(document)
 
 
 def scd2(deletes):

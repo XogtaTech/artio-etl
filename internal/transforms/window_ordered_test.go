@@ -1,0 +1,157 @@
+package transforms
+
+import (
+	"math/rand"
+	"sync"
+	"testing"
+
+	"github.com/xogtatech/snook-etl/internal/frame"
+)
+
+// orderedFrame is a frame with an id column naming each row's input position,
+// so a row handed out in the plan's order can be matched to its answers in
+// the input-ordered form.
+func orderedFrame(n, groups int) (*frame.Frame, map[string]int) {
+	rng := rand.New(rand.NewSource(11))
+	fields := []frame.Field{
+		{Name: "g", Kind: frame.KindInt}, {Name: "o", Kind: frame.KindInt},
+		{Name: "v", Kind: frame.KindInt}, {Name: "d", Kind: frame.KindInt},
+		{Name: "id", Kind: frame.KindInt}, {Name: "s", Kind: frame.KindString},
+	}
+	f := frame.NewSized(fields, n)
+	for i := 0; i < n; i++ {
+		f.Col(0).Append(frame.Int(int64(rng.Intn(groups))))
+		if rng.Intn(8) == 0 {
+			f.Col(1).AppendNull()
+		} else {
+			f.Col(1).Append(frame.Int(int64(rng.Intn(40)))) // many ties
+		}
+		if rng.Intn(4) == 0 {
+			f.Col(2).AppendNull()
+		} else {
+			f.Col(2).Append(frame.Int(int64(rng.Intn(1000))))
+		}
+		if rng.Intn(5) == 0 {
+			f.Col(3).AppendNull()
+		} else {
+			f.Col(3).Append(frame.Int(int64(-i)))
+		}
+		f.Col(4).Append(frame.Int(int64(i)))
+		f.Col(5).Append(frame.Str(string(rune('a' + i%26))))
+	}
+	return f, map[string]int{"g": 0, "o": 1, "v": 2, "d": 3, "id": 4, "s": 5}
+}
+
+// The ordered form answers every row what the input-ordered form answers it,
+// hands every row out exactly once with its own cells, and keeps a partition
+// whole and in its window's order.
+func TestComputeWindowOrderedMatchesInputOrdered(t *testing.T) {
+	const n = 5000
+	f, index := orderedFrame(n, 300)
+	w := Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o"}}}
+	calls := append(fuseCalls(w, 2, 3),
+		WindowCall{Call: Call{Fn: "sum"}, Window: w, OwnerIdx: 2, Field: frame.Field{Kind: frame.KindInt}},
+		WindowCall{Call: Call{Fn: "count"}, Window: w, OwnerIdx: 2, Field: frame.Field{Kind: frame.KindInt}})
+	want, err := ComputeWindowColumns(calls, f, index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pieceRows := range []int{1, 64, 1000, n * 2} {
+		wo, ok, err := ComputeWindowOrdered(calls, f, index, pieceRows, 1<<20)
+		if err != nil || !ok {
+			t.Fatalf("pieceRows %d: ok %v, err %v", pieceRows, ok, err)
+		}
+		type piece struct {
+			rows *frame.Frame
+			cols []*frame.Column
+		}
+		got := make([]piece, wo.Pieces())
+		var wg sync.WaitGroup
+		for c := range got {
+			wg.Add(1)
+			go func(c int) {
+				defer wg.Done()
+				rows, cols, err := wo.Get(c)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				got[c] = piece{rows, cols}
+			}(c)
+		}
+		wg.Wait()
+		if t.Failed() {
+			return
+		}
+		seen := make([]bool, n)
+		closed := map[int64]bool{} // partitions whose rows have all been seen
+		var cur int64 = -1
+		var prev frame.Value
+		for c, p := range got {
+			for r := 0; r < p.rows.NumRows(); r++ {
+				id := int(p.rows.Col(4).At(r).I)
+				if seen[id] {
+					t.Fatalf("pieceRows %d: row %d handed out twice", pieceRows, id)
+				}
+				seen[id] = true
+				for i := 0; i < f.NumCols(); i++ {
+					a, b := p.rows.Col(i).At(r), f.Col(i).At(id)
+					if a.Null != b.Null || (!a.Null && a.String() != b.String()) {
+						t.Fatalf("pieceRows %d piece %d: row %d column %d is %v, want %v", pieceRows, c, id, i, a, b)
+					}
+				}
+				g, o := p.rows.Col(0).At(r).I, p.rows.Col(1).At(r)
+				if g != cur {
+					if closed[g] {
+						t.Fatalf("pieceRows %d: partition %d is not contiguous", pieceRows, g)
+					}
+					closed[cur], cur = true, g
+				} else if windowCompare(prev, o) > 0 {
+					t.Fatalf("pieceRows %d: partition %d is out of its window's order", pieceRows, g)
+				}
+				prev = o
+				for k := range calls {
+					a, b := p.cols[k].At(r), want[k].At(id)
+					if a.Null != b.Null || (!a.Null && a.String() != b.String()) {
+						t.Fatalf("pieceRows %d: call %d %s%v row %d: ordered %v, input-ordered %v",
+							pieceRows, k, calls[k].Call.Fn, calls[k].Call.Args, id, a, b)
+					}
+				}
+			}
+		}
+		for id, ok := range seen {
+			if !ok {
+				t.Fatalf("pieceRows %d: row %d never handed out", pieceRows, id)
+			}
+		}
+	}
+}
+
+// Two OVER clauses have no one order to emit in, a partition past the bound
+// is not evaluated on one core, and an empty frame has no plan: each keeps
+// the input-ordered form.
+func TestComputeWindowOrderedDeclines(t *testing.T) {
+	f, index := orderedFrame(2000, 10)
+	asc := Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o"}}}
+	desc := Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o", Desc: true}}}
+	rn := func(w Window) WindowCall {
+		return WindowCall{Call: Call{Fn: "row_number"}, Window: w, OwnerIdx: 2, Field: frame.Field{Kind: frame.KindInt}}
+	}
+	if _, ok, err := ComputeWindowOrdered([]WindowCall{rn(asc), rn(desc)}, f, index, 100, 1<<20); ok || err != nil {
+		t.Fatalf("two clauses: ok %v, err %v", ok, err)
+	}
+	if _, ok, err := ComputeWindowOrdered([]WindowCall{rn(asc)}, f, index, 100, 50); ok || err != nil {
+		t.Fatalf("a partition past the bound: ok %v, err %v", ok, err)
+	}
+	if _, ok, err := ComputeWindowOrdered([]WindowCall{rn(asc)}, f, index, 100, 1<<20); !ok || err != nil {
+		t.Fatalf("one clause: ok %v, err %v", ok, err)
+	}
+	empty := frame.New(f.Fields)
+	if _, ok, err := ComputeWindowOrdered([]WindowCall{rn(asc)}, empty, index, 100, 1<<20); ok || err != nil {
+		t.Fatalf("empty frame: ok %v, err %v", ok, err)
+	}
+	bad := rn(Window{PartitionBy: []string{"nope"}, OrderBy: []WindowOrder{{Column: "o"}}})
+	if _, _, err := ComputeWindowOrdered([]WindowCall{bad}, f, index, 100, 1<<20); err == nil {
+		t.Fatal("an unknown partition column is an error")
+	}
+}

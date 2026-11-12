@@ -26,6 +26,7 @@ type winPlan struct {
 	starts []int32 // partition p covers positions starts[p]..starts[p+1]
 	peer   []bool  // peer[i]: position i starts a peer group; nil with no order
 	chunks []planChunk
+	seq    bool // perm is the identity: the frame is already in the plan's order
 }
 
 // planChunk is a run of whole partitions, the unit of parallel evaluation.

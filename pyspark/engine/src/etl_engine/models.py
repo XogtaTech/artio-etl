@@ -549,6 +549,10 @@ class BlockSpec:
     filters: Tuple[str, ...] = ()
     limit: Optional[int] = None
     generator: Optional[GeneratorSpec] = None
+    #: Contract 1.11 (`preserveOrder`): whether rows leave a block with window
+    #: columns in the order they were read. Accepted and without effect on
+    #: Spark, which keeps no input order through a window either way.
+    preserve_order: bool = False
 
     @staticmethod
     def parse(document: Mapping[str, JsonValue]) -> "BlockSpec":
@@ -564,6 +568,7 @@ class BlockSpec:
             generator=(
                 GeneratorSpec.parse(document["generator"]) if "generator" in document else None
             ),
+            preserve_order=bool(document.get("preserveOrder", False)),
         )
 
     def to_dict(self) -> dict:
@@ -582,6 +587,8 @@ class BlockSpec:
             result["quality"] = self.quality.to_dict()
         if self.when is not None:
             result["when"] = self.when.to_dict()
+        if self.preserve_order:
+            result["preserveOrder"] = True
         return result
 
 

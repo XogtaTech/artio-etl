@@ -164,6 +164,31 @@ describe('quality and guards through the reducer', () => {
     expect(cleared.document.version).toBe('1.0')
   })
 
+  it('preserveOrder on moves the document to 1.11 and off removes the field and the floor', () => {
+    const windowed = block('df_a', fileSource('parquet'))
+    windowed.columns = [
+      ...(windowed.columns ?? []),
+      {
+        name: 'rn', type: 'bigint', keep: true,
+        transform: { fn: 'row_number', window: { orderBy: [{ column: 'id' }] } },
+      },
+    ]
+    const start = document({ blocks: [windowed] })
+    const on = apply(start, { type: 'setPreserveOrder', block: 'df_a', preserveOrder: true })
+    expect(on.document.pipeline.blocks[0].preserveOrder).toBe(true)
+    expect(on.document.version).toBe('1.11')
+    expect(invalid(on.document).filter((p) => p.code === 'UNSUPPORTED_VERSION')).toEqual([])
+
+    const off = editorReducer(on, { type: 'setPreserveOrder', block: 'df_a', preserveOrder: false })
+    expect('preserveOrder' in off.document.pipeline.blocks[0]).toBe(false)
+    expect(off.document.version).not.toBe('1.11')
+  })
+
+  it('a document carrying preserveOrder below 1.11 is reported', () => {
+    const doc = document({ blocks: [{ ...block('df_a', fileSource('parquet')), preserveOrder: true }] })
+    expect(invalid({ ...doc, version: '1.0' }).map((p) => p.path)).toContain('/version')
+  })
+
   it('a new guard is valid immediately, without further typing', () => {
     const start = document({
       blocks: [block('df_a', fileSource('parquet')), block('df_b', fileSource('parquet', 'orders'))],

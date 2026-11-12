@@ -241,6 +241,31 @@ func ComputeWindowColumnsChunked(
 	} else {
 		chunkRows = 1 << shift
 	}
+	tasks, err := resolveWindowCalls(calls, in, index, func(partIdx []int, order []windowOrderCol) *winPlan {
+		return planFor(in, partIdx, order)
+	})
+	if err != nil {
+		return nil, err
+	}
+	wc := &WindowChunks{N: n, ChunkRows: chunkRows, Chunks: nchunks, tasks: tasks, in: in}
+	if n == 0 {
+		wc.empty = true
+		return wc, nil
+	}
+	wc.workers = windowWorkers()
+	if err := evaluateWindowTasks(tasks, n, chunkRows, wc.workers, true); err != nil {
+		return nil, err
+	}
+	return wc, nil
+}
+
+// resolveWindowCalls validates the calls against the frame and resolves each
+// one's plan through planOf (not asked for an empty frame, which has none).
+func resolveWindowCalls(
+	calls []WindowCall, in *frame.Frame, index map[string]int,
+	planOf func(partIdx []int, order []windowOrderCol) *winPlan,
+) ([]winTask, error) {
+	n := in.NumRows()
 	tasks := make([]winTask, len(calls))
 	for k, wc := range calls {
 		call, w := wc.Call, wc.Window
@@ -280,16 +305,17 @@ func ComputeWindowColumnsChunked(
 		t.call, t.wa, t.field = call, wa, wc.Field
 		t.owner = in.Col(wc.OwnerIdx)
 		if n > 0 {
-			t.pl = planFor(in, partIdx, orderIdx)
+			t.pl = planOf(partIdx, orderIdx)
 		}
 	}
-	wc := &WindowChunks{N: n, ChunkRows: chunkRows, Chunks: nchunks, tasks: tasks, in: in}
-	if n == 0 {
-		wc.empty = true
-		return wc, nil
-	}
+	return tasks, nil
+}
 
-	workers := windowWorkers()
+// evaluateWindowTasks runs the fused pass of every plan the tasks name and
+// answers their aggregates, over a frame of n rows with the answers cut into
+// chunks of chunkRows. reclaim collects between the phases, which is worth a
+// collection over a whole frame and not over one piece of it.
+func evaluateWindowTasks(tasks []winTask, n, chunkRows, workers int, reclaim bool) error {
 	// Group the fusable calls by plan, keeping call order inside a group.
 	groups := map[*winPlan][]*winTask{}
 	var order []*winPlan
@@ -312,11 +338,15 @@ func ComputeWindowColumnsChunked(
 	// is garbage once the plan stands; collect before the answers are laid
 	// out, and again once the interleaved buffers are split and the answers
 	// are what remains.
-	memory.Reclaim()
+	if reclaim {
+		memory.Reclaim()
+	}
 	for _, pl := range order {
 		pl.fusedPass(groups[pl], workers, chunkRows)
 	}
-	memory.Reclaim()
+	if reclaim {
+		memory.Reclaim()
+	}
 	// An aggregate over a window is answered whole, once, here; its chunks
 	// are views of that answer.
 	for k := range tasks {
@@ -327,13 +357,14 @@ func ComputeWindowColumnsChunked(
 		ot := lower(t.owner, n)
 		col, err := t.pl.aggregateOver(t.call.Fn, t.owner, &ot, workers)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		t.agg = col
 	}
-	wc.workers = workers
-	memory.Reclaim()
-	return wc, nil
+	if reclaim {
+		memory.Reclaim()
+	}
+	return nil
 }
 
 // Get builds chunk c's answer columns, one per call, and lets go of the
@@ -395,8 +426,9 @@ func (pl *winPlan) fusedPass(ts []*winTask, workers int, chunkRows int) {
 	// 50M rows on 48 threads (fourteenth round) the direct form was 7%
 	// slower on window_wide and no smaller at the peak, since the answers
 	// are held to the end either way; interleaved stays the default and
-	// SNOOK_WINDOW_DIRECT=1 is the other.
-	direct := windowDirect
+	// SNOOK_WINDOW_DIRECT=1 is the other. A plan whose perm is the identity
+	// writes in row order as it is, and always takes the direct form.
+	direct := windowDirect || pl.seq
 	var rbuf *chunkedI64
 	var r32buf, nbuf *chunkedI32
 	evs := make([]partEval, 0, len(ts))

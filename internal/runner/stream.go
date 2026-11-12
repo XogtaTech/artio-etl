@@ -1239,7 +1239,66 @@ func (p *projection) windowBatches(in *frame.Frame, chunkRows int) (frame.Stream
 // column), the kept position to extended position map, and the answers in
 // chunks of chunkRows rows (nil when the block has no window column).
 func (p *projection) windowChunks(in *frame.Frame, chunkRows int) ([]frame.Field, map[int]int, *transforms.WindowChunks, error) {
-	fields := append([]frame.Field{}, in.Fields...)
+	fields, at, calls := p.windowCalls(in.Fields)
+	if len(calls) == 0 {
+		return fields, at, nil, nil
+	}
+	wc, err := transforms.ComputeWindowColumnsChunked(calls, in, p.index, chunkRows)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return fields, at, wc, nil
+}
+
+// windowOrderedRows is the piece a window block is streamed in when it is
+// not asked to keep its input order: a run of whole partitions of about this
+// many rows, gathered, answered and projected on one core. The pieces in
+// flight are what the stage holds; smaller ones measured slower (a piece has
+// its own gather and its own evaluation to set up), larger ones no faster.
+// windowOrderedMaxPart is the largest partition that form takes on: a piece
+// is never less than a partition, so past it the block is answered in input
+// order, where the partitions' evaluation is spread over the cores.
+var (
+	windowOrderedRows    = envInt("SNOOK_WINDOW_ORDERED_ROWS", 1<<17)
+	windowOrderedMaxPart = envInt("SNOOK_WINDOW_ORDERED_MAX_PART", 1<<20)
+)
+
+// windowOrdered is windowBatches for a block that does not ask for its input
+// order: piece c of the answer is the frame's rows of a run of whole window
+// partitions, in the window's order, with their window answers, built when
+// asked for and by whoever asks (so the pieces are built concurrently). ok is
+// false when the block cannot be answered that way (see
+// transforms.ComputeWindowOrdered) and the caller keeps windowBatches.
+func (p *projection) windowOrdered(in *frame.Frame, pieceRows int) (
+	piece func(c int) (*frame.Frame, error), pieces int, at map[int]int, ok bool, err error,
+) {
+	fields, at, calls := p.windowCalls(in.Fields)
+	if len(calls) == 0 {
+		return nil, 0, nil, false, nil
+	}
+	wo, ok, err := transforms.ComputeWindowOrdered(calls, in, p.index, pieceRows, windowOrderedMaxPart)
+	if err != nil || !ok {
+		return nil, 0, nil, false, err
+	}
+	return func(c int) (*frame.Frame, error) {
+		rows, wcols, err := wo.Get(c)
+		if err != nil {
+			return nil, err
+		}
+		cols := make([]*frame.Column, 0, len(fields))
+		for i := 0; i < rows.NumCols(); i++ {
+			cols = append(cols, rows.Col(i))
+		}
+		return frame.NewFromColumns(fields, append(cols, wcols...)), nil
+	}, wo.Pieces(), at, true, nil
+}
+
+// windowCalls is the block's window columns as calls over a frame of the
+// given fields: the extended schema (the frame's fields then one per window
+// column), the kept position to extended position map, and the calls in that
+// order (none when the block has no window column).
+func (p *projection) windowCalls(in []frame.Field) ([]frame.Field, map[int]int, []transforms.WindowCall) {
+	fields := append([]frame.Field{}, in...)
 	at := map[int]int{}
 	var windows []int
 	for i, c := range p.kept {
@@ -1250,7 +1309,7 @@ func (p *projection) windowChunks(in *frame.Frame, chunkRows int) ([]frame.Field
 		windows = append(windows, i)
 	}
 	if len(windows) == 0 {
-		return fields, at, nil, nil
+		return fields, at, nil
 	}
 	// The columns are computed in one call. Evaluated one column at a time,
 	// each ranking or navigation function is its own pass over the plan's
@@ -1273,16 +1332,12 @@ func (p *projection) windowChunks(in *frame.Frame, chunkRows int) ([]frame.Field
 			Field:    p.fields[i],
 		}
 	}
-	wc, err := transforms.ComputeWindowColumnsChunked(calls, in, p.index, chunkRows)
-	if err != nil {
-		return nil, nil, nil, err
-	}
 	for _, i := range windows {
 		f := p.fields[i]
 		f.Name = fmt.Sprintf("\x00window:%d", i)
 		fields = append(fields, f)
 	}
-	return fields, at, wc, nil
+	return fields, at, calls
 }
 
 // sliceBatches walks a frame in windows of n rows that share its columns, so

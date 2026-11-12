@@ -28,8 +28,8 @@ repository's own and were deleted; the history is in git.
 
 ## What it reads
 
-* **Schema:** `schemas/pipeline.schema.json`, versions **1.0 to 1.10**. Versions
-  compare as numbers (`1.10` is newer than `1.9`). `etl_engine/repository.py`
+* **Schema:** `schemas/pipeline.schema.json`, versions **1.0 to 1.11**. Versions
+  compare as numbers (`1.11` is newer than `1.10`, which is newer than `1.9`). `etl_engine/repository.py`
   is the one place that knows where the schema and registries are
   (`ETL_ENGINE_SCHEMAS` overrides the directory for a container).
 * **Registry:** `schemas/transform-registry.spark.json` (Spark's own function
@@ -42,7 +42,7 @@ repository's own and were deleted; the history is in git.
   What this engine leaves out on purpose (nondeterministic and session-dependent
   functions, anything that takes a lambda) is explained in ADR 0002.
 
-## Contract 1.6 to 1.10
+## Contract 1.6 to 1.11
 
 | Version | Feature | Here |
 |---|---|---|
@@ -58,6 +58,7 @@ repository's own and were deleted; the history is in git.
 | 1.8 | target `guarantees` | implemented: `replayable`, `no-delete-files` from the load; `exact-numbers` from the schema, before the first write |
 | 1.9 | `cdc` source | **refused** `CDC_REQUIRES_SERVE`: a cdc block runs under `snook-etl serve`, not on Spark |
 | 1.10 | target `maintenance` | **refused** `MAINTENANCE_NEEDS_CDC` (or with its stream, `CDC_REQUIRES_SERVE`); maintain Iceberg tables with Iceberg's procedures |
+| 1.11 | block `preserveOrder` | accepted, no effect: Spark does not keep input order through a window in either setting |
 
 A generator and a window function in one block are refused on both engines
 (`GENERATOR_WITH_WINDOW`).

@@ -1951,3 +1951,68 @@ gigabyte, which is the scan's read-ahead on 48 threads against a 10,606-row answ
 default (5M) the thresholds equal the document's literals and the gate is MATCH, run at
 50M DuckDB keeps a hundred times as many rows and the gate says so. The harness passes the
 default.
+
+## Fifteenth round: a window block's row order becomes a choice
+
+The fourteenth round ended with one shape above DuckDB on memory, window_wide, and named
+the reason: DuckDB writes a window's rows in partition order, this engine kept the order
+they were read in, and keeping it means every row's answers wait in memory for the rows
+read before it. Contract 1.11 makes that a field of the block, `preserveOrder`, off by
+default.
+
+**Off (the default).** The plan is built once over the collected frame. It is then cut
+into runs of whole partitions of about 131,072 rows (`SNOOK_WINDOW_ORDERED_ROWS`); a piece's
+rows are gathered, answered, filtered and projected together on one core and handed on, in
+the plan's order, with about as many pieces in flight as there are workers. The rows leave
+grouped by partition. Nothing holds answers for the whole frame.
+
+**On.** The path the fourteenth round measured: the whole frame is answered, by chunk, and
+the rows leave as they were read.
+
+The setting has no effect, and the rows keep their input order, where the block takes the
+two-pass read (a replayable source, a computed column and a filter on the window: everything
+and join_window_agg here), where its window columns do not share one OVER clause, or where
+a partition is larger than 1,048,576 rows (`SNOOK_WINDOW_ORDERED_MAX_PART`): a piece is never
+less than a partition, and past that size the input-ordered path spreads one partition's
+evaluation over the cores, which a piece does not.
+
+**Measured** on the development laptop (12 cores, not a quiet machine), window_wide, the
+same 803,141 output rows in both settings:
+
+| rows | setting | time, reps after warm-up | peak RSS, one run per process | live heap at the peak |
+|---|---|---:|---:|---:|
+| 5M | off | 116 to 127 ms | – | – |
+| 5M | on | 114 to 117 ms | – | – |
+| 10M | off | 209 to 218 ms | 1.39 to 1.41 GB | 513 MB |
+| 10M | on | 218 to 223 ms | 1.84 to 2.38 GB | 889 MB |
+
+At 10M the live heap with the setting off is the collected frame (309 MB: four columns of
+ten million), the plan (50 MB) and the pieces in flight; with it on, the answers for every
+row are added (int32 rankings 346 MB, int64 153 MB). The 50M figures on 48 threads have not
+been measured with the setting off; the fourteenth round's window_wide figures (10.5 GB,
+724 ms) are what `preserveOrder: true` gives.
+
+**What the default costs.**
+
+- Output size. A target written straight from the block gets its rows in partition order.
+  On window_wide at 5M the data files are 13.7 MB against 9.6 MB in input order: the lake's
+  event_id and updated_at rise with the input order and no longer compress as a run, while
+  cust_id now does. It depends on the data; where the file's order matters, set the field.
+- Floating-point aggregates downstream. A sum, average or deviation of doubles taken over
+  the block's rows adds the same values in another order, so its last digit can differ from
+  the input-ordered answer, and between machines of different core counts (the partitions'
+  order follows the worker count). Rows, window answers and exact types are the same.
+  The tests compare the two settings exactly on everything else and to six decimal places
+  on those.
+
+**Found on the way.** The filter after window_wide (`amount_cents - w_lag > 49000`) was
+answered a row at a time in both settings: the integer-arithmetic kernel declined any column
+whose null bitmap stopped at its last null, which is the shape a gathered or appended column
+has. It now pads the bitmap to the batch. Single-threaded, the filter went from 0.36 s to
+0.12 s of the run with the setting off; the first measurement of the new default was 20%
+slower than input order for that reason and for pieces of 32,768 rows, which set up a gather
+and an evaluation four times as often as they needed to.
+
+The PySpark engine accepts the field and ignores it: Spark keeps no input order through a
+window in either setting. The editor shows it as "Preserve input order" on a block with a
+window column.

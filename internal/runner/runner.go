@@ -383,24 +383,59 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			// else in the block is a function of one row, so it runs a morsel
 			// at a time on every core and streams on to whatever reads the
 			// block, rather than being materialised for all rows at once.
-			batches, winAt, err := p.windowBatches(raw, windowChunkRows)
-			if err != nil {
-				return fail(res, started, "PROJECTION_FAILED", "", err)
+			//
+			// A block that does not ask for its input order is answered a run
+			// of window partitions at a time: a piece's rows are gathered,
+			// answered, filtered and projected together and handed on, so no
+			// row's answers wait for the rows read before it. The rows leave
+			// grouped by partition. preserveOrder, or a block that cannot be
+			// answered that way, answers the whole frame first and hands the
+			// rows on as they were read.
+			var winAt map[int]int
+			var piece func(c int) (*frame.Frame, error)
+			pieces := 0
+			if !b.PreserveOrder {
+				var ok bool
+				piece, pieces, winAt, ok, err = p.windowOrdered(raw, windowOrderedRows)
+				if err != nil {
+					return fail(res, started, "PROJECTION_FAILED", "", err)
+				}
+				if !ok {
+					piece = nil
+				}
+			}
+			var batches frame.Stream
+			if piece == nil {
+				batches, winAt, err = p.windowBatches(raw, windowChunkRows)
+				if err != nil {
+					return fail(res, started, "PROJECTION_FAILED", "", err)
+				}
 			}
 			early, earlyIndex := p.earlyFilters(wanted, winAt)
-			n = streaming(p.fields, parallelMap(batches, projectWorkers(),
-				func(batch *frame.Frame) (*frame.Frame, error) {
-					if len(early) > 0 {
-						var err error
-						if batch, err = predicate.KeepRows(batch, early, earlyIndex); err != nil {
+			project := func(batch *frame.Frame) (*frame.Frame, error) {
+				if len(early) > 0 {
+					var err error
+					if batch, err = predicate.KeepRows(batch, early, earlyIndex); err != nil {
+						return nil, err
+					}
+					if batch.NumRows() == 0 {
+						return frame.NewSized(p.fields, 0), nil
+					}
+				}
+				return p.applyWindowed(batch, winAt, 1)
+			}
+			if piece != nil {
+				n = streaming(p.fields, parallelPieces(pieces, projectWorkers(),
+					func(c int) (*frame.Frame, error) {
+						batch, err := piece(c)
+						if err != nil {
 							return nil, err
 						}
-						if batch.NumRows() == 0 {
-							return frame.NewSized(p.fields, 0), nil
-						}
-					}
-					return p.applyWindowed(batch, winAt, 1)
-				}))
+						return project(batch)
+					}))
+			} else {
+				n = streaming(p.fields, parallelMap(batches, projectWorkers(), project))
+			}
 		} else {
 			fields, batches, err := blockStream(src.Fields, src.Batches, b, gp)
 			if err != nil {

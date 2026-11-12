@@ -33,6 +33,7 @@ import {
   outputColumns,
   preGroupColumns,
   producedColumns,
+  hasWindowColumn,
   targetsOf,
   type Aggregate,
   type Block,
@@ -516,6 +517,29 @@ const SourceSection = ({ block, dispatch }: SourceSectionProps) => {
           </span>
         </label>
       </div>
+      {(hasWindowColumn(block) || block.preserveOrder === true) && (
+        <div className="field-row">
+          <label>Preserve input order</label>
+          <label className="inline-check">
+            <input
+              className="check"
+              type="checkbox"
+              checked={block.preserveOrder === true}
+              onChange={(event) =>
+                dispatch({
+                  type: 'setPreserveOrder',
+                  block: block.name,
+                  preserveOrder: event.target.checked,
+                })
+              }
+            />
+            <span className="hint" style={{ margin: 0 }}>
+              Off: rows may leave this block grouped by window partition, which uses less memory.
+              On: rows keep the order they were read.
+            </span>
+          </label>
+        </div>
+      )}
 
       <p className="hint">
         {isTableSource(source)

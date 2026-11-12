@@ -95,7 +95,7 @@ def validate_semantics(
     )
 
 
-# --- contract versions 1.6 to 1.10 --------------------------------------------
+# --- contract versions 1.6 to 1.11 --------------------------------------------
 #
 # What each version unlocks is either implemented natively in Spark (block
 # `generator`, `limit`, `filters`, aggregate `args` and `distinct`, window
@@ -153,6 +153,8 @@ def _check_contract_features(pipeline: PipelineDefinition, errors: ErrorAccumula
                     "A limit reads a positive number of rows; {} reads nothing.".format(block.limit),
                     limit=block.limit,
                 )
+        if block.preserve_order:
+            _undeclared(pipeline, errors, "1.11", base + pointer("preserveOrder"), "A block's preserveOrder")
         for position, column in enumerate(block.columns):
             for code, message, details in window_problems(column):
                 errors.add(

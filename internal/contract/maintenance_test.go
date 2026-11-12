@@ -128,12 +128,12 @@ func TestTheSchemaDescribesMaintenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	re := regexp.MustCompile(whole.Properties.Version.Pattern)
-	for _, v := range []string{"1.0", "1.9", "1.10"} {
+	for _, v := range []string{"1.0", "1.9", "1.10", "1.11"} {
 		if !re.MatchString(v) {
 			t.Errorf("the schema's version pattern rejects %s", v)
 		}
 	}
-	if re.MatchString("1.11") || re.MatchString("1.100") {
+	if re.MatchString("1.12") || re.MatchString("1.100") {
 		t.Error("the schema's version pattern accepts a version that does not exist")
 	}
 	var m json.RawMessage

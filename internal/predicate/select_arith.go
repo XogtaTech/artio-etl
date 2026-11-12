@@ -68,7 +68,7 @@ func unionNulls(a, b []uint64) []uint64 {
 	case b == nil:
 		return a
 	}
-	u := make([]uint64, len(a))
+	u := make([]uint64, min(len(a), len(b)))
 	for i := range u {
 		u[i] = a[i] | b[i]
 	}
@@ -106,8 +106,13 @@ func (e *arithEval) operand(v valueNode) (intOperand, bool) {
 			return intOperand{}, false
 		}
 		d := col.Data()
-		if len(d.Fixed) != e.n || (d.Nulls != nil && len(d.Nulls) < (e.n+63)/64) {
+		if len(d.Fixed) != e.n {
 			return intOperand{}, false
+		}
+		// A bitmap grown only as far as its last null is padded to the batch,
+		// a word per 64 rows: the kernels read it without a length check.
+		if d.Nulls != nil {
+			d = d.WithFullNulls(e.n)
 		}
 		return intOperand{vals: d.Fixed, nulls: d.Nulls}, true
 	case *arithNode:

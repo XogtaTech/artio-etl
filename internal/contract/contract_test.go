@@ -96,6 +96,39 @@ func TestNewFeaturesDeclareTheVersionThatIntroducedThem(t *testing.T) {
 	}
 }
 
+// Asking a window block to keep its input order needs 1.11: an engine that
+// predates the field would hand the rows on in whatever order it likes.
+func TestPreserveOrderNeedsVersion111(t *testing.T) {
+	with := func(version, field string) string {
+		raw := strings.Replace(validDoc, `"version": "1.0"`, `"version": "`+version+`"`, 1)
+		return strings.Replace(raw,
+			`"columns": [{"name": "id", "type": "int"}]`,
+			`"columns": [{"name": "id", "type": "int"}]`+field, 1)
+	}
+	d, err := Parse([]byte(with("1.11", `, "preserveOrder": true`)))
+	if err != nil {
+		t.Fatalf("preserveOrder at 1.11 was refused: %v", err)
+	}
+	if !d.Pipeline.Blocks[0].PreserveOrder {
+		t.Error("preserveOrder did not parse onto the block")
+	}
+	_, err = Parse([]byte(with("1.10", `, "preserveOrder": true`)))
+	if err == nil || !strings.Contains(err.Error(), "UNDECLARED_FEATURE") ||
+		!strings.Contains(err.Error(), "/blocks/0/preserveOrder") || !strings.Contains(err.Error(), "1.11") {
+		t.Errorf("preserveOrder at 1.10: %v, want UNDECLARED_FEATURE at the field naming 1.11", err)
+	}
+	// Saying false is saying nothing, at any version; and so is leaving it out.
+	for _, field := range []string{`, "preserveOrder": false`, ``} {
+		d, err := Parse([]byte(with("1.0", field)))
+		if err != nil {
+			t.Fatalf("a 1.0 document with %q: %v", field, err)
+		}
+		if d.Pipeline.Blocks[0].PreserveOrder {
+			t.Errorf("%q parsed as true", field)
+		}
+	}
+}
+
 // The ladder is read in full. Iceberg sources need 1.5, and refusing that
 // version made every Iceberg pipeline unrunnable here even though the engine
 // reads them; what it cannot honour is refused by name instead.

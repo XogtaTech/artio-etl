@@ -122,7 +122,16 @@ export interface Block {
   when?: Guard
   /** Pushed into the read: a snapshot table's day, a status the source can prune by. */
   filters?: string[]
+  /**
+   * 1.11. Only meaningful with a window column: true keeps rows in the order they
+   * were read; absent lets the Go engine emit them in window-partition order.
+   */
+  preserveOrder?: boolean
 }
+
+/** Whether any column of the block runs a window function. */
+export const hasWindowColumn = (block: Block): boolean =>
+  (block.columns ?? []).some((column) => column.transform?.window !== undefined)
 
 export interface Aggregate {
   /** A column the node produces *before* grouping. */
@@ -280,9 +289,12 @@ export interface PipelineBody {
   targets: Target[]
 }
 
+/** The versions this editor claims; 1.11 is a block's `preserveOrder`. */
+export type ContractVersion = '1.0' | '1.1' | '1.2' | '1.3' | '1.4' | '1.11'
+
 export interface PipelineDocument {
   /** 1.1 `quality`, 1.2 `when`, 1.3 `passthrough`, 1.4 grouping (ADR 0008). Table sources are ungated in both engines' contracts. */
-  version: '1.0' | '1.1' | '1.2' | '1.3' | '1.4'
+  version: ContractVersion
   pipeline: PipelineBody
 }
 
@@ -397,10 +409,9 @@ export const ruleNames = (quality?: Quality): string[] => [
  * Table sources (iceberg, delta) are deliberately absent: both engines accept
  * them at every declared version, so naming one does not raise the floor.
  */
-export const requiredVersion = (
-  document: PipelineDocument,
-): '1.0' | '1.1' | '1.2' | '1.3' | '1.4' => {
+export const requiredVersion = (document: PipelineDocument): ContractVersion => {
   const body = document.pipeline
+  if (body.blocks.some((block) => block.preserveOrder === true)) return '1.11'
   if ((body.joins ?? []).some(isAggregating)) return '1.4'
   if ((body.joins ?? []).some((join) => join.type === 'passthrough')) return '1.3'
   const usesGuards =

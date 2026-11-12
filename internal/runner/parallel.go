@@ -206,3 +206,77 @@ func parallelMapOf[T any](s frame.Stream, workers int, fn func(*frame.Frame) (T,
 		}
 	}
 }
+
+// parallelPieces is parallelMap for a stage that makes its own input: fn(i)
+// builds piece i of n, on a pool of workers, and the pieces are yielded in
+// order. About as many pieces as there are workers are being built or waiting
+// to be taken (a piece is a larger thing than a batch, so the bound is half
+// parallelMap's), and an error ends the stream after the pieces before it.
+func parallelPieces(n, workers int, fn func(i int) (*frame.Frame, error)) frame.Stream {
+	if workers <= 1 || n <= 1 {
+		return func(yield func(*frame.Frame, error) bool) {
+			for i := 0; i < n; i++ {
+				out, err := fn(i)
+				if err != nil {
+					yield(nil, err)
+					return
+				}
+				if !yield(out, nil) {
+					return
+				}
+			}
+		}
+	}
+	return func(yield func(*frame.Frame, error) bool) {
+		type done struct {
+			out *frame.Frame
+			err error
+		}
+		// A piece is promised, in order, before it is started; the consumer
+		// takes the promises in that order. The promises' queue is the bound
+		// on what is in flight, the pool's width the bound on what is running.
+		promised := make(chan chan done, workers)
+		running := make(chan struct{}, workers)
+		quit := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer close(promised)
+			for i := 0; i < n; i++ {
+				ch := make(chan done, 1)
+				select {
+				case promised <- ch:
+				case <-quit:
+					return
+				}
+				select {
+				case running <- struct{}{}:
+				case <-quit:
+					return
+				}
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+					defer func() { <-running }()
+					out, err := fn(i)
+					ch <- done{out, err}
+				}(i)
+			}
+		}()
+		defer func() {
+			close(quit)
+			wg.Wait()
+		}()
+		for ch := range promised {
+			d := <-ch
+			if d.err != nil {
+				yield(nil, d.err)
+				return
+			}
+			if !yield(d.out, nil) {
+				return
+			}
+		}
+	}
+}

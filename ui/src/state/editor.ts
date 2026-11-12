@@ -54,6 +54,7 @@ export type EditorAction =
   | { type: 'removeNode'; name: string }
   | { type: 'setSource'; block: string; source: Source }
   | { type: 'setCache'; block: string; cache: boolean }
+  | { type: 'setPreserveOrder'; block: string; preserveOrder: boolean }
   | { type: 'setColumn'; block: string; index: number; column: Column }
   | { type: 'addColumn'; block: string }
   | { type: 'removeColumn'; block: string; index: number }
@@ -314,6 +315,22 @@ export const editorReducer = (state: EditorState, action: EditorAction): EditorS
         blocks: pipeline.blocks.map((block) =>
           block.name === action.block ? { ...block, source: action.source } : block,
         ),
+      })
+      return {
+        ...next,
+        document: { ...next.document, version: requiredVersion(next.document) },
+      }
+    }
+
+    case 'setPreserveOrder': {
+      // Absent is the default (false); `true` is the only value written, and it
+      // needs 1.11, so the document claims it and drops back when cleared.
+      const next = withPipeline(state, {
+        blocks: pipeline.blocks.map((block) => {
+          if (block.name !== action.block) return block
+          const { preserveOrder: _drop, ...rest } = block
+          return action.preserveOrder ? { ...rest, preserveOrder: true } : rest
+        }),
       })
       return {
         ...next,

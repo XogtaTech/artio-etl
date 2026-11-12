@@ -29,7 +29,7 @@ already happened; it has not kept a promise about the next one.
 
 ### window functions
 
-- **Supported:** 16: the ranking family, the navigational three, ntile, and sum, avg, count, min, max over a window
+- **Supported:** 16: the ranking family, the navigational three, ntile, and sum, avg, count, min, max over a window. The answers do not depend on the order the block's rows leave in; that order is the block's `preserveOrder` (contract 1.11): off, the default, the rows may leave grouped by window partition, which holds less memory; on, they leave in the order they were read
 - **Outside:** a window function outside that set is refused at plan time
 - **Held by:** refused
 

@@ -774,12 +774,22 @@ of the former `etl-engine` repository, commit `0203da0`) and reads this
 repository's `schemas/pipeline.schema.json`, so the sentences about a decision
 "for both engines together" are decisions for one schema.
 
-- It reads versions 1.0 to 1.10, comparing them as numbers. The `^1\.[0-7]$`
+- It reads versions 1.0 to 1.11, comparing them as numbers. The `^1\.[0-7]$`
   caveat above was the same bug in the other direction.
 - What it does with 1.6 to 1.10 is the table in `pyspark/README.md`: generators,
   `limit`, `filters`, windows, aggregate arguments and DISTINCT natively;
   a `cdc` source, `maintenance`, `withinGroup` and scd2 deletes by absence
   refused by name (deletes by event are implemented since the Iceberg differential below), with this engine's codes.
+- A block's `preserveOrder` (1.11) is accepted and changes nothing there: Spark
+  hands a window's rows on in its own partition order in either setting. In this
+  engine it decides the order a window block's rows leave in (off, the default:
+  grouped by window partition; on: as read). The rows and the window answers are
+  the same either way. What can differ is a floating-point aggregate taken
+  downstream of the block (a sum, average or deviation of doubles): it adds the
+  same values in a different order, so its last digit can differ between the two
+  settings, and with `preserveOrder` off between machines of different core
+  counts, since the partitions' order follows the worker count. Spark has the
+  same property. Exact types (integers, decimals) are not affected.
 - `scripts/engine_diff.py` is the proof that the two agree: 19 documents, run
   through both, compared row for row. The divergences it found are written up in
   the findings section of `scripts/engine_diff_known.json`'s entries and below.

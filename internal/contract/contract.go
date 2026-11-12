@@ -90,6 +90,14 @@ type Block struct {
 	Generator *Generator    `json:"generator,omitempty"`
 	When      *guards.Guard `json:"when,omitempty"`
 	Quality   *quality.Spec `json:"quality,omitempty"`
+	// PreserveOrder asks a block with window columns to hand its rows on in
+	// the order they were read. Left out, the rows may leave grouped by
+	// window partition instead, which is what lets the engine answer the
+	// windows a run of partitions at a time and hold no row's answers past
+	// its own piece; the values are the same either way. Declaring it needs
+	// version 1.11. A block with no window column streams in the order it
+	// reads whatever this says.
+	PreserveOrder bool `json:"preserveOrder,omitempty"`
 }
 
 // Generator is one row-expanding function over one of the block's projected
@@ -517,7 +525,8 @@ func Parse(raw []byte) (*Document, error) {
 // The ladder, which the shared schema states: 1.1 quality, 1.2 when, 1.3 a
 // passthrough join, 1.4 groupBy/aggregates on a join, 1.5 Iceberg or Delta
 // sources, 1.6 an scd2 load declaring how deletes arrive, 1.7 aggregate
-// arguments, DISTINCT, a block limit and a block generator, 1.8 target guarantees, 1.9 a `cdc` source, 1.10 target `maintenance`.
+// arguments, DISTINCT, a block limit and a block generator, 1.8 target guarantees, 1.9 a `cdc` source, 1.10 target `maintenance`,
+// 1.11 a block's `preserveOrder`.
 //
 // Every one of them is READ. A version this engine could not read at all would
 // refuse an Iceberg pipeline outright — Iceberg sources need 1.5, and this
@@ -529,6 +538,7 @@ func Parse(raw []byte) (*Document, error) {
 var supportedVersions = map[string]bool{
 	"1.0": true, "1.1": true, "1.2": true, "1.3": true, "1.4": true,
 	"1.5": true, "1.6": true, "1.7": true, "1.8": true, "1.9": true, "1.10": true,
+	"1.11": true,
 }
 
 // Validate checks the document's structure, returning the first typed error.
@@ -553,6 +563,12 @@ func (d *Document) Validate() error {
 		if b.Limit != nil && versionBefore(d.Version, "1.7") {
 			return errAt("UNDECLARED_FEATURE", ptr+"/limit",
 				"a block limit needs version 1.7; this document declares %s", d.Version)
+		}
+		// An engine that predates the field would not know the order was
+		// asked for.
+		if b.PreserveOrder && versionBefore(d.Version, "1.11") {
+			return errAt("UNDECLARED_FEATURE", ptr+"/preserveOrder",
+				"a block's preserveOrder needs version 1.11; this document declares %s", d.Version)
 		}
 		if b.Limit != nil && *b.Limit <= 0 {
 			return errAt("INVALID_LIMIT", ptr+"/limit",

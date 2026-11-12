@@ -570,7 +570,7 @@ written there.
 [`pyspark/`](pyspark/) is the PySpark engine, brought in from its own repository
 (a subtree of `etl-engine`, commit `0203da0`) so that one repository holds one
 schema. Both engines validate against `schemas/pipeline.schema.json` at version
-1.10 and run the same document:
+1.11 and run the same document:
 
 ```bash
 pyspark/.venv/bin/python scripts/engine_diff.py
@@ -590,7 +590,8 @@ runtime exists for Spark 4.2 on a dev machine); everything between is the engine
 What each engine does with a feature the other has: the PySpark engine
 refuses a `cdc` source (`CDC_REQUIRES_SERVE`), target `maintenance`, and scd2
 deletes by event or absence, by name and with this engine's codes; it implements
-the rest of versions 1.6 to 1.10 natively. Its table is in
+the rest of versions 1.6 to 1.10 natively, and accepts a block's `preserveOrder`
+(1.11) with no effect, since Spark keeps no input order through a window. Its table is in
 [`pyspark/README.md`](pyspark/README.md). Its registry is Spark's own catalog;
 `schemas/transform-registry.json`, generated from this engine's function table,
 is what the editor offers. The engine's design documents are in

@@ -10,4 +10,4 @@ Design and development documentation of the PySpark engine (`../../pyspark/`), m
 Future design docs (UI mockup notes, transform vocabulary docs) also live here. Anything that explains *why* the system is shaped the way it is belongs in this folder; anything executable belongs elsewhere.
 
 
-The schema these documents describe is `../../schemas/pipeline.schema.json`, now at version 1.10 and shared with the Go engine; where this folder says "1.5" or "the v1 contract", read `../../schemas/README.md` for what has been added since.
+The schema these documents describe is `../../schemas/pipeline.schema.json`, now at version 1.11 and shared with the Go engine; where this folder says "1.5" or "the v1 contract", read `../../schemas/README.md` for what has been added since.
