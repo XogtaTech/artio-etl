@@ -1896,6 +1896,57 @@ order; a partition-ordered output would change the row order a reader sees and i
 lightly. The scalar shapes hold about 50 GB because every one of their 50M rows is output: the
 writers' row groups in flight across twelve writers and the batches between.
 
+**The third pass: on par** (`5a4b559`, `dbc51d8`, `9b0edb6`). The question put was whether the
+engine could hold what DuckDB and Polars hold, keeping its output in input order. Where the
+two hold less: DuckDB's window emits in partition order (hash partition, sort, stream each
+partition out; its window_wide output begins at customer 585, 588, 656) and never holds the
+input-ordered frame, with 2,048-row vectors under backpressure and exact freeing; Polars keeps
+input order (`WINDOW maintain_order: true`) and holds frame and answers as this engine does,
+10.6 GB, which is the data with no headroom. This engine's live set was the same size as
+Polars' and the resident set two to three times it.
+
+1. *The kept-row read.* A read told which rows to keep reads every column late, the filters'
+   own included, for the kept rows, and runs the filters over that frame; in batches of 65,536
+   rows (131,072: everything 20.2 GB at 1,622 ms; 65,536: 11.0 GB at 1,825; 32,768: 10.1 GB at
+   2,476).
+2. *Collect at phase boundaries* (`memory.Reclaim`): after the window plan is built, after the
+   interleaved buffers are split, after the batches are collected, and at the start of a run,
+   when a gigabyte or more has accumulated since the last collection. A collection costs 50 to
+   70 ms on this box and buys the garbage back before the next phase allocates on top of it:
+   window_wide 30 to 13 GB; at every boundary unconditionally join_window_agg went 478 to 688
+   ms, with the floor 538.
+3. *Answers by chunk, built when the batch is.* The fused pass lays its interleaved buffers out
+   in chunks of 131,072 rows and splits them a chunk at a time; a window block streams its
+   frame a chunk at a time and each batch's answer columns are built when the batch is, so what
+   is held past the computation is the chunks still to come. The integer rankings stay int32
+   until their column is built. window_wide's live heap at the peak went from 8.1 to 4.8 GB and
+   the shape got faster, 780 to 702 ms (one split pass per chunk instead of one over the whole).
+4. *One in-flight place per thread* in the scan, now that the kept-row read holds little per
+   batch: level on time over eight shapes, explode_agg 8.4 to 5.2 GB, scalar_wide 55 to 49.
+
+Direct writes in the fused pass (each answer into its own column, no interleave) were measured
+and are a switch: 7% slower and no smaller at the peak. GOGC 150 was measured on the final
+build: quality_gate 14.0 to 11.7 GB and scalar_wide 55 to 44 for everything 14% slower; 200
+stays.
+
+**Final, this box, 50M rows, four reps in one process, peak RSS / best timed rep:**
+
+| shape | round start | final | DuckDB | Polars |
+|---|---:|---:|---:|---:|
+| everything | 74.2 GB / 1,805 ms | **10.7 GB** / 1,831 ms | 14.1 GB / 1,943 ms | – |
+| window_wide | 31.8 GB / 737 ms | **10.5 GB** / 724 ms | 4.2 GB / 703 ms | 10.6 GB / 2,406 ms |
+| join_window_agg | 15.0 GB / 471 ms | **5.5 GB** / 556 ms | 9.0 GB / 348 ms | 3.7 GB / 250 ms |
+| quality_gate | 24.2 GB / 806 ms | **13.5 GB** / 904 ms | 13.2 GB / 2,093 ms | 10.0 GB / 542 ms |
+| filter_heavy | 2.3 GB / 52 ms | **1.6 GB** / 48 ms | 0.5 GB / 65 ms | 1.6 GB / 93 ms |
+| scalar_wide | 83.7 GB / 9,234 ms | **48.7 GB** / 10,161 ms | 102.1 GB / 25,298 ms | 83.3 GB / 12,476 ms |
+| aggregate_wide | 18.5 GB / 924 ms | **9.2 GB** / 1,087 ms | 8.0 GB / 1,362 ms | 12.2 GB / 1,346 ms |
+| explode_agg | 12.3 GB / 714 ms | **5.2 GB** / 660 ms | 7.2 GB / 436 ms | 6.2 GB / 608 ms |
+
+One run in a process of its own: window_wide 9.6 GB, everything 9.4 to 10.4 GB,
+join_window_agg 4.7 GB. The DuckDB gate is MATCH on every shape after every change. What
+remains above DuckDB is window_wide (its partition-ordered output) and filter_heavy's
+gigabyte, which is the scan's read-ahead on 48 threads against a 10,606-row answer.
+
 **Caveat.** The DuckDB script derives filter_heavy's thresholds from `--rows`; run at the
 default (5M) the thresholds equal the document's literals and the gate is MATCH, run at
 50M DuckDB keeps a hundred times as many rows and the gate says so. The harness passes the
