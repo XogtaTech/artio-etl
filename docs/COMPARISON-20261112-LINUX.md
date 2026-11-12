@@ -54,7 +54,11 @@ process. The Postgres shapes read the 50M-row table in a local Postgres 16 conta
 | ebcdic_ingest, single stage | **4.3** | step 2: 10.3 | step 2: 26.8 |
 
 At the start of the round the Go engine held 74 GB on everything, 84 GB on scalar_wide
-and 92 GB on scalar_extra on this box. window_wide's resident set lands at 16 or at
+and 92 GB on scalar_extra on this box. The harness runs four reps of a shape in one
+process and the figure is the maximum over them; for the Go engine that includes the
+previous rep's frames until the collector reclaims them (DuckDB and Polars free theirs
+at once). One rep in a process of its own, measured twice: window_wide 12.5 and 12.6 GB,
+everything 14.8 and 18.5 GB. window_wide's resident set lands at 16 or at
 30 to 34 GB from run to run, depending on where a collection falls against the window
 pass that allocates its eleven answer columns at once; this run landed high.
 
