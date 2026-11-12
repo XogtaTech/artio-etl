@@ -92,6 +92,13 @@ func (c countingFile) ReadAt(p []byte, off int64) (int, error) {
 // can make batches smaller than a row group.
 var fastBatchRows = envInt("SNOOK_FAST_BATCH_ROWS", 1<<17)
 
+// fastKeepBatchRows is the batch for a read told which rows to keep
+// (ReadOptions.Keep): such a read decodes little per batch, so a smaller
+// batch bounds the rows in flight at half for little cost. Measured on
+// everything at 50M (fourteenth round): 131,072 rows 20.2 GB at 1,622 ms,
+// 65,536 11.0 GB at 1,825 ms, 32,768 10.1 GB at 2,476 ms.
+var fastKeepBatchRows = envInt("SNOOK_FAST_KEEP_BATCH_ROWS", 1<<16)
+
 const (
 	// fastAhead is how many decoded batches of one row group may be waiting
 	// for conversion and delivery; fastChan how many converted ones a unit
@@ -513,7 +520,7 @@ func (s *fastScan) plan(ctx context.Context, t icetable.FileScanTask) (*taskUnit
 		f.Close()
 		return nil, false, nil
 	}
-	fr, err := pqarrow.NewFileReader(rdr, pqarrow.ArrowReadProperties{Parallel: true, BatchSize: int64(fastBatchRows)}, memory.DefaultAllocator)
+	fr, err := pqarrow.NewFileReader(rdr, pqarrow.ArrowReadProperties{Parallel: true, BatchSize: int64(s.batchRows())}, memory.DefaultAllocator)
 	if err != nil {
 		rdr.Close()
 		return nil, false, nil
@@ -630,7 +637,12 @@ func (s *fastScan) leafColumns(fr *pqarrow.FileReader, rdr *file.Reader) (fileCo
 			return out, false
 		}
 		out.byID[pf.ID] = leaf.ColIndex
-		if lateScan && len(s.exprs) > 0 && !filterPos[i] {
+		// A column no filter reads is read late, for the surviving rows
+		// only. When the caller has named the rows to keep (ReadOptions.Keep)
+		// the filter columns go late too: the kept rows are known before any
+		// column is decoded, so every column is read for them alone and the
+		// filters run over that small frame afterwards (lateFrame).
+		if lateScan && (len(s.exprs) > 0 && !filterPos[i] || s.keepRows != nil) {
 			if k := lateKindOf(rdr, leaf.ColIndex, want, s.fields[i]); k != 0 {
 				out.late = append(out.late, lateColumn{pos: i, leaf: leaf.ColIndex, kind: k})
 				continue
@@ -695,7 +707,7 @@ func (s *fastScan) readRowGroup(ctx context.Context, seq int, fr *pqarrow.FileRe
 	}
 	// The batches, each inside one range: every column decodes exactly these,
 	// seeking where one begins past the end of the last.
-	segs := segmentRanges(ranges, fastBatchRows)
+	segs := segmentRanges(ranges, s.batchRows())
 	// One row-group reader for all the columns, so the page index is read once
 	// for the unit and not once per column that seeks.
 	rgr := rdr.RowGroup(rg)
@@ -972,6 +984,15 @@ func (s *fastScan) keep(b *frame.Frame) (*frame.Frame, error) {
 		return b, nil
 	}
 	return predicate.KeepRows(b, s.exprs, s.index)
+}
+
+// batchRows is the rows per batch of this scan: the record reader's and the
+// direct decoders' alike, so every column's batches line up.
+func (s *fastScan) batchRows() int {
+	if s.keepRows != nil {
+		return fastKeepBatchRows
+	}
+	return fastBatchRows
 }
 
 // keepsAny says whether any kept position falls in [base, base+n).

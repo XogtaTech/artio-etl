@@ -31,10 +31,12 @@ package transforms
 import (
 	"fmt"
 	"math"
+	"os"
 	"strings"
 	"sync"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/memory"
 )
 
 // Window is this package's own shape for an OVER clause, deliberately
@@ -51,6 +53,10 @@ type WindowOrder struct {
 	Column string
 	Desc   bool
 }
+
+// windowDirect makes the fused pass write each answer into its own column
+// (see fusedPass).
+var windowDirect = os.Getenv("SNOOK_WINDOW_DIRECT") == "1"
 
 // windowNames are the registered window functions.
 //
@@ -266,9 +272,15 @@ func ComputeWindowColumns(
 		}
 		groups[t.pl] = append(groups[t.pl], t)
 	}
+	// The plan's scratch (the scatter's records, hashes and bucket tables)
+	// is garbage once the plan stands; collect before the answers are laid
+	// out, and again once the interleaved buffers are split and the answers
+	// are what remains.
+	memory.Reclaim()
 	for _, pl := range order {
 		pl.fusedPass(groups[pl], workers)
 	}
+	memory.Reclaim()
 	// The gathers and aggregates are independent of one another, and each is
 	// random reads from its owner column: run back to back they measured 20 ms
 	// for five navigation columns of window_wide, overlapped they hide each
@@ -288,6 +300,7 @@ func ComputeWindowColumns(
 			return nil, err
 		}
 	}
+	memory.Reclaim()
 	return outs, nil
 }
 
@@ -306,20 +319,41 @@ func (pl *winPlan) fusedPass(ts []*winTask, workers int) {
 			rks = append(rks, t)
 		}
 	}
+	// Every answer of a kind goes into one interleaved buffer that a second
+	// pass splits, or each straight into its own column. The interleaved
+	// form puts a row's answers on one cache line, so the scatter by perm
+	// misses once per row rather than once per answer; the split costs a
+	// pass and, while it runs, a second copy of every answer. Measured at
+	// 50M rows on 48 threads (fourteenth round) the direct form was 7%
+	// slower on window_wide and no smaller at the peak, since the answers
+	// are held to the end either way; interleaved stays the default and
+	// SNOOK_WINDOW_DIRECT=1 is the other.
+	direct := windowDirect
 	var rbuf []int64
 	var nbuf []int32
-	if len(rks) > 0 {
-		rbuf = make([]int64, n*len(rks))
-	}
-	if len(navs) > 0 {
-		nbuf = make([]int32, n*len(navs))
-	}
 	evs := make([]partEval, 0, len(ts))
-	for i, t := range rks {
-		evs = append(evs, pl.rankingEval(t.call.Fn, t.wa, rbuf, len(rks), i))
-	}
-	for i, t := range navs {
-		evs = append(evs, pl.navigateEval(t.call, t.wa, &t.ot, nbuf, len(navs), i))
+	if direct {
+		for _, t := range rks {
+			t.rk = make([]int64, n)
+			evs = append(evs, pl.rankingEval(t.call.Fn, t.wa, t.rk, 1, 0))
+		}
+		for _, t := range navs {
+			t.idx = make([]int32, n)
+			evs = append(evs, pl.navigateEval(t.call, t.wa, &t.ot, t.idx, 1, 0))
+		}
+	} else {
+		if len(rks) > 0 {
+			rbuf = make([]int64, n*len(rks))
+		}
+		if len(navs) > 0 {
+			nbuf = make([]int32, n*len(navs))
+		}
+		for i, t := range rks {
+			evs = append(evs, pl.rankingEval(t.call.Fn, t.wa, rbuf, len(rks), i))
+		}
+		for i, t := range navs {
+			evs = append(evs, pl.navigateEval(t.call, t.wa, &t.ot, nbuf, len(navs), i))
+		}
 	}
 	if len(evs) == 1 {
 		ev := evs[0]
@@ -336,6 +370,9 @@ func (pl *winPlan) fusedPass(ts []*winTask, workers int) {
 				}
 			}
 		})
+	}
+	if direct {
+		return
 	}
 	if len(rks) == 1 {
 		rks[0].rk = rbuf

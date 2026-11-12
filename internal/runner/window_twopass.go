@@ -8,6 +8,7 @@ import (
 
 	"github.com/xogtatech/snook-etl/internal/contract"
 	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/memory"
 	"github.com/xogtatech/snook-etl/internal/predicate"
 	"github.com/xogtatech/snook-etl/internal/sources"
 	"github.com/xogtatech/snook-etl/internal/transforms"
@@ -210,6 +211,7 @@ func twoPassWindow(
 	if err != nil {
 		return nil, false, err
 	}
+	memory.Reclaim()
 	if nf == nil {
 		nf = frame.New(first.Fields)
 	}

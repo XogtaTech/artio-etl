@@ -365,13 +365,14 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				n = two
 				goto built
 			}
-			raw, err := frame.Collect(src.Batches)
+			raw, err := frame.CollectOwned(src.Batches)
 			if err != nil {
 				return fail(res, started, "READ_FAILED", "", err)
 			}
 			if raw == nil {
 				raw = frame.New(src.Fields)
 			}
+			memory.Reclaim()
 			// The windows are answered once, over the whole frame; everything
 			// else in the block is a function of one row, so it runs a morsel
 			// at a time on every core and streams on to whatever reads the

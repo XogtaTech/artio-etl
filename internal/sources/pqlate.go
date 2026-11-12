@@ -504,30 +504,41 @@ func (s *fastScan) lateFrame(ctx context.Context, st *lateScanState, rec arrow.R
 	for k, pos := range st.eagerPos {
 		eager[k] = cols[pos]
 	}
-	ef := frame.NewFromColumns(st.fields, eager)
-	sel, err := predicate.SelectRows(ef, s.exprs, st.index)
-	if err != nil {
-		close(lb.ready)
-		return nil, err
-	}
-	if keepLocal != nil {
-		// Rows an earlier read named: the late columns are read for the
-		// rows that pass both, which is what the whole arrangement is for.
-		sel = intersectSorted(sel, keepLocal)
+	var sel []int32
+	// With the kept rows named by the caller, the filters' own columns are
+	// late (leafColumns), so the selection is the kept rows and the filters
+	// run over the assembled frame below. Otherwise the filters select over
+	// the eagerly decoded columns here.
+	filtersAfter := keepLocal != nil && s.keepRows != nil
+	if filtersAfter {
+		sel = keepLocal
+	} else {
+		ef := frame.NewFromColumns(st.fields, eager)
+		var err error
+		sel, err = predicate.SelectRows(ef, s.exprs, st.index)
+		if err != nil {
+			close(lb.ready)
+			return nil, err
+		}
+		if keepLocal != nil {
+			// Rows an earlier read named: the late columns are read for
+			// the rows that pass both.
+			sel = intersectSorted(sel, keepLocal)
+		}
 	}
 	lb.sel = sel
 	close(lb.ready)
 	if len(sel) == 0 {
 		return nil, nil
 	}
-	if len(sel) < lb.n {
+	if len(sel) < lb.n && len(eager) > 0 {
 		parts := make([][]frame.GatherPart, len(eager))
 		for c := range parts {
 			parts[c] = []frame.GatherPart{{Src: eager[c], Idx: sel}}
 		}
-		ef = frame.Gather(st.fields, parts, 1)
+		g := frame.Gather(st.fields, parts, 1)
 		for k := range eager {
-			eager[k] = ef.Col(k)
+			eager[k] = g.Col(k)
 		}
 	}
 	for k, pos := range st.eagerPos {
@@ -544,17 +555,23 @@ func (s *fastScan) lateFrame(ctx context.Context, st *lateScanState, rec arrow.R
 			return nil, ctx.Err()
 		}
 	}
+	var out *frame.Frame
 	if !s.positions {
-		return frame.NewFromColumns(s.fields, cols), nil
+		out = frame.NewFromColumns(s.fields, cols)
+	} else {
+		ps := make([]int64, len(sel))
+		for i, r := range sel {
+			ps[i] = base + int64(r)
+		}
+		pc := frame.NewColumn(frame.KindInt, len(sel))
+		pc.AppendFixed(ps, nil)
+		fields := append(append([]frame.Field{}, s.fields...), frame.Field{Name: PositionField, Kind: frame.KindInt})
+		out = frame.NewFromColumns(fields, append(cols, pc))
 	}
-	ps := make([]int64, len(sel))
-	for i, r := range sel {
-		ps[i] = base + int64(r)
+	if filtersAfter && len(s.exprs) > 0 {
+		return predicate.KeepRows(out, s.exprs, s.index)
 	}
-	pc := frame.NewColumn(frame.KindInt, len(sel))
-	pc.AppendFixed(ps, nil)
-	fields := append(append([]frame.Field{}, s.fields...), frame.Field{Name: PositionField, Kind: frame.KindInt})
-	return frame.NewFromColumns(fields, append(cols, pc)), nil
+	return out, nil
 }
 
 // intersectSorted is the rows in both ascending lists.
