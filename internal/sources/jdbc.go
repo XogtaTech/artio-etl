@@ -155,6 +155,18 @@ type ReadOptions struct {
 	// Limit caps the rows this read yields. Pushed into the query where the
 	// dialect can say it, and enforced over the batch stream regardless.
 	Limit int
+	// Positions asks a Replayable read to carry each row's raw position (its
+	// place among every row of the snapshot's files, in read order, before
+	// any filter) as a trailing int column named PositionField, so a caller
+	// can name rows to a later read of the same snapshot. Readers that cannot
+	// replay ignore it.
+	Positions bool
+	// Keep, sorted ascending, are raw positions (as Positions reports them)
+	// of the only rows a Replayable read should yield: a selection decided by
+	// an earlier, narrower read of the same snapshot, applied in the scan so
+	// the columns of the rows not kept are never decoded. Readers that cannot
+	// replay ignore it.
+	Keep []int64
 	// Skip, when it carries a bound, makes an ebcdic file source drop a record
 	// that does not decode instead of failing on it, and counts what it
 	// dropped. It is the caller's choice and not the document's: the PySpark

@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 
@@ -139,22 +140,33 @@ type lateReader struct {
 	cc     file.ColumnChunkReader
 	maxDef int16
 	hint   int
-	defs   []int16
-	ivals  []int64
-	fvals  []float64
-	bvals  []parquet.ByteArray
+	// The decode scratch (defs, the typed value buffers, full) is taken from
+	// a pool for the duration of one read and given back after it, so a
+	// reader waiting for its next batch holds none: with every unit of a
+	// 48-thread scan alive at once, the idle readers' scratch was about a
+	// gigabyte at 50M rows (fourteenth round).
+	*lateScratch
 	// pos is the row of the chunk the next read begins at; pages holds the
 	// first row of each of the chunk's pages (nil without an offset index).
 	pos   int64
 	pages []int64
-	// full is the scratch a scattered selection decodes its whole batch
-	// into. It is reused from batch to batch, so what the column keeps is
-	// the selected rows' bytes alone (compact copies them out); before this
-	// the cells pointed into the whole batch's buffer, and a batch that kept
-	// a fifth of its rows held every byte of every late string column until
-	// the rows were gone.
-	full acc
 }
+
+// lateScratch is what a read decodes through. full is the accumulator a
+// scattered selection decodes its whole batch into, so what the column keeps
+// is the selected rows' bytes alone (compact copies them out); before this
+// the cells pointed into the whole batch's buffer, and a batch that kept a
+// fifth of its rows held every byte of every late string column until the
+// rows were gone.
+type lateScratch struct {
+	defs  []int16
+	ivals []int64
+	fvals []float64
+	bvals []parquet.ByteArray
+	full  acc
+}
+
+var lateScratchPool = sync.Pool{New: func() any { return &lateScratch{} }}
 
 func openLate(rgr *file.RowGroupReader, pages func(leaf int) []int64, lc lateColumn) (*lateReader, error) {
 	cc, err := rgr.Column(lc.leaf)
@@ -224,6 +236,12 @@ func (a *acc) markNull(o int) {
 // begins at row start of the chunk, first moving to the batch's first needed
 // row.
 func (l *lateReader) read(sel []int32, start int64, n int, field frame.Field) (*frame.Column, error) {
+	l.lateScratch = lateScratchPool.Get().(*lateScratch)
+	defer func() {
+		sc := l.lateScratch
+		l.lateScratch = nil
+		lateScratchPool.Put(sc)
+	}()
 	runs := 1
 	for i := 1; i < len(sel); i++ {
 		if sel[i] != sel[i-1]+1 {
@@ -475,7 +493,7 @@ func (s *fastScan) newLateState(late []lateColumn) *lateScanState {
 
 // lateFrame converts a batch's eagerly decoded columns, selects the rows the
 // filters keep, and joins the late columns' rows for them.
-func (s *fastScan) lateFrame(ctx context.Context, st *lateScanState, rec arrow.RecordBatch, nrows int, order []int, strs map[int]strBatch, lb *lateBatch) (*frame.Frame, error) {
+func (s *fastScan) lateFrame(ctx context.Context, st *lateScanState, rec arrow.RecordBatch, nrows int, order []int, strs map[int]strBatch, lb *lateBatch, base int64, keepLocal []int32) (*frame.Frame, error) {
 	lateBatches.Add(1)
 	cols, err := columnsFromRecord(rec, nrows, order, s.fields, strs)
 	if err != nil {
@@ -491,6 +509,11 @@ func (s *fastScan) lateFrame(ctx context.Context, st *lateScanState, rec arrow.R
 	if err != nil {
 		close(lb.ready)
 		return nil, err
+	}
+	if keepLocal != nil {
+		// Rows an earlier read named: the late columns are read for the
+		// rows that pass both, which is what the whole arrangement is for.
+		sel = intersectSorted(sel, keepLocal)
 	}
 	lb.sel = sel
 	close(lb.ready)
@@ -521,5 +544,34 @@ func (s *fastScan) lateFrame(ctx context.Context, st *lateScanState, rec arrow.R
 			return nil, ctx.Err()
 		}
 	}
-	return frame.NewFromColumns(s.fields, cols), nil
+	if !s.positions {
+		return frame.NewFromColumns(s.fields, cols), nil
+	}
+	ps := make([]int64, len(sel))
+	for i, r := range sel {
+		ps[i] = base + int64(r)
+	}
+	pc := frame.NewColumn(frame.KindInt, len(sel))
+	pc.AppendFixed(ps, nil)
+	fields := append(append([]frame.Field{}, s.fields...), frame.Field{Name: PositionField, Kind: frame.KindInt})
+	return frame.NewFromColumns(fields, append(cols, pc)), nil
+}
+
+// intersectSorted is the rows in both ascending lists.
+func intersectSorted(a, b []int32) []int32 {
+	out := make([]int32, 0, min(len(a), len(b)))
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		switch {
+		case a[i] < b[j]:
+			i++
+		case a[i] > b[j]:
+			j++
+		default:
+			out = append(out, a[i])
+			i++
+			j++
+		}
+	}
+	return out
 }

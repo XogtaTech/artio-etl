@@ -203,7 +203,12 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt
 		if fctx == nil {
 			fctx = ctx
 		}
-		st := &Streamed{Fields: fields, Dataset: ds, Batches: fast.stream(fctx), Residual: residual, filtersApplied: true}
+		fast.positions, fast.keepRows = opt.Positions, opt.Keep
+		outFields := fields
+		if opt.Positions {
+			outFields = append(append([]frame.Field{}, fields...), frame.Field{Name: PositionField, Kind: frame.KindInt})
+		}
+		st := &Streamed{Fields: outFields, Dataset: ds, Batches: fast.stream(fctx), Residual: residual, filtersApplied: true}
 		if src.SnapshotID != "" {
 			st.Snapshot, st.Replayable = strings.TrimSpace(src.SnapshotID), true
 		} else if cur := tbl.CurrentSnapshot(); cur != nil {

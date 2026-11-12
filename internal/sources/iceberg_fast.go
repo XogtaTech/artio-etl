@@ -117,8 +117,19 @@ var (
 	// fastInflightPer is the in-flight batches a scan allows per thread, over
 	// every unit together; see fastScan.inflight. Two per thread keeps one
 	// batch converting and one ready on every core.
-	fastInflightPer  = envInt("SNOOK_FAST_INFLIGHT", 2)
-	fastAhead        = envInt("SNOOK_FAST_AHEAD", 4)
+	fastInflightPer = envInt("SNOOK_FAST_INFLIGHT", 2)
+	fastAhead       = envInt("SNOOK_FAST_AHEAD", 4)
+	// fastDecodeAhead is how many batches a direct column decoder may run
+	// ahead of its unit's main loop. The main loop takes an in-flight place
+	// per batch; the decoders do not, so this is what bounds them, and at
+	// one each a unit holds at most two batches of its direct columns that
+	// the gate has not counted (fourteenth round; it was fastAhead, four).
+	fastDecodeAhead = envInt("SNOOK_FAST_DECODE_AHEAD", 1)
+	// fastUnitsAlive is the units a scan keeps alive at once, as a fraction
+	// of the threads: the order channel's capacity, so this many wait their
+	// turn with their readers open and their first batches decoded. Half the
+	// threads; the thirteenth round found a quarter enough to fill them.
+	fastUnitsAlive   = envInt("SNOOK_FAST_UNITS", 0)
 	fastChan         = envInt("SNOOK_FAST_CHAN", 3)
 	fastInitialUnits = envInt("SNOOK_FAST_INIT", initialUnitsFor(runtime.GOMAXPROCS(0)))
 	fastStarveEvery  = envInt("SNOOK_FAST_STARVE", fastStarveEveryDefault)
@@ -164,6 +175,13 @@ type fastScan struct {
 	fs      iceio.IO
 	workers int
 	sem     chan struct{} // bounds the batches being converted at once, across all units
+	// Raw row positions (ReadOptions.Positions and Keep): fileOffset is each
+	// task file's first raw position, from the files' record counts in the
+	// scan's fixed order; a row group's first position is the file's plus
+	// the rows of the groups before it, pruned or not.
+	positions  bool
+	keepRows   []int64
+	fileOffset map[string]int64
 	// inflight bounds the batches decoded and not yet handed to the consumer,
 	// across all units; set by stream for the scan it runs.
 	inflight *inflightGate
@@ -300,7 +318,11 @@ func (s *fastScan) stream(ctx context.Context) frame.Stream {
 					rowGroupsSkipped.Load()-rg0, pagesSkipped.Load()-pg0, bytesRead.Load()-b0)
 			}()
 		}
-		order := make(chan unitChan, s.workers)
+		alive := fastUnitsAlive
+		if alive <= 0 {
+			alive = max(2, s.workers/2)
+		}
+		order := make(chan unitChan, alive)
 		var wg sync.WaitGroup
 		inflight := newInflightGate(fastInflightPer*s.workers + 2)
 		s.inflight = inflight
@@ -505,12 +527,18 @@ func (s *fastScan) plan(ctx context.Context, t icetable.FileScanTask) (*taskUnit
 	of := &openFile{fr: fr, rdr: rdr, f: f, refs: 1}
 	u := &taskUnits{file: of}
 	prune := s.pruner(fr, cols)
+	base := s.fileOffset[t.File.FilePath()]
 	for rg := 0; rg < rdr.NumRowGroups(); rg++ {
+		rgBase := base
+		base += meta.RowGroup(rg).NumRows()
 		if prune != nil && !prune(meta.RowGroup(rg)) {
 			rowGroupsSkipped.Add(1)
 			continue
 		}
 		if meta.RowGroup(rg).NumRows() == 0 {
+			continue
+		}
+		if s.keepRows != nil && !s.keepsAny(rgBase, meta.RowGroup(rg).NumRows()) {
 			continue
 		}
 		// Page-level pruning. The Arrow record reader cannot seek, so a unit
@@ -541,7 +569,7 @@ func (s *fastScan) plan(ctx context.Context, t icetable.FileScanTask) (*taskUnit
 		of.refs++
 		of.mu.Unlock()
 		u.runs = append(u.runs, func(seq int, emit func(*frame.Frame) bool) error {
-			return s.readRowGroup(ctx, seq, fr, reader, cols, rg, ranges, emit)
+			return s.readRowGroup(ctx, seq, fr, reader, cols, rg, rgBase, ranges, emit)
 		})
 	}
 	return u, true, nil
@@ -655,7 +683,7 @@ func parquetFieldID(f *arrow.Field) (int, bool) {
 // ahead, so a file with few row groups still keeps every core busy. An emitter
 // goroutine hands each batch on, in decode order, as soon as it is ready, so
 // the consumer starts on the first batch while the rest are still decoding.
-func (s *fastScan) readRowGroup(ctx context.Context, seq int, fr *pqarrow.FileReader, rdr *file.Reader, cols fileColumns, rg int, ranges []rowRange, emit func(*frame.Frame) bool) error {
+func (s *fastScan) readRowGroup(ctx context.Context, seq int, fr *pqarrow.FileReader, rdr *file.Reader, cols fileColumns, rg int, rgBase int64, ranges []rowRange, emit func(*frame.Frame) bool) error {
 	ctx, cancelStrings := context.WithCancel(ctx)
 	defer cancelStrings()
 	// The Arrow record reader drives the batch boundaries for the columns that
@@ -747,7 +775,7 @@ func (s *fastScan) readRowGroup(ctx context.Context, seq int, fr *pqarrow.FileRe
 	strChans := map[int]chan strBatch{}
 	var strWG sync.WaitGroup
 	for pos, leaf := range cols.direct {
-		ch := make(chan strBatch, fastAhead)
+		ch := make(chan strBatch, fastDecodeAhead)
 		strChans[pos] = ch
 		strWG.Add(1)
 		go func(pos, leaf int) {
@@ -864,6 +892,8 @@ decoding:
 				late[j].queue <- lb
 			}
 		}
+		batchBase := rgBase + startRow
+		keepLocal := s.keepLocal(batchBase, nrows)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -872,12 +902,13 @@ decoding:
 				defer rec.Release()
 			}
 			if lb != nil {
-				b, err := s.lateFrame(ctx, lateState, rec, nrows, order, strs, lb)
+				b, err := s.lateFrame(ctx, lateState, rec, nrows, order, strs, lb, batchBase, keepLocal)
 				slot <- result{b, err}
 				return
 			}
 			b, err := frameFromRecordOrdered(rec, nrows, order, s.fields, strs)
 			if err == nil {
+				b = s.withPositions(b, batchBase, keepLocal)
 				b, err = s.keep(b)
 			}
 			slot <- result{b, err}
@@ -943,6 +974,75 @@ func (s *fastScan) keep(b *frame.Frame) (*frame.Frame, error) {
 	return predicate.KeepRows(b, s.exprs, s.index)
 }
 
+// keepsAny says whether any kept position falls in [base, base+n).
+func (s *fastScan) keepsAny(base, n int64) bool {
+	i := sort.Search(len(s.keepRows), func(i int) bool { return s.keepRows[i] >= base })
+	return i < len(s.keepRows) && s.keepRows[i] < base+n
+}
+
+// keepLocal is the kept rows of the batch of n rows whose first raw position
+// is base, as indices into the batch; nil when every row is kept.
+func (s *fastScan) keepLocal(base int64, n int) []int32 {
+	if s.keepRows == nil {
+		return nil
+	}
+	lo := sort.Search(len(s.keepRows), func(i int) bool { return s.keepRows[i] >= base })
+	hi := sort.Search(len(s.keepRows), func(i int) bool { return s.keepRows[i] >= base+int64(n) })
+	local := make([]int32, hi-lo)
+	for i, p := range s.keepRows[lo:hi] {
+		local[i] = int32(p - base)
+	}
+	return local
+}
+
+// withPositions cuts a converted batch to its kept rows and, when positions
+// are asked for, appends the position column: the batch's base plus the
+// row's index. Done before the filters so a position follows its row.
+func (s *fastScan) withPositions(b *frame.Frame, base int64, keepLocal []int32) *frame.Frame {
+	if keepLocal == nil && !s.positions {
+		return b
+	}
+	n := b.NumRows()
+	if keepLocal != nil {
+		n = len(keepLocal)
+	}
+	fields := b.Fields
+	cols := make([]*frame.Column, 0, b.NumCols()+1)
+	if keepLocal != nil {
+		parts := make([][]frame.GatherPart, b.NumCols())
+		for c := range parts {
+			parts[c] = []frame.GatherPart{{Src: b.Col(c), Idx: keepLocal}}
+		}
+		g := frame.Gather(b.Fields, parts, 1)
+		for c := 0; c < g.NumCols(); c++ {
+			cols = append(cols, g.Col(c))
+		}
+	} else {
+		for c := 0; c < b.NumCols(); c++ {
+			cols = append(cols, b.Col(c))
+		}
+	}
+	if s.positions {
+		ps := make([]int64, n)
+		for i := range ps {
+			if keepLocal != nil {
+				ps[i] = base + int64(keepLocal[i])
+			} else {
+				ps[i] = base + int64(i)
+			}
+		}
+		pc := frame.NewColumn(frame.KindInt, n)
+		pc.AppendFixed(ps, nil)
+		cols = append(cols, pc)
+		fields = append(append([]frame.Field{}, fields...), frame.Field{Name: PositionField, Kind: frame.KindInt})
+	}
+	return frame.NewFromColumns(fields, cols)
+}
+
+// PositionField is the name of the raw position column a read carries when
+// ReadOptions.Positions is set; a name no document can declare.
+const PositionField = "\x00rawpos"
+
 // fallback reads one task through iceberg-go.
 func (s *fastScan) fallback(ctx context.Context, seq int, t icetable.FileScanTask, emit func(*frame.Frame) bool) error {
 	_, recs, err := s.scan.ReadTasks(ctx, []icetable.FileScanTask{t})
@@ -954,6 +1054,7 @@ func (s *fastScan) fallback(ctx context.Context, seq int, t icetable.FileScanTas
 		identity[i] = i
 	}
 	var ferr error
+	at := s.fileOffset[t.File.FilePath()]
 	recs(func(rec arrow.RecordBatch, err error) bool {
 		if err != nil {
 			ferr = fmt.Errorf("READ_FAILED: %v", err)
@@ -961,6 +1062,9 @@ func (s *fastScan) fallback(ctx context.Context, seq int, t icetable.FileScanTas
 		}
 		b, err := frameFromRecord(rec, s.fields)
 		if err == nil {
+			base := at
+			at += int64(rec.NumRows())
+			b = s.withPositions(b, base, s.keepLocal(base, int(rec.NumRows())))
 			b, err = s.keep(b)
 		}
 		if err != nil {
@@ -1228,6 +1332,12 @@ func newFastScan(tbl *icetable.Table, scan *icetable.Scan, cols []contract.Colum
 	s := &fastScan{
 		scan: scan, tasks: tasks, proj: proj, want: want, fs: fs,
 		ids: ids, intIDs: intIDs, workers: max(runtime.GOMAXPROCS(0), 1),
+		fileOffset: map[string]int64{},
+	}
+	var at int64
+	for _, t := range tasks {
+		s.fileOffset[t.File.FilePath()] = at
+		at += t.File.Count()
 	}
 	s.sem = make(chan struct{}, s.workers)
 	for i, text := range opt.Filters {

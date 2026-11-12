@@ -350,12 +350,12 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			readFilters := append(append([]string{}, readFilters...), pl.pushed[b.Name]...)
 			bs := b
 			two, ok, err := twoPassWindow(b, p, src, wanted, readFilters,
-				func(cols []contract.Column, snapshot string) (*sources.Streamed, error) {
+				func(cols []contract.Column, snapshot string, positions bool, keep []int64) (*sources.Streamed, error) {
 					s := bs.Source
 					s.SnapshotID = snapshot
 					return sources.Open(s, cols, opts.Connections, opts.Catalogs, sources.ReadOptions{
 						Bounded: opts.Budget.Allocated > 0, Readers: opts.SourceReaders, Ctx: opts.Ctx,
-						Filters: readFilters, Limit: readLimit,
+						Filters: readFilters, Limit: readLimit, Positions: positions, Keep: keep,
 					})
 				})
 			if err != nil {

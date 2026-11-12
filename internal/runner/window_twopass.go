@@ -3,7 +3,6 @@ package runner
 import (
 	"fmt"
 	"os"
-	"sort"
 	"strings"
 	"sync/atomic"
 
@@ -31,11 +30,17 @@ var twoPassBlocks atomic.Int64
 // So the first pass reads only the columns the windows (and the filters that
 // can be asked of a window column) need, collects those, computes the windows
 // and the early filter over them, and keeps which rows survive. The second
-// pass reads everything, takes the survivors of each batch by position, and
-// runs the block's other columns over them a morsel at a time. The rows are
-// the same rows in the same order both times (see sources.Streamed.Replayable),
-// which is what makes a position in one pass a position in the other; the
-// second pass checks it ends where the first did.
+// pass reads everything for the survivors alone: the first pass carried each
+// row's raw position (sources.ReadOptions.Positions) and the second is opened
+// with the survivors' positions (ReadOptions.Keep), so the scan decodes the
+// wide columns of a dropped row never, rather than decoding every row and
+// cutting afterwards, which at 50M rows and a filter that keeps one row in
+// forty was most of the block's memory and a good part of its time. The rows
+// are the same rows in the same order both times (see
+// sources.Streamed.Replayable), which is what makes a position in one pass a
+// position in the other; the second pass checks it ends where the first did.
+// Without an early filter the second pass is the full read as before, with
+// the window columns attached by position.
 //
 // Nothing is changed for a source that cannot replay: the caller reads it once
 // and takes the whole-frame path.
@@ -126,7 +131,7 @@ func (p *projection) outputName(c contract.Column) string { return c.Output() }
 // pass's. ok is false, with nothing consumed, when the block does not qualify.
 func twoPassWindow(
 	b contract.Block, p *projection, wide *sources.Streamed, early []*predicate.Expr, readFilters []string,
-	narrow func(cols []contract.Column, snapshot string) (*sources.Streamed, error),
+	open func(cols []contract.Column, snapshot string, positions bool, keep []int64) (*sources.Streamed, error),
 ) (n *node, ok bool, err error) {
 	if !wide.Replayable || os.Getenv("SNOOK_NO_TWOPASS") != "" {
 		return nil, false, nil
@@ -149,7 +154,7 @@ func twoPassWindow(
 	if !ok || len(ncols)*5 > len(wide.Fields)*3 {
 		return nil, false, nil
 	}
-	first, err := narrow(ncols, wide.Snapshot)
+	first, err := open(ncols, wide.Snapshot, true, nil)
 	if err != nil {
 		return nil, false, err
 	}
@@ -279,6 +284,24 @@ func twoPassWindow(
 		}
 	}
 
+	// The survivors' raw positions, for a second read that yields them alone.
+	src, total := wide.Batches, rows
+	if keep != nil {
+		pi, found := nindex[sources.PositionField]
+		if !found {
+			return nil, false, fmt.Errorf("INTERNAL: %s: the first read carries no row positions", b.Name)
+		}
+		pd := nf.Col(pi).Data().Fixed
+		keepRaw := make([]int64, len(keep))
+		for i, r := range keep {
+			keepRaw[i] = pd[r]
+		}
+		second, err := open(b.Columns, wide.Snapshot, false, keepRaw)
+		if err != nil {
+			return nil, false, err
+		}
+		src, total = second.Batches, len(keep)
+	}
 	wideN := len(wide.Fields)
 	extFields := append(append([]frame.Field{}, wide.Fields...), winFields...)
 	winFrame := frame.NewFromColumns(winFields, winCols)
@@ -287,10 +310,11 @@ func twoPassWindow(
 		winPos[i] = wideN + at
 	}
 	nextPos := 0
-	// Pass two: batches get their start position, then are cut to survivors
-	// on the pool.
+	// Pass two: batches get their start position (a row's index among the
+	// rows this pass yields: every row, or the survivors), then the window
+	// columns are attached on the pool.
 	numbered := func(yield func(*frame.Frame, error) bool) {
-		for batch, err := range wide.Batches {
+		for batch, err := range src {
 			if err != nil {
 				yield(nil, err)
 				return
@@ -314,9 +338,9 @@ func twoPassWindow(
 				return
 			}
 		}
-		if nextPos != rows {
+		if nextPos != total {
 			yield(nil, fmt.Errorf(
-				"INTERNAL: %s read %d rows the second time and %d the first; a window block cannot align them", b.Name, nextPos, rows))
+				"INTERNAL: %s read %d rows the second time and %d the first; a window block cannot align them", b.Name, nextPos, total))
 		}
 	}
 	out := parallelMap(numbered, projectWorkers(), func(batch *frame.Frame) (*frame.Frame, error) {
@@ -335,24 +359,22 @@ func twoPassWindow(
 			}
 			ext = frame.NewFromColumns(extFields, raw)
 		} else {
-			a := sort.Search(len(keep), func(i int) bool { return int(keep[i]) >= lo })
-			z := sort.Search(len(keep), func(i int) bool { return int(keep[i]) >= lo+m })
-			sel := keep[a:z]
-			if len(sel) == 0 {
-				return frame.NewSized(p.fields, 0), nil
+			// The batch is survivors lo..lo+m of the first pass's order:
+			// its own columns as read, the window columns gathered from the
+			// first pass's rows they belong to.
+			sel := keep[lo : lo+m]
+			parts := make([][]frame.GatherPart, winFrame.NumCols())
+			for i := range parts {
+				parts[i] = []frame.GatherPart{{Src: winFrame.Col(i), Idx: sel}}
 			}
-			local := make([]int32, len(sel))
-			for i, g := range sel {
-				local[i] = g - int32(lo)
-			}
-			parts := make([][]frame.GatherPart, 0, last+winFrame.NumCols())
+			w := frame.Gather(winFields, parts, 1)
 			for i := 0; i < last; i++ {
-				parts = append(parts, []frame.GatherPart{{Src: batch.Col(i), Idx: local}})
+				raw = append(raw, batch.Col(i))
 			}
-			for i := 0; i < winFrame.NumCols(); i++ {
-				parts = append(parts, []frame.GatherPart{{Src: winFrame.Col(i), Idx: sel}})
+			for i := 0; i < w.NumCols(); i++ {
+				raw = append(raw, w.Col(i))
 			}
-			ext = frame.Gather(extFields, parts, 1)
+			ext = frame.NewFromColumns(extFields, raw)
 		}
 		return p.applyWindowed(ext, winPos, 1)
 	})
