@@ -63,3 +63,22 @@ pass that allocates its eleven answer columns at once; this run landed high.
 26 gated comparisons, 26 MATCH: every DuckDB and Polars output against the Go
 engine's (the EBCDIC shape against DuckDB's second step) by the rule of
 `scripts/rivals5m_compare.py`, after a full outer join on each shape's key.
+
+## 5,000,000 rows on the same box, milliseconds
+
+| shape | Go | DuckDB | Polars | Go GB | DuckDB GB | Polars GB |
+|---|---:|---:|---:|---:|---:|---:|
+| scalar_wide | **1,666** | 4,805 | 1,986 | 16.3 | 25.6 | 13.1 |
+| scalar_extra | **1,956** | 5,503 | – | 18.3 | 27.3 | – |
+| filter_heavy | **55** | 99 | 95 | 1.9 | 0.5 | 1.6 |
+| window_wide | **117** | 175 | 283 | 4.2 | 2.8 | 1.9 |
+| aggregate_wide | **112** | 340 | 132 | 2.1 | 2.0 | 2.2 |
+| explode_agg | 109 | 155 | **73** | 1.2 | 1.6 | 1.4 |
+| join_window_agg | 63 | 103 | **47** | 1.4 | 2.0 | 0.8 |
+| everything | **201** | 415 | – | 3.6 | 5.1 | – |
+| quality_gate | 153 | 303 | **92** | 4.5 | 3.7 | 1.8 |
+| scd2_merge, initial / merge | 259 / 1,850 | – | – | 4.0 | – | – |
+| ebcdic_ingest, single stage | 513 | step 2: 528 | step 2: **162** | 4.0 | 4.8 | 3.3 |
+
+22 gated comparisons, 22 MATCH. The Postgres shapes read the 50M-row table and are in
+the 50M table only.
