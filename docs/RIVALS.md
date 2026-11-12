@@ -1845,16 +1845,56 @@ the others. Batches of 65,536 rows (`SNOOK_FAST_BATCH_ROWS`) take everything to 
 cost it 14%, join_window_agg 38% and filter_heavy 20%, so the batch stays at 131,072. GOGC
 100 takes everything to 24.1 GB at 2,129 ms and quality_gate to 10.1 GB at 940 ms.
 
-**What is still held.** At the peak the live heap on this box is in-flight batches:
-`lateReader.compact` 2.3 GB (the survivors' bytes of the late string columns), `newGathered`
-1.4 GB (the survivors of every other column), the direct decoders' outputs and the scalar
-block's text outputs about 0.5 GB each. The window's own storage in window_wide (the fused
-ranking buffers, the navigation gathers, the collected frame) is about 6 GB at 50M rows and is
-the shape's floor while the output is written in input order. The next cut on everything is the
-per-batch allocation (a batch's survivors are gathered once for the eager columns and once for
-the window filter) or fewer batches in flight at no cost in time, which this round did not
-find; on window_wide it is a partition-ordered output, which changes the row order a reader
-sees and is not taken lightly.
+**The second half: the survivors alone** (`b62c036`, `72850e9`). The live heap at everything's
+peak was then in-flight batches of the second pass: `lateReader.compact` 2.3 GB (the surviving
+rows' bytes of the late string columns), `newGathered` 1.4 GB (the survivors of every other
+column), the direct decoders' outputs. The second pass read every row of the wide columns again
+and cut each batch to the survivors afterwards, for a filter (`recency <= 5`) that keeps one row
+in four at 50M. So the first pass now carries each row's raw position (`ReadOptions.Positions`:
+the scan computes it from the files' record counts and the row groups' sizes in its fixed
+order, as a trailing column) and the second is opened with the survivors' positions
+(`ReadOptions.Keep`): row groups with no kept row are skipped, each batch's selection is the
+scan's own filters intersected with the kept rows, and the late columns are read for those
+rows only. With it: the direct column decoders run one batch ahead of their unit rather than
+four (`SNOOK_FAST_DECODE_AHEAD`; the gate counts a batch when the unit's loop takes it, and
+the decoders had been running four ahead of that), a scan keeps half the threads' worth of
+units alive rather than all of them (`SNOOK_FAST_UNITS`), the late readers take their decode
+scratch from a pool for one read and give it back, the first pass holds only the windows' and
+the early filter's columns (the source's filter columns are read for the selection and dropped
+batch by batch), and `frame.CollectOwned` lets go of each batch's column as it is copied.
+
+| shape | round start | after the gate and GC change | after the survivors-only second read |
+|---|---:|---:|---:|
+| everything | 74.2 GB / 1,805 ms | 37.6 GB / 2,066 ms | **21.1 to 23.8 GB / 1,513 to 1,686 ms** |
+| window_wide | 31.8 GB / 737 ms | 16.1 GB / 740 ms | 16.2 to 30.4 GB / 714 to 730 ms |
+| quality_gate | 24.2 GB / 806 ms | 14.0 GB / 831 ms | 14.5 to 14.8 GB / 834 to 853 ms |
+| join_window_agg | 15.0 GB / 471 ms | 10.0 GB / 478 ms | 9.5 to 10.8 GB / 482 to 487 ms |
+| filter_heavy | 2.3 GB / 52 ms | 1.6 GB / 54 ms | 1.7 GB / 52 to 58 ms |
+| scalar_wide | 83.7 GB / 9,234 ms | 56.3 GB / 10,244 ms | 53.6 GB / 10,150 ms |
+| explode_agg | 12.3 GB / 714 ms | 8.2 GB / 637 ms | 6.0 to 6.2 GB / 768 to 774 ms |
+| aggregate_wide | 18.5 GB / 924 ms | 10.9 GB / 971 ms | 10.6 to 11.0 GB / 977 to 1,003 ms |
+
+Ranges are two runs of the same build in one sitting: window_wide's resident set in
+particular lands at 16 or at 30 GB depending on where a collection falls against the fused
+window pass, which allocates its eleven answer columns at once. everything is now faster than
+the round started and holds a third of the memory; the DuckDB gate is MATCH on every shape
+above after every change.
+
+**Measured and not taken, on the final build.** One in-flight place per thread: everything
+19.4 GB at 1,797 ms, join_window_agg 514 ms (482 at two). The live-heap limit at three times
+the live heap: everything 22.1 GB at 2,205 ms, window_wide 24.4 GB at 844 ms; at four,
+everything 22.9 GB at 1,996 ms, window_wide 15.4 GB at 916 ms. The limit buys little here and
+costs 20 to 45% where it binds; the percentage stays the one lever.
+
+**What is still held.** At everything's peak the live heap on this box is about 7.6 GB:
+the second pass's batches in flight (the survivors' late strings 1.0 GB, their text outputs
+0.8 GB, their gathered columns 0.8 GB, the readers' scratch 0.7 GB and open column streams
+0.5 GB) and the first pass's frame; the resident set is the percentage over that. The window's
+own storage in window_wide (the fused ranking buffers, the navigation gathers, the collected
+frame) is about 6 GB at 50M rows and is the shape's floor while the output is written in input
+order; a partition-ordered output would change the row order a reader sees and is not taken
+lightly. The scalar shapes hold about 50 GB because every one of their 50M rows is output: the
+writers' row groups in flight across twelve writers and the batches between.
 
 **Caveat.** The DuckDB script derives filter_heavy's thresholds from `--rows`; run at the
 default (5M) the thresholds equal the document's literals and the gate is MATCH, run at
