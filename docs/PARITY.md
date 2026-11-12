@@ -783,7 +783,8 @@ repository's `schemas/pipeline.schema.json`, so the sentences about a decision
 - A block's `preserveOrder` (1.11) is accepted and changes nothing there: Spark
   hands a window's rows on in its own partition order in either setting. In this
   engine it decides the order a window block's rows leave in (off, the default:
-  grouped by window partition; on: as read). The rows and the window answers are
+  grouped by window partition where that is the cheaper way to answer the block,
+  as read otherwise; on: as read). The rows and the window answers are
   the same either way. What can differ is a floating-point aggregate taken
   downstream of the block (a sum, average or deviation of doubles): it adds the
   same values in a different order, so its last digit can differ between the two

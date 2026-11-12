@@ -81,6 +81,16 @@ func windowAggregate(fn string) bool {
 	return false
 }
 
+// windowNavigation is true for the functions that answer with another row's
+// value: the answer is held as that row's index and fetched when wanted.
+func windowNavigation(fn string) bool {
+	switch fn {
+	case "lag", "lead", "first_value", "last_value", "nth_value":
+		return true
+	}
+	return false
+}
+
 // WindowNames lists the registered window functions.
 func WindowNames() []string {
 	out := make([]string, len(windowNames))
@@ -324,8 +334,7 @@ func evaluateWindowTasks(tasks []winTask, n, chunkRows, workers int, reclaim boo
 		if windowAggregate(t.call.Fn) {
 			continue
 		}
-		t.nav = t.call.Fn == "lag" || t.call.Fn == "lead" || t.call.Fn == "first_value" ||
-			t.call.Fn == "last_value" || t.call.Fn == "nth_value"
+		t.nav = windowNavigation(t.call.Fn)
 		if t.nav {
 			t.ot = lower(t.owner, n)
 		}

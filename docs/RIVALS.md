@@ -1960,18 +1960,48 @@ they were read in, and keeping it means every row's answers wait in memory for t
 read before it. Contract 1.11 makes that a field of the block, `preserveOrder`, off by
 default.
 
-**Off (the default).** The plan is built once over the collected frame. It is then cut
-into runs of whole partitions of about 131,072 rows (`SNOOK_WINDOW_ORDERED_ROWS`); a piece's
-rows are gathered, answered, filtered and projected together on one core and handed on, in
-the plan's order, with about as many pieces in flight as there are workers. The rows leave
-grouped by partition. Nothing holds answers for the whole frame.
+**Off (the default).** The engine is free to choose, and takes whichever of the two forms
+moves less per row (below). In the partition-ordered form the plan is built once over the
+collected frame. It is then cut into runs of whole partitions of about 131,072 rows
+(`SNOOK_WINDOW_ORDERED_ROWS`); a piece's rows are gathered, answered, filtered and projected
+together on one core and handed on, in the plan's order, with about as many pieces in flight
+as there are workers. The rows leave grouped by partition. Nothing holds answers for the
+whole frame.
 
 **On.** The path the fourteenth round measured: the whole frame is answered, by chunk, and
 the rows leave as they were read.
 
-The setting has no effect, and the rows keep their input order, where the block takes the
-two-pass read (a replayable source, a computed column and a filter on the window: everything
-and join_window_agg here), where its window columns do not share one OVER clause, or where
+**The choice with the setting off.** The partition-ordered form gathers every column of the
+frame into the plan's order, once. The input-ordered form leaves the frame where it is and
+scatters each answer back to its row. Both are a cache miss per row per column at these
+sizes, so the engine compares bytes per row (`transforms.OrderedMovesLess`): the frame's (8
+for a fixed-width column, 16 and a sampled average length for a string) against the
+answers' (4 for an integer ranking, 8 for a fractional ranking or an aggregate, 4 and the
+owner column's bytes for lag, lead, first_value, last_value and nth_value). The rows leave
+by partition only when the answers are strictly the larger; a tie goes to input order.
+`SNOOK_WINDOW_ORDERED=always|never` overrides the choice, for measurement and for the tests.
+
+The rule was fitted at 50M rows on 48 threads (the box below, four writers, one run to a
+process) over a frame of four bigint columns, 32 bytes a row, adding window columns one
+family at a time:
+
+| answers, bytes a row | window columns | by partition | input order | taken |
+|---:|---|---:|---:|---|
+| 4 | one ranking | 1,109 to 1,131 ms, 5.6 GB | 915 to 923 ms, 5.6 GB | input |
+| 20 | two rankings, lag | 1,244 to 1,248 ms, 5.8 GB | 1,181 to 1,187 ms, 5.3 to 5.6 GB | input |
+| 32 | and a lead | 1,284 to 1,300 ms, 5.8 GB | 1,273 to 1,311 ms, 5.6 GB | input (tie) |
+| 44 | and a first_value | 1,340 to 1,363 ms, 5.8 GB | 1,401 to 1,419 ms, 6.2 GB | partition |
+| 56 | and a last_value | 1,423 to 1,567 ms, 6.1 to 6.4 GB | 1,493 to 1,679 ms, 6.8 to 6.9 GB | partition |
+| 92 | window_wide's eleven | 1,551 to 1,588 ms, 8.2 to 8.8 GB | 1,973 to 2,060 ms, 9.5 to 9.6 GB | partition |
+
+join_window_agg is the first row's case in the suite: one row_number over a three-column
+frame. Forced by partition it took 1,293 to 1,640 ms and 4.8 to 4.9 GB against 1,156 to
+1,245 ms and 4.6 to 4.7 GB in input order, so it is answered in input order in both
+settings.
+
+Apart from that choice the rows keep their input order, whatever the setting, where the
+block takes the two-pass read (a replayable source, a computed column and a filter on the
+window: everything here), where its window columns do not share one OVER clause, or where
 a partition is larger than 1,048,576 rows (`SNOOK_WINDOW_ORDERED_MAX_PART`): a piece is never
 less than a partition, and past that size the input-ordered path spreads one partition's
 evaluation over the cores, which a piece does not.
@@ -1988,16 +2018,48 @@ same 803,141 output rows in both settings:
 
 At 10M the live heap with the setting off is the collected frame (309 MB: four columns of
 ten million), the plan (50 MB) and the pieces in flight; with it on, the answers for every
-row are added (int32 rankings 346 MB, int64 153 MB). The 50M figures on 48 threads have not
-been measured with the setting off; the fourteenth round's window_wide figures (10.5 GB,
-724 ms) are what `preserveOrder: true` gives.
+row are added (int32 rankings 346 MB, int64 153 MB). The fourteenth round's window_wide
+figures (10.5 GB, 724 ms on that round's box) are what `preserveOrder: true` gives.
+
+**Measured at 50M rows on 48 threads.** The fourteenth round's box was returned; this is
+another, and its figures are not comparable with that round's: an AMD EPYC 7443P, 24 cores
+and 48 threads, 62 GB of memory, Ubuntu 26.04, Go 1.26.8, DuckDB 2.0.0, Polars 2.1.0, the
+same 50M-row lake, 12 writers. window_wide, 2,500,000 output rows:
+
+| | time, best rep | peak RSS, four runs in a process | peak RSS, one run per process | output |
+|---|---:|---:|---:|---:|
+| Go, `preserveOrder` off (by partition) | 1,515 to 1,557 ms | 7.7 to 7.9 GB | 7.4 to 7.5 GB | 53 MB |
+| Go, `preserveOrder` on | 1,941 to 1,974 ms | 9.8 to 10.0 GB | 9.6 GB | 28 MB |
+| DuckDB (by partition) | 1,266 ms | 3.9 GB | – | 84 MB |
+| Polars (input order) | 4,930 ms | 10.2 GB | – | 32 MB |
+
+DuckDB's and Polars' output matched the default's and DuckDB's matched the
+`preserveOrder: true` run's, 2,500,000 rows and 14 columns each. On this box the default is
+22% faster than keeping input order and holds about a fifth less. DuckDB is still ahead on
+the shape, 1.2x on time and half the memory. The live heap at the default's peak is 3.1 to
+3.9 GB (the collected frame 1.55 GB, the writers' zstd history 0.5 GB, the plan and the
+pieces in flight); with the setting on it is 4.6 to 5.3 GB, the difference being the
+answers (int32 rankings 1.7 GB, int64 1.0 GB). The resident figure is two to two and a half
+times the live one, which is the GOGC 200 headroom. What remains against DuckDB is the held
+input-ordered frame and that headroom.
+
+The other two window shapes on the same box, default setting, both in input order for the
+reasons above: join_window_agg 1,276 ms and 5.5 GB over four runs (1,153 ms and 4.7 GB one
+run to a process) against DuckDB's 753 ms and 8.5 GB; everything 3,938 ms and 11.0 GB (7.8 GB
+one run to a process) against DuckDB's 4,010 ms and 13.7 GB. Both matched.
+
+Two things about the measurement. With four writers instead of twelve the default's four-run
+peak on window_wide was 10.2 to 10.8 GB and its single-run peak 8.2 to 8.8 GB: fewer writers
+hold finished pieces longer. And in a process that runs the shape several times, some later
+runs take about a second longer in both settings (the live heap sits at 3.3 GB while the
+plan is built); the best rep is not affected and the cause is not yet found.
 
 **What the default costs.**
 
 - Output size. A target written straight from the block gets its rows in partition order.
-  On window_wide at 5M the data files are 13.7 MB against 9.6 MB in input order: the lake's
-  event_id and updated_at rise with the input order and no longer compress as a run, while
-  cust_id now does. It depends on the data; where the file's order matters, set the field.
+  On window_wide at 5M the data files are 13.7 MB against 9.6 MB in input order, and at 50M
+  53 MB against 28 MB: the lake's event_id and updated_at rise with the input order and no
+  longer compress as a run, while cust_id now does. It depends on the data; where the file's order matters, set the field.
 - Floating-point aggregates downstream. A sum, average or deviation of doubles taken over
   the block's rows adds the same values in another order, so its last digit can differ from
   the input-ordered answer, and between machines of different core counts (the partitions'

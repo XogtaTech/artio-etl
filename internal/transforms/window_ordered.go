@@ -72,6 +72,44 @@ func ComputeWindowOrdered(
 	return wo, true, nil
 }
 
+// OrderedMovesLess reports whether answering the calls in the plan's order
+// moves less per row than answering them in the frame's. The ordered form
+// gathers every column of the frame into the plan's order, once. The
+// input-ordered form leaves the frame where it is and scatters each answer
+// back to its row: four bytes for an integer ranking or a navigation
+// function's index, eight for a fractional ranking or an aggregate, and for a
+// navigation function the value its index then fetches. Both movements are a
+// cache miss per row per column at any size worth asking about, so the bytes
+// are the cost, and they are also what each form holds beyond the frame while
+// it runs.
+//
+// Measured at 50M rows on 48 threads over a frame of four bigint columns, 32
+// bytes a row, four writers, one run to a process (fifteenth round), by the
+// bytes of answers a row: 4 (one ranking), input order 18% faster and no
+// larger; 20 (two rankings and a lag), input order 5% faster; 32 (and a lead),
+// level, input order 4% smaller; 44 (and a first_value), the plan's order 4%
+// faster and 7% smaller; 56 (and a last_value), 5 to 7% faster and 8% smaller;
+// 92 (window_wide's eleven columns), 22% faster and a tenth smaller, a fifth
+// with twelve writers. A tie goes to input order.
+func OrderedMovesLess(calls []WindowCall, in *frame.Frame) bool {
+	rows := 0
+	for i := 0; i < in.NumCols(); i++ {
+		rows += in.Col(i).MoveBytes()
+	}
+	answers := 0
+	for _, wc := range calls {
+		switch fn := wc.Call.Fn; {
+		case windowNavigation(fn):
+			answers += 4 + in.Col(wc.OwnerIdx).MoveBytes()
+		case windowAggregate(fn) || !rankingInt32(fn):
+			answers += 8
+		default:
+			answers += 4
+		}
+	}
+	return answers > rows
+}
+
 // Pieces is how many pieces Get answers for.
 func (wo *WindowOrdered) Pieces() int { return len(wo.cuts) }
 

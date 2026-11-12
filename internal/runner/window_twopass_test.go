@@ -77,6 +77,10 @@ func TestAWindowBlockOverIcebergGivesOneAnswerHoweverItIsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFnTables(t, cats, n)
+	// Every shape left free takes the partition-ordered form here, the ones
+	// the engine would answer in input order because that moves less too.
+	defer func(w string) { windowOrderedWhen = w }(windowOrderedWhen)
+	windowOrderedWhen = "always"
 
 	shapes := map[string]*contract.Document{
 		"everything":      fnEverything(n),
@@ -239,5 +243,35 @@ func TestAWindowBlockKeepsItsInputOrderOnlyWhenAsked(t *testing.T) {
 	}
 	if strings.Join(ids(run(windowed(false))), ",") == strings.Join(plain, ",") {
 		t.Fatal("the free order came out in input order: the partition-ordered form did not run")
+	}
+
+	// Free of its input order is not bound to the other one. A block with one
+	// ranking over two columns has four bytes of answers a row to put back
+	// against sixteen bytes of row to move: it is answered in input order,
+	// and by partition only when told to be.
+	narrow := func() *contract.Document {
+		doc := fnDoc("fn_narrow", []contract.Block{fnEvents(nil, keep("event_id"), keep("cust_id"),
+			win("updated_at", "w_row_number", "row_number", []string{"cust_id"}, fnByTime))}, nil, "df_events")
+		doc.Version = "1.11"
+		return doc
+	}
+	left := run(narrow())
+	if strings.Join(ids(left), ",") != strings.Join(plain, ",") {
+		t.Fatal("a block with one ranking left its input order, which costs it more than keeping it")
+	}
+	defer func(w string) { windowOrderedWhen = w }(windowOrderedWhen)
+	windowOrderedWhen = "always"
+	moved := run(narrow())
+	if strings.Join(ids(moved), ",") == strings.Join(plain, ",") {
+		t.Fatal("always: the partition-ordered form did not run")
+	}
+	sort.Strings(left)
+	sort.Strings(moved)
+	if strings.Join(left, "\n") != strings.Join(moved, "\n") {
+		t.Fatal("the two forms answer a one-ranking block differently")
+	}
+	windowOrderedWhen = "never"
+	if strings.Join(ids(run(windowed(false))), ",") != strings.Join(plain, ",") {
+		t.Fatal("never: the wide block still left its input order")
 	}
 }

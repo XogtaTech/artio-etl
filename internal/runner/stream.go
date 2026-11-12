@@ -1258,9 +1258,16 @@ func (p *projection) windowChunks(in *frame.Frame, chunkRows int) ([]frame.Field
 // windowOrderedMaxPart is the largest partition that form takes on: a piece
 // is never less than a partition, so past it the block is answered in input
 // order, where the partitions' evaluation is spread over the cores.
+//
+// A block free of its input order is not thereby bound to the other one: it
+// takes whichever form moves less (transforms.OrderedMovesLess), which for a
+// block with a ranking or two is the input-ordered form it would have taken
+// anyway. windowOrderedWhen is that choice; SNOOK_WINDOW_ORDERED=always or
+// never takes it away, for a measurement or a test of one form.
 var (
 	windowOrderedRows    = envInt("SNOOK_WINDOW_ORDERED_ROWS", 1<<17)
 	windowOrderedMaxPart = envInt("SNOOK_WINDOW_ORDERED_MAX_PART", 1<<20)
+	windowOrderedWhen    = os.Getenv("SNOOK_WINDOW_ORDERED")
 )
 
 // windowOrdered is windowBatches for a block that does not ask for its input
@@ -1268,13 +1275,23 @@ var (
 // partitions, in the window's order, with their window answers, built when
 // asked for and by whoever asks (so the pieces are built concurrently). ok is
 // false when the block cannot be answered that way (see
-// transforms.ComputeWindowOrdered) and the caller keeps windowBatches.
+// transforms.ComputeWindowOrdered) or is cheaper answered the other way, and
+// the caller keeps windowBatches.
 func (p *projection) windowOrdered(in *frame.Frame, pieceRows int) (
 	piece func(c int) (*frame.Frame, error), pieces int, at map[int]int, ok bool, err error,
 ) {
 	fields, at, calls := p.windowCalls(in.Fields)
 	if len(calls) == 0 {
 		return nil, 0, nil, false, nil
+	}
+	switch windowOrderedWhen {
+	case "always":
+	case "never":
+		return nil, 0, nil, false, nil
+	default:
+		if !transforms.OrderedMovesLess(calls, in) {
+			return nil, 0, nil, false, nil
+		}
 	}
 	wo, ok, err := transforms.ComputeWindowOrdered(calls, in, p.index, pieceRows, windowOrderedMaxPart)
 	if err != nil || !ok {

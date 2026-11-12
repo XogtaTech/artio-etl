@@ -766,6 +766,34 @@ func (c *Column) Bytes() int64 {
 	return n
 }
 
+// MoveBytes is about what one row of the column costs to move to another
+// place: eight bytes for a fixed-width cell, the header and the sampled
+// length for a string, and the column's bytes over its rows for the nested
+// kinds. It is for comparing two ways of moving rows, where Bytes would read
+// every string to give an exact figure nobody needs.
+func (c *Column) MoveBytes() int {
+	if c.n == 0 {
+		return 0
+	}
+	if c.child != nil || len(c.children) > 0 || c.offsets != nil {
+		return int(c.Bytes() / int64(c.n))
+	}
+	n := 0
+	if len(c.fixed) > 0 {
+		n = 8
+	}
+	if len(c.text) > 0 {
+		const samples = 1024
+		step, seen, sum := max(len(c.text)/samples, 1), 0, 0
+		for i := 0; i < len(c.text); i += step {
+			sum += len(c.text[i])
+			seen++
+		}
+		n += stringHeader + sum/seen
+	}
+	return max(n, 1)
+}
+
 // stringHeader is the pointer-and-length pair Go keeps for every string.
 const stringHeader = 16
 

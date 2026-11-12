@@ -155,3 +155,43 @@ func TestComputeWindowOrderedDeclines(t *testing.T) {
 		t.Fatal("an unknown partition column is an error")
 	}
 }
+
+// The plan's order is taken when the answers are more to put back than the
+// rows are to move, and not otherwise: a ranking is four bytes, a navigation
+// function its index and the value it fetches, an aggregate eight.
+func TestOrderedMovesLess(t *testing.T) {
+	f, _ := orderedFrame(2000, 50) // five bigint columns and a one-letter string: 57 bytes a row
+	w := Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o"}}}
+	mk := func(fn string, owner int) WindowCall {
+		return WindowCall{Call: Call{Fn: fn}, Window: w, OwnerIdx: owner}
+	}
+	repeat := func(c WindowCall, n int) []WindowCall {
+		out := make([]WindowCall, n)
+		for i := range out {
+			out[i] = c
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name  string
+		calls []WindowCall
+		want  bool
+	}{
+		{"one ranking", repeat(mk("row_number", 2), 1), false},
+		{"fourteen rankings, 56 bytes", repeat(mk("rank", 2), 14), false},
+		{"fifteen rankings, 60 bytes", repeat(mk("rank", 2), 15), true},
+		{"seven fractional rankings, 56 bytes", repeat(mk("cume_dist", 2), 7), false},
+		{"eight aggregates, 64 bytes", repeat(mk("sum", 2), 8), true},
+		{"four lags of a bigint, 48 bytes", repeat(mk("lag", 2), 4), false},
+		{"five lags of a bigint, 60 bytes", repeat(mk("lag", 2), 5), true},
+		{"three lags of a string, 63 bytes", repeat(mk("first_value", 5), 3), true},
+	} {
+		if got := OrderedMovesLess(tc.calls, f); got != tc.want {
+			t.Errorf("%s: ordered %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	narrow := frame.NewFromColumns(f.Fields[:2], []*frame.Column{f.Col(0), f.Col(1)})
+	if !OrderedMovesLess(append(repeat(mk("row_number", 1), 2), mk("lag", 1)), narrow) {
+		t.Error("twenty bytes of answers over sixteen bytes of row: the plan's order moves less")
+	}
+}

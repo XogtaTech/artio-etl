@@ -94,7 +94,8 @@ type Block struct {
 	// the order they were read. Left out, the rows may leave grouped by
 	// window partition instead, which is what lets the engine answer the
 	// windows a run of partitions at a time and hold no row's answers past
-	// its own piece; the values are the same either way. Declaring it needs
+	// its own piece; it does so where that moves less than answering in
+	// input order. The values are the same either way. Declaring it needs
 	// version 1.11. A block with no window column streams in the order it
 	// reads whatever this says.
 	PreserveOrder bool `json:"preserveOrder,omitempty"`
