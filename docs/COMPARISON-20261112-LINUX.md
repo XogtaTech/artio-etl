@@ -2,7 +2,7 @@
 
 The fourteenth round's measurement (`docs/RIVALS.md`, "Fourteenth round: peak memory
 at 50M rows"): every shape of the fifth-round harness on a leased Linux server, Go
-engine at `72850e9` against DuckDB 2.0.0 and Polars 2.1.0, with the correctness gate
+engine at `9b0edb6` against DuckDB 2.0.0 and Polars 2.1.0, with the correctness gate
 before any time counts. The box is an AMD EPYC 9255, 24 cores, 48 threads, 377 GB,
 Ubuntu 26.04, Go 1.26.8, the lake on a local NVMe; Spark was not run (no JVM on the
 box). Best of three timed reps after the warm-up; peak resident set from
@@ -11,23 +11,25 @@ files: `results-final/` in the box harvest.
 
 ## 50,000,000 rows, milliseconds
 
+Go engine at `9b0edb6` (the fourteenth round complete), the same box, the same day.
+
 | shape | Go | DuckDB | Polars |
 |---|---:|---:|---:|
-| scalar_wide | 16,408 | 25,298 | **12,476** |
-| scalar_extra | **19,105** | 31,858 | – |
-| filter_heavy | **54** | 65 | 93 |
-| window_wide | 722 | **703** | 2,406 |
-| aggregate_wide | **1,012** | 1,362 | 1,346 |
-| explode_agg | 748 | **436** | 608 |
-| join_window_agg | 485 | 348 | **250** |
-| everything | **1,681** | 1,943 | – |
-| quality_gate | 1,269 | 2,093 | **542** |
-| postgres_ingest, 8 readers | 3,081 | **2,957** | 4,763 |
-| postgres_ingest, 24 readers | **1,690** | 2,957 | 4,763 |
-| postgres_join_agg, 8 readers | 739 | **315** | 1,053 |
-| postgres_join_agg, 24 readers | 432 | **315** | 1,053 |
-| scd2_merge, initial / merge | 10,757 / 19,522 | – | – |
-| ebcdic_ingest, single stage | 5,045 | step 2: 4,621 | step 2: **1,886** |
+| scalar_wide | 16,521 | 25,379 | **12,420** |
+| scalar_extra | **18,775** | 31,816 | – |
+| filter_heavy | **56** | 63 | 92 |
+| window_wide | 732 | **710** | 2,424 |
+| aggregate_wide | **1,077** | 1,350 | 1,324 |
+| explode_agg | 704 | **423** | 778 |
+| join_window_agg | 652 | 378 | **250** |
+| everything | **1,835** | 1,970 | – |
+| quality_gate | 1,253 | 1,951 | **540** |
+| postgres_ingest, 8 readers | 2,863 | **2,843** | 4,708 |
+| postgres_ingest, 24 readers | **1,703** | 2,843 | 4,708 |
+| postgres_join_agg, 8 readers | 729 | **314** | 1,013 |
+| postgres_join_agg, 24 readers | 433 | **314** | 1,013 |
+| scd2_merge, initial / merge | 10,614 / 19,385 | – | – |
+| ebcdic_ingest, single stage | 4,987 | step 2: 4,635 | step 2: **1,888** |
 
 The DuckDB and Polars EBCDIC figures are the second step only, over Parquet that
 mainframeconv decoded first (159 s on one core, 26 s on twelve); the Go figure is the
@@ -39,28 +41,28 @@ process. The Postgres shapes read the 50M-row table in a local Postgres 16 conta
 
 | shape | Go | DuckDB | Polars |
 |---|---:|---:|---:|
-| scalar_wide | **32.0** | 102.1 | 83.3 |
-| scalar_extra | **28.0** | 132.5 | – |
-| filter_heavy | 1.6 | **0.5** | 1.6 |
-| window_wide | 34.4 | **4.2** | 10.6 |
-| aggregate_wide | 12.2 | **8.0** | 12.2 |
-| explode_agg | **5.9** | 7.2 | 6.2 |
-| join_window_agg | 9.9 | 9.0 | **3.7** |
-| everything | 23.7 | **14.1** | – |
-| quality_gate | 10.8 | 13.2 | **10.0** |
-| postgres_ingest, 8 / 24 readers | **2.9** / 4.4 | 16.5 | 16.7 |
-| postgres_join_agg, 8 / 24 readers | 1.3 / 1.8 | **1.2** | 1.4 |
-| scd2_merge | 9.8 | – | – |
-| ebcdic_ingest, single stage | **4.3** | step 2: 10.3 | step 2: 26.8 |
+| scalar_wide | **29.1** | 101.9 | 83.0 |
+| scalar_extra | **24.9** | 132.6 | – |
+| filter_heavy | 1.3 | **0.5** | 1.4 |
+| window_wide | 10.6 | **4.1** | 10.6 |
+| aggregate_wide | 9.3 | **7.7** | 12.6 |
+| explode_agg | 8.7 | 7.0 | **6.0** |
+| join_window_agg | 5.5 | 9.0 | **3.9** |
+| everything | **10.8** | 13.9 | – |
+| quality_gate | **9.3** | 11.6 | 10.0 |
+| postgres_ingest, 8 / 24 readers | **2.6** / 4.5 | 15.8 | 16.9 |
+| postgres_join_agg, 8 / 24 readers | **1.3** / 2.2 | 1.3 | 1.3 |
+| scd2_merge | 8.3 | – | – |
+| ebcdic_ingest, single stage | **4.9** | step 2: 11.7 | step 2: 26.7 |
 
 At the start of the round the Go engine held 74 GB on everything, 84 GB on scalar_wide
 and 92 GB on scalar_extra on this box. The harness runs four reps of a shape in one
-process and the figure is the maximum over them; for the Go engine that includes the
-previous rep's frames until the collector reclaims them (DuckDB and Polars free theirs
-at once). One rep in a process of its own, measured twice: window_wide 12.5 and 12.6 GB,
-everything 14.8 and 18.5 GB. window_wide's resident set lands at 16 or at
-30 to 34 GB from run to run, depending on where a collection falls against the window
-pass that allocates its eleven answer columns at once; this run landed high.
+process and the figure is the maximum over them; a run collects what the previous run
+left before it starts. One rep in a process of its own: window_wide 9.6 GB, everything
+9.4 to 10.4 GB, join_window_agg 4.7 GB. What remains above DuckDB is window_wide, whose
+rows DuckDB writes in partition order while this engine keeps the input order a reader
+expects, and filter_heavy's gigabyte, the scan's read-ahead on 48 threads against a
+10,606-row answer.
 
 ## Correctness
 
