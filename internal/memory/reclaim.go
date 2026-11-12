@@ -17,7 +17,8 @@ import (
 // 48 threads and is skipped while the heap is small, where it would cost
 // more than it saves.
 //
-//	SNOOK_NO_RECLAIM=1   switches it off
+//	SNOOK_NO_RECLAIM=1        switches it off
+//	SNOOK_RECLAIM_FLOOR=2g    the garbage that makes a collection worth it (default 1g)
 //
 // A collection costs in proportion to the live heap (50 to 70 ms on a 48-thread
 // box with a 5 GB live set) and buys in proportion to the garbage it takes
@@ -40,6 +41,17 @@ func Reclaim() {
 	runtime.GC()
 }
 
-const reclaimFloor = 1 << 30
+var (
+	reclaimFloor = envBytes("SNOOK_RECLAIM_FLOOR", 1<<30)
+	noReclaim    = os.Getenv("SNOOK_NO_RECLAIM") == "1"
+)
 
-var noReclaim = os.Getenv("SNOOK_NO_RECLAIM") == "1"
+// envBytes reads a size such as 2g from the environment, or returns def.
+func envBytes(name string, def uint64) uint64 {
+	if v := os.Getenv(name); v != "" {
+		if n, err := ParseSize(v); err == nil && n > 0 {
+			return uint64(n)
+		}
+	}
+	return def
+}
