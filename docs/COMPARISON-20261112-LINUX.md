@@ -74,17 +74,17 @@ engine's (the EBCDIC shape against DuckDB's second step) by the rule of
 
 | shape | Go | DuckDB | Polars | Go GB | DuckDB GB | Polars GB |
 |---|---:|---:|---:|---:|---:|---:|
-| scalar_wide | **1,666** | 4,805 | 1,986 | 16.3 | 25.6 | 13.1 |
-| scalar_extra | **1,956** | 5,503 | – | 18.3 | 27.3 | – |
-| filter_heavy | **55** | 99 | 95 | 1.9 | 0.5 | 1.6 |
-| window_wide | **117** | 175 | 283 | 4.2 | 2.8 | 1.9 |
-| aggregate_wide | **112** | 340 | 132 | 2.1 | 2.0 | 2.2 |
-| explode_agg | 109 | 155 | **73** | 1.2 | 1.6 | 1.4 |
-| join_window_agg | 63 | 103 | **47** | 1.4 | 2.0 | 0.8 |
-| everything | **201** | 415 | – | 3.6 | 5.1 | – |
-| quality_gate | 153 | 303 | **92** | 4.5 | 3.7 | 1.8 |
-| scd2_merge, initial / merge | 259 / 1,850 | – | – | 4.0 | – | – |
-| ebcdic_ingest, single stage | 513 | step 2: 528 | step 2: **162** | 4.0 | 4.8 | 3.3 |
+| scalar_wide | **1,731** | 4,809 | 2,060 | 15.1 | 25.6 | 12.8 |
+| scalar_extra | **2,033** | 5,679 | – | 16.0 | 28.7 | – |
+| filter_heavy | **58** | 100 | 98 | 1.5 | 0.5 | 1.6 |
+| window_wide | **116** | 174 | 284 | 3.1 | 2.6 | 1.9 |
+| aggregate_wide | **112** | 345 | 132 | 1.9 | 2.0 | 2.1 |
+| explode_agg | 95 | 154 | **80** | 1.2 | 1.6 | 1.5 |
+| join_window_agg | 67 | 100 | **45** | 1.0 | 2.1 | 0.8 |
+| everything | **236** | 413 | – | 3.0 | 4.9 | – |
+| quality_gate | 158 | 328 | **90** | 3.1 | 3.6 | 1.9 |
+| scd2_merge, initial / merge | 238 / 1,828 | – | – | 3.5 | – | – |
+| ebcdic_ingest, single stage | 522 | step 2: 525 | step 2: **160** | 3.9 | 4.7 | 3.3 |
 
 22 gated comparisons, 22 MATCH. The Postgres shapes read the 50M-row table and are in
 the 50M table only.
