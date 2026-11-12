@@ -114,6 +114,10 @@ const (
 )
 
 var (
+	// fastInflightPer is the in-flight batches a scan allows per thread, over
+	// every unit together; see fastScan.inflight. Two per thread keeps one
+	// batch converting and one ready on every core.
+	fastInflightPer  = envInt("SNOOK_FAST_INFLIGHT", 2)
 	fastAhead        = envInt("SNOOK_FAST_AHEAD", 4)
 	fastChan         = envInt("SNOOK_FAST_CHAN", 3)
 	fastInitialUnits = envInt("SNOOK_FAST_INIT", initialUnitsFor(runtime.GOMAXPROCS(0)))
@@ -160,6 +164,80 @@ type fastScan struct {
 	fs      iceio.IO
 	workers int
 	sem     chan struct{} // bounds the batches being converted at once, across all units
+	// inflight bounds the batches decoded and not yet handed to the consumer,
+	// across all units; set by stream for the scan it runs.
+	inflight *inflightGate
+}
+
+// An inflightGate bounds the batches decoded and not yet taken by the
+// consumer, over every unit of a scan together. A unit takes a place before it
+// decodes a batch and the place is given back when the consumer has the batch
+// (or the batch is dropped). Without it the bound was per unit, and at 48
+// threads a scan held 49 units' worth of read-ahead: at 50M rows most of the
+// table decoded at once (docs/RIVALS.md, fourteenth round).
+//
+// The unit whose batches the consumer is taking (the head of the delivery
+// order) is never held back, nor are the next two: units further ahead could
+// otherwise hold every place while the consumer waits on the one unit that
+// cannot get one, which is a deadlock, seen first with seven-row batches in
+// the decode tests. Those units' own read-ahead is bounded by their channels
+// and slots as before.
+type inflightGate struct {
+	mu    sync.Mutex
+	cond  *sync.Cond
+	count int
+	cap   int
+	head  int
+}
+
+func newInflightGate(cap int) *inflightGate {
+	g := &inflightGate{cap: cap}
+	g.cond = sync.NewCond(&g.mu)
+	return g
+}
+
+// inflightLookahead is how many units past the head are exempt from the
+// gate as the head is: when the head's last batch is taken the consumer moves
+// to the next unit, and a unit that had been held back by the gate has
+// nothing ready for it. Two units of read-ahead at the front costs at most
+// two units' own buffers and measured the difference between a scan that
+// stalls at every unit boundary and one that does not (fourteenth round).
+const inflightLookahead = 2
+
+// acquire takes a place for unit seq, waiting while the gate is full unless
+// seq is the head or within the lookahead past it. False once ctx is done
+// (the caller's AfterFunc wakes it).
+func (g *inflightGate) acquire(ctx context.Context, seq int) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for g.count >= g.cap && seq > g.head+inflightLookahead && ctx.Err() == nil {
+		g.cond.Wait()
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	g.count++
+	return true
+}
+
+func (g *inflightGate) release() {
+	g.mu.Lock()
+	g.count--
+	g.cond.Broadcast()
+	g.mu.Unlock()
+}
+
+func (g *inflightGate) setHead(seq int) {
+	g.mu.Lock()
+	g.head = seq
+	g.cond.Broadcast()
+	g.mu.Unlock()
+}
+
+func (g *inflightGate) wake() {
+	g.mu.Lock()
+	g.cond.Broadcast()
+	g.mu.Unlock()
 }
 
 // openFile is one data file shared by the units that read its row groups.
@@ -204,6 +282,12 @@ type unitMsg struct {
 	err error
 }
 
+// unitChan is one unit's place in the delivery order.
+type unitChan struct {
+	seq int
+	ch  chan unitMsg
+}
+
 // fastStream returns the batches of the planned tasks.
 func (s *fastScan) stream(ctx context.Context) frame.Stream {
 	return func(yield func(*frame.Frame, error) bool) {
@@ -216,8 +300,12 @@ func (s *fastScan) stream(ctx context.Context) frame.Stream {
 					rowGroupsSkipped.Load()-rg0, pagesSkipped.Load()-pg0, bytesRead.Load()-b0)
 			}()
 		}
-		order := make(chan chan unitMsg, s.workers)
+		order := make(chan unitChan, s.workers)
 		var wg sync.WaitGroup
+		inflight := newInflightGate(fastInflightPer*s.workers + 2)
+		s.inflight = inflight
+		stopInflight := context.AfterFunc(ctx, inflight.wake)
+		defer stopInflight()
 
 		// Admission: how many units may decode at once starts small and grows
 		// each time the consumer finds the batch it wants not yet ready. A
@@ -260,10 +348,13 @@ func (s *fastScan) stream(ctx context.Context) frame.Stream {
 		// channel is the bound: at most workers+1 units are alive, and a unit
 		// that is ahead of the one being delivered stalls on its own small
 		// buffer instead of holding its rows.
-		spawn := func(run func(emit func(*frame.Frame) bool) error, done func()) bool {
+		seqs := 0
+		spawn := func(run func(seq int, emit func(*frame.Frame) bool) error, done func()) bool {
 			ch := make(chan unitMsg, fastChan)
+			seqs++
+			seq := seqs
 			select {
-			case order <- ch:
+			case order <- unitChan{seq, ch}:
 			case <-ctx.Done():
 				if done != nil {
 					done()
@@ -285,7 +376,7 @@ func (s *fastScan) stream(ctx context.Context) frame.Stream {
 				if done != nil {
 					defer done()
 				}
-				err := run(func(f *frame.Frame) bool {
+				err := run(seq, func(f *frame.Frame) bool {
 					select {
 					case ch <- unitMsg{f: f}:
 						return true
@@ -313,11 +404,11 @@ func (s *fastScan) stream(ctx context.Context) frame.Stream {
 				}
 				units, ok, err := s.plan(ctx, t)
 				if err != nil {
-					spawn(func(func(*frame.Frame) bool) error { return err }, nil)
+					spawn(func(int, func(*frame.Frame) bool) error { return err }, nil)
 					return
 				}
 				if !ok {
-					if !spawn(func(emit func(*frame.Frame) bool) error { return s.fallback(ctx, t, emit) }, nil) {
+					if !spawn(func(seq int, emit func(*frame.Frame) bool) error { return s.fallback(ctx, seq, t, emit) }, nil) {
 						return
 					}
 					continue
@@ -336,7 +427,9 @@ func (s *fastScan) stream(ctx context.Context) frame.Stream {
 		}()
 
 		stopped := false
-		for ch := range order {
+		for u := range order {
+			ch := u.ch
+			inflight.setHead(u.seq)
 			for {
 				var m unitMsg
 				var ok bool
@@ -350,6 +443,9 @@ func (s *fastScan) stream(ctx context.Context) frame.Stream {
 					break
 				}
 				if stopped {
+					if m.f != nil {
+						s.inflight.release()
+					}
 					continue
 				}
 				if m.err != nil {
@@ -358,7 +454,9 @@ func (s *fastScan) stream(ctx context.Context) frame.Stream {
 					yield(nil, m.err)
 					continue
 				}
-				if !yield(m.f, nil) {
+				ok = yield(m.f, nil)
+				s.inflight.release()
+				if !ok {
 					stopped = true
 					cancel()
 				}
@@ -371,7 +469,7 @@ func (s *fastScan) stream(ctx context.Context) frame.Stream {
 
 type taskUnits struct {
 	file *openFile
-	runs []func(emit func(*frame.Frame) bool) error
+	runs []func(seq int, emit func(*frame.Frame) bool) error
 }
 
 // plan opens a task's file and cuts it into row-group units, or says the file
@@ -442,8 +540,8 @@ func (s *fastScan) plan(ctx context.Context, t icetable.FileScanTask) (*taskUnit
 		of.mu.Lock()
 		of.refs++
 		of.mu.Unlock()
-		u.runs = append(u.runs, func(emit func(*frame.Frame) bool) error {
-			return s.readRowGroup(ctx, fr, reader, cols, rg, ranges, emit)
+		u.runs = append(u.runs, func(seq int, emit func(*frame.Frame) bool) error {
+			return s.readRowGroup(ctx, seq, fr, reader, cols, rg, ranges, emit)
 		})
 	}
 	return u, true, nil
@@ -557,7 +655,7 @@ func parquetFieldID(f *arrow.Field) (int, bool) {
 // ahead, so a file with few row groups still keeps every core busy. An emitter
 // goroutine hands each batch on, in decode order, as soon as it is ready, so
 // the consumer starts on the first batch while the rest are still decoding.
-func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr *file.Reader, cols fileColumns, rg int, ranges []rowRange, emit func(*frame.Frame) bool) error {
+func (s *fastScan) readRowGroup(ctx context.Context, seq int, fr *pqarrow.FileReader, rdr *file.Reader, cols fileColumns, rg int, ranges []rowRange, emit func(*frame.Frame) bool) error {
 	ctx, cancelStrings := context.WithCancel(ctx)
 	defer cancelStrings()
 	// The Arrow record reader drives the batch boundaries for the columns that
@@ -625,14 +723,18 @@ func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr
 		for slot := range slots {
 			r := <-slot
 			if !live {
+				s.inflight.release()
 				continue // the batch is consumed so its conversion can finish
 			}
 			switch {
 			case r.err != nil:
+				s.inflight.release()
 				failed, live = r.err, false
 				close(stopped)
 			case r.f == nil || r.f.NumRows() == 0:
+				s.inflight.release()
 			case !emit(r.f):
+				s.inflight.release()
 				live = false
 				close(stopped)
 			}
@@ -695,8 +797,14 @@ func (s *fastScan) readRowGroup(ctx context.Context, fr *pqarrow.FileReader, rdr
 	batchNo, rowPos := 0, int64(0)
 decoding:
 	for ctx.Err() == nil {
+		// The place travels with the batch: the emitter gives it back for a
+		// batch that is dropped, the consumer for one it took.
+		if !s.inflight.acquire(ctx, seq) {
+			break decoding
+		}
 		rec, nrows, more := nextBatch()
 		if !more {
+			s.inflight.release()
 			break
 		}
 		batchNo++
@@ -709,11 +817,13 @@ decoding:
 		rowPos += int64(nrows)
 		select {
 		case <-stopped:
+			s.inflight.release()
 			break decoding
 		default:
 		}
 		if order == nil {
 			if order, decodeErr = s.recordOrder(rec, cols.direct, lateAt); decodeErr != nil {
+				s.inflight.release()
 				break
 			}
 		}
@@ -736,6 +846,7 @@ decoding:
 				strs[pos] = b
 			}
 			if decodeErr != nil {
+				s.inflight.release()
 				break
 			}
 		}
@@ -833,7 +944,7 @@ func (s *fastScan) keep(b *frame.Frame) (*frame.Frame, error) {
 }
 
 // fallback reads one task through iceberg-go.
-func (s *fastScan) fallback(ctx context.Context, t icetable.FileScanTask, emit func(*frame.Frame) bool) error {
+func (s *fastScan) fallback(ctx context.Context, seq int, t icetable.FileScanTask, emit func(*frame.Frame) bool) error {
 	_, recs, err := s.scan.ReadTasks(ctx, []icetable.FileScanTask{t})
 	if err != nil {
 		return fmt.Errorf("READ_FAILED: %v", err)
@@ -859,7 +970,14 @@ func (s *fastScan) fallback(ctx context.Context, t icetable.FileScanTask, emit f
 		if b.NumRows() == 0 {
 			return true
 		}
-		return emit(b)
+		if !s.inflight.acquire(ctx, seq) {
+			return false
+		}
+		if !emit(b) {
+			s.inflight.release()
+			return false
+		}
+		return true
 	})
 	return ferr
 }

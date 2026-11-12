@@ -265,6 +265,8 @@ func main() {
 		}
 		// GC percentage and soft memory limit; see internal/memory/gcpolicy.go.
 		memory.ApplyGCPolicy(budget.Allocated)
+		// A heap profile nearest the run's peak, for a run whose RSS is the question.
+		defer memory.StartPeakProfile(os.Getenv("SNOOK_MEMPROFILE"))()
 		// A run told to stop must be able to stop: the context reaches the
 		// database reads, so SIGINT or a pod's SIGTERM closes the cursors
 		// instead of leaving them until the process is killed.

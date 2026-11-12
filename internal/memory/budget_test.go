@@ -127,7 +127,7 @@ func TestDefaultGCPercentFollowsMemory(t *testing.T) {
 	for _, c := range []struct {
 		avail int64
 		want  int
-	}{{0, 100}, {16 * gib, 100}, {32 * gib, 200}, {64 * gib, 200}, {128 * gib, 400}, {755 * gib, 400}} {
+	}{{0, 100}, {16 * gib, 100}, {32 * gib, 200}, {64 * gib, 200}, {128 * gib, 200}, {755 * gib, 200}} {
 		if got := DefaultGCPercent(c.avail); got != c.want {
 			t.Errorf("DefaultGCPercent(%d GiB) = %d, want %d", c.avail/gib, got, c.want)
 		}

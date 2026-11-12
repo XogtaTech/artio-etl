@@ -147,6 +147,13 @@ type lateReader struct {
 	// first row of each of the chunk's pages (nil without an offset index).
 	pos   int64
 	pages []int64
+	// full is the scratch a scattered selection decodes its whole batch
+	// into. It is reused from batch to batch, so what the column keeps is
+	// the selected rows' bytes alone (compact copies them out); before this
+	// the cells pointed into the whole batch's buffer, and a batch that kept
+	// a fifth of its rows held every byte of every late string column until
+	// the rows were gone.
+	full acc
 }
 
 func openLate(rgr *file.RowGroupReader, pages func(leaf int) []int64, lc lateColumn) (*lateReader, error) {
@@ -228,8 +235,8 @@ func (l *lateReader) read(sel []int32, start int64, n int, field frame.Field) (*
 		if err := l.skipTo(start); err != nil {
 			return nil, err
 		}
-		full := &acc{n: n}
-		l.prepare(full, n)
+		full := &l.full
+		l.prepareScratch(full, n)
 		if err := l.rows(full, 0, n); err != nil {
 			return nil, err
 		}
@@ -257,6 +264,30 @@ func (l *lateReader) read(sel []int32, start int64, n int, field frame.Field) (*
 		i = j + 1
 	}
 	return l.finish(a, field), nil
+}
+
+// prepareScratch is prepare over storage kept between batches: nothing a
+// previous batch's column still refers to is here, because compact copies.
+func (l *lateReader) prepareScratch(a *acc, rows int) {
+	a.n = rows
+	a.nulls = nil
+	if l.kind == lateString {
+		if cap(a.offs) < rows+1 {
+			a.offs = make([]int, rows+1)
+		}
+		a.offs = a.offs[:rows+1]
+		a.offs[0] = 0
+		want := rows*l.hint + rows/2
+		if cap(a.buf) < want {
+			a.buf = make([]byte, 0, want)
+		}
+		a.buf = a.buf[:0]
+		return
+	}
+	if cap(a.fixed) < rows {
+		a.fixed = make([]int64, rows)
+	}
+	a.fixed = a.fixed[:rows]
 }
 
 func (l *lateReader) prepare(a *acc, rows int) {
@@ -377,15 +408,23 @@ func (l *lateReader) compact(full *acc, sel []int32, field frame.Field) *frame.C
 		nulls = make([]uint64, (len(sel)+63)/64)
 	}
 	if l.kind == lateString {
+		// The selected rows' bytes, copied into storage of their own size:
+		// full is the reader's scratch and is overwritten by the next batch.
+		total := 0
+		for _, r := range sel {
+			total += full.offs[r+1] - full.offs[r]
+		}
+		buf := make([]byte, 0, total)
 		cells := make([]string, len(sel))
-		base := unsafe.Pointer(unsafe.SliceData(full.buf))
 		for i, r := range sel {
 			if isNull(r) {
 				nulls[i>>6] |= 1 << (uint(i) & 63)
 				continue
 			}
 			if ln := full.offs[r+1] - full.offs[r]; ln > 0 {
-				cells[i] = unsafe.String((*byte)(unsafe.Add(base, full.offs[r])), ln)
+				at := len(buf)
+				buf = append(buf, full.buf[full.offs[r]:full.offs[r+1]]...)
+				cells[i] = unsafe.String(&buf[at], ln)
 			}
 		}
 		return frame.AdoptText(field, cells, nulls)

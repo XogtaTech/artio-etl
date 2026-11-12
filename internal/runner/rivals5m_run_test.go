@@ -49,6 +49,7 @@ func TestRivals5mRun(t *testing.T) {
 	// this the harness measured the runtime's defaults and the overrides
 	// changed nothing, which went unnoticed for a day.
 	memory.ApplyGCPolicy(0)
+	defer memory.StartPeakProfile(os.Getenv("SNOOK_MEMPROFILE"))()
 	docs := strings.Split(os.Getenv("R5M_DOCS"), ",")
 	reps, _ := strconv.Atoi(os.Getenv("R5M_REPS"))
 	reps = max(reps, 1)

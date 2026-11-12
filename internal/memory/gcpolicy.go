@@ -26,13 +26,17 @@ import (
 // On a large machine the trade changes. Measured at 50M rows on a 48-thread,
 // 755 GB host (docs/RIVALS.md, thirteenth round), GOGC 400 bought 6 to 20% on
 // the shapes that allocate most (everything, explode_agg, join_window_agg) and
-// nothing was slower, for roughly twice the RSS, which is free when the heap
-// is a small fraction of the host. So the default percentage follows the
-// memory the process may use (the host, or the cgroup limit when lower):
+// nothing was slower, for roughly twice the RSS. The fourteenth round measured
+// the same shapes at 200 against 400 on a 377 GB host, with the scan's
+// read-ahead bounded: everything 1,844 against 1,978 ms for 34 against 54 GB,
+// quality_gate 849 against 883 ms for 14 against 21 GB, join_window_agg 566
+// against 635 ms for 9 against 13 GB, window_wide and filter_heavy level. The
+// 400 tier bought nothing that round and cost up to 20 GB, so it is gone.
+// The default percentage follows the memory the process may use (the host,
+// or the cgroup limit when lower):
 //
 //	under 32 GiB     100  (laptops and small containers, unchanged)
-//	32 to 127 GiB    200
-//	128 GiB and up   400
+//	32 GiB and up    200
 //
 // The soft limit above is what keeps a bigger heap from paging: the collector
 // works harder as the heap nears 80% of the memory, whatever the percentage.
@@ -41,6 +45,7 @@ import (
 //
 //	SNOOK_GOGC          an integer percentage, or "off" (only sensible with a limit)
 //	SNOOK_MEMORY_LIMIT  bytes, or a size such as 6g; "off" removes the limit
+//	SNOOK_LIVE_FACTOR   the live-heap multiple the limit follows (livelimit.go)
 //
 // The standard GOGC and GOMEMLIMIT variables still work and win over the
 // defaults, but not over the SNOOK_ ones. An explicit GOGC also switches the
@@ -73,24 +78,33 @@ func ApplyGCPolicy(budget int64) {
 	if os.Getenv("GOMEMLIMIT") != "" {
 		return
 	}
+	var ceiling int64
 	switch {
 	case budget > 0:
-		debug.SetMemoryLimit(budget + budget/4)
+		ceiling = budget + budget/4
 	default:
 		if avail := Available(); avail > 0 {
-			debug.SetMemoryLimit(avail / 10 * 8)
+			ceiling = avail / 10 * 8
 		}
 	}
+	if ceiling > 0 {
+		debug.SetMemoryLimit(ceiling)
+	}
+	// Within that ceiling, a limit that follows the live heap (livelimit.go).
+	factor := liveLimitFactor
+	if v := strings.TrimSpace(os.Getenv("SNOOK_LIVE_FACTOR")); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			factor = f
+		}
+	}
+	startLiveLimit(factor, 1<<30, ceiling)
 }
 
 // DefaultGCPercent is the collector percentage used when neither SNOOK_GOGC
 // nor GOGC is set, for a process that may use avail bytes (0 when unknown).
 func DefaultGCPercent(avail int64) int {
 	const gib = 1 << 30
-	switch {
-	case avail >= 128*gib:
-		return 400
-	case avail >= 32*gib:
+	if avail >= 32*gib {
 		return 200
 	}
 	return 100
