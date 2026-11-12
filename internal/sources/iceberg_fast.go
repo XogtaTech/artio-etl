@@ -122,9 +122,13 @@ const (
 
 var (
 	// fastInflightPer is the in-flight batches a scan allows per thread, over
-	// every unit together; see fastScan.inflight. Two per thread keeps one
-	// batch converting and one ready on every core.
-	fastInflightPer = envInt("SNOOK_FAST_INFLIGHT", 2)
+	// every unit together; see fastScan.inflight. One per thread, with the
+	// head of the delivery order and the two units behind it exempt. Two
+	// was the default while the second read of a window block decoded
+	// every row; with that read cut to the kept rows, one measured level on
+	// time across eight shapes at 50M on 48 threads and held explode_agg at
+	// 5.2 GB against 8.4, scalar_wide at 49 against 55 (fourteenth round).
+	fastInflightPer = envInt("SNOOK_FAST_INFLIGHT", 1)
 	fastAhead       = envInt("SNOOK_FAST_AHEAD", 4)
 	// fastDecodeAhead is how many batches a direct column decoder may run
 	// ahead of its unit's main loop. The main loop takes an in-flight place
