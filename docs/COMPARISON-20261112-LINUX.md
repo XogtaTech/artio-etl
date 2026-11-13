@@ -6,8 +6,9 @@ engine at `9b0edb6` against DuckDB 2.0.0 and Polars 2.1.0, with the correctness 
 before any time counts. The box is an AMD EPYC 9255, 24 cores, 48 threads, 377 GB,
 Ubuntu 26.04, Go 1.26.8, the lake on a local NVMe; Spark was not run (no JVM on the
 box). Best of three timed reps after the warm-up; peak resident set from
-`/usr/bin/time` over all four reps; 12 writers (the default from 48 threads). Raw
-files: `results-final/` in the box harvest.
+`/usr/bin/time` over all four reps; 4 writers (the harness pinned `R5M_WRITERS=4`; the
+engine's default from 48 threads is 12, which `COMPARISON-20261113-LINUX.md` measures on
+another box, with both counts side by side). Raw files: `results-final/` in the box harvest.
 
 ## 50,000,000 rows, milliseconds
 

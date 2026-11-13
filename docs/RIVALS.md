@@ -2054,6 +2054,17 @@ hold finished pieces longer. And in a process that runs the shape several times,
 runs take about a second longer in both settings (the live heap sits at 3.3 GB while the
 plan is built); the best rep is not affected and the cause is not yet found.
 
+**The whole harness on one box at this build.** `docs/COMPARISON-20261113-LINUX.md`: every
+shape at 50M and 5M rows against DuckDB and Polars on an EPYC 9254 (24 cores, 48 threads,
+377 GB), 12 writers, all gates matching. On that box the default puts window_wide ahead of
+DuckDB on time, 673 to 786 ms against 838 to 840, at 8.8 to 9.8 GB against 4.1; with
+`preserveOrder` on it is 986 to 1,003 ms and 10.6 to 11.3 GB against Polars' 3,050 to 3,077
+ms and 10.3 to 10.4 GB. The same document corrects the fourteenth round's writer count (that
+harness ran with four, not twelve) and sets the two counts side by side. Open from that
+run: join_window_agg's time at 50M moves between 650 and 1,400 ms from rep to rep, at both
+writer counts and with `SNOOK_WINDOW_ORDERED=never`, so it is not the row-order choice;
+DuckDB and Polars are steady on the shape.
+
 **What the default costs.**
 
 - Output size. A target written straight from the block gets its rows in partition order.
