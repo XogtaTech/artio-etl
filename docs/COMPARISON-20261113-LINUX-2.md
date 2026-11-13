@@ -213,3 +213,19 @@ DuckDB and Polars from the 50M table above, their output sizes from a separate t
 | DuckDB | by partition | 849 | 4.7 GB | – | 84 MB |
 | Go, `preserveOrder` on | as read | 1,159 to 1,183 | 10.0 GB | 9.7 GB | 28 MB |
 | Polars | as read | 3,121 | 10.8 GB | – | 32 MB |
+
+## The Postgres shapes by reader count, 50M, huge pages on
+
+The same box and table (50,000,000 rows), 12 writers, four runs to a process, best timed
+rep. Eight readers is what the document declares (`numPartitions`), and from this build
+what the engine reads it with unless `--source-readers` says otherwise; 48 is the box's
+thread count, which is what DuckDB's scanner uses.
+
+| readers | postgres_join_agg | postgres_ingest |
+|---:|---:|---:|
+| 8 | 1,129 to 1,145 ms, 1.1 GB | 4,193 to 4,345 ms, 4.3 GB |
+| 24 | 601 to 638 ms, 1.7 GB | 2,170 to 2,204 ms, 5.5 GB |
+| 48 | 532 to 545 ms, 2.1 GB | 2,107 to 2,138 ms, 5.6 GB |
+| DuckDB | 481 ms, 2.0 GB | 3,737 ms, 14.4 GB |
+| Polars | 1,564 ms, 1.8 GB | 5,412 ms, 18.4 GB |
+

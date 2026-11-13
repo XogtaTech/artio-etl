@@ -2184,3 +2184,40 @@ setting and again at 50M with the setting on. At 50M with it on, join_window_agg
 602 ms every rep against DuckDB's 492 and Polars' 340: a tenth of the fifteenth round's gap
 to DuckDB and a quarter of its gap to Polars. On the other shared shapes the engine is ahead
 of DuckDB except explode_agg, postgres_join_agg and postgres_ingest at eight readers.
+
+**The shapes still behind, same box, huge pages on.** Three of the eleven shared shapes
+were behind DuckDB after the round: explode_agg (764 against 570 ms), join_window_agg (567
+against 492) and postgres_join_agg (1,141 against 481 at eight readers).
+
+postgres_join_agg is the Postgres server's own scan. At eight readers the Go process
+averages 3.6 cores over the run; the time is eight backends each scanning an eighth of a
+7.3 GB table. DuckDB's scanner reads the same table over one backend per thread, 48 here.
+The engine over 48 connections takes 532 to 545 ms (24: 601 to 638; 8: 1,129 to 1,145),
+and postgres_ingest 2,107 to 2,138 ms at 48 against 2,160 to 2,279 at 24, where the write
+is the bound. The document's `numPartitions` is now the read's parallelism when the caller
+sets no `--source-readers`, as it is Spark's: the harness's eight-reader row is what the
+document asks for, and what the two engines read alike. The remainder at 48 readers (DuckDB
+481) is the row protocol: pgx decodes a DataRow a row at a time where DuckDB's scanner takes
+the binary COPY stream; not done.
+
+explode_agg is the aggregate: 75 million (tag, event_id) pairs into a count distinct over
+sixteen groups. Its profile put 13 of 65 seconds in the distinct count's finish, 8 of them
+on the first load of a probe into a bucket's table: a bucket of 73,000 pairs has a table of
+4 MB, and 48 of those at once are not in any cache. A large bucket is now dealt by the next
+bits of its hash into 64 sub-buckets first and each is deduplicated in a table that stays in
+cache: 740 to 857 ms against 826 to 922 in one pair of processes, 812 to 889 against 872 to
+920 in another, aggregate_wide and everything unchanged. (4,096 buckets in place of 64 was
+tried first and was worse on every shape, 25% on aggregate_wide with 4 GB more resident:
+the scatter into 4,096 chunk tails costs more than the tables gain.) What remains is the
+design: a key hashes to one shard so that a group's rows reach it in order and float sums
+match the row path to the bit, and sixteen keys keep sixteen of 48 workers busy through
+the accumulate (streaming.go's preamble names this cost). Dealing rows out by range and
+merging the workers' partial tables would use every core and change the last digit of a
+float sum between runs, as the row-order setting does; that is a choice to make, not made
+here. The key coding (7.7 of 65 seconds on the first load of each row's key string, a
+random read into the batch) is the other item, open.
+
+join_window_agg at 567 against 492: the read is a third of the profile and the window a
+quarter; partitioning batches as they are read and decoding into the final frame are the
+two structural items, both open.
+
