@@ -601,6 +601,40 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 	}
 	uses := map[string]int{}
 
+	// belowBlock reports whether a predicate a reader of the block declared,
+	// over the block's source columns cols, may be applied to the block's
+	// read instead. Not below a limit, which counts the rows as they are
+	// before the reader's filter; and below a window only when it names
+	// nothing but columns every window of the block partitions by, since a
+	// row it drops is then out of whole partitions and no other row's answer
+	// moves. Catalyst pushes through Window and Limit by the same rules.
+	belowBlock := func(name string, cols ...string) bool {
+		b, known := blockByName[name]
+		if !known {
+			return true
+		}
+		if b.Limit != nil {
+			return false
+		}
+		for _, c := range b.Columns {
+			if c.Transform == nil || c.Transform.Window == nil {
+				continue
+			}
+			for _, col := range cols {
+				partitions := false
+				for _, by := range c.Transform.Window.PartitionBy {
+					if strings.EqualFold(by, col) {
+						partitions = true
+					}
+				}
+				if !partitions {
+					return false
+				}
+			}
+		}
+		return true
+	}
+
 	counted := func(g *guards.Guard) {
 		if g != nil && g.Kind == "rowCount" {
 			p.materialise[g.Dataframe] = true
@@ -796,6 +830,9 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 						// null (coalesce), so the source cannot be pruned.
 						continue
 					}
+					if !belowBlock(o.block, o.sourceName) {
+						continue
+					}
 					clause := o.sourceName + " IS NOT NULL"
 					if !hasClause(p.pushed[o.block], clause) {
 						p.pushed[o.block] = append(p.pushed[o.block], clause)
@@ -877,6 +914,13 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 					if !intolerant && !sides[side] {
 						continue
 					}
+					named := make([]string, len(cols))
+					for i, cn := range cols {
+						named[i] = byExposed[cn].sourceName
+					}
+					if !belowBlock(blk, named...) {
+						continue
+					}
 					// Simplified before rendering: a NOT wrapped around a
 					// subtree often cannot be rendered at all, where the same
 					// filter with the NOT pushed to its leaves is a comparison
@@ -902,7 +946,9 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 						if keySides[cols[0]] != nil && strings.HasPrefix(text, cols[0]) {
 							for _, o := range combined {
 								if o.side != side && (o.sourceName == cols[0]) {
-									p.pushed[o.block] = append(p.pushed[o.block], text)
+									if belowBlock(o.block, o.sourceName) {
+										p.pushed[o.block] = append(p.pushed[o.block], text)
+									}
 									break
 								}
 							}

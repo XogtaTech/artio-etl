@@ -72,7 +72,8 @@ func TestDumpDiffCorpus(t *testing.T) {
 			{"join_agg", gapsJoinAgg()},
 		}},
 		{"fn", writeFnTables, append(fnShapes(n), fnShape{"generators", diffGenerators()},
-			fnShape{"window_aggregates", diffWindowAggregates()})},
+			fnShape{"window_aggregates", diffWindowAggregates()},
+			fnShape{"window_filtered", diffWindowFiltered()})},
 	}
 
 	type entry struct {
@@ -214,6 +215,19 @@ func diffWindowAggregates() *contract.Document {
 	}
 	j := contract.Join{Name: "df_sampled", Left: "df_events", Type: "passthrough", Filters: []string{"event_id % 7 = 0"}}
 	return fnDoc("diff_window_aggregates", []contract.Block{fnEvents(nil, cols...)}, []contract.Join{j}, "df_sampled")
+}
+
+// diffWindowFiltered: a reader's filter over a window block that bounds the
+// row number, names a plain column the window does not partition by (applied
+// to the block's answer, never to its read) and names the one it does.
+func diffWindowFiltered() *contract.Document {
+	cols := []contract.Column{
+		keep("event_id"), keep("cust_id"), keep("amount_cents"), keep("updated_at"),
+		win("updated_at", "recency", "row_number", []string{"cust_id"}, []contract.WindowOrder{{Column: "updated_at", Desc: true}}),
+	}
+	j := contract.Join{Name: "df_recent", Left: "df_events", Type: "passthrough",
+		Filters: []string{"recency <= 4", "amount_cents < 10000", "cust_id > 100"}}
+	return fnDoc("diff_window_filtered", []contract.Block{fnEvents(nil, cols...)}, []contract.Join{j}, "df_recent")
 }
 
 // prune removes empty strings, nulls and empty objects, but keeps `false` and
