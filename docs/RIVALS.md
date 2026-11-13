@@ -2089,3 +2089,98 @@ and an evaluation four times as often as they needed to.
 The PySpark engine accepts the field and ignores it: Spark keeps no input order through a
 window in either setting. The editor shows it as "Preserve input order" on a block with a
 window column.
+
+## Sixteenth round: the joins
+
+The fifteenth round left two things open on the join shapes: join_window_agg at 50M rows
+behind DuckDB and Polars (1,151 ms against 454 and 306 on that round's box), and its time
+moving between 650 and 1,400 ms from rep to rep. This round took both, and found a
+correctness bug on the way.
+
+**Numbering only the rows a reader keeps.** join_window_agg numbers every event of a
+customer by recency and its one reader keeps the first three. When a passthrough reader
+bounds row_number from above (`<=`, `<` or `=` against an integer from 1 to 32) and every
+window of the block is row_number over the same clause, the block is now answered for the
+first k rows of each partition alone (`transforms.ComputeWindowTop`): rows past the bound
+are never numbered, gathered or projected. Both forms of a window block take it, the whole
+frame and the two-pass one, with `preserveOrder` on or off; the reader's other filters are
+applied to the kept rows as before. `SNOOK_WINDOW_TOP=never` answers in full. The answers are
+the full plan's, row for row: the runner test runs both and compares, and the engine_diff,
+DuckDB and Polars gates match.
+
+**A reader's filter stays above a window or a limit.** A filter a join or passthrough
+declares over a block's plain column was routed into the block's read whenever the column
+came straight from the source. For a block with a window that numbered or ranked the
+filtered rows instead of the block's rows, and for a block with a limit it filtered before
+the limit instead of after; either way the answer differed from Spark's, which pushes a
+filter through a Window only on its partition columns and never below a Limit. The read now
+takes such a filter only when the block has no limit and every window of the block
+partitions by every column the filter names (dropping whole partitions leaves the other
+rows' answers alone). The same rule guards the inferred `IS NOT NULL` on a join key and the
+key filter carried to the far side of a join. The differential corpus gains
+`window_filtered`, a row_number block read through a bound on the number, a plain column and
+the partition column: 10,396 rows from both engines, where the engine before the change
+returned 19,108. None of the benchmark shapes declares such a filter, so no published figure
+moves.
+
+**Late bigint and double columns decode into their cells.** A late-read bigint or double
+column was decoded into a scratch slice and copied cell by cell into the frame's column; it
+is now decoded straight into the column and, where the read holds nulls, spread from the
+back, as the fixed-width reader already did. Not measurable on the shape; one buffer per
+reader fewer.
+
+**Measured at 50M rows on 48 threads.** The fifteenth round's box was returned; this is
+another of the same model, not comparable in detail: an AMD EPYC 9254, 24 cores and 48
+threads, 188 GB, two NVMe drives in an md RAID1 (the harness waited for the initial resync),
+Ubuntu 26.04, Go 1.26.8, DuckDB 2.0.0, Polars 2.1.0, 12 writers, four runs to a process,
+best timed rep. join_window_agg before and after the bounded form, same process shape, first
+rep and the three after it:
+
+| | first rep | reps two to four | peak RSS |
+|---|---:|---:|---:|
+| before (`9b6218a`) | 673 to 685 ms | 900 to 1,324 ms | 5.5 GB |
+| after (`826b35a`) | 601 to 625 ms | 1,000 to 1,269 ms | 4.6 to 5.0 GB |
+| DuckDB | 556 ms | 486 to 535 ms | 8.5 GB |
+| Polars | 431 ms | 359 to 369 ms | 3.7 GB |
+
+The bounded form takes 8 to 10% off the shape and a fifth off its memory (at 5M rows, 73 to
+84 ms against 84 to 96, DuckDB 152, Polars 65); everything, whose window is a small part of
+its cost, 2,345 to 2,533 ms against 2,507 to 2,642 and 9.2 GB against 10.9. The rep-to-rep
+spread is the larger matter, and it is not the engine's work: over eight runs in one process
+the CPU time is the same with and without it.
+
+**Why the reps after the first are slower.** `memory.Reclaim` runs a collection at a
+phase boundary where a large transient has just died (fourteenth round), and the collection
+itself costs a millisecond or two. What costs is what the runtime does after it. The
+collector's goal after a collection is a multiple of what it found live, which at a boundary
+is the run's smallest point; the scavenger returns what the heap holds above that goal to
+the operating system (the scavenger trace shows 0.5 to 1.3 GB a cycle), and the next phase
+faults the pages back in, every thread at once. The first run in a process does not pay
+this: its heap is growing, and a goal set on a growing heap sits above what is mapped. The
+later runs pay it at every boundary. Measured on join_window_agg, four runs to a process:
+
+| | reps, ms | peak RSS |
+|---|---:|---:|
+| as shipped | 600 then 1,000 to 1,300 | 4.6 GB |
+| `SNOOK_NO_RECLAIM=1` | 611 to 830 | 12.3 GB |
+| `SNOOK_RECLAIM_FLOOR=2g` | 606 to 651 | 9.4 GB |
+| `GODEBUG=madvdontneed=0` (MADV_FREE) | 607 to 923 | 5.0 to 5.5 GB |
+| transparent huge pages on (`always`) | 580 to 635 | 4.8 GB |
+
+With huge pages the run faults 158,000 pages instead of 1.2 million and the churn is gone;
+the box as leased had the setting at `never`, as did the fifteenth round's. Two engine-side
+cures were tried and gained nothing: a collection between runs, when nothing is live, and
+holding the collector's percentage after each collection so that the goal stays where the
+heap stood (the rep spread and the fault counts were unchanged on join_window_agg,
+window_wide and explode_agg). The runtime's own choices after a collection are not reachable
+from the program, so the setting is the remedy, and `docs/MEMORY.md` says so. The CLI
+runs one pipeline per process, so a production run sees the first-rep figure in either
+setting; the harness's convention of discarding the first rep as a warm-up reports the later
+ones, and this round's full-harness document gives both settings.
+
+**The whole harness on the box.** `docs/COMPARISON-20261113-LINUX-2.md`: every shape at 50M
+and 5M rows against DuckDB and Polars, 12 writers, all gates matching, at the box's huge-page
+setting and again at 50M with the setting on. At 50M with it on, join_window_agg is 567 to
+602 ms every rep against DuckDB's 492 and Polars' 340: a tenth of the fifteenth round's gap
+to DuckDB and a quarter of its gap to Polars. On the other shared shapes the engine is ahead
+of DuckDB except explode_agg, postgres_join_agg and postgres_ingest at eight readers.

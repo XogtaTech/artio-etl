@@ -523,6 +523,16 @@ and compute without writing anything with `--dry-run`. `docs/MEMORY.md` covers
 Point `--warehouse` somewhere of your own. The Go engine never writes into the
 shared lake that the e2e stack asserts against.
 
+On a Linux host that runs pipelines back to back in one process, set transparent
+huge pages on (`/sys/kernel/mm/transparent_hugepage/enabled` at `always`). The
+engine collects at its phase boundaries so that a run's resident set stays near
+what it holds; after each collection the runtime returns the freed pages, and
+the next phase faults them back in, which with 4 KB pages costs the second and
+later runs in a process 1.5 to 2x on the window shapes at 50M rows (docs/RIVALS.md,
+sixteenth round). With huge pages the same build runs every rep at the first
+rep's time. A process that runs one pipeline, as `snook-etl run` does, is not
+affected either way.
+
 ## Against DuckDB and Polars
 
 Spark is the incumbent; DuckDB and Polars are what a single box already runs.

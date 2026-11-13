@@ -20,6 +20,20 @@ import (
 //	SNOOK_NO_RECLAIM=1        switches it off
 //	SNOOK_RECLAIM_FLOOR=2g    the garbage that makes a collection worth it (default 1g)
 //
+// What a collection costs is not the collection. Its goal afterwards is a
+// multiple of what it found live, which at a boundary is the run's smallest
+// point; the runtime's scavenger returns what the heap holds above that goal,
+// and the next phase faults the pages back in, every thread at once. The first
+// run in a process does not pay this (its heap is growing, and the goal sits
+// above what is mapped); runs after it in the same process pay it at every
+// boundary, 1.5 to 2x on join_window_agg and window_wide at 50M rows on 48
+// threads (sixteenth round). Nothing the program can set changes what the
+// runtime does after a collection: a collection between runs and holding the
+// percentage so the goal stays where the heap stood were both measured and
+// gained nothing. Transparent huge pages on the host (`always`) take the
+// fault cost away, and the README says so; one pipeline per process, as the
+// CLI runs, never sees it.
+//
 // A collection costs in proportion to the live heap (50 to 70 ms on a 48-thread
 // box with a 5 GB live set) and buys in proportion to the garbage it takes
 // back, so it runs only when at least reclaimFloor has accumulated since the
