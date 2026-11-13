@@ -70,7 +70,11 @@ func fastFixture(t *testing.T) Catalogs {
 			} else {
 				b.Field(2).(*array.StringBuilder).Append(fmt.Sprintf("name-%d", i%50))
 			}
-			b.Field(3).(*array.Float64Builder).Append(float64(i%97) / 3)
+			if i%19 == 0 {
+				b.Field(3).(*array.Float64Builder).AppendNull()
+			} else {
+				b.Field(3).(*array.Float64Builder).Append(float64(i%97) / 3)
+			}
 			switch {
 			case i%17 == 0:
 				tags.AppendNull()

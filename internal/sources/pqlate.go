@@ -24,7 +24,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"math"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -160,8 +159,6 @@ type lateReader struct {
 // rows were gone.
 type lateScratch struct {
 	defs  []int16
-	ivals []int64
-	fvals []float64
 	bvals []parquet.ByteArray
 	full  acc
 }
@@ -334,36 +331,19 @@ func (l *lateReader) rows(a *acc, o, k int) error {
 		want := int64(k - done)
 		switch c := l.cc.(type) {
 		case *file.Int64ColumnChunkReader:
-			if cap(l.ivals) < k {
-				l.ivals = make([]int64, k)
-			}
-			total, nv, err = c.ReadBatchInPage(want, l.ivals[:k], defArg, nil)
+			// Straight into the cells: the values arrive dense, and move
+			// only where the read holds a null.
+			seg := a.fixed[o+done : o+k]
+			total, nv, err = c.ReadBatchInPage(want, seg, defArg, nil)
 			if err == nil {
-				vi := 0
-				for r := 0; r < int(total); r++ {
-					if l.maxDef > 0 && defs[done+r] < l.maxDef {
-						a.markNull(o + done + r)
-					} else {
-						a.fixed[o+done+r] = l.ivals[vi]
-						vi++
-					}
-				}
+				l.spread(a, seg[:total], defs[done:], nv, o+done)
 			}
 		case *file.Float64ColumnChunkReader:
-			if cap(l.fvals) < k {
-				l.fvals = make([]float64, k)
-			}
-			total, nv, err = c.ReadBatchInPage(want, l.fvals[:k], defArg, nil)
+			seg := a.fixed[o+done : o+k]
+			fv := unsafe.Slice((*float64)(unsafe.Pointer(unsafe.SliceData(seg))), len(seg))
+			total, nv, err = c.ReadBatchInPage(want, fv, defArg, nil)
 			if err == nil {
-				vi := 0
-				for r := 0; r < int(total); r++ {
-					if l.maxDef > 0 && defs[done+r] < l.maxDef {
-						a.markNull(o + done + r)
-					} else {
-						a.fixed[o+done+r] = int64(math.Float64bits(l.fvals[vi]))
-						vi++
-					}
-				}
+				l.spread(a, seg[:total], defs[done:], nv, o+done)
 			}
 		case *file.ByteArrayColumnChunkReader:
 			if cap(l.bvals) < k {
@@ -394,10 +374,29 @@ func (l *lateReader) rows(a *acc, o, k int) error {
 			}
 			return fmt.Errorf("column chunk ended after %d of %d rows", done, k)
 		}
-		_ = nv
 		done += int(total)
 	}
 	return nil
+}
+
+// spread moves the nv values a read left dense at the front of seg to the
+// cells whose definition level says they hold one, from the back so no value
+// is overwritten before it is moved, and marks the others null. seg[0] is
+// output row at.
+func (l *lateReader) spread(a *acc, seg []int64, defs []int16, nv, at int) {
+	if l.maxDef == 0 || nv == len(seg) {
+		return
+	}
+	vi := nv - 1
+	for r := len(seg) - 1; r >= 0; r-- {
+		if defs[r] < l.maxDef {
+			a.markNull(at + r)
+			seg[r] = 0
+		} else {
+			seg[r] = seg[vi]
+			vi--
+		}
+	}
 }
 
 // finish turns a compact accumulator into the frame's column.
