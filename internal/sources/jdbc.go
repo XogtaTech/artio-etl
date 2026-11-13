@@ -520,7 +520,7 @@ func openJDBC(
 	// A limited read is never partitioned. Each reader carries the whole query,
 	// so N readers each capped at the limit would return N times it — and a
 	// read of at most a few rows has nothing to gain from parallelism anyway.
-	readers := opt.Readers
+	readers := declaredReaders(src, opt.Readers)
 	if limit > 0 {
 		readers = 1
 	}

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"runtime"
+	"strconv"
+	"strings"
 
 	"github.com/xogtatech/snook-etl/internal/contract"
 	"github.com/xogtatech/snook-etl/internal/frame"
@@ -38,6 +40,29 @@ const (
 // readerCap is the most connections one table is read over.
 func readerCap() int {
 	return min(max(runtime.GOMAXPROCS(0), minReaderCap), maxReaderCap)
+}
+
+// declaredReaders is the reader count for a source: the caller's when it gave
+// one, else the document's numPartitions, which is what Spark's JDBC reader
+// takes as its parallelism, so the two engines read a declared table over the
+// same number of connections. Neither sets it: one connection.
+func declaredReaders(src contract.Source, callers int) int {
+	if callers > 0 {
+		return callers
+	}
+	if v, ok := src.Options["numPartitions"]; ok {
+		switch n := v.(type) {
+		case string:
+			if i, err := strconv.Atoi(strings.TrimSpace(n)); err == nil && i > 1 {
+				return i
+			}
+		case float64:
+			if n > 1 {
+				return int(n)
+			}
+		}
+	}
+	return 0
 }
 
 // planPartitions returns one WHERE clause per reader, or nil when the source

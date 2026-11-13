@@ -195,3 +195,32 @@ func TestDescribeQueryOfAPartitionedReadIsWellFormed(t *testing.T) {
 		t.Errorf("reader query %q, want %q", got, want)
 	}
 }
+
+// A document's numPartitions is the read's parallelism unless the caller
+// chose; it is what the PySpark engine hands Spark's JDBC reader.
+func TestDeclaredReaders(t *testing.T) {
+	src := func(v any) contract.Source {
+		if v == nil {
+			return contract.Source{}
+		}
+		return contract.Source{Options: map[string]any{"numPartitions": v}}
+	}
+	cases := []struct {
+		name    string
+		src     contract.Source
+		callers int
+		want    int
+	}{
+		{"nothing declared", src(nil), 0, 0},
+		{"declared as text", src("8"), 0, 8},
+		{"declared as a number", src(float64(24)), 0, 24},
+		{"one is a single connection", src("1"), 0, 0},
+		{"not a number", src("eight"), 0, 0},
+		{"the caller wins", src("8"), 24, 24},
+	}
+	for _, c := range cases {
+		if got := declaredReaders(c.src, c.callers); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
+	}
+}
