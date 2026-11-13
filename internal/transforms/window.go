@@ -587,15 +587,20 @@ func (t *winTask) finishChunk(in *frame.Frame, c, lo, hi, workers int) (*frame.C
 		col = rankingColumn(t.call.Fn, t.rk[c])
 		t.rk[c] = nil
 	}
-	if col.Kind() == t.field.Kind && t.field.Kind != frame.KindDecimal {
-		return col, nil
+	return asField(col, t.field), nil
+}
+
+// asField is an answer column in the type its field declares.
+func asField(col *frame.Column, f frame.Field) *frame.Column {
+	if col.Kind() == f.Kind && f.Kind != frame.KindDecimal {
+		return col
 	}
 	m := col.Len()
-	out := frame.NewColumnFor(t.field, m)
+	out := frame.NewColumnFor(f, m)
 	for r := 0; r < m; r++ {
 		out.Append(col.At(r))
 	}
-	return out, nil
+	return out
 }
 
 // compareValues orders two non-null values of any kind: numerics numerically,

@@ -260,6 +260,23 @@ func (o *orderer) sort(rows []int32, sc *sortScratch) {
 	})
 }
 
+// less is the plan's order between two rows: the order columns, then the
+// rows' input order, which is what sort leaves a partition in.
+func (o *orderer) less() func(a, b int32) bool {
+	if o.fast {
+		return func(a, b int32) bool { return pairLess(o.pair(a), o.pair(b)) }
+	}
+	cmps := o.cmps
+	return func(a, b int32) bool {
+		for _, c := range cmps {
+			if r := c(a, b); r != 0 {
+				return r < 0
+			}
+		}
+		return a < b
+	}
+}
+
 // peers reports whether two rows are equal on every order column.
 func (o *orderer) peers(a, b int32) bool {
 	for _, c := range o.rawCmps {
@@ -373,26 +390,20 @@ func buildPlan(in *frame.Frame, partIdx []int, order []windowOrderCol, workers i
 	return pl
 }
 
-// fastPartition lets tests compare the carried-record path with the generic one.
-var fastPartition = true
-
-// partition groups rows by key and orders each group, in four steps that all
-// run across workers: hash every row, scatter the row numbers into hash
-// ranges (count, prefix, scatter — the join's build pattern), and then, one
-// range per task, group its rows through a private table, counting-sort them
-// by group (which keeps input order, so ties stay stable) and order each
-// group. Ranges share no state, so the tasks need no locks.
-func (pl *winPlan) partition(pk *partKeys, ord *orderer, workers int) {
-	n := pl.n
-	h := make([]uint64, n)
-	nc := workers
+// bucketRows is the first two steps of partition, shared with the bounded
+// form (topRanks): every row's hash, and where each hash range's rows go when
+// nc consecutive spans of the frame scatter into 1<<nbits ranges, pos[c][b]
+// for span c's rows of range b, so a range receives its rows in input order.
+// bstart is where each range starts.
+func bucketRows(pk *partKeys, n, workers int) (h []uint64, pos [][]int32, bstart []int32, nc, nbits int) {
+	h = make([]uint64, n)
+	nc = workers
 	if n < 1<<15 {
 		nc = 1
 	}
 	span := (n + nc - 1) / nc
 	rng := func(c int) (int, int) { return min(c*span, n), min((c+1)*span, n) }
 
-	nbits := 0
 	for (1<<nbits) < workers*6 && n>>(nbits+1) >= 4096 {
 		nbits++
 	}
@@ -410,8 +421,8 @@ func (pl *winPlan) partition(pk *partKeys, ord *orderer, workers int) {
 		}
 		hist[c] = hc
 	})
-	bstart := make([]int32, nb+1)
-	pos := make([][]int32, nc)
+	bstart = make([]int32, nb+1)
+	pos = make([][]int32, nc)
 	for c := range pos {
 		pos[c] = make([]int32, nb)
 	}
@@ -424,13 +435,82 @@ func (pl *winPlan) partition(pk *partKeys, ord *orderer, workers int) {
 		}
 	}
 	bstart[nb] = run
-	if t := &pk.t[0]; fastPartition && len(pk.t) == 1 && t.flat && t.fixed != nil && ord.fast {
-		pl.partitionFast(t, ord, workers, h, pos, bstart, nc, nbits)
-		return
+	return h, pos, bstart, nc, nbits
+}
+
+// rowScratch is a worker's scratch over one hash range of row numbers.
+type rowScratch struct {
+	sortScratch
+	tabH      []uint64
+	tabG, rep []int32
+	lg, cnt   []int32
+	off, top  []int32
+}
+
+// group gives every row of a hash range its partition: lg[i] is the group of
+// rows[i], numbered by first appearance, sc.cnt the groups' sizes and sc.rep
+// a row of each.
+func (sc *rowScratch) group(rows []int32, h []uint64, pk *partKeys) (lg []int32) {
+	m := len(rows)
+	capacity := 1024
+	grow := func(c int) {
+		sc.tabH = make([]uint64, c)
+		sc.tabG = make([]int32, c)
 	}
+	grow(capacity)
+	clear(sc.tabG)
+	sc.rep = sc.rep[:0]
+	sc.cnt = sc.cnt[:0]
+	if cap(sc.lg) < m {
+		sc.lg = make([]int32, m)
+	}
+	lg = sc.lg[:m]
+	mask := uint64(capacity - 1)
+	for i, r := range rows {
+		x := h[r]
+		s := x & mask
+		var g int32 = -1
+		for sc.tabG[s] != 0 {
+			if sc.tabH[s] == x && pk.eq(sc.rep[sc.tabG[s]-1], r) {
+				g = sc.tabG[s] - 1
+				break
+			}
+			s = (s + 1) & mask
+		}
+		if g < 0 {
+			g = int32(len(sc.rep))
+			sc.rep = append(sc.rep, r)
+			sc.cnt = append(sc.cnt, 0)
+			sc.tabG[s], sc.tabH[s] = g+1, x
+			if len(sc.rep)*2 > capacity {
+				capacity <<= 1
+				grow(capacity)
+				clear(sc.tabG)
+				mask = uint64(capacity - 1)
+				for gi, rr := range sc.rep {
+					hx := h[rr]
+					t := hx & mask
+					for sc.tabG[t] != 0 {
+						t = (t + 1) & mask
+					}
+					sc.tabG[t], sc.tabH[t] = int32(gi)+1, hx
+				}
+			}
+		}
+		lg[i] = g
+		sc.cnt[g]++
+	}
+	return lg
+}
+
+// scatterRows writes every row number into its hash range, in input order
+// inside a range (see bucketRows).
+func scatterRows(workers int, h []uint64, pos [][]int32, n, nc, nbits int) []int32 {
+	shift := uint(64 - nbits)
+	span := (n + nc - 1) / nc
 	byBucket := make([]int32, n)
 	parallelFor(nc, workers, func(c int) {
-		lo, hi := rng(c)
+		lo, hi := min(c*span, n), min((c+1)*span, n)
 		p := pos[c]
 		for r := lo; r < hi; r++ {
 			b := h[r] >> shift
@@ -438,16 +518,31 @@ func (pl *winPlan) partition(pk *partKeys, ord *orderer, workers int) {
 			p[b]++
 		}
 	})
+	return byBucket
+}
+
+// fastPartition lets tests compare the carried-record path with the generic one.
+var fastPartition = true
+
+// partition groups rows by key and orders each group, in four steps that all
+// run across workers: hash every row, scatter the row numbers into hash
+// ranges (count, prefix, scatter — the join's build pattern), and then, one
+// range per task, group its rows through a private table, counting-sort them
+// by group (which keeps input order, so ties stay stable) and order each
+// group. Ranges share no state, so the tasks need no locks.
+func (pl *winPlan) partition(pk *partKeys, ord *orderer, workers int) {
+	n := pl.n
+	h, pos, bstart, nc, nbits := bucketRows(pk, n, workers)
+	nb := 1 << nbits
+	if t := &pk.t[0]; fastPartition && len(pk.t) == 1 && t.flat && t.fixed != nil && ord.fast {
+		pl.partitionFast(t, ord, workers, h, pos, bstart, nc, nbits)
+		return
+	}
+	byBucket := scatterRows(workers, h, pos, n, nc, nbits)
 
 	perm := pl.perm
 	bstarts := make([][]int32, nb)
-	type scratch struct {
-		sortScratch
-		tabH      []uint64
-		tabG, rep []int32
-		lg, cnt   []int32
-	}
-	scratches := sync.Pool{New: func() any { return new(scratch) }}
+	scratches := sync.Pool{New: func() any { return new(rowScratch) }}
 	parallelFor(nb, workers, func(b int) {
 		lo, hi := int(bstart[b]), int(bstart[b+1])
 		rows := byBucket[lo:hi]
@@ -455,56 +550,9 @@ func (pl *winPlan) partition(pk *partKeys, ord *orderer, workers int) {
 		if m == 0 {
 			return
 		}
-		sc := scratches.Get().(*scratch)
+		sc := scratches.Get().(*rowScratch)
 		defer scratches.Put(sc)
-		capacity := 1024
-		grow := func(c int) {
-			sc.tabH = make([]uint64, c)
-			sc.tabG = make([]int32, c)
-		}
-		grow(capacity)
-		clear(sc.tabG)
-		sc.rep = sc.rep[:0]
-		sc.cnt = sc.cnt[:0]
-		if cap(sc.lg) < m {
-			sc.lg = make([]int32, m)
-		}
-		lg := sc.lg[:m]
-		mask := uint64(capacity - 1)
-		for i, r := range rows {
-			x := h[r]
-			s := x & mask
-			var g int32 = -1
-			for sc.tabG[s] != 0 {
-				if sc.tabH[s] == x && pk.eq(sc.rep[sc.tabG[s]-1], r) {
-					g = sc.tabG[s] - 1
-					break
-				}
-				s = (s + 1) & mask
-			}
-			if g < 0 {
-				g = int32(len(sc.rep))
-				sc.rep = append(sc.rep, r)
-				sc.cnt = append(sc.cnt, 0)
-				sc.tabG[s], sc.tabH[s] = g+1, x
-				if len(sc.rep)*2 > capacity {
-					capacity <<= 1
-					grow(capacity)
-					clear(sc.tabG)
-					mask = uint64(capacity - 1)
-					for gi, rr := range sc.rep {
-						hx := h[rr]
-						t := hx & mask
-						for sc.tabG[t] != 0 {
-							t = (t + 1) & mask
-						}
-						sc.tabG[t], sc.tabH[t] = int32(gi)+1, hx
-					}
-				}
-			}
-			lg[i] = g
-			sc.cnt[g]++
-		}
+		lg := sc.group(rows, h, pk)
 		ng := len(sc.rep)
 		starts := make([]int32, ng)
 		var at int32
@@ -549,24 +597,12 @@ type partRec struct {
 	fl     uint8
 }
 
-// partitionFast is partition for one flat fixed-width partition column and an
-// orderer in fast mode. The generic bucket phase reads h[r], the key and the
-// order column at r for every row of a bucket, and a bucket's rows are spread
-// over the whole frame, so each is a random DRAM read (single-threaded the
-// phase cost about 150 ms of 190 on 5M rows, and its CPU doubled when run on
-// 12 cores, which is what a memory-bound loop does). Here the scatter, which
-// already visits rows in order, writes bucket-contiguous records holding the
-// key and the order pair, so the bucket phase reads only contiguous memory,
-// compares keys as integers, and sorts from the carried order keys. Hashes
-// are the generic ones, so buckets, group order (first appearance in a
-// bucket) and the counting sort are the same and the plan is identical.
-func (pl *winPlan) partitionFast(t *tcol, ord *orderer, workers int, h []uint64, pos [][]int32, bstart []int32, nc int, nbits int) {
-	n := pl.n
-	nb := 1 << nbits
+// scatterRecs writes every row's partRec into its hash range, bucket-contiguous
+// and in input order inside a range (see bucketRows).
+func scatterRecs(t *tcol, ord *orderer, workers int, h []uint64, pos [][]int32, n, nc, nbits int) []partRec {
 	shift := uint(64 - nbits)
 	span := (n + nc - 1) / nc
 	recs := make([]partRec, n)
-	pl.peer = make([]bool, n)
 	hasNulls := slices.ContainsFunc(t.nulls, func(w uint64) bool { return w != 0 })
 	parallelFor(nc, workers, func(c int) {
 		lo, hi := min(c*span, n), min((c+1)*span, n)
@@ -588,26 +624,102 @@ func (pl *winPlan) partitionFast(t *tcol, ord *orderer, workers int, h []uint64,
 			p[b]++
 		}
 	})
+	return recs
+}
+
+// recScratch is a worker's scratch over one hash range of carried records.
+type recScratch struct {
+	sortScratch
+	tab    []int32
+	repKV  []uint64
+	repNul []bool
+	cnt    []int32
+	lg     []int32
+	off    []int32
+}
+
+// recHash is a record's slot hash: the generic hash of a one-column key.
+func recHash(kv uint64, nul bool) uint64 {
+	if nul {
+		return mix64(nullHash)
+	}
+	return mix64(mix64(kv))
+}
+
+// group gives every record of a hash range its partition: lg[i] is record
+// i's group, numbered by first appearance, sc.cnt the groups' sizes and
+// sc.repKV their number.
+func (sc *recScratch) group(rows []partRec) (lg []int32) {
+	m := len(rows)
+	capacity := 1024
+	sc.tab = slices.Grow(sc.tab[:0], capacity)[:capacity]
+	clear(sc.tab)
+	sc.repKV, sc.repNul, sc.cnt = sc.repKV[:0], sc.repNul[:0], sc.cnt[:0]
+	if cap(sc.lg) < m {
+		sc.lg = make([]int32, m)
+	}
+	lg = sc.lg[:m]
+	mask := uint64(capacity - 1)
+	for i := range rows {
+		rc := &rows[i]
+		nul := rc.fl&2 != 0
+		s := recHash(rc.kv, nul) & mask
+		var g int32 = -1
+		for sc.tab[s] != 0 {
+			gg := sc.tab[s] - 1
+			if sc.repNul[gg] == nul && (nul || sc.repKV[gg] == rc.kv) {
+				g = gg
+				break
+			}
+			s = (s + 1) & mask
+		}
+		if g < 0 {
+			g = int32(len(sc.repKV))
+			sc.repKV = append(sc.repKV, rc.kv)
+			sc.repNul = append(sc.repNul, nul)
+			sc.cnt = append(sc.cnt, 0)
+			sc.tab[s] = g + 1
+			if len(sc.repKV)*2 > capacity {
+				capacity <<= 1
+				sc.tab = slices.Grow(sc.tab[:0], capacity)[:capacity]
+				clear(sc.tab)
+				mask = uint64(capacity - 1)
+				for gi := range sc.repKV {
+					u := recHash(sc.repKV[gi], sc.repNul[gi]) & mask
+					for sc.tab[u] != 0 {
+						u = (u + 1) & mask
+					}
+					sc.tab[u] = int32(gi) + 1
+				}
+			}
+		}
+		lg[i] = g
+		sc.cnt[g]++
+	}
+	return lg
+}
+
+// partitionFast is partition for one flat fixed-width partition column and an
+// orderer in fast mode. The generic bucket phase reads h[r], the key and the
+// order column at r for every row of a bucket, and a bucket's rows are spread
+// over the whole frame, so each is a random DRAM read (single-threaded the
+// phase cost about 150 ms of 190 on 5M rows, and its CPU doubled when run on
+// 12 cores, which is what a memory-bound loop does). Here the scatter, which
+// already visits rows in order, writes bucket-contiguous records holding the
+// key and the order pair, so the bucket phase reads only contiguous memory,
+// compares keys as integers, and sorts from the carried order keys. Hashes
+// are the generic ones, so buckets, group order (first appearance in a
+// bucket) and the counting sort are the same and the plan is identical.
+func (pl *winPlan) partitionFast(t *tcol, ord *orderer, workers int, h []uint64, pos [][]int32, bstart []int32, nc int, nbits int) {
+	n := pl.n
+	nb := 1 << nbits
+	recs := scatterRecs(t, ord, workers, h, pos, n, nc, nbits)
+	pl.peer = make([]bool, n)
 	h = nil // the hashes are rederived from the carried keys per bucket
 
 	perm := pl.perm
 	bstarts := make([][]int32, nb)
-	type scratch struct {
-		sortScratch
-		tab    []int32
-		repKV  []uint64
-		repNul []bool
-		cnt    []int32
-		lg     []int32
-	}
-	scratches := sync.Pool{New: func() any { return new(scratch) }}
-	// slot hash of a record: the generic hash of a one-column key.
-	hashOf := func(rc *partRec) uint64 {
-		if rc.fl&2 != 0 {
-			return mix64(nullHash)
-		}
-		return mix64(mix64(rc.kv))
-	}
+	scratches := sync.Pool{New: func() any { return new(recScratch) }}
 	parallelFor(nb, workers, func(b int) {
 		lo, hi := int(bstart[b]), int(bstart[b+1])
 		rows := recs[lo:hi]
@@ -615,59 +727,9 @@ func (pl *winPlan) partitionFast(t *tcol, ord *orderer, workers int, h []uint64,
 		if m == 0 {
 			return
 		}
-		sc := scratches.Get().(*scratch)
+		sc := scratches.Get().(*recScratch)
 		defer scratches.Put(sc)
-		capacity := 1024
-		sc.tab = slices.Grow(sc.tab[:0], capacity)[:capacity]
-		clear(sc.tab)
-		sc.repKV, sc.repNul, sc.cnt = sc.repKV[:0], sc.repNul[:0], sc.cnt[:0]
-		if cap(sc.lg) < m {
-			sc.lg = make([]int32, m)
-		}
-		lg := sc.lg[:m]
-		mask := uint64(capacity - 1)
-		for i := range rows {
-			rc := &rows[i]
-			nul := rc.fl&2 != 0
-			s := hashOf(rc) & mask
-			var g int32 = -1
-			for sc.tab[s] != 0 {
-				gg := sc.tab[s] - 1
-				if sc.repNul[gg] == nul && (nul || sc.repKV[gg] == rc.kv) {
-					g = gg
-					break
-				}
-				s = (s + 1) & mask
-			}
-			if g < 0 {
-				g = int32(len(sc.repKV))
-				sc.repKV = append(sc.repKV, rc.kv)
-				sc.repNul = append(sc.repNul, nul)
-				sc.cnt = append(sc.cnt, 0)
-				sc.tab[s] = g + 1
-				if len(sc.repKV)*2 > capacity {
-					capacity <<= 1
-					sc.tab = slices.Grow(sc.tab[:0], capacity)[:capacity]
-					clear(sc.tab)
-					mask = uint64(capacity - 1)
-					for gi := range sc.repKV {
-						var hx uint64
-						if sc.repNul[gi] {
-							hx = mix64(nullHash)
-						} else {
-							hx = mix64(mix64(sc.repKV[gi]))
-						}
-						u := hx & mask
-						for sc.tab[u] != 0 {
-							u = (u + 1) & mask
-						}
-						sc.tab[u] = int32(gi) + 1
-					}
-				}
-			}
-			lg[i] = g
-			sc.cnt[g]++
-		}
+		lg := sc.group(rows)
 		ng := len(sc.repKV)
 		starts := make([]int32, ng)
 		var at int32

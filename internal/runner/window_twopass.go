@@ -245,8 +245,8 @@ func twoPassWindow(
 	}
 
 	winFields := []frame.Field{}
-	winCols := []*frame.Column{}
 	winAt := map[int]int{} // kept position -> index among the window columns
+	var calls []transforms.WindowCall
 	for i, c := range p.kept {
 		if c.Transform == nil || c.Transform.Window == nil {
 			continue
@@ -255,57 +255,140 @@ func twoPassWindow(
 		if !found {
 			return nil, false, fmt.Errorf("COLUMN_NOT_FOUND: %q is not in the source", c.Name)
 		}
-		out, err := transforms.ComputeWindowColumn(transforms.Call{
-			Fn:   c.Transform.Fn,
-			Args: literalArgs(c.Transform.Args),
-		}, windowOf(c.Transform.Window), owner, nf, callIndex, p.fields[i])
-		if err != nil {
-			return nil, false, err
-		}
-		winAt[i] = len(winCols)
+		winAt[i] = len(calls)
 		f := p.fields[i]
 		f.Name = fmt.Sprintf("\x00window:%d", i)
 		winFields = append(winFields, f)
-		winCols = append(winCols, out)
+		calls = append(calls, transforms.WindowCall{
+			Call: transforms.Call{
+				Fn:   c.Transform.Fn,
+				Args: literalArgs(c.Transform.Args),
+			},
+			Window:   windowOf(c.Transform.Window),
+			OwnerIdx: owner,
+			Field:    p.fields[i],
+		})
+	}
+	// An early filter that keeps the first few of each partition by
+	// row_number needs only those rows numbered (see projection.windowTop):
+	// top is then the rows of the first pass the window columns stand for,
+	// ascending, and every other row is one the filter drops.
+	var winCols []*frame.Column
+	var top []int32
+	topped := false
+	if k := p.rowNumberBound(early, winAt); k > 0 && windowTopWhen != "never" {
+		wt, ok, err := transforms.ComputeWindowTop(calls, nf, callIndex, k)
+		if err != nil {
+			return nil, false, err
+		}
+		if ok {
+			top, winCols = wt.Select(0, rows)
+			topped = true
+			windowTopBlocks.Add(1)
+		}
+	}
+	if !topped {
+		for _, wc := range calls {
+			out, err := transforms.ComputeWindowColumn(wc.Call, wc.Window, wc.OwnerIdx, nf, callIndex, wc.Field)
+			if err != nil {
+				return nil, false, err
+			}
+			winCols = append(winCols, out)
+		}
 	}
 
 	// Which rows survive the early filter: evaluated over just the columns it
 	// names, a morsel at a time, with each row's position carried along.
-	var keep []int32 // nil: every row
-	if len(early) > 0 {
-		probeIndex := map[string]int{}
-		var pf []frame.Field
-		var pc []*frame.Column
-		put := func(name string, f frame.Field, c *frame.Column) {
-			probeIndex[name] = len(pc)
-			pf = append(pf, f)
-			pc = append(pc, c)
+	var keep []int32   // nil: every row
+	var winSel []int32 // each survivor's row among the window columns
+	if topped {
+		keep = top
+		winSel = make([]int32, len(top))
+		for i := range winSel {
+			winSel[i] = int32(i)
 		}
+	}
+	if len(early) > 0 {
+		// What the filter may name: a kept column as read, or a window.
+		raw := map[string]int{}
+		win := map[string]int{}
 		for i, c := range p.kept {
 			switch {
 			case c.Transform == nil:
 				if j, found := resolve(c.Name); found {
-					put(p.fields[i].Name, nf.Fields[j], nf.Col(j))
+					raw[p.fields[i].Name] = j
 				}
 			case c.Transform.Window != nil:
-				put(p.fields[i].Name, winFields[winAt[i]], winCols[winAt[i]])
+				win[p.fields[i].Name] = winAt[i]
 			}
 		}
 		exprs := early[:0:0]
+		named := map[string]bool{}
 		for _, e := range early {
 			all := true
 			for _, name := range e.Columns() {
-				if _, found := probeIndex[name]; !found {
+				_, isRaw := raw[name]
+				_, isWin := win[name]
+				if !isRaw && !isWin {
 					all = false
 				}
 			}
 			if all {
 				exprs = append(exprs, e)
+				for _, name := range e.Columns() {
+					named[name] = true
+				}
 			}
 		}
 		if len(exprs) > 0 {
-			posCol := frame.NewColumn(frame.KindInt, rows)
-			ps := make([]int64, rows)
+			probeIndex := map[string]int{}
+			var pf []frame.Field
+			var pc []*frame.Column
+			put := func(name string, f frame.Field, c *frame.Column) {
+				probeIndex[name] = len(pc)
+				pf = append(pf, f)
+				pc = append(pc, c)
+			}
+			// The probe is the rows the window columns stand for: every row
+			// of the first pass, or the top ones, their raw columns gathered.
+			var rawFields []frame.Field
+			var rawParts [][]frame.GatherPart
+			var rawNames []string
+			for i, c := range p.kept {
+				name := p.fields[i].Name
+				if !named[name] {
+					continue
+				}
+				if _, done := probeIndex[name]; done {
+					continue
+				}
+				switch {
+				case c.Transform == nil:
+					j := raw[name]
+					if topped {
+						probeIndex[name] = -1
+						rawNames = append(rawNames, name)
+						rawFields = append(rawFields, nf.Fields[j])
+						rawParts = append(rawParts, []frame.GatherPart{{Src: nf.Col(j), Idx: top}})
+					} else {
+						put(name, nf.Fields[j], nf.Col(j))
+					}
+				case c.Transform.Window != nil:
+					put(name, winFields[winAt[i]], winCols[winAt[i]])
+				}
+			}
+			if len(rawParts) > 0 {
+				g := frame.Gather(rawFields, rawParts, projectWorkers())
+				for i, name := range rawNames {
+					put(name, rawFields[i], g.Col(i))
+				}
+			}
+			probed := rows
+			if topped {
+				probed = len(top)
+			}
+			posCol := frame.NewColumn(frame.KindInt, probed)
+			ps := make([]int64, probed)
 			for i := range ps {
 				ps[i] = int64(i)
 			}
@@ -318,18 +401,21 @@ func twoPassWindow(
 				func(batch *frame.Frame) (*frame.Frame, error) {
 					return predicate.KeepRows(batch, exprs, probeIndex)
 				})
-			keep = make([]int32, 0, rows/4+1)
+			keep = make([]int32, 0, probed/4+1)
+			winSel = make([]int32, 0, probed/4+1)
 			for s, err := range survivors {
 				if err != nil {
 					return nil, false, err
 				}
 				d := s.Col(at).Data()
 				for i := 0; i < s.NumRows(); i++ {
-					keep = append(keep, int32(d.Fixed[i]))
+					r := int32(d.Fixed[i])
+					winSel = append(winSel, r)
+					if topped {
+						r = top[r]
+					}
+					keep = append(keep, r)
 				}
-			}
-			if keep == nil {
-				keep = []int32{}
 			}
 		}
 	}
@@ -412,7 +498,7 @@ func twoPassWindow(
 			// The batch is survivors lo..lo+m of the first pass's order:
 			// its own columns as read, the window columns gathered from the
 			// first pass's rows they belong to.
-			sel := keep[lo : lo+m]
+			sel := winSel[lo : lo+m]
 			parts := make([][]frame.GatherPart, winFrame.NumCols())
 			for i := range parts {
 				parts[i] = []frame.GatherPart{{Src: winFrame.Col(i), Idx: sel}}

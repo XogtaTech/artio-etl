@@ -3,11 +3,11 @@ package runner
 import (
 	"fmt"
 	"os"
-	"strconv"
-
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/xogtatech/snook-etl/internal/aggregate"
 	"github.com/xogtatech/snook-etl/internal/contract"
@@ -1354,6 +1354,100 @@ func (p *projection) windowOrdered(in *frame.Frame, pieceRows int) (
 		}
 		return frame.NewFromColumns(fields, append(cols, wcols...)), nil
 	}, wo.Pieces(), at, true, nil
+}
+
+// windowTopWhen is SNOOK_WINDOW_TOP: never keeps the full plan where the
+// bounded form would have answered, for a measurement or a test of one form.
+var windowTopWhen = os.Getenv("SNOOK_WINDOW_TOP")
+
+// windowTopBlocks counts the window blocks answered in the bounded form, for
+// the tests that need to know it ran.
+var windowTopBlocks atomic.Int64
+
+// windowTop is windowBatches for a block whose window columns are row_number
+// and whose reader keeps only the rows numbered up to a bound (conjuncts, the
+// reader's filter: "recency <= 3"). Piece c is the kept rows among rows
+// c*chunkRows.. of the frame, in the frame's order, with their numbers: the
+// rows past the bound are never numbered, gathered or projected (see
+// transforms.WindowTop). The conjuncts are still the caller's to apply; only
+// rows the bound alone discards are missing. ok is false when the block is
+// not of that shape, and the caller computes the windows in full.
+func (p *projection) windowTop(in *frame.Frame, conjuncts []*predicate.Expr, chunkRows int) (
+	piece func(c int) (*frame.Frame, error), pieces int, at map[int]int, ok bool, err error,
+) {
+	if windowTopWhen == "never" {
+		return nil, 0, nil, false, nil
+	}
+	fields, at, calls := p.windowCalls(in.Fields)
+	k := p.rowNumberBound(conjuncts, at)
+	if len(calls) == 0 || k == 0 {
+		return nil, 0, nil, false, nil
+	}
+	wt, ok, err := transforms.ComputeWindowTop(calls, in, p.index, k)
+	if err != nil || !ok {
+		return nil, 0, nil, false, err
+	}
+	windowTopBlocks.Add(1)
+	total := in.NumRows()
+	chunkRows = max(chunkRows, 1)
+	return func(c int) (*frame.Frame, error) {
+		lo := c * chunkRows
+		hi := min(lo+chunkRows, total)
+		rows, wcols := wt.Select(lo, hi)
+		kept := in.Slice(lo, hi)
+		if len(rows) < hi-lo {
+			parts := make([][]frame.GatherPart, in.NumCols())
+			for i := range parts {
+				parts[i] = []frame.GatherPart{{Src: in.Col(i), Idx: rows}}
+			}
+			kept = frame.Gather(in.Fields, parts, 1)
+		}
+		cols := make([]*frame.Column, 0, len(fields))
+		for i := 0; i < kept.NumCols(); i++ {
+			cols = append(cols, kept.Col(i))
+		}
+		return frame.NewFromColumns(fields, append(cols, wcols...)), nil
+	}, (total + chunkRows - 1) / chunkRows, at, true, nil
+}
+
+// rowNumberBound is the largest number a reader's filter lets one of the
+// block's window columns have, read off the conjuncts that compare such a
+// column with a whole number: n <= 3, n < 4, n = 1. Zero when no conjunct
+// bounds one, or the bound keeps nothing. It is a bound on row_number only
+// if the column is one, which whoever acts on it checks.
+func (p *projection) rowNumberBound(conjuncts []*predicate.Expr, winAt map[int]int) int {
+	window := map[string]bool{}
+	for i := range winAt {
+		if p.fields[i].Kind == frame.KindInt {
+			window[p.fields[i].Name] = true
+		}
+	}
+	const none = 1 << 30
+	bound := int64(none)
+	for _, e := range conjuncts {
+		for _, n := range e.Conjuncts() {
+			c, ok := n.(*predicate.CompareNode)
+			if !ok || !window[c.Column] || c.LitKind != predicate.LitInt {
+				continue
+			}
+			v, err := strconv.ParseInt(c.Lit, 10, 64)
+			if err != nil {
+				continue
+			}
+			switch c.Op {
+			case "<=", "=":
+			case "<":
+				v--
+			default:
+				continue
+			}
+			bound = min(bound, v)
+		}
+	}
+	if bound < 1 || bound >= none {
+		return 0
+	}
+	return int(bound)
 }
 
 // windowCalls is the block's window columns as calls over a frame of the

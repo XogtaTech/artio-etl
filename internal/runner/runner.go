@@ -391,10 +391,24 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			// grouped by partition. preserveOrder, or a block that cannot be
 			// answered that way, answers the whole frame first and hands the
 			// rows on as they were read.
+			//
+			// Before either, a block of row_number whose reader keeps the
+			// first few of each partition is answered for those rows alone,
+			// in input order, which serves both.
 			var winAt map[int]int
 			var piece func(c int) (*frame.Frame, error)
 			pieces := 0
-			if !b.PreserveOrder {
+			if len(wanted) > 0 {
+				var ok bool
+				piece, pieces, winAt, ok, err = p.windowTop(raw, wanted, windowChunkRows)
+				if err != nil {
+					return fail(res, started, "PROJECTION_FAILED", "", err)
+				}
+				if !ok {
+					piece = nil
+				}
+			}
+			if piece == nil && !b.PreserveOrder {
 				var ok bool
 				piece, pieces, winAt, ok, err = p.windowOrdered(raw, windowOrderedRows)
 				if err != nil {
@@ -430,6 +444,9 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 						batch, err := piece(c)
 						if err != nil {
 							return nil, err
+						}
+						if batch.NumRows() == 0 {
+							return frame.NewSized(p.fields, 0), nil
 						}
 						return project(batch)
 					}))
