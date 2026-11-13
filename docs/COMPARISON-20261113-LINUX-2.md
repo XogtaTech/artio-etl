@@ -95,8 +95,8 @@ The Go reps: window_wide 776, 816, 844, 861; join_window_agg
 explode_agg 819, 764, 776, 782. The churn is gone: join_window_agg's four reps
 sit within 35 ms of each other, and its best timed rep is within 75 ms of DuckDB's where the
 fifteenth round's box had it 700 ms behind. DuckDB and Polars move by a few percent either
-way between the two settings, except DuckDB's scalar shapes, which are 16 to 18% faster
-with huge pages on.
+way between the two settings, except DuckDB's two scalar shapes, which take a fifth longer with huge pages off, and its
+quality gate, which takes two thirds longer.
 
 ## Peak resident memory at 50,000,000 rows, GB, huge pages on
 
@@ -156,3 +156,60 @@ table held 4,999,585 rows for this round.
 | postgres_join_agg, 8 / 24 readers | 0.4 / 0.5 | 0.4 | 0.5 |
 | scd2_merge | 4.0 | – | – |
 | ebcdic_ingest, single stage | 6.9 | step 2: 4.7 | step 2: 3.3 |
+
+## 5,000,000 rows, huge pages on
+
+The 5M round again with `transparent_hugepage/enabled` at `always`, the Postgres table at
+5,000,232 rows.
+
+| shape | Go | DuckDB | Polars |
+|---|---:|---:|---:|
+| scalar_wide | 1,368 | 5,931 | 1,918 |
+| scalar_extra | 1,605 | 6,243 | – |
+| filter_heavy | 75 | 118 | 113 |
+| window_wide | 153 | 189 | 377 |
+| aggregate_wide | 122 | 408 | 189 |
+| explode_agg | 148 | 187 | 113 |
+| join_window_agg | 72 | 111 | 57 |
+| everything | 299 | 456 | – |
+| quality_gate | 169 | 362 | 137 |
+| postgres_ingest, 8 readers | 455 | 376 | 536 |
+| postgres_ingest, 24 readers | 260 | 376 | 536 |
+| postgres_join_agg, 8 readers | 134 | 60 | 170 |
+| postgres_join_agg, 24 readers | 83 | 60 | 170 |
+| scd2_merge, initial / merge | 310 / 2,366 | – | – |
+| ebcdic_ingest, single stage | 630 | step 2: 591 | step 2: 217 |
+  stages: mainframeconv 24,460 / 2,970; snook-extract 2,910 / 540; engine over shards 2,393 / 633
+
+ebcdic_ingest in stages: mainframeconv 24,460 / 2,970; snook-extract 2,910 / 540; engine over shards 2,393 / 633. 26 gated comparisons, 26 matches.
+
+| shape | Go | DuckDB | Polars |
+|---|---:|---:|---:|
+| scalar_wide | 19.8 | 27.0 | 13.2 |
+| scalar_extra | 22.5 | 31.9 | – |
+| filter_heavy | 2.0 | 0.7 | 2.0 |
+| window_wide | 2.2 | 3.4 | 2.1 |
+| aggregate_wide | 2.5 | 2.7 | 2.4 |
+| explode_agg | 1.3 | 1.9 | 1.9 |
+| join_window_agg | 0.9 | 2.8 | 1.2 |
+| everything | 2.4 | 5.1 | – |
+| quality_gate | 4.9 | 4.0 | 2.2 |
+| postgres_ingest, 8 / 24 readers | 3.4 / 3.9 | 3.3 | 2.5 |
+| postgres_join_agg, 8 / 24 readers | 0.4 / 0.5 | 1.0 | 1.0 |
+| scd2_merge | 4.7 | – | – |
+| ebcdic_ingest, single stage | 6.5 | step 2: 4.9 | step 2: 3.5 |
+
+Peak resident memory, GB.
+
+## The window's row order, window_wide at 50M, huge pages on
+
+The fifteenth round's table on this box: two four-run processes per Go setting, 12 writers,
+best timed rep and the process's peak; one run to a process for the single-run figure;
+DuckDB and Polars from the 50M table above, their output sizes from a separate two-rep run.
+
+| | rows leave | time, ms | peak RSS, four runs | one run | output |
+|---|---|---:|---:|---:|---:|
+| Go, `preserveOrder` off | by partition | 760 to 765 | 8.6 to 8.9 GB | 7.5 GB | 53 MB |
+| DuckDB | by partition | 849 | 4.7 GB | – | 84 MB |
+| Go, `preserveOrder` on | as read | 1,159 to 1,183 | 10.0 GB | 9.7 GB | 28 MB |
+| Polars | as read | 3,121 | 10.8 GB | – | 32 MB |
