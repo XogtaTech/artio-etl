@@ -812,6 +812,12 @@ type pairSet struct {
 	tx    []string
 	epoch uint32
 	mask  uint64
+
+	// the sub-buckets a large bucket is dealt into (deal)
+	subG [distinctSubCount][]int32
+	subX [distinctSubCount][]int64
+	subT [distinctSubCount][]string
+	subH [distinctSubCount][]uint64
 }
 
 func (s *pairSet) begin(n int, text bool) {
@@ -832,6 +838,81 @@ func (s *pairSet) begin(n int, text bool) {
 	if s.epoch == 0 {
 		clear(s.stamp)
 		s.epoch = 1
+	}
+}
+
+const (
+	distinctSubBits  = 6
+	distinctSubCount = 1 << distinctSubBits
+	// distinctSubMin is the bucket size past which it is dealt into
+	// sub-buckets: a table of twice this many slots is about a megabyte.
+	distinctSubMin = 1 << 15
+)
+
+// deal moves a bucket's pairs into the set's sub-buckets by the bits of the
+// pair's hash below the ones that chose the bucket, releasing the bucket's
+// chunks as it goes.
+func (s *pairSet) deal(pb *pairBuf, text bool) {
+	for sb := range s.subG {
+		s.subG[sb] = s.subG[sb][:0]
+		if text {
+			s.subH[sb], s.subT[sb] = s.subH[sb][:0], s.subT[sb][:0]
+		} else {
+			s.subX[sb] = s.subX[sb][:0]
+		}
+	}
+	const shift = 64 - distinctBucketBits - distinctSubBits
+	for c, gs := range pb.gid {
+		if text {
+			hs, ts := pb.hs[c], pb.tx[c]
+			for i, g := range gs {
+				sb := (hs[i] >> shift) & (distinctSubCount - 1)
+				s.subG[sb] = append(s.subG[sb], g)
+				s.subH[sb] = append(s.subH[sb], hs[i])
+				s.subT[sb] = append(s.subT[sb], ts[i])
+			}
+		} else {
+			xs := pb.fx[c]
+			for i, g := range gs {
+				x := xs[i]
+				sb := (mix(x+int64(uint64(g)*distinctSalt)) >> shift) & (distinctSubCount - 1)
+				s.subG[sb] = append(s.subG[sb], g)
+				s.subX[sb] = append(s.subX[sb], x)
+			}
+		}
+		pb.release(c)
+	}
+}
+
+// dedupeFixed counts the pair (g, x) to its group if the set has not seen it.
+func dedupeFixed(set *pairSet, counts []int64, g int32, x int64) {
+	at := mix(x+int64(uint64(g)*distinctSalt)) & set.mask
+	for {
+		if set.stamp[at] != set.epoch {
+			set.stamp[at], set.gid[at], set.fx[at] = set.epoch, g, x
+			counts[g]++
+			return
+		}
+		if set.gid[at] == g && set.fx[at] == x {
+			return
+		}
+		at = (at + 1) & set.mask
+	}
+}
+
+// dedupeText is dedupeFixed for a string value with its hash.
+func dedupeText(set *pairSet, counts []int64, g int32, h uint64, t string) {
+	at := h & set.mask
+	for {
+		if set.stamp[at] != set.epoch {
+			set.stamp[at], set.gid[at], set.tx[at] = set.epoch, g, t
+			counts[g]++
+			return
+		}
+		if set.gid[at] == g && set.tx[at] == t {
+			return
+		}
+		at = (at + 1) & set.mask
 	}
 }
 
@@ -864,23 +945,39 @@ func (a *distinctBuckets) finish(groups int) {
 			counts = local[b]
 		}
 		pb := &a.buf[b]
+		// A bucket's table is sized to its pairs, and past a few tens of
+		// thousands it no longer fits a core's cache: every probe then costs
+		// a memory access (8 of the 13 seconds of explode_agg's distinct
+		// count at 50M rows on 48 threads were the probe's first load). A
+		// large bucket is dealt into sub-buckets by the next bits of the
+		// same hash first, a sequential pass, and each sub-bucket is
+		// deduplicated in a table that stays in cache.
+		if pb.n > distinctSubMin {
+			set.deal(pb, a.text_)
+			for sb := range set.subG {
+				gs := set.subG[sb]
+				set.begin(len(gs), a.text_)
+				if a.text_ {
+					hs, ts := set.subH[sb], set.subT[sb]
+					for i, g := range gs {
+						dedupeText(set, counts, g, hs[i], ts[i])
+					}
+				} else {
+					xs := set.subX[sb]
+					for i, g := range gs {
+						dedupeFixed(set, counts, g, xs[i])
+					}
+				}
+			}
+			pb.reset()
+			return
+		}
 		set.begin(pb.n, a.text_)
 		if a.text_ {
 			for c, gs := range pb.gid {
 				hs, ts := pb.hs[c], pb.tx[c]
 				for i, g := range gs {
-					at := hs[i] & set.mask
-					for {
-						if set.stamp[at] != set.epoch {
-							set.stamp[at], set.gid[at], set.tx[at] = set.epoch, g, ts[i]
-							counts[g]++
-							break
-						}
-						if set.gid[at] == g && set.tx[at] == ts[i] {
-							break
-						}
-						at = (at + 1) & set.mask
-					}
+					dedupeText(set, counts, g, hs[i], ts[i])
 				}
 				pb.release(c)
 			}
@@ -888,19 +985,7 @@ func (a *distinctBuckets) finish(groups int) {
 			for c, gs := range pb.gid {
 				xs := pb.fx[c]
 				for i, g := range gs {
-					x := xs[i]
-					at := mix(x+int64(uint64(g)*distinctSalt)) & set.mask
-					for {
-						if set.stamp[at] != set.epoch {
-							set.stamp[at], set.gid[at], set.fx[at] = set.epoch, g, x
-							counts[g]++
-							break
-						}
-						if set.gid[at] == g && set.fx[at] == x {
-							break
-						}
-						at = (at + 1) & set.mask
-					}
+					dedupeFixed(set, counts, g, xs[i])
 				}
 				pb.release(c)
 			}
