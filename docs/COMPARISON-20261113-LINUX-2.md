@@ -229,3 +229,13 @@ thread count, which is what DuckDB's scanner uses.
 | DuckDB | 481 ms, 2.0 GB | 3,737 ms, 14.4 GB |
 | Polars | 1,564 ms, 1.8 GB | 5,412 ms, 18.4 GB |
 
+## explode_agg and aggregate_wide re-measured, huge pages on
+
+The same box, lake and harness after the distinct count was dealt (`docs/RIVALS.md`,
+sixteenth round, "The distinct count, dealt"); best timed rep and peak over four runs.
+
+| shape | Go | DuckDB | Polars |
+|---|---:|---:|---:|
+| explode_agg | 648 ms, 6.7 GB | **560 ms**, 8.1 GB | 1,182 ms, **6.6 GB** |
+| aggregate_wide | **1,143 ms, 8.2 GB** | 1,582 ms, 8.4 GB | 1,821 ms, 11.4 GB |
+

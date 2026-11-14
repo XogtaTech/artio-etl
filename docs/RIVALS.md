@@ -2221,3 +2221,24 @@ join_window_agg at 567 against 492: the read is a third of the profile and the w
 quarter; partitioning batches as they are read and decoding into the final frame are the
 two structural items, both open.
 
+**The distinct count, dealt.** The question was why a count distinct should wait on the
+shard at all, since it has no order to keep. It need not. The shard does only what it alone
+can, resolving a row to its group, and writes the group into the morsel's own buffer in its
+run of the row permutation (`partition.sink`); once every shard has folded a morsel, one of
+as many dealing goroutines as there are folding ones appends each (group, value) pair to the
+bucket its hash names, in buckets of its own, so every core deals. At the end the same
+bucket of every dealer is dealt by a counting pass into 256 sub-buckets in flat arrays
+(nothing grows, nothing is copied) and each is deduplicated in a table that stays in cache;
+the group is the shard and its code in one int64, so the count is exact and the sums stay
+where they were. Four versions were measured on the way: tagging each row's group in place
+cost more than it saved (sixteen shards writing one array, a cache line shared at every
+boundary); the contiguous run was level; the flat radix pass took 9%; and coding the string
+keys to batch-local ids in Prepare, where the rows are read in order, so that a shard reads
+an int32 per row and looks a string up once per distinct key per batch (`localTable`,
+4,096 keys, else the shard reads the strings as before), took the rest. On the box, huge
+pages on, in the harness: explode_agg 648 ms and 6.7 GB against 764 and 5.4 before (DuckDB
+560 and 8.1, Polars 1,182 and 6.6 in the same run); aggregate_wide 1,143 ms and 8.2 GB
+against 1,060 to 1,143 and 10.4 (DuckDB 1,582 and 8.4). Every DuckDB and Polars gate
+matched, and the Spark differential on the seven aggregate documents. The profile of the
+shape now runs 33 cores against 23 and has no single item above 11%.
+
