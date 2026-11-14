@@ -1,0 +1,124 @@
+{
+ "pipeline": {
+  "blocks": [
+   {
+    "columns": [
+     {
+      "keep": true,
+      "name": "event_id",
+      "type": "bigint"
+     },
+     {
+      "keep": true,
+      "name": "cust_id",
+      "type": "bigint"
+     },
+     {
+      "keep": true,
+      "name": "amount_cents",
+      "type": "bigint"
+     },
+     {
+      "keep": true,
+      "name": "region",
+      "type": "string"
+     },
+     {
+      "keep": true,
+      "name": "qty",
+      "type": "bigint"
+     },
+     {
+      "keep": true,
+      "name": "price",
+      "type": "double"
+     }
+    ],
+    "name": "df_events",
+    "source": {
+     "catalog": "lake",
+     "kind": "iceberg",
+     "table": "bench.events"
+    }
+   }
+  ],
+  "joins": [
+   {
+    "aggregates": [
+     {
+      "fn": "count",
+      "column": "event_id",
+      "alias": "n"
+     },
+     {
+      "fn": "sum",
+      "column": "amount_cents",
+      "alias": "sum_amount"
+     },
+     {
+      "fn": "sum",
+      "column": "price",
+      "alias": "sum_price"
+     },
+     {
+      "fn": "avg",
+      "column": "price",
+      "alias": "avg_price"
+     },
+     {
+      "fn": "min",
+      "column": "price",
+      "alias": "min_price"
+     },
+     {
+      "fn": "max",
+      "column": "price",
+      "alias": "max_price"
+     },
+     {
+      "fn": "sum",
+      "column": "qty",
+      "alias": "sum_qty"
+     },
+     {
+      "fn": "avg",
+      "column": "amount_cents",
+      "alias": "avg_amount"
+     },
+     {
+      "fn": "count",
+      "column": "cust_id",
+      "distinct": true,
+      "alias": "n_cust"
+     }
+    ],
+    "groupBy": [
+     "region"
+    ],
+    "having": [
+     "n_cust > 1712"
+    ],
+    "left": "df_events",
+    "name": "df_daily",
+    "type": "passthrough",
+    "filters": [
+     "event_id IS NOT NULL"
+    ]
+   }
+  ],
+  "name": "fn_region_sums",
+  "targets": [
+   {
+    "block": "df_daily",
+    "catalog": "out",
+    "format": "iceberg",
+    "load": {
+     "mode": "overwrite",
+     "strategy": "table"
+    },
+    "table": "out.fn_region_sums"
+   }
+  ]
+ },
+ "version": "1.7"
+}

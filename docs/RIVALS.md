@@ -2273,3 +2273,14 @@ partition under a lock cost 200 ms of lock contention (resolved once per morsel 
 re-dealing every wide-tagged distinct pair at the finish cost 100 ms (needed only when a run
 mixed the two routings, where a group may carry two tags).
 
+**Where the wide routing pays.** explode_agg's shards were no longer its bound once the
+distinct count was dealt and the keys coded, so it gained nothing there. The shape it is for
+is a few groups with several float accumulators: `bench/rivals5m/docs/region_sums.pipeline.json`
+groups the 50M events by region (eight groups) with a count, two sums, two averages, a min, a
+max and a distinct count over amount_cents, price and qty. On the box with huge pages on,
+four runs to a process, two processes each: dealt out by row range 335 to 394 ms, kept on
+the key's shards (`SNOOK_AGG_HORIZONTAL=never`) 475 to 542, both 5.0 GB; a third off. The
+two routings' outputs are the same bits, floats included, which is what the binned sum is
+for. The full harness run on the same build (`results-thp4` on the box) is within noise of
+the round above on every shape, all 26 gates matching.
+
