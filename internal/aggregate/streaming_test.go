@@ -221,3 +221,52 @@ func TestStreamingFewLargeGroupsMatchRowPath(t *testing.T) {
 		}
 	}
 }
+
+// A batch's string keys are coded to local ids in Prepare when the batch has
+// few distinct keys, and left to the shard when it has more than localMax:
+// the two paths must agree with the row path, on their own and mixed across
+// the batches of one run, with nulls and a composite key.
+func TestLocalKeyCodingAgreesWithTheRowPath(t *testing.T) {
+	const n = 60_000
+	fields := []frame.Field{{Name: "ks", Kind: frame.KindString}, {Name: "ki", Kind: frame.KindInt}, {Name: "v", Kind: frame.KindInt}}
+	f := frame.NewSized(fields, n)
+	ks := make([]string, n)
+	ki := make([]int64, n)
+	v := make([]int64, n)
+	nullK := make([]bool, n)
+	for i := range ks {
+		switch {
+		case i < 20_000:
+			ks[i] = fmt.Sprintf("k%d", i%7) // few keys: coded
+		case i < 40_000:
+			ks[i] = fmt.Sprintf("k%d", i) // every row its own key: left to the shard
+		default:
+			ks[i] = fmt.Sprintf("k%d", i%5000) // more than localMax, fewer than the rows
+		}
+		nullK[i] = i%97 == 0
+		ki[i] = int64(i % 3)
+		v[i] = int64(i)
+	}
+	f.Col(0).AppendText(ks, func(i int) bool { return nullK[i] })
+	f.Col(1).AppendFixed(ki, func(int) bool { return false })
+	f.Col(2).AppendFixed(v, func(int) bool { return false })
+	specs := []Spec{{Fn: "count", Column: "v", Alias: "n"}, {Fn: "sum", Column: "v", Alias: "s"}, {Fn: "count", Column: "v", Distinct: true, Alias: "d"}}
+	for _, keys := range [][]string{{"ks"}, {"ks", "ki"}} {
+		var want *frame.Frame
+		withRowPath(t, func() {
+			var err error
+			if want, err = Apply(f, keys, specs); err != nil {
+				t.Fatal(err)
+			}
+		})
+		for _, c := range [][]int{{20_000}, {4096}, {1000, 7000, 20_000}} {
+			for _, workers := range []int{1, 5} {
+				got, err := streamApply(t, cut(f, c), fields, keys, specs, workers, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sameFrames(t, got, want, fmt.Sprintf("keys=%v cuts=%v workers=%d", keys, c, workers))
+			}
+		}
+	}
+}

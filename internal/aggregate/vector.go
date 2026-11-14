@@ -258,6 +258,12 @@ type partition struct {
 	// base is added to the index when rowOf is nil: a streaming partition
 	// sees one morsel at a time, each a window onto a longer row sequence.
 	base int32
+	// sink, when set, takes each resolved row's group, in the order the
+	// rows were given, from sinkAt on: what a distinct count dealt outside
+	// the shard needs to know. The shard writes its own contiguous run, so
+	// no two shards share a cache line.
+	sink   []int32
+	sinkAt int
 }
 
 // newPartition makes the state for one partition that will see about rows
@@ -387,6 +393,9 @@ func (pt *partition) vector(key frame.ColumnData, cols []frame.ColumnData, rows,
 			continue
 		}
 		gids[j] = pt.add(k, false, row(i))
+	}
+	if pt.sink != nil {
+		pt.sinkAt += copy(pt.sink[pt.sinkAt:], gids)
 	}
 	for _, a := range pt.accs {
 		a.accumulate(cols[a.col], rows, gids)

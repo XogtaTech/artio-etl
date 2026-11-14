@@ -104,6 +104,18 @@ type vecPlan struct {
 	accs  []accShape
 	exts  []extPlan
 	specs []specRef
+	// dealt are the distinct counts the streaming path takes out of the
+	// shards and deals on every core (distinctDealt); set by bucketedDistinct.
+	dealt []dealtSpec
+}
+
+// dealtSpec is one such distinct count: the extended accumulator it stands in
+// for, the slot it counts, and the value's kind.
+type dealtSpec struct {
+	ext   int
+	slot  int
+	text  bool
+	float bool
 }
 
 // accShape is one column's fused accumulator template: which slot, its kind,

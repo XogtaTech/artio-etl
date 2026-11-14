@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/snook-etl/internal/memory"
 )
 
 // The streaming aggregate: the vector path's hash-partitioned division, fed a
@@ -85,6 +86,12 @@ type StreamingAggregator struct {
 	// raw is a single key column of stored values, which are the table's keys
 	// as they are: no dictionary, no pairing.
 	raw bool
+
+	// dealt holds the distinct counts, when the grouping has any: their pairs
+	// are dealt on every core once the shards have resolved a morsel's rows.
+	dealt  *distinctDealt
+	dealQ  chan *Routed
+	dealWg sync.WaitGroup
 }
 
 // Routed is a batch that has been prepared: its keys hashed and its rows dealt
@@ -97,8 +104,20 @@ type Routed struct {
 	cols   []frame.ColumnData
 	perm   []int32 // row numbers, grouped by partition, in row order within one
 	starts []int32 // partition b's rows are perm[starts[b]:starts[b+1]]
+	// gids is each row's group, laid out as perm is (shard b's rows' groups
+	// are gids[starts[b]:starts[b+1]]), written by the shard that resolved
+	// the rows and read by the dealers; nil without a distinct count.
+	gids []int32
+	// local, per string key column, is each row's key as an index into
+	// dict (-1 for a null), assigned in Prepare where the rows are read in
+	// order; dhash is each dict entry's hash. Nil for a column whose batch
+	// had more distinct keys than localMax: the shard then reads the
+	// strings itself.
+	local [][]int32
+	dict  [][]string
+	dhash [][]uint64
 
-	refs atomic.Int32 // goroutines still to fold it; the last returns its buffers
+	refs atomic.Int32 // goroutines still to fold it; the last hands it on
 }
 
 // The per-morsel buffers (row hashes, the row-to-partition map, the row
@@ -133,6 +152,67 @@ func (r *Routed) recycle() {
 	}
 	putBuf(&u32Pool, r.perm)
 	r.perm = nil
+	putBuf(&u32Pool, r.gids)
+	r.gids = nil
+	for k, l := range r.local {
+		putBuf(&u32Pool, l)
+		r.local[k] = nil
+	}
+}
+
+// localMax is the most distinct keys a batch's local dictionary holds. A
+// shard's coding of a key column reads each row's string, a random read into
+// the batch that misses the cache at every row (7.7 of 65 seconds on
+// explode_agg at 50M rows on 48 threads); coded in Prepare, which reads the
+// rows in order, the shard reads an int32 per row and looks a string up once
+// per distinct key per batch. A batch with more distinct keys than this gains
+// nothing from it and is left to the shard.
+const localMax = 4096
+
+// localTable assigns a batch's string keys their local ids: open addressing
+// on the hash, the strings compared through dict.
+type localTable struct {
+	ids [2 * localMax]int32
+}
+
+var localPool sync.Pool // *localTable
+
+// code assigns local ids to the n rows of a string key column with hashes h,
+// or returns nil when the column has more than localMax distinct keys.
+func (t *localTable) code(d frame.ColumnData, h []uint64, n int) (local []int32, dict []string, dhash []uint64) {
+	const mask = 2*localMax - 1
+	clear(t.ids[:])
+	local = getBuf[int32](&u32Pool, n)
+	dict = make([]string, 0, 64)
+	dhash = make([]uint64, 0, 64)
+	for i := 0; i < n; i++ {
+		if isNull(d.Nulls, i) {
+			local[i] = -1
+			continue
+		}
+		hv := h[i]
+		at := (hv * 0x9e3779b97f4a7c15) >> (64 - 13)
+		for {
+			id := t.ids[at]
+			if id == 0 {
+				if len(dict) == localMax {
+					putBuf(&u32Pool, local)
+					return nil, nil, nil
+				}
+				dict = append(dict, d.Text[i])
+				dhash = append(dhash, hv)
+				t.ids[at] = int32(len(dict))
+				local[i] = int32(len(dict) - 1)
+				break
+			}
+			if dhash[id-1] == hv && dict[id-1] == d.Text[i] {
+				local[i] = id - 1
+				break
+			}
+			at = (at + 1) & mask
+		}
+	}
+	return local, dict, dhash
 }
 
 // NewStreamingAggregator starts an aggregation over batches of the schema in.
@@ -163,6 +243,29 @@ func NewStreamingAggregator(in []frame.Field, groupBy []string, specs []Spec, wo
 	for b := 0; b < s.p; b++ {
 		s.workers = append(s.workers, newStreamWorker(s, b))
 	}
+	if len(s.plan.dealt) > 0 {
+		s.dealt = newDistinctDealt(s, s.plan.dealt, s.nw)
+		for b, w := range s.workers {
+			for i, d := range s.plan.dealt {
+				db := w.pt.exts[d.ext].(*distinctBuckets)
+				db.shared, db.spec, db.shard = s.dealt, i, b
+			}
+		}
+		// A morsel waits here with its batch alive, so the queue is short:
+		// the dealing is a sequential pass over the morsel, and the dealers
+		// are as many as the folding goroutines.
+		s.dealQ = make(chan *Routed, max(2, s.nw/4))
+		for g := 0; g < s.nw; g++ {
+			s.dealWg.Add(1)
+			go func(d *dealer) {
+				defer s.dealWg.Done()
+				for r := range s.dealQ {
+					d.deal(r)
+					r.recycle()
+				}
+			}(s.dealt.dealers[g])
+		}
+	}
 	for g := 0; g < s.nw; g++ {
 		s.queues = append(s.queues, make(chan *Routed, 3))
 	}
@@ -178,12 +281,23 @@ func NewStreamingAggregator(in []frame.Field, groupBy []string, specs []Spec, wo
 					}
 				}
 				if r.refs.Add(-1) == 0 {
-					r.recycle()
+					s.release(r)
 				}
 			}
 		}(g)
 	}
 	return s, nil
+}
+
+// release is what happens to a morsel once every shard has folded it: with a
+// distinct count its rows' groups are known and the dealers take it; without,
+// its buffers go back.
+func (s *StreamingAggregator) release(r *Routed) {
+	if s.dealt != nil {
+		s.dealQ <- r
+		return
+	}
+	r.recycle()
 }
 
 // shardsPerWorker is how many hash shards each goroutine holds. The rows of a
@@ -197,6 +311,20 @@ const shardsPerWorker = 4
 type streamScratch struct {
 	codes   [][]int64
 	nullbuf []uint64
+	memos   [][]int32 // per key column: a batch's local ids to this shard's codes
+}
+
+// memo is column k's local-to-code map, cleared, for a dictionary of n keys.
+func (sc *streamScratch) memo(k, n int) []int32 {
+	for len(sc.memos) <= k {
+		sc.memos = append(sc.memos, nil)
+	}
+	if cap(sc.memos[k]) < n {
+		sc.memos[k] = make([]int32, n)
+	}
+	m := sc.memos[k][:n]
+	clear(m)
+	return m
 }
 
 const midnight = 86_400_000_000
@@ -209,6 +337,14 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 	}
 	n := batch.NumRows()
 	r := &Routed{n: n, keys: make([]frame.ColumnData, len(s.keyIdx)), hashes: make([][]uint64, len(s.keyIdx))}
+	if s.dealt != nil {
+		r.gids = getBuf[int32](&u32Pool, n)
+	}
+	if !s.raw {
+		r.local = make([][]int32, len(s.keyIdx))
+		r.dict = make([][]string, len(s.keyIdx))
+		r.dhash = make([][]uint64, len(s.keyIdx))
+	}
 	check := func(c *frame.Column, want frame.Kind) error {
 		if !c.Uniform() || c.Kind() != want {
 			return ErrNotStreamable
@@ -243,6 +379,14 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 				}
 			}
 			r.hashes[k] = h
+			if r.local != nil {
+				lt, _ := localPool.Get().(*localTable)
+				if lt == nil {
+					lt = &localTable{}
+				}
+				r.local[k], r.dict[k], r.dhash[k] = lt.code(d, h, n)
+				localPool.Put(lt)
+			}
 			if hash == nil {
 				for i, hv := range h {
 					b := uint16(((hv >> 32) * p) >> 32)
@@ -386,6 +530,10 @@ func (s *StreamingAggregator) Close() {
 		close(q)
 	}
 	s.wg.Wait()
+	if s.dealt != nil {
+		close(s.dealQ)
+		s.dealWg.Wait()
+	}
 }
 
 // Finish ends the input and returns the grouped frame: groups in the order
@@ -600,9 +748,33 @@ func newStreamWorker(s *StreamingAggregator, b int) *streamWorker {
 }
 
 // code writes column k's codes for rows into dst (indexed by row number).
-func (w *streamWorker) code(k int, r *Routed, rows []int32, dst []int64) {
+func (w *streamWorker) code(k int, r *Routed, rows []int32, dst []int64, sc *streamScratch) {
 	d := r.keys[k]
 	if tab := w.stab[k]; tab != nil {
+		if r.local != nil && r.local[k] != nil {
+			// The batch's keys are local ids: each distinct one is looked
+			// up once for this shard and remembered for the batch.
+			lc, dict, dh := r.local[k], r.dict[k], r.dhash[k]
+			memo := sc.memo(k, len(dict))
+			for _, i := range rows {
+				l := lc[i]
+				if l < 0 {
+					dst[i] = 0
+					continue
+				}
+				c := memo[l]
+				if c == 0 {
+					id, created := tab.id(dict[l], dh[l], int32(len(w.strs[k])))
+					if created {
+						w.strs[k] = append(w.strs[k], dict[l])
+					}
+					c = id + 1
+					memo[l] = c
+				}
+				dst[i] = int64(c)
+			}
+			return
+		}
 		hs := r.hashes[k]
 		for _, i := range rows {
 			if isNull(d.Nulls, int(i)) {
@@ -637,6 +809,10 @@ func (w *streamWorker) process(r *Routed, sc *streamScratch) {
 	rows := r.perm[r.starts[w.b]:r.starts[w.b+1]]
 	w.rows += len(rows)
 	w.pt.base = r.base
+	if r.gids != nil {
+		w.pt.sink, w.pt.sinkAt = r.gids[r.starts[w.b]:r.starts[w.b+1]], 0
+		defer func() { w.pt.sink = nil }()
+	}
 	if w.s.raw {
 		w.pt.resolve(r.keys[0], r.cols, rows)
 		return
@@ -648,7 +824,7 @@ func (w *streamWorker) process(r *Routed, sc *streamScratch) {
 			sc.codes[k] = make([]int64, n, max(n, 2*cap(sc.codes[k])))
 		}
 		sc.codes[k] = sc.codes[k][:n]
-		w.code(k, r, rows, sc.codes[k])
+		w.code(k, r, rows, sc.codes[k], sc)
 	}
 	acc := sc.codes[0]
 	for k := 1; k < nk; k++ {
@@ -728,205 +904,157 @@ func (pl *vecPlan) bucketedDistinct() {
 		if !all {
 			continue
 		}
-		slot, text, float := gd.slot, gd.text, gd.subs[0].float
+		pl.dealt = append(pl.dealt, dealtSpec{ext: i, slot: gd.slot, text: gd.text, float: gd.subs[0].float})
 		pl.exts[i].gather = nil
-		pl.exts[i].build = func(int) extAcc {
-			return &distinctBuckets{slot: slot, text_: text, float: float}
-		}
+		pl.exts[i].build = func(int) extAcc { return &distinctBuckets{} }
 	}
 }
 
-// distinctBuckets is count(DISTINCT x) for the streaming path.
+// distinctBuckets is count(DISTINCT x) for the streaming path: a shard's view
+// of one dealt distinct count (distinctDealt), which does the work.
 //
 // A distinct count has no order to keep, so unlike the gathering accumulator
-// it need not put a group's values together: each (group, value) pair is
-// appended, as it arrives, to the bucket its hash names, and a pair that is a
-// duplicate has the same hash and so the same bucket. At the end every bucket
-// is deduplicated on its own, in a table small enough for the cache, and its
-// new pairs counted to their groups; the buckets are independent, so they run
-// on several goroutines however few groups there are, which is what a group
-// per core of work cannot do. The count is exact.
+// it need not put a group's values together, and unlike the sums it need not
+// stay on the group's shard: a key hashes to one shard so that a float sum
+// adds in row order, and sixteen keys keep sixteen workers busy, but a pair
+// (group, value) can be dealt to any core as long as every copy of the same
+// pair meets in one table at the end. So the shard does only what it alone
+// can, resolving a row to its group, and writes the group where a dealer can
+// read it (partition.sink); once every shard has folded a morsel, one of the
+// dealing goroutines appends each (group, value) pair to the bucket its hash
+// names, in its own buckets, over the morsel's rows in order. At the end the
+// same bucket of every dealer is deduplicated in one table small enough for
+// the cache and its new pairs counted to their groups; the buckets are
+// independent, so they run on every core however few groups there are. The
+// count is exact.
 type distinctBuckets struct {
 	extBase
-	slot  int
-	text_ bool
-	float bool
-	buf   [distinctBucketCount]pairBuf
-	begun bool
-	n     []int64
-	pairs int
+	shared *distinctDealt
+	spec   int
+	shard  int
+}
+
+func (a *distinctBuckets) grow()                                           {}
+func (a *distinctBuckets) shape(int) outShape                              { return outFixed }
+func (a *distinctBuckets) accumulate([]frame.ColumnData, []int32, []int32) {}
+func (a *distinctBuckets) finish(int)                                      { a.shared.finish() }
+func (a *distinctBuckets) fixed(_, g int) (int64, bool) {
+	return a.shared.count(a.spec, a.shard, g), false
 }
 
 const (
 	distinctBucketBits  = 6
 	distinctBucketCount = 1 << distinctBucketBits
+	distinctSubBits     = 8
+	distinctSubCount    = 1 << distinctSubBits
+	// distinctSubMin is the bucket size past which it is dealt into
+	// sub-buckets before deduplication: a table of twice this many slots is
+	// about a megabyte, and a bucket's table past that is not in any cache
+	// (8 of the 13 seconds of explode_agg's distinct count at 50M rows on 48
+	// threads were the probe's first load before this).
+	distinctSubMin = 1 << 15
+	distinctSalt   = 0x9e3779b97f4a7c15
 )
 
-func (a *distinctBuckets) grow()              { a.n = append(a.n, 0) }
-func (a *distinctBuckets) shape(int) outShape { return outFixed }
-func (a *distinctBuckets) fixed(_, g int) (int64, bool) {
-	return a.n[g], false
+// distinctDealt is the grouping's distinct counts, dealt and counted.
+type distinctDealt struct {
+	s       *StreamingAggregator
+	specs   []dealtSpec
+	dealers []*dealer
+	once    sync.Once
+	off     []int     // each shard's first global group index
+	counts  [][]int64 // per spec, by global group index
 }
 
-func (a *distinctBuckets) accumulate(cols []frame.ColumnData, rows, gids []int32) {
-	if !a.begun {
-		a.begun = true
-		for b := range a.buf {
-			a.buf[b] = pairBuf{text: a.text_, hashes: a.text_}
-		}
+// dealer is one dealing goroutine's buckets, per spec.
+type dealer struct {
+	specs []dealtSpec
+	bufs  [][distinctBucketCount]dealBuf
+}
+
+func newDistinctDealt(s *StreamingAggregator, specs []dealtSpec, nw int) *distinctDealt {
+	d := &distinctDealt{s: s, specs: specs}
+	for g := 0; g < nw; g++ {
+		d.dealers = append(d.dealers, &dealer{specs: specs, bufs: make([][distinctBucketCount]dealBuf, len(specs))})
 	}
-	col := cols[a.slot]
-	nulls := col.Nulls
-	if a.text_ {
-		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 {
+	return d
+}
+
+// pairHash is the hash of a (group, value) pair: its top bits name the bucket,
+// the bits below those the sub-bucket, its low bits the table slot.
+func pairHash(g int64, x int64) uint64 { return mix(x + int64(uint64(g)*distinctSalt)) }
+
+// deal appends every non-null value of the morsel, with its row's group, to
+// the bucket the pair's hash names, a shard's rows at a time (the rows of a
+// shard are in row order, and their groups lie together).
+func (d *dealer) deal(r *Routed) {
+	for si, sp := range d.specs {
+		col := r.cols[sp.slot]
+		nulls := col.Nulls
+		bufs := &d.bufs[si]
+		for b := 0; b+1 < len(r.starts); b++ {
+			rows := r.perm[r.starts[b]:r.starts[b+1]]
+			gs := r.gids[r.starts[b]:r.starts[b+1]]
+			tag := int64(b) << 32
+			if sp.text {
+				for j, i := range rows {
+					if nulls[i>>6]&(1<<(uint(i)&63)) != 0 {
+						continue
+					}
+					g, str := tag|int64(gs[j]), col.Text[i]
+					h := pairHash(g, int64(maphash.String(dictSeed, str)))
+					bufs[h>>(64-distinctBucketBits)].addText(g, str, h)
+				}
 				continue
 			}
-			g := gids[j]
-			str := col.Text[i]
-			h := mix(int64(maphash.String(dictSeed, str)) + int64(uint64(g)*distinctSalt))
-			b := h >> (64 - distinctBucketBits)
-			a.buf[b].addHashed(g, str, uint64(h))
-		}
-		return
-	}
-	for j, i := range rows {
-		if nulls[i>>6]&(1<<(uint(i)&63)) != 0 {
-			continue
-		}
-		g := gids[j]
-		x := keyBits(a.float, col.Fixed[i])
-		b := mix(x+int64(uint64(g)*distinctSalt)) >> (64 - distinctBucketBits)
-		a.buf[b].addFixed(g, x)
-	}
-}
-
-const distinctSalt = 0x9e3779b97f4a7c15
-
-// pairSet is an open-addressing set of (group, value) pairs, emptied by a
-// stamp so a bucket costs nothing to start.
-type pairSet struct {
-	gid   []int32
-	stamp []uint32
-	fx    []int64
-	tx    []string
-	epoch uint32
-	mask  uint64
-
-	// the sub-buckets a large bucket is dealt into (deal)
-	subG [distinctSubCount][]int32
-	subX [distinctSubCount][]int64
-	subT [distinctSubCount][]string
-	subH [distinctSubCount][]uint64
-}
-
-func (s *pairSet) begin(n int, text bool) {
-	c := 16
-	for c < 2*n {
-		c <<= 1
-	}
-	if c > len(s.gid) {
-		s.gid, s.stamp, s.epoch = make([]int32, c), make([]uint32, c), 0
-		if text {
-			s.tx = make([]string, c)
-		} else {
-			s.fx = make([]int64, c)
-		}
-	}
-	s.mask = uint64(c - 1)
-	s.epoch++
-	if s.epoch == 0 {
-		clear(s.stamp)
-		s.epoch = 1
-	}
-}
-
-const (
-	distinctSubBits  = 6
-	distinctSubCount = 1 << distinctSubBits
-	// distinctSubMin is the bucket size past which it is dealt into
-	// sub-buckets: a table of twice this many slots is about a megabyte.
-	distinctSubMin = 1 << 15
-)
-
-// deal moves a bucket's pairs into the set's sub-buckets by the bits of the
-// pair's hash below the ones that chose the bucket, releasing the bucket's
-// chunks as it goes.
-func (s *pairSet) deal(pb *pairBuf, text bool) {
-	for sb := range s.subG {
-		s.subG[sb] = s.subG[sb][:0]
-		if text {
-			s.subH[sb], s.subT[sb] = s.subH[sb][:0], s.subT[sb][:0]
-		} else {
-			s.subX[sb] = s.subX[sb][:0]
-		}
-	}
-	const shift = 64 - distinctBucketBits - distinctSubBits
-	for c, gs := range pb.gid {
-		if text {
-			hs, ts := pb.hs[c], pb.tx[c]
-			for i, g := range gs {
-				sb := (hs[i] >> shift) & (distinctSubCount - 1)
-				s.subG[sb] = append(s.subG[sb], g)
-				s.subH[sb] = append(s.subH[sb], hs[i])
-				s.subT[sb] = append(s.subT[sb], ts[i])
-			}
-		} else {
-			xs := pb.fx[c]
-			for i, g := range gs {
-				x := xs[i]
-				sb := (mix(x+int64(uint64(g)*distinctSalt)) >> shift) & (distinctSubCount - 1)
-				s.subG[sb] = append(s.subG[sb], g)
-				s.subX[sb] = append(s.subX[sb], x)
+			for j, i := range rows {
+				if nulls[i>>6]&(1<<(uint(i)&63)) != 0 {
+					continue
+				}
+				g, x := tag|int64(gs[j]), keyBits(sp.float, col.Fixed[i])
+				bufs[pairHash(g, x)>>(64-distinctBucketBits)].addFixed(g, x)
 			}
 		}
-		pb.release(c)
 	}
 }
 
-// dedupeFixed counts the pair (g, x) to its group if the set has not seen it.
-func dedupeFixed(set *pairSet, counts []int64, g int32, x int64) {
-	at := mix(x+int64(uint64(g)*distinctSalt)) & set.mask
-	for {
-		if set.stamp[at] != set.epoch {
-			set.stamp[at], set.gid[at], set.fx[at] = set.epoch, g, x
-			counts[g]++
-			return
-		}
-		if set.gid[at] == g && set.fx[at] == x {
-			return
-		}
-		at = (at + 1) & set.mask
-	}
+// count is group g of shard shard's distinct count for spec.
+func (d *distinctDealt) count(spec, shard, g int) int64 {
+	return d.counts[spec][d.off[shard]+g]
 }
 
-// dedupeText is dedupeFixed for a string value with its hash.
-func dedupeText(set *pairSet, counts []int64, g int32, h uint64, t string) {
-	at := h & set.mask
-	for {
-		if set.stamp[at] != set.epoch {
-			set.stamp[at], set.gid[at], set.tx[at] = set.epoch, g, t
-			counts[g]++
-			return
+// finish counts every bucket's distinct pairs to their groups, once.
+func (d *distinctDealt) finish() {
+	d.once.Do(func() {
+		// The morsels the dealers read are garbage by now, and the tables
+		// the buckets are counted in are about to be allocated: collect
+		// between the two, so the run's peak is one of them, not both.
+		memory.Reclaim()
+		d.off = make([]int, len(d.s.workers)+1)
+		for b, w := range d.s.workers {
+			d.off[b+1] = d.off[b] + len(w.pt.keys)
 		}
-		if set.gid[at] == g && set.tx[at] == t {
-			return
+		groups := d.off[len(d.s.workers)]
+		d.counts = make([][]int64, len(d.specs))
+		for si := range d.specs {
+			d.counts[si] = make([]int64, groups)
+			d.finishSpec(si, groups)
 		}
-		at = (at + 1) & set.mask
-	}
+	})
 }
 
-// finish counts each bucket's distinct pairs to their groups.
-func (a *distinctBuckets) finish(groups int) {
+func (d *distinctDealt) finishSpec(si int, groups int) {
+	text := d.specs[si].text
 	total := 0
-	for b := range a.buf {
-		a.buf[b].done()
-		total += a.buf[b].n
+	for _, dl := range d.dealers {
+		for b := range dl.bufs[si] {
+			dl.bufs[si][b].done()
+			total += dl.bufs[si][b].n
+		}
 	}
 	// With a few groups a bucket's counts are a small dense array of its own,
 	// and the buckets run side by side; with many, a bucket adds to the shared
-	// counts and the buckets run one after another (there are shards enough
-	// to keep the cores busy).
+	// counts and the buckets run one after another.
 	parallel := groups <= 4096 && total >= parallelRun
 	var local [][]int64
 	if parallel {
@@ -939,64 +1067,61 @@ func (a *distinctBuckets) finish(groups int) {
 			set = &pairSet{}
 		}
 		defer pool.Put(set)
-		counts := a.n
+		dd := dedupe{set: set, counts: d.counts[si], off: d.off}
 		if parallel {
 			local[b] = make([]int64, groups)
-			counts = local[b]
+			dd.counts = local[b]
 		}
-		pb := &a.buf[b]
-		// A bucket's table is sized to its pairs, and past a few tens of
-		// thousands it no longer fits a core's cache: every probe then costs
-		// a memory access (8 of the 13 seconds of explode_agg's distinct
-		// count at 50M rows on 48 threads were the probe's first load). A
-		// large bucket is dealt into sub-buckets by the next bits of the
-		// same hash first, a sequential pass, and each sub-bucket is
-		// deduplicated in a table that stays in cache.
-		if pb.n > distinctSubMin {
-			set.deal(pb, a.text_)
-			for sb := range set.subG {
-				gs := set.subG[sb]
-				set.begin(len(gs), a.text_)
-				if a.text_ {
-					hs, ts := set.subH[sb], set.subT[sb]
-					for i, g := range gs {
-						dedupeText(set, counts, g, hs[i], ts[i])
+		n := 0
+		for _, dl := range d.dealers {
+			n += dl.bufs[si][b].n
+		}
+		if n > distinctSubMin {
+			set.deal(d.dealers, si, b, text, n)
+			for sb := 0; sb < distinctSubCount; sb++ {
+				lo, hi := set.subAt[sb], set.subAt[sb+1]
+				set.begin(hi-lo, text)
+				if text {
+					for i := lo; i < hi; i++ {
+						dd.text(set.subG[i], set.subH[i], set.subT[i])
 					}
 				} else {
-					xs := set.subX[sb]
-					for i, g := range gs {
-						dedupeFixed(set, counts, g, xs[i])
+					for i := lo; i < hi; i++ {
+						dd.fixed(set.subG[i], set.subX[i])
 					}
 				}
 			}
-			pb.reset()
-			return
-		}
-		set.begin(pb.n, a.text_)
-		if a.text_ {
-			for c, gs := range pb.gid {
-				hs, ts := pb.hs[c], pb.tx[c]
-				for i, g := range gs {
-					dedupeText(set, counts, g, hs[i], ts[i])
-				}
-				pb.release(c)
-			}
+			// the strings are the batches'; let the sub-buckets drop them
+			clear(set.subT)
 		} else {
-			for c, gs := range pb.gid {
-				xs := pb.fx[c]
-				for i, g := range gs {
-					dedupeFixed(set, counts, g, xs[i])
+			set.begin(n, text)
+			for _, dl := range d.dealers {
+				pb := &dl.bufs[si][b]
+				for c, gs := range pb.gid {
+					if text {
+						hs, ts := pb.hs[c], pb.tx[c]
+						for i, g := range gs {
+							dd.text(g, hs[i], ts[i])
+						}
+					} else {
+						xs := pb.fx[c]
+						for i, g := range gs {
+							dd.fixed(g, xs[i])
+						}
+					}
+					pb.release(c)
 				}
-				pb.release(c)
 			}
 		}
-		pb.reset()
+		for _, dl := range d.dealers {
+			dl.bufs[si][b].reset(text)
+		}
 	}
 	if parallel {
 		runBuckets(distinctBucketCount, total, one)
 		for _, l := range local {
 			for g, c := range l {
-				a.n[g] += c
+				d.counts[si][g] += c
 			}
 		}
 		return
@@ -1005,3 +1130,245 @@ func (a *distinctBuckets) finish(groups int) {
 		one(b)
 	}
 }
+
+// pairSet is an open-addressing set of (group, value) pairs, emptied by a
+// stamp so a bucket costs nothing to start, with the sub-buckets a large
+// bucket is dealt into first.
+type pairSet struct {
+	gid   []int64
+	stamp []uint32
+	fx    []int64
+	tx    []string
+	epoch uint32
+	mask  uint64
+
+	// the sub-buckets a large bucket is dealt into (deal): one flat array
+	// per column, sub-bucket sb being [subAt[sb], subAt[sb+1])
+	subAt [distinctSubCount + 1]int
+	subG  []int64
+	subX  []int64
+	subT  []string
+	subH  []uint64
+}
+
+func (s *pairSet) begin(n int, text bool) {
+	c := 16
+	for c < 2*n {
+		c <<= 1
+	}
+	if c > len(s.gid) {
+		s.gid, s.stamp, s.epoch = make([]int64, c), make([]uint32, c), 0
+		if text {
+			s.tx = make([]string, c)
+		} else {
+			s.fx = make([]int64, c)
+		}
+	}
+	if text && len(s.tx) < c {
+		s.tx = make([]string, len(s.gid))
+	}
+	if !text && len(s.fx) < c {
+		s.fx = make([]int64, len(s.gid))
+	}
+	s.mask = uint64(c - 1)
+	s.epoch++
+	if s.epoch == 0 {
+		clear(s.stamp)
+		s.epoch = 1
+	}
+}
+
+// deal moves bucket b of every dealer, for spec si, into the set's sub-buckets
+// by the bits of the pair's hash below the ones that chose the bucket: a
+// counting pass sizes each sub-bucket, a second places the pairs, so nothing
+// grows or is copied; the dealers' chunks are released as they are consumed.
+func (s *pairSet) deal(dealers []*dealer, si, b int, text bool, n int) {
+	const shift = 64 - distinctBucketBits - distinctSubBits
+	const m = distinctSubCount - 1
+	if cap(s.subG) < n {
+		s.subG = make([]int64, n)
+		if text {
+			s.subH, s.subT = make([]uint64, n), make([]string, n)
+		} else {
+			s.subX = make([]int64, n)
+		}
+	}
+	s.subG = s.subG[:n]
+	if text {
+		if cap(s.subH) < n {
+			s.subH, s.subT = make([]uint64, n), make([]string, n)
+		}
+		s.subH, s.subT = s.subH[:n], s.subT[:n]
+	} else {
+		if cap(s.subX) < n {
+			s.subX = make([]int64, n)
+		}
+		s.subX = s.subX[:n]
+	}
+	var counts [distinctSubCount + 1]int
+	for _, dl := range dealers {
+		pb := &dl.bufs[si][b]
+		for c, gs := range pb.gid {
+			if text {
+				for _, h := range pb.hs[c] {
+					counts[(h>>shift)&m+1]++
+				}
+			} else {
+				xs := pb.fx[c]
+				for i, g := range gs {
+					counts[(pairHash(g, xs[i])>>shift)&m+1]++
+				}
+			}
+		}
+	}
+	for sb := 0; sb < distinctSubCount; sb++ {
+		counts[sb+1] += counts[sb]
+	}
+	s.subAt = counts
+	for _, dl := range dealers {
+		pb := &dl.bufs[si][b]
+		for c, gs := range pb.gid {
+			if text {
+				hs, ts := pb.hs[c], pb.tx[c]
+				for i, g := range gs {
+					sb := (hs[i] >> shift) & m
+					at := counts[sb]
+					counts[sb]++
+					s.subG[at], s.subH[at], s.subT[at] = g, hs[i], ts[i]
+				}
+			} else {
+				xs := pb.fx[c]
+				for i, g := range gs {
+					x := xs[i]
+					sb := (pairHash(g, x) >> shift) & m
+					at := counts[sb]
+					counts[sb]++
+					s.subG[at], s.subX[at] = g, x
+				}
+			}
+			pb.release(c)
+		}
+	}
+}
+
+// dedupe counts a pair to its group the first time the set sees it.
+type dedupe struct {
+	set    *pairSet
+	counts []int64
+	off    []int
+}
+
+func (dd dedupe) group(g int64) int { return dd.off[g>>32] + int(g&0xffffffff) }
+
+func (dd dedupe) fixed(g int64, x int64) {
+	set := dd.set
+	at := pairHash(g, x) & set.mask
+	for {
+		if set.stamp[at] != set.epoch {
+			set.stamp[at], set.gid[at], set.fx[at] = set.epoch, g, x
+			dd.counts[dd.group(g)]++
+			return
+		}
+		if set.gid[at] == g && set.fx[at] == x {
+			return
+		}
+		at = (at + 1) & set.mask
+	}
+}
+
+func (dd dedupe) text(g int64, h uint64, t string) {
+	set := dd.set
+	at := h & set.mask
+	for {
+		if set.stamp[at] != set.epoch {
+			set.stamp[at], set.gid[at], set.tx[at] = set.epoch, g, t
+			dd.counts[dd.group(g)]++
+			return
+		}
+		if set.gid[at] == g && set.tx[at] == t {
+			return
+		}
+		at = (at + 1) & set.mask
+	}
+}
+
+// dealBuf collects (group, value) pairs in chunks that are never copied, as
+// pairBuf does, with the group a tagged int64.
+type dealBuf struct {
+	n   int
+	gid [][]int64
+	fx  [][]int64
+	tx  [][]string
+	hs  [][]uint64
+
+	cg []int64
+	cf []int64
+	ct []string
+	ch []uint64
+}
+
+func (b *dealBuf) push() {
+	if len(b.cg) > 0 {
+		b.gid = append(b.gid, b.cg)
+		if b.ct != nil {
+			b.tx = append(b.tx, b.ct)
+			b.hs = append(b.hs, b.ch)
+		} else {
+			b.fx = append(b.fx, b.cf)
+		}
+	}
+}
+
+// dealChunkMax caps a dealer's chunk: every dealer holds one open chunk per
+// bucket, and at pairBuf's chunkMax that slack was three quarters of a
+// gigabyte across 48 dealers.
+const dealChunkMax = 4096
+
+func (b *dealBuf) seal(text bool) {
+	b.push()
+	c := min(max(b.n, chunkMin), dealChunkMax)
+	b.cg = make([]int64, 0, c)
+	if text {
+		b.ct, b.ch, b.cf = make([]string, 0, c), make([]uint64, 0, c), nil
+	} else {
+		b.cf, b.ct, b.ch = make([]int64, 0, c), nil, nil
+	}
+}
+
+func (b *dealBuf) addFixed(g, x int64) {
+	if len(b.cg) == cap(b.cg) {
+		b.seal(false)
+	}
+	b.cg = append(b.cg, g)
+	b.cf = append(b.cf, x)
+	b.n++
+}
+
+func (b *dealBuf) addText(g int64, t string, h uint64) {
+	if len(b.cg) == cap(b.cg) {
+		b.seal(true)
+	}
+	b.cg = append(b.cg, g)
+	b.ct = append(b.ct, t)
+	b.ch = append(b.ch, h)
+	b.n++
+}
+
+// done seals the last chunk; the lists then hold every pair.
+func (b *dealBuf) done() {
+	b.push()
+	b.cg, b.cf, b.ct, b.ch = nil, nil, nil, nil
+}
+
+// release drops chunk i once it has been consumed.
+func (b *dealBuf) release(i int) {
+	b.gid[i] = nil
+	if b.fx != nil {
+		b.fx[i] = nil
+	}
+	if b.tx != nil {
+		b.tx[i], b.hs[i] = nil, nil
+	}
+}
+
+func (b *dealBuf) reset(bool) { *b = dealBuf{} }
