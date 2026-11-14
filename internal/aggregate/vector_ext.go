@@ -831,11 +831,11 @@ func (d *sumDistinct) group(g int, r run) {
 	d.buf = firstSeenFixed(&d.fs, d.float, r.f, d.buf[:0], 0)
 	d.n[g] = int64(len(d.buf))
 	if d.float {
-		var s float64
+		var s binned
 		for _, x := range d.buf {
-			s += math.Float64frombits(uint64(x))
+			s.add(math.Float64frombits(uint64(x)))
 		}
-		d.sumF[g] = s
+		d.sumF[g] = s.float()
 		return
 	}
 	var si int64

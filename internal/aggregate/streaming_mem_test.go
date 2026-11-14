@@ -50,12 +50,14 @@ func TestStreamingAllocationsScaleWithGroups(t *testing.T) {
 	t.Logf("fused aggregates over %d rows: 1,000 groups %.1f MB, 500,000 groups %.1f MB", rows, float64(small)/1e6, float64(large)/1e6)
 	// 1,000 groups need well under a megabyte of state; the rest is the
 	// per-morsel scratch before the pools are warm (hashes, partition map,
-	// permutation: about 10 bytes a row for the first few of the 12 batches),
-	// the 16 shards' tables and the output. Measured at 2.8 MB (7.7 MB before
-	// the scratch was pooled and resolve's id vector kept per shard); the bound
-	// is 4 MB. Sixteen shards of large fixed slots would be many times more.
-	if small > 4<<20 {
-		t.Errorf("1,000 groups allocated %.1f MB, want under 4 MB", float64(small)/1e6)
+	// permutation and, since the keys are coded to local ids in Prepare, the
+	// ids: about 14 bytes a row for the first few of the 12 batches), the
+	// shards' and horizontal partitions' tables and the output. Measured at
+	// 2.8 MB before the local ids and 5.8 MB with them (7.7 MB before the
+	// scratch was pooled and resolve's id vector kept per shard); the bound is
+	// 8 MB. Sixteen shards of large fixed slots would be many times more.
+	if small > 8<<20 {
+		t.Errorf("1,000 groups allocated %.1f MB, want under 8 MB", float64(small)/1e6)
 	}
 	if large < 4*small {
 		t.Errorf("500,000 groups allocated %.1f MB, not much more than the small case's %.1f MB: the cost is not following the groups", float64(large)/1e6, float64(small)/1e6)

@@ -270,3 +270,74 @@ func TestLocalKeyCodingAgreesWithTheRowPath(t *testing.T) {
 		}
 	}
 }
+
+// A morsel whose keys are few is dealt out by row range to every goroutine
+// and the partial tables merged into the shards at the end; the answer is the
+// row path's to the bit, and the same as keeping every row on its key's
+// shard, for the fused accumulators, the binned float sum and the dealt
+// distinct count, with nulls, a composite key, and morsels that mix the two
+// routings.
+func TestHorizontalRoutingMatchesTheRowPathToTheBit(t *testing.T) {
+	const n = 90_000
+	fields := []frame.Field{{Name: "ks", Kind: frame.KindString}, {Name: "ki", Kind: frame.KindInt},
+		{Name: "v", Kind: frame.KindInt}, {Name: "f", Kind: frame.KindFloat}}
+	f := frame.NewSized(fields, n)
+	ks := make([]string, n)
+	ki := make([]int64, n)
+	v := make([]int64, n)
+	fl := make([]int64, n)
+	nullK := make([]bool, n)
+	nullF := make([]bool, n)
+	for i := range ks {
+		switch {
+		case i < 30_000:
+			ks[i] = fmt.Sprintf("k%d", i%11)
+		case i < 50_000:
+			ks[i] = fmt.Sprintf("k%d", i) // many keys: these morsels stay on the shards
+		default:
+			ks[i] = fmt.Sprintf("k%d", i%7)
+		}
+		nullK[i] = i%89 == 0
+		ki[i] = int64(i % 3)
+		v[i] = int64(i%1000) - 500
+		fl[i] = frame.PackFloat(float64(i%997)/7 - 70)
+		nullF[i] = i%13 == 0
+	}
+	f.Col(0).AppendText(ks, func(i int) bool { return nullK[i] })
+	f.Col(1).AppendFixed(ki, func(int) bool { return false })
+	f.Col(2).AppendFixed(v, func(int) bool { return false })
+	f.Col(3).AppendFixed(fl, func(i int) bool { return nullF[i] })
+	specs := []Spec{{Fn: "count", Column: "v", Alias: "n"}, {Fn: "sum", Column: "v", Alias: "s"},
+		{Fn: "min", Column: "v", Alias: "lo"}, {Fn: "max", Column: "f", Alias: "hi"},
+		{Fn: "sum", Column: "f", Alias: "fs"}, {Fn: "avg", Column: "f", Alias: "fa"},
+		{Fn: "count", Column: "v", Distinct: true, Alias: "d"}}
+	for _, keys := range [][]string{{"ks"}, {"ki"}, {"ks", "ki"}} {
+		var want *frame.Frame
+		withRowPath(t, func() {
+			var err error
+			if want, err = Apply(f, keys, specs); err != nil {
+				t.Fatal(err)
+			}
+		})
+		for _, c := range [][]int{{30_000}, {4096}, {1000, 7000, 20_000}} {
+			for _, workers := range []int{2, 5, 12} {
+				before := wideBatches.Load()
+				got, err := streamApply(t, cut(f, c), fields, keys, specs, workers, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(keys) == 1 && wideBatches.Load() == before {
+					t.Fatalf("keys=%v cuts=%v workers=%d: no morsel went wide", keys, c, workers)
+				}
+				sameFrames(t, got, want, fmt.Sprintf("wide keys=%v cuts=%v workers=%d", keys, c, workers))
+				horizontalWhen = "never"
+				sharded, err := streamApply(t, cut(f, c), fields, keys, specs, workers, true)
+				horizontalWhen = ""
+				if err != nil {
+					t.Fatal(err)
+				}
+				sameFrames(t, sharded, want, fmt.Sprintf("sharded keys=%v cuts=%v workers=%d", keys, c, workers))
+			}
+		}
+	}
+}

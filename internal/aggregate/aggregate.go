@@ -423,7 +423,7 @@ func applyRows(
 type accumulator struct {
 	fn  string // which aggregate this is for; add() consults it at the edges
 	n   int64  // non-null count
-	sum float64
+	sum binned // the float total, the same bits whatever the row order (binned.go)
 	// mom is the numeric count, Welford's mean and the central moments; see
 	// moments.go. Its fields are promoted, so a.nf and a.m2 read as before.
 	mom
@@ -588,7 +588,7 @@ func (a *accumulator) add(v frame.Value) {
 	}
 	if f, ok := v.AsFloat(); ok {
 		a.num = true
-		a.sum += f
+		a.sum.add(f)
 		// Welford's online algorithm and Pebay's third and fourth moment
 		// updates, shared with the vector path (moments.go) so the two
 		// cannot round differently.
@@ -817,9 +817,9 @@ func (a *accumulator) result(s Spec, kind frame.Kind) frame.Value {
 	}
 	switch fn {
 	case "sum", "try_sum":
-		return frame.Float(a.sum)
+		return frame.Float(a.sum.float())
 	case "avg", "try_avg":
-		return frame.Float(a.sum / float64(a.nf))
+		return frame.Float(a.sum.float() / float64(a.nf))
 	case "variance", "var_samp", "stddev", "stddev_samp":
 		if a.nf < 2 {
 			// Sample statistics are undefined for one observation.

@@ -391,12 +391,8 @@ func TestMergedDivisionMatchesRowPathIncludingNaN(t *testing.T) {
 		{Column: "vf", Fn: "min"}, {Column: "vf", Fn: "max"}, {Column: "vf", Fn: "count"},
 		{Column: "vd", Fn: "sum"}, {Column: "vd", Fn: "avg"}, {Column: "vd", Fn: "min"}, {Column: "vd", Fn: "max"},
 	}
-	_, keyIdx, specIdx, _ := resolve(f.Fields, []string{"k"}, specs)
-	kinds := make([]frame.Kind, len(specs))
-	for i, si := range specIdx {
-		kinds[i] = f.Col(si).Kind()
-	}
-	if orderSensitive(specs, kinds) || !fewGroups(f.Col(keyIdx[0]).Data(), n) {
+	_, keyIdx, _, _ := resolve(f.Fields, []string{"k"}, specs)
+	if !fewGroups(f.Col(keyIdx[0]).Data(), n) {
 		t.Fatal("this input should take the merged division")
 	}
 
@@ -416,15 +412,10 @@ func TestMergedDivisionMatchesRowPathIncludingNaN(t *testing.T) {
 	}
 }
 
-// Which division runs is decided from the data and the functions.
-func TestDivisionIsChosenFromCardinalityAndOrderSensitivity(t *testing.T) {
-	kinds := []frame.Kind{frame.KindInt, frame.KindFloat}
-	if orderSensitive([]Spec{{Fn: "sum"}, {Fn: "min"}}, kinds) {
-		t.Error("an int sum and a float min are not order sensitive")
-	}
-	if !orderSensitive([]Spec{{Fn: "count"}, {Fn: "avg"}}, kinds) {
-		t.Error("a float avg is order sensitive")
-	}
+// Which division runs is decided from the data: a float sum no longer forces
+// the partitioned one, since the binned sum holds the same bits however the
+// rows are divided (binned.go).
+func TestDivisionIsChosenFromCardinality(t *testing.T) {
 	few := frame.NewSized([]frame.Field{{Name: "k", Kind: frame.KindInt}}, cardinalitySample)
 	many := frame.NewSized([]frame.Field{{Name: "k", Kind: frame.KindInt}}, cardinalitySample)
 	for i := 0; i < cardinalitySample; i++ {

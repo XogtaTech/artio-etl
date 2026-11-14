@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"math"
+	"os"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -92,6 +93,25 @@ type StreamingAggregator struct {
 	dealt  *distinctDealt
 	dealQ  chan *Routed
 	dealWg sync.WaitGroup
+
+	// horizontal is whether a morsel with few distinct keys may be dealt out
+	// by row range instead of by key, one slice per goroutine into that
+	// goroutine's own partition (hparts), to be merged into the shards at
+	// the end. Every accumulator must merge exactly for that: the fused ones
+	// do (the float sum is binned), the dealt distinct count does, and the
+	// others (moments, the gathering accumulators) do not, so a grouping
+	// with any of those keeps every row on its key's shard.
+	horizontal bool
+	hparts     []*streamWorker
+	hmerged    sync.Once
+	sawWide    atomic.Bool // a morsel was dealt out by row range
+	sawSharded atomic.Bool // a morsel was dealt out by key
+	// wide is the one dictionary every horizontal partition codes its keys
+	// by, so that a group has the same code in all of them: the dealt
+	// distinct count tags its pairs with it, and the merge resolves it once.
+	// Consulted under wideMu once per distinct key per morsel per partition.
+	wide   *streamWorker
+	wideMu sync.Mutex
 }
 
 // Routed is a batch that has been prepared: its keys hashed and its rows dealt
@@ -108,14 +128,24 @@ type Routed struct {
 	// are gids[starts[b]:starts[b+1]]), written by the shard that resolved
 	// the rows and read by the dealers; nil without a distinct count.
 	gids []int32
-	// local, per string key column, is each row's key as an index into
-	// dict (-1 for a null), assigned in Prepare where the rows are read in
-	// order; dhash is each dict entry's hash. Nil for a column whose batch
-	// had more distinct keys than localMax: the shard then reads the
-	// strings itself.
+	// local, per key column, is each row's key as an index into dict (a
+	// string column) or fdict (a stored one), -1 for a null, assigned in
+	// Prepare where the rows are read in order; dhash is each dict entry's
+	// hash. Nil for a column whose batch had more distinct keys than
+	// localMax: the shard then reads the keys itself.
 	local [][]int32
 	dict  [][]string
+	fdict [][]int64
 	dhash [][]uint64
+	// wide is a morsel dealt out by row range: starts has one range per
+	// goroutine, perm is the identity, and the rows' groups (gids) belong to
+	// the horizontal partitions, tagged from tagBase.
+	wide    bool
+	tagBase int
+	// wideCodes, for a wide morsel, is each local id's shared code, resolved
+	// once by the first partition to fold the morsel (wideOnce).
+	wideCodes []int32
+	wideOnce  sync.Once
 
 	refs atomic.Int32 // goroutines still to fold it; the last hands it on
 }
@@ -159,6 +189,14 @@ func (r *Routed) recycle() {
 		r.local[k] = nil
 	}
 }
+
+// horizontalWhen is SNOOK_AGG_HORIZONTAL: "never" keeps every morsel on its
+// key's shard, for measurement and the tests. wideBatches counts the morsels
+// dealt out by row range.
+var (
+	horizontalWhen = os.Getenv("SNOOK_AGG_HORIZONTAL")
+	wideBatches    atomic.Int64
+)
 
 // localMax is the most distinct keys a batch's local dictionary holds. A
 // shard's coding of a key column reads each row's string, a random read into
@@ -243,6 +281,13 @@ func NewStreamingAggregator(in []frame.Field, groupBy []string, specs []Spec, wo
 	for b := 0; b < s.p; b++ {
 		s.workers = append(s.workers, newStreamWorker(s, b))
 	}
+	s.horizontal = s.nw > 1 && len(keyIdx) == 1 && len(s.plan.exts) == len(s.plan.dealt) && horizontalWhen != "never"
+	if s.horizontal {
+		s.wide = newStreamWorker(s, -1)
+		for g := 0; g < s.nw; g++ {
+			s.hparts = append(s.hparts, newStreamWorker(s, s.p+g))
+		}
+	}
 	if len(s.plan.dealt) > 0 {
 		s.dealt = newDistinctDealt(s, s.plan.dealt, s.nw)
 		for b, w := range s.workers {
@@ -275,9 +320,13 @@ func NewStreamingAggregator(in []frame.Field, groupBy []string, specs []Spec, wo
 			defer s.wg.Done()
 			sc := &streamScratch{codes: make([][]int64, len(keyIdx))}
 			for r := range s.queues[g] {
-				for b := g; b < s.p; b += s.nw {
-					if r.starts[b+1] > r.starts[b] {
-						s.workers[b].process(r, sc)
+				if r.wide {
+					s.hparts[g].processRows(r, sc, int(r.starts[g]), int(r.starts[g+1]))
+				} else {
+					for b := g; b < s.p; b += s.nw {
+						if r.starts[b+1] > r.starts[b] {
+							s.workers[b].process(r, sc)
+						}
 					}
 				}
 				if r.refs.Add(-1) == 0 {
@@ -329,6 +378,213 @@ func (sc *streamScratch) memo(k, n int) []int32 {
 
 const midnight = 86_400_000_000
 
+// codeFixed is code for a stored key column: local ids by value.
+func (t *localTable) codeFixed(d frame.ColumnData, n int) (local []int32, dict []int64) {
+	const mask = 2*localMax - 1
+	clear(t.ids[:])
+	local = getBuf[int32](&u32Pool, n)
+	dict = make([]int64, 0, 64)
+	for i := 0; i < n; i++ {
+		if isNull(d.Nulls, i) {
+			local[i] = -1
+			continue
+		}
+		v := d.Fixed[i]
+		at := (mix(v) * 0x9e3779b97f4a7c15) >> (64 - 13)
+		for {
+			id := t.ids[at]
+			if id == 0 {
+				if len(dict) == localMax {
+					putBuf(&u32Pool, local)
+					return nil, nil
+				}
+				dict = append(dict, v)
+				t.ids[at] = int32(len(dict))
+				local[i] = int32(len(dict) - 1)
+				break
+			}
+			if dict[id-1] == v {
+				local[i] = id - 1
+				break
+			}
+			at = (at + 1) & mask
+		}
+	}
+	return local, dict
+}
+
+// codeWide writes the rows' keys as the shared dictionary's codes into dst
+// (0 a null). The morsel's local ids are resolved to codes once, by the first
+// partition to fold it, under wideMu; every partition then reads the table.
+func (s *StreamingAggregator) codeWide(r *Routed, rows []int32, dst []int64, sc *streamScratch) {
+	r.wideOnce.Do(func() {
+		wd := s.wide
+		s.wideMu.Lock()
+		defer s.wideMu.Unlock()
+		if wd.stab[0] != nil {
+			dict, dh := r.dict[0], r.dhash[0]
+			r.wideCodes = make([]int32, len(dict))
+			for l, str := range dict {
+				id, created := wd.stab[0].id(str, dh[l], int32(len(wd.strs[0])))
+				if created {
+					wd.strs[0] = append(wd.strs[0], str)
+				}
+				r.wideCodes[l] = id + 1
+			}
+			return
+		}
+		dict := r.fdict[0]
+		r.wideCodes = make([]int32, len(dict))
+		for l, v := range dict {
+			id, created := wd.ftab[0].id(v, int32(len(wd.fixs[0])))
+			if created {
+				wd.fixs[0] = append(wd.fixs[0], v)
+			}
+			r.wideCodes[l] = id + 1
+		}
+	})
+	lc, codes := r.local[0], r.wideCodes
+	for _, i := range rows {
+		if l := lc[i]; l < 0 {
+			dst[i] = 0
+		} else {
+			dst[i] = int64(codes[l])
+		}
+	}
+}
+
+// mergeHorizontal folds the horizontal partitions' groups into the shards
+// their keys hash to, once the input is closed: each shared code is decoded,
+// coded again by its shard's dictionary, and the partitions' accumulators
+// merged into it (exact for every accumulator a horizontal grouping has).
+// The dealt distinct count is told where each code went.
+func (s *StreamingAggregator) mergeHorizontal() {
+	s.hmerged.Do(func() {
+		if len(s.hparts) == 0 {
+			return
+		}
+		wd := s.wide
+		codes := max(len(wd.strs[0]), len(wd.fixs[0])) + 1
+		remap := make([]int64, codes)
+		for c := range remap {
+			remap[c] = -1
+		}
+		for _, hp := range s.hparts {
+			for hg := range hp.pt.keys {
+				code := int(hp.pt.keys[hg])
+				if hp.pt.keyNull[hg] {
+					code = 0
+				}
+				row := hp.pt.firstRow[hg]
+				if remap[code] < 0 {
+					var b int
+					var gid int32
+					var h uint64
+					if code != 0 {
+						if wd.stab[0] != nil {
+							h = maphash.String(dictSeed, wd.strs[0][code-1])
+						} else {
+							h = mix(wd.fixs[0][code-1])
+						}
+					}
+					b = int(((h >> 32) * uint64(s.p)) >> 32)
+					if s.raw {
+						var k int64
+						if code != 0 {
+							k = wd.fixs[0][code-1]
+						}
+						gid = s.workers[b].pt.add(k, code == 0, row)
+					} else {
+						gid = s.workers[b].adopt(wd, []int64{int64(code)}, row)
+					}
+					remap[code] = int64(b)<<32 | int64(gid)
+				}
+				x := remap[code]
+				w, gid := s.workers[x>>32], int32(x&0xffffffff)
+				if row < w.pt.firstRow[gid] {
+					w.pt.firstRow[gid] = row
+				}
+				for i, a := range w.pt.accs {
+					a.merge(int(gid), hp.pt.accs[i], hg)
+				}
+				w.rows += hp.rows / max(len(hp.pt.keys), 1)
+			}
+		}
+		if s.dealt != nil {
+			s.dealt.remap = remap
+			s.dealt.mixed = s.sawSharded.Load()
+		}
+	})
+}
+
+// shardOf is the shard a key hashes to, as Prepare hashes it: the key is
+// given as a horizontal partition's codes (0 a null).
+func (s *StreamingAggregator) shardOf(hp *streamWorker, codes []int64) int {
+	var hash uint64
+	for k, c := range codes {
+		var h uint64
+		if c != 0 {
+			if hp.stab[k] != nil {
+				h = maphash.String(dictSeed, hp.strs[k][c-1])
+			} else {
+				h = mix(hp.fixs[k][c-1])
+			}
+		}
+		switch {
+		case len(codes) == 1:
+			hash = h
+		case k == 0 && hp.stab[k] != nil:
+			hash = mix(int64(h))
+		case k == 0:
+			hash = h
+		default:
+			hash = mix(int64(hash ^ h))
+		}
+	}
+	return int(((hash >> 32) * uint64(s.p)) >> 32)
+}
+
+// adopt codes a key given as another worker's codes into this shard's
+// dictionaries and returns its group, creating it if need be.
+func (w *streamWorker) adopt(hp *streamWorker, codes []int64, row int32) int32 {
+	var acc int64
+	for k, c := range codes {
+		var code int64
+		if c != 0 {
+			if tab := w.stab[k]; tab != nil {
+				str := hp.strs[k][c-1]
+				id, created := tab.id(str, maphash.String(dictSeed, str), int32(len(w.strs[k])))
+				if created {
+					w.strs[k] = append(w.strs[k], str)
+				}
+				code = int64(id) + 1
+			} else {
+				v := hp.fixs[k][c-1]
+				id, created := w.ftab[k].id(v, int32(len(w.fixs[k])))
+				if created {
+					w.fixs[k] = append(w.fixs[k], v)
+				}
+				code = int64(id) + 1
+			}
+		}
+		if k == 0 {
+			acc = code
+			continue
+		}
+		lv := w.levels[k-1]
+		pair := acc<<32 | code
+		id, created := lv.t.id(pair, int32(len(lv.uniq)))
+		if created {
+			lv.uniq = append(lv.uniq, pair)
+		}
+		acc = int64(id) + 1
+	}
+	if len(codes) == 1 {
+		return w.pt.add(acc, acc == 0, row)
+	}
+	return w.pt.add(acc, false, row)
+}
+
 // Prepare hashes and deals out one batch. It is safe to call from several
 // goroutines at once; only Feed has an order.
 func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
@@ -340,11 +596,14 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 	if s.dealt != nil {
 		r.gids = getBuf[int32](&u32Pool, n)
 	}
-	if !s.raw {
-		r.local = make([][]int32, len(s.keyIdx))
-		r.dict = make([][]string, len(s.keyIdx))
-		r.dhash = make([][]uint64, len(s.keyIdx))
-	}
+	// The keys are coded to local ids where a column has few of them: the
+	// shards code faster from them, and a morsel whose every key column has
+	// few may go wide (below).
+	r.local = make([][]int32, len(s.keyIdx))
+	r.dict = make([][]string, len(s.keyIdx))
+	r.fdict = make([][]int64, len(s.keyIdx))
+	r.dhash = make([][]uint64, len(s.keyIdx))
+	few := s.horizontal
 	check := func(c *frame.Column, want frame.Kind) error {
 		if !c.Uniform() || c.Kind() != want {
 			return ErrNotStreamable
@@ -379,14 +638,13 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 				}
 			}
 			r.hashes[k] = h
-			if r.local != nil {
-				lt, _ := localPool.Get().(*localTable)
-				if lt == nil {
-					lt = &localTable{}
-				}
-				r.local[k], r.dict[k], r.dhash[k] = lt.code(d, h, n)
-				localPool.Put(lt)
+			lt, _ := localPool.Get().(*localTable)
+			if lt == nil {
+				lt = &localTable{}
 			}
+			r.local[k], r.dict[k], r.dhash[k] = lt.code(d, h, n)
+			localPool.Put(lt)
+			few = few && r.local[k] != nil
 			if hash == nil {
 				for i, hv := range h {
 					b := uint16(((hv >> 32) * p) >> 32)
@@ -408,6 +666,13 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 					}
 				}
 			}
+			lt, _ := localPool.Get().(*localTable)
+			if lt == nil {
+				lt = &localTable{}
+			}
+			r.local[k], r.fdict[k] = lt.codeFixed(d, n)
+			localPool.Put(lt)
+			few = few && r.local[k] != nil
 			if hash == nil {
 				for i := 0; i < n; i++ {
 					var hv uint64
@@ -433,6 +698,21 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 		r.cols[i] = padNulls(col.Data(), n)
 	}
 
+	if few && n >= s.nw {
+		// Wide: a slice of rows per goroutine, in row order.
+		r.wide, r.tagBase = true, s.p
+		wideBatches.Add(1)
+		s.sawWide.Store(true)
+		r.starts = make([]int32, s.nw+1)
+		for g := 1; g <= s.nw; g++ {
+			r.starts[g] = int32(n * g / s.nw)
+		}
+		r.perm = getBuf[int32](&u32Pool, n)
+		for i := range r.perm {
+			r.perm[i] = int32(i)
+		}
+		return r, nil
+	}
 	if hash != nil {
 		for i := 0; i < n; i++ {
 			b := uint16(((hash[i] >> 32) * p) >> 32)
@@ -450,6 +730,7 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 		r.perm[counts[b]] = int32(i)
 		counts[b]++
 	}
+	s.sawSharded.Store(true)
 	return r, nil
 }
 
@@ -502,6 +783,12 @@ func (s *StreamingAggregator) FeedPrepared(r *Routed) error {
 	s.rows += int64(r.n)
 	var to []int
 	for g := 0; g < s.nw; g++ {
+		if r.wide {
+			if r.starts[g+1] > r.starts[g] {
+				to = append(to, g)
+			}
+			continue
+		}
 		for b := g; b < s.p; b += s.nw {
 			if r.starts[b+1] > r.starts[b] {
 				to = append(to, g)
@@ -540,6 +827,7 @@ func (s *StreamingAggregator) Close() {
 // their first rows were fed, columns as Apply would give them.
 func (s *StreamingAggregator) Finish() (*frame.Frame, error) {
 	s.Close()
+	s.mergeHorizontal()
 	s.finishShards()
 	parts := make([]*partition, s.p)
 	total := 0
@@ -551,9 +839,19 @@ func (s *StreamingAggregator) Finish() (*frame.Frame, error) {
 		return frame.New(s.fields), nil
 	}
 	var order []ref
-	if s.p > 1 {
+	switch {
+	case s.sawWide.Load():
+		// The merge appended groups to the shards out of first-row order,
+		// so the heap merge's assumption does not hold; sort.
+		for b, pt := range parts {
+			for g := range pt.keys {
+				order = append(order, ref{int32(b), int32(g), pt.firstRow[g]})
+			}
+		}
+		sort.SliceStable(order, func(i, j int) bool { return order[i].row < order[j].row })
+	case s.p > 1:
 		order = mergeByRow(parts)
-	} else {
+	default:
 		for g := range parts[0].keys {
 			order = append(order, ref{0, int32(g), parts[0].firstRow[g]})
 		}
@@ -585,6 +883,7 @@ func (s *StreamingAggregator) Fields() []frame.Field { return s.fields }
 func (s *StreamingAggregator) FinishStream() frame.Stream {
 	return func(yield func(*frame.Frame, error) bool) {
 		s.Close()
+		s.mergeHorizontal()
 		parts := make([]*partition, len(s.workers))
 		for b, w := range s.workers {
 			parts[b] = w.pt
@@ -599,6 +898,9 @@ func (s *StreamingAggregator) FinishStream() frame.Stream {
 			order := make([]ref, len(pt.keys))
 			for g := range pt.keys {
 				order[g] = ref{int32(b), int32(g), pt.firstRow[g]}
+			}
+			if s.sawWide.Load() {
+				sort.SliceStable(order, func(i, j int) bool { return order[i].row < order[j].row })
 			}
 			out := frame.NewSized(s.fields, len(order))
 			vals := make([]int64, len(order))
@@ -791,6 +1093,28 @@ func (w *streamWorker) code(k int, r *Routed, rows []int32, dst []int64, sc *str
 		return
 	}
 	tab := w.ftab[k]
+	if r.local != nil && r.local[k] != nil {
+		lc, dict := r.local[k], r.fdict[k]
+		memo := sc.memo(k, len(dict))
+		for _, i := range rows {
+			l := lc[i]
+			if l < 0 {
+				dst[i] = 0
+				continue
+			}
+			c := memo[l]
+			if c == 0 {
+				id, created := tab.id(dict[l], int32(len(w.fixs[k])))
+				if created {
+					w.fixs[k] = append(w.fixs[k], dict[l])
+				}
+				c = id + 1
+				memo[l] = c
+			}
+			dst[i] = int64(c)
+		}
+		return
+	}
 	for _, i := range rows {
 		if isNull(d.Nulls, int(i)) {
 			dst[i] = 0
@@ -806,18 +1130,48 @@ func (w *streamWorker) code(k int, r *Routed, rows []int32, dst []int64, sc *str
 }
 
 func (w *streamWorker) process(r *Routed, sc *streamScratch) {
-	rows := r.perm[r.starts[w.b]:r.starts[w.b+1]]
+	w.processRows(r, sc, int(r.starts[w.b]), int(r.starts[w.b+1]))
+}
+
+// processRows folds rows perm[lo:hi] of the morsel into the worker.
+func (w *streamWorker) processRows(r *Routed, sc *streamScratch, lo, hi int) {
+	rows := r.perm[lo:hi]
 	w.rows += len(rows)
 	w.pt.base = r.base
 	if r.gids != nil {
-		w.pt.sink, w.pt.sinkAt = r.gids[r.starts[w.b]:r.starts[w.b+1]], 0
+		w.pt.sink, w.pt.sinkAt = r.gids[lo:hi], 0
 		defer func() { w.pt.sink = nil }()
+	}
+	n := r.n
+	if w.b >= w.s.p {
+		// A horizontal partition: the key is coded by the shared dictionary,
+		// the group's code is its key, and the sink carries the code.
+		if cap(sc.codes[0]) < n {
+			sc.codes[0] = make([]int64, n, max(n, 2*cap(sc.codes[0])))
+		}
+		codes := sc.codes[0][:n]
+		w.s.codeWide(r, rows, codes, sc)
+		key := frame.ColumnData{Kind: frame.KindInt, N: n, Fixed: codes, Nulls: sc.zeroNulls(n)}
+		var bits []uint64
+		for _, i := range rows {
+			if codes[i] == 0 {
+				if bits == nil {
+					bits = make([]uint64, (n+63)/64)
+				}
+				bits[i>>6] |= 1 << (uint(i) & 63)
+			}
+		}
+		if bits != nil {
+			key.Nulls = bits
+		}
+		w.pt.sinkKeys = true
+		w.pt.resolve(key, r.cols, rows)
+		return
 	}
 	if w.s.raw {
 		w.pt.resolve(r.keys[0], r.cols, rows)
 		return
 	}
-	n := r.n
 	nk := len(r.keys)
 	for k := 0; k < nk; k++ {
 		if cap(sc.codes[k]) < n {
@@ -964,6 +1318,11 @@ type distinctDealt struct {
 	once    sync.Once
 	off     []int     // each shard's first global group index
 	counts  [][]int64 // per spec, by global group index
+	// remap is each shared wide code as the shard and group it was merged
+	// into (shard<<32 | gid), set by mergeHorizontal; mixed says sharded
+	// morsels were seen too, so a group may carry both tags.
+	remap []int64
+	mixed bool
 }
 
 // dealer is one dealing goroutine's buckets, per spec.
@@ -995,7 +1354,12 @@ func (d *dealer) deal(r *Routed) {
 		for b := 0; b+1 < len(r.starts); b++ {
 			rows := r.perm[r.starts[b]:r.starts[b+1]]
 			gs := r.gids[r.starts[b]:r.starts[b+1]]
+			// A sharded morsel's rows are tagged by their shard; a wide one's
+			// all by the shared code space, whichever partition folded them.
 			tag := int64(b) << 32
+			if r.wide {
+				tag = int64(r.tagBase) << 32
+			}
 			if sp.text {
 				for j, i := range rows {
 					if nulls[i>>6]&(1<<(uint(i)&63)) != 0 {
@@ -1015,6 +1379,63 @@ func (d *dealer) deal(r *Routed) {
 				bufs[pairHash(g, x)>>(64-distinctBucketBits)].addFixed(g, x)
 			}
 		}
+	}
+}
+
+// rebase moves every wide-tagged pair of spec si into the bucket its final
+// (shard) tag names, compacting the shard-tagged pairs in place.
+func (dl *dealer) rebase(si int, text bool, p int, remap []int64) {
+	var moved [distinctBucketCount]dealBuf
+	bufs := &dl.bufs[si]
+	for b := range bufs {
+		pb := &bufs[b]
+		kept := 0
+		for c, gs := range pb.gid {
+			w := 0
+			for i, g := range gs {
+				if int(g>>32) >= p {
+					x := remap[int(g&0xffffffff)]
+					if text {
+						h := pairHash(x, int64(maphash.String(dictSeed, pb.tx[c][i])))
+						moved[h>>(64-distinctBucketBits)].addText(x, pb.tx[c][i], h)
+					} else {
+						moved[pairHash(x, pb.fx[c][i])>>(64-distinctBucketBits)].addFixed(x, pb.fx[c][i])
+					}
+					continue
+				}
+				gs[w] = g
+				if text {
+					pb.tx[c][w], pb.hs[c][w] = pb.tx[c][i], pb.hs[c][i]
+				} else {
+					pb.fx[c][w] = pb.fx[c][i]
+				}
+				w++
+			}
+			pb.gid[c] = gs[:w]
+			if text {
+				pb.tx[c], pb.hs[c] = pb.tx[c][:w], pb.hs[c][:w]
+			} else {
+				pb.fx[c] = pb.fx[c][:w]
+			}
+			kept += w
+		}
+		pb.n = kept
+	}
+	for b := range moved {
+		m := &moved[b]
+		m.done()
+		if m.n == 0 {
+			continue
+		}
+		pb := &bufs[b]
+		pb.gid = append(pb.gid, m.gid...)
+		if text {
+			pb.tx = append(pb.tx, m.tx...)
+			pb.hs = append(pb.hs, m.hs...)
+		} else {
+			pb.fx = append(pb.fx, m.fx...)
+		}
+		pb.n += m.n
 	}
 }
 
@@ -1045,10 +1466,30 @@ func (d *distinctDealt) finish() {
 
 func (d *distinctDealt) finishSpec(si int, groups int) {
 	text := d.specs[si].text
-	total := 0
 	for _, dl := range d.dealers {
 		for b := range dl.bufs[si] {
 			dl.bufs[si][b].done()
+		}
+	}
+	if d.remap != nil && d.mixed {
+		// A group's pairs from wide morsels carry the shared wide code, from
+		// sharded morsels its shard's tag; the same pair under two tags would
+		// be two. Every wide-tagged pair is re-dealt under the shard tag its
+		// code was merged into, so copies meet in one bucket.
+		p := len(d.s.workers)
+		var wg sync.WaitGroup
+		for _, dl := range d.dealers {
+			wg.Add(1)
+			go func(dl *dealer) {
+				defer wg.Done()
+				dl.rebase(si, text, p, d.remap)
+			}(dl)
+		}
+		wg.Wait()
+	}
+	total := 0
+	for _, dl := range d.dealers {
+		for b := range dl.bufs[si] {
 			total += dl.bufs[si][b].n
 		}
 	}
@@ -1067,7 +1508,7 @@ func (d *distinctDealt) finishSpec(si int, groups int) {
 			set = &pairSet{}
 		}
 		defer pool.Put(set)
-		dd := dedupe{set: set, counts: d.counts[si], off: d.off}
+		dd := dedupe{set: set, counts: d.counts[si], off: d.off, p: len(d.s.workers), remap: d.remap}
 		if parallel {
 			local[b] = make([]int64, groups)
 			dd.counts = local[b]
@@ -1256,9 +1697,18 @@ type dedupe struct {
 	set    *pairSet
 	counts []int64
 	off    []int
+	p      int     // shards; a tag at or past it is a wide code
+	remap  []int64 // each wide code as a shard group
 }
 
-func (dd dedupe) group(g int64) int { return dd.off[g>>32] + int(g&0xffffffff) }
+func (dd dedupe) group(g int64) int {
+	sh, gid := int(g>>32), int(g&0xffffffff)
+	if sh >= dd.p {
+		x := dd.remap[gid]
+		sh, gid = int(x>>32), int(x&0xffffffff)
+	}
+	return dd.off[sh] + gid
+}
 
 func (dd dedupe) fixed(g int64, x int64) {
 	set := dd.set

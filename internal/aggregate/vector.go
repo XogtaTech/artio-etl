@@ -264,6 +264,10 @@ type partition struct {
 	// no two shards share a cache line.
 	sink   []int32
 	sinkAt int
+	// sinkKeys writes each row's group key (its code) instead of its group:
+	// a horizontal partition's groups are known to the rest by their shared
+	// code, not by its own ids.
+	sinkKeys bool
 }
 
 // newPartition makes the state for one partition that will see about rows
@@ -395,7 +399,14 @@ func (pt *partition) vector(key frame.ColumnData, cols []frame.ColumnData, rows,
 		gids[j] = pt.add(k, false, row(i))
 	}
 	if pt.sink != nil {
-		pt.sinkAt += copy(pt.sink[pt.sinkAt:], gids)
+		if pt.sinkKeys {
+			for j, g := range gids {
+				pt.sink[pt.sinkAt+j] = int32(pt.keys[g])
+			}
+			pt.sinkAt += len(gids)
+		} else {
+			pt.sinkAt += copy(pt.sink[pt.sinkAt:], gids)
+		}
 	}
 	for _, a := range pt.accs {
 		a.accumulate(cols[a.col], rows, gids)
@@ -468,11 +479,12 @@ func padNulls(d frame.ColumnData, n int) frame.ColumnData {
 // nil.
 type colAcc struct {
 	accShape
-	n    []int64 // non-null count, always
-	cif  []int64 // count_if's true tally
-	sumI []int64 // int and decimal sums
-	sumF []float64
-	big  []bool // int: sumI overflowed and sumF holds the total; decimal: no exact answer
+	n    []int64   // non-null count, always
+	cif  []int64   // count_if's true tally
+	sumI []int64   // int and decimal sums
+	sumF []float64 // an int sum past int64, as a float
+	sumB []binned  // float sums: the same bits whatever the order or the division (binned.go)
+	big  []bool    // int: sumI overflowed and sumF holds the total; decimal: no exact answer
 	minI []int64
 	maxI []int64
 	// Float min and max are kept over the non-NaN values, with nanFirst
@@ -494,8 +506,10 @@ func (a *colAcc) reserve(n int) {
 		a.cif = make([]int64, 0, n)
 	}
 	if a.sum {
-		a.sumF = make([]float64, 0, n)
-		if a.kind != frame.KindFloat {
+		if a.kind == frame.KindFloat {
+			a.sumB = make([]binned, 0, n)
+		} else {
+			a.sumF = make([]float64, 0, n)
 			a.sumI = make([]int64, 0, n)
 			a.big = make([]bool, 0, n)
 		}
@@ -521,7 +535,7 @@ func (a *colAcc) grow() {
 	}
 	if a.sum {
 		if a.kind == frame.KindFloat {
-			a.sumF = append(a.sumF, 0)
+			a.sumB = append(a.sumB, binned{})
 		} else {
 			a.sumI = append(a.sumI, 0)
 			a.sumF = append(a.sumF, 0)
@@ -670,7 +684,7 @@ func (a *colAcc) accumulateFloat(col frame.ColumnData, rows, gids []int32) {
 			}
 			g := gids[j]
 			a.n[g]++
-			a.sumF[g] += math.Float64frombits(uint64(col.Fixed[i]))
+			a.sumB[g].add(math.Float64frombits(uint64(col.Fixed[i])))
 		}
 	case !a.sum && a.minmax:
 		for j, i := range rows {
@@ -690,7 +704,7 @@ func (a *colAcc) accumulateFloat(col frame.ColumnData, rows, gids []int32) {
 			v := math.Float64frombits(uint64(col.Fixed[i]))
 			extremes(g, v, i)
 			a.n[g]++
-			a.sumF[g] += v
+			a.sumB[g].add(v)
 		}
 	}
 }
@@ -709,7 +723,7 @@ func (a *colAcc) merge(d int, src *colAcc, s int) {
 	if a.sum {
 		switch {
 		case a.kind == frame.KindFloat:
-			a.sumF[d] += src.sumF[s] // not reached: float sums are partitioned
+			a.sumB[d].merge(&src.sumB[s])
 		case a.big[d] || src.big[s]:
 			if a.kind != frame.KindDecimal {
 				a.sumF[d] = a.total(d) + src.total(s)
@@ -817,9 +831,9 @@ func (a *colAcc) result(fn string, g int, inScale, outScale int32) (int64, bool)
 		return avg, false
 	case frame.KindFloat:
 		if sum {
-			return frame.PackFloat(a.sumF[g]), false
+			return frame.PackFloat(a.sumB[g].float()), false
 		}
-		return frame.PackFloat(a.sumF[g] / float64(n)), false
+		return frame.PackFloat(a.sumB[g].float() / float64(n)), false
 	default:
 		if sum {
 			// An integer total is an integer. Past int64 try_sum answers
@@ -902,18 +916,6 @@ func (h *refHeap) Swap(i, j int) { h.idx[i], h.idx[j] = h.idx[j], h.idx[i] }
 func (h *refHeap) Push(x any)    { h.idx = append(h.idx, x.(int)) }
 func (h *refHeap) Pop() any      { x := h.idx[len(h.idx)-1]; h.idx = h.idx[:len(h.idx)-1]; return x }
 
-// orderSensitive reports whether any aggregate's answer depends on the order
-// its rows are added in, which forces the partitioned division.
-func orderSensitive(specs []Spec, kinds []frame.Kind) bool {
-	for i, s := range specs {
-		if (s.Fn == "sum" || s.Fn == "avg" || s.Fn == "try_sum" || s.Fn == "try_avg") &&
-			kinds[i] == frame.KindFloat {
-			return true
-		}
-	}
-	return false
-}
-
 // sampleGroups counts distinct keys in the leading rows and returns the
 // count with the sample size, so callers can both classify the key and
 // extrapolate a group count to size tables by.
@@ -992,7 +994,7 @@ func applyVector(
 		pt.finish()
 		parts = []*partition{pt}
 
-	case len(plan.exts) == 0 && !orderSensitive(specs, kinds) && fewGroups(key, n):
+	case len(plan.exts) == 0 && fewGroups(key, n):
 		// Per-worker tables over morsels of rows, merged at the end.
 		workerParts := make([]*partition, p)
 		for w := range workerParts {
