@@ -2242,3 +2242,34 @@ against 1,060 to 1,143 and 10.4 (DuckDB 1,582 and 8.4). Every DuckDB and Polars 
 matched, and the Spark differential on the seven aggregate documents. The profile of the
 shape now runs 33 cores against 23 and has no single item above 11%.
 
+**Float sums that do not depend on the division.** DuckDB's parallel `sum` and `avg` of
+doubles are "affected by ordering" (its own words), and its operations manual's remedy for
+results that differ between runs is `SET threads = 1`; Polars' streaming engine adds
+partial sums with a plain `+=`. The aggregator here had avoided the question by keeping a
+group's rows on one shard in row order, at the price of sixteen keys keeping sixteen of 48
+workers busy. The float sum is now a binned (indexed) floating-point number after Ahrens,
+Demmel and Nguyen (ReproBLAS; `binned.go`, a port with the fold fixed at three): a value is
+split by exponent into bins 40 bits wide and each bin's part added exactly into a
+fixed-width accumulator with a carry, so two sums of the same values in any order, or merged
+from any partial sums, hold the same bits, and those bits are within a few units in the last
+place of the exact sum (a plain running sum of a million tenths is off in the eleventh
+digit; this one is exact). The row path, the fused accumulator and the distinct sum all use
+it, so every division answers the same bits: the frame path's per-worker-tables-merged
+division, which float sums used to force off, is open to them, and the streaming path can
+deal a morsel with few distinct keys out by row range (`horizontal`: one slice per
+goroutine into its own partition, merged into the shards at the end, the dealt distinct
+count told where each shared key code went) while a morsel with many keys still goes by
+key. Moments and the gathering accumulators keep key sharding; a grouping with them does
+not go wide. The property tests sum the same values in random orders and random partial
+sums and ask for identical bits, and compare the wide, the sharded and the row-path
+answers to the bit over mixed morsels, nulls and composite keys.
+
+What it costs: the binned add renormalises once per 2,048 deposits, not per value, and
+looks its bin up by exponent, and with that the sharded path with binned sums is within a
+few percent of the plain sum on explode_agg (665 to 766 ms against 660 to 716 over two
+processes each); dealt out by row range the same shape is 630 to 723, level with the plain
+sum. Measured on the way: resolving a wide morsel's keys to the shared codes once per
+partition under a lock cost 200 ms of lock contention (resolved once per morsel instead);
+re-dealing every wide-tagged distinct pair at the finish cost 100 ms (needed only when a run
+mixed the two routings, where a group may carry two tags).
+
