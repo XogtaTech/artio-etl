@@ -1,16 +1,16 @@
 package runner
 
 // Live SQL Server change-data-capture tests. They skip unless
-// SNOOK_CDC_MSSQL_URL names a database on a SQL Server with the Agent running:
+// ARTIO_CDC_MSSQL_URL names a database on a SQL Server with the Agent running:
 //
-//	docker run -d -p 51433:1433 -e ACCEPT_EULA=Y -e 'MSSQL_SA_PASSWORD=Snook_Cdc#2026' \
+//	docker run -d -p 51433:1433 -e ACCEPT_EULA=Y -e 'MSSQL_SA_PASSWORD=Artio_Cdc#2026' \
 //	    -e MSSQL_AGENT_ENABLED=true mcr.microsoft.com/mssql/server:2022-latest
-//	SNOOK_CDC_MSSQL_URL='sqlserver://sa:Snook_Cdc%232026@127.0.0.1:51433?database=cdcdb&encrypt=disable' \
+//	ARTIO_CDC_MSSQL_URL='sqlserver://sa:Artio_Cdc%232026@127.0.0.1:51433?database=cdcdb&encrypt=disable' \
 //	    go test ./internal/runner -run LiveMSSQL -v
 //
 // The database must exist (CREATE DATABASE cdcdb); the tests enable CDC and
 // snapshot isolation on it. Each test makes its own table and capture
-// instance and drops them. SNOOK_CDC_MSSQL_BENCH=1 adds the throughput run.
+// instance and drops them. ARTIO_CDC_MSSQL_BENCH=1 adds the throughput run.
 // The Iceberg catalog is written under t.TempDir().
 
 import (
@@ -30,9 +30,9 @@ import (
 
 	_ "github.com/microsoft/go-mssqldb"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 type msLive struct {
@@ -47,9 +47,9 @@ type msLive struct {
 
 func newMSLive(t *testing.T, table string) *msLive {
 	t.Helper()
-	u := os.Getenv("SNOOK_CDC_MSSQL_URL")
+	u := os.Getenv("ARTIO_CDC_MSSQL_URL")
 	if u == "" {
-		t.Skip("SNOOK_CDC_MSSQL_URL is not set")
+		t.Skip("ARTIO_CDC_MSSQL_URL is not set")
 	}
 	db, err := sql.Open("sqlserver", u)
 	if err != nil {

@@ -6,12 +6,12 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/memory"
-	"github.com/xogtatech/snook-etl/internal/predicate"
-	"github.com/xogtatech/snook-etl/internal/sources"
-	"github.com/xogtatech/snook-etl/internal/transforms"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/predicate"
+	"github.com/xogtatech/artio-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/transforms"
 )
 
 // twoPassBlocks counts the window blocks read twice, for the tests that need
@@ -152,7 +152,7 @@ func twoPassWindow(
 	b contract.Block, p *projection, wide *sources.Streamed, early []*predicate.Expr, readFilters []string,
 	open func(cols []contract.Column, snapshot string, positions bool, keep []int64) (*sources.Streamed, error),
 ) (n *node, ok bool, err error) {
-	if !wide.Replayable || os.Getenv("SNOOK_NO_TWOPASS") != "" {
+	if !wide.Replayable || os.Getenv("ARTIO_NO_TWOPASS") != "" {
 		return nil, false, nil
 	}
 	// Two reads cost a second decode of the narrow columns and a second

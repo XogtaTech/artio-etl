@@ -1,6 +1,6 @@
 package transforms
 
-import "github.com/xogtatech/snook-etl/internal/frame"
+import "github.com/xogtatech/artio-etl/internal/frame"
 
 // pendingAliases are the names registered with alias() in tier_one.go, as
 // {alias, target} pairs. They are resolved here because this file's init runs

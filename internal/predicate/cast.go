@@ -24,9 +24,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/decimal"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/transforms"
+	"github.com/xogtatech/artio-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/transforms"
 )
 
 type castSpec struct {

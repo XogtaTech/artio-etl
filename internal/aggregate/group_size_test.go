@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // A group's answer must not depend on how many partitions or workers there

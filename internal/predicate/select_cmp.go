@@ -3,7 +3,7 @@ package predicate
 import (
 	"math/bits"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // Tight loops for a column against a literal. The generic form of these was a

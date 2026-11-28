@@ -37,7 +37,7 @@ import (
 
 // directLists switches the direct list<string> decode; the Arrow path remains
 // for comparison.
-var directLists = os.Getenv("SNOOK_PQ_DIRECT_LISTS") != "0"
+var directLists = os.Getenv("ARTIO_PQ_DIRECT_LISTS") != "0"
 
 // directListBatches counts the batches decoded this way, for the test that
 // proves the path is taken.

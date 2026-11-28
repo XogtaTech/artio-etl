@@ -19,7 +19,7 @@ import (
 // byte on every one of the five pages. zstd is 36% of quality_gate's CPU, so
 // the codec is replaced at start with one that differs in that option alone;
 // decoding, the compress bound and the streaming forms are arrow-go's own.
-// SNOOK_PQ_ZSTD_ALLLIT=1 keeps arrow-go's encoder for comparison.
+// ARTIO_PQ_ZSTD_ALLLIT=1 keeps arrow-go's encoder for comparison.
 
 type fullCodec interface {
 	compress.ErrorCodec
@@ -33,7 +33,7 @@ type fastZstd struct {
 }
 
 func init() {
-	if os.Getenv("SNOOK_PQ_ZSTD_ALLLIT") == "1" {
+	if os.Getenv("ARTIO_PQ_ZSTD_ALLLIT") == "1" {
 		return
 	}
 	base, err := compress.GetCodec(compress.Codecs.Zstd)

@@ -1,5 +1,5 @@
 // Command difflake writes small Iceberg tables into a hadoop catalog from a
-// JSON description, so scripts/engine_diff.py can give snook-etl the same
+// JSON description, so scripts/engine_diff.py can give artio-etl the same
 // inputs it gives the PySpark engine for a document that has no generator of
 // its own (the shared examples, whose sources are a Oracle database and a
 // copybook file that neither engine can reach from a test).
@@ -26,11 +26,11 @@
 //	difflake -dump  -warehouse DIR -table ns.t
 //	difflake -apply -document doc.json -in-warehouse DIR -in-table ns.t -warehouse OUT -batch N
 //
-// -dump reads a table back through snook-etl's own reader (deletes applied) and
+// -dump reads a table back through artio-etl's own reader (deletes applied) and
 // prints {"columns": [{"name", "type"}], "rows": [[...]]} in the encoding the
-// input spec uses, so a table written by snook-etl can be compared with one
+// input spec uses, so a table written by artio-etl can be compared with one
 // written by Spark without either engine reading its own output. -apply is the
-// cdc sink: `snook-etl run` refuses a cdc load (CDC_REQUIRES_SERVE) and a
+// cdc sink: `artio-etl run` refuses a cdc load (CDC_REQUIRES_SERVE) and a
 // stream needs a live source, so a batch of changes read from an input table is
 // handed to the same targets.CDCSink that `serve` hands its batches to.
 package main
@@ -54,11 +54,11 @@ import (
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/sources"
-	"github.com/xogtatech/snook-etl/internal/targets"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/targets"
 )
 
 type column struct {

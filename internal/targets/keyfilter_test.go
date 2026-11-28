@@ -7,7 +7,7 @@ import (
 
 	"github.com/apache/iceberg-go"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 func keyedFrame(t *testing.T, n int, composite bool) *frame.Frame {

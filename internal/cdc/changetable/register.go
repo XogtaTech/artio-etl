@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // captureStaleAfter is how long a registration's SYNCHTIME may stand still

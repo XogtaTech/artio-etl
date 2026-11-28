@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { SnookMark } from "./SnookMark";
+import { ArtioMark } from "./ArtioMark";
 
 /** The logo, as artwork if it is there and as paths if it is not.
  *
@@ -7,10 +7,10 @@ import { SnookMark } from "./SnookMark";
  * so the drawn one stands in rather than the rail showing a broken image — and
  * a deployment that forgets the asset still has a logo.
  *
- * Drop the file at ui/public/brand/snook-logo.png and it takes over on the
+ * Drop the file at ui/public/brand/artio-logo.png and it takes over on the
  * next refresh; nothing else changes.
  *
- * A copy of snook-ui/src/brand/BrandMark.tsx. The two tools are separate
+ * A copy of artio-ingest-ui/src/brand/BrandMark.tsx. The two tools are separate
  * repositories, so there is nowhere shared to put it; if it changes there,
  * change it here. It is twenty-seven lines and one mark for both products is
  * worth that more than a package would be.
@@ -18,13 +18,13 @@ import { SnookMark } from "./SnookMark";
 export function BrandMark({ height = 24 }: { height?: number }) {
   const [artwork, setArtwork] = useState(true);
 
-  if (!artwork) return <SnookMark height={height} />;
+  if (!artwork) return <ArtioMark height={height} />;
 
   return (
     <img
       className="brand-art"
-      src="/brand/snook-logo.png"
-      alt="Snook"
+      src="/brand/artio-logo.png"
+      alt="Artio Ingest"
       height={height}
       onError={() => setArtwork(false)}
     />

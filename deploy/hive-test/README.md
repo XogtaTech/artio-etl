@@ -10,8 +10,8 @@ docker-compose up -d postgres
 docker-compose up -d metastore
 
 # both live tests; each skips without the variable
-SNOOK_HIVE_TEST_URI=thrift://127.0.0.1:9083 go test ./internal/sources/ -run Hive -v
-SNOOK_HIVE_TEST_URI=thrift://127.0.0.1:9083 go test ./internal/targets/ -run Hive -v
+ARTIO_HIVE_TEST_URI=thrift://127.0.0.1:9083 go test ./internal/sources/ -run Hive -v
+ARTIO_HIVE_TEST_URI=thrift://127.0.0.1:9083 go test ./internal/targets/ -run Hive -v
 ```
 
 Tear down with `docker-compose down -v`, which also discards the metastore
@@ -70,7 +70,7 @@ puzzling `EOF` mid-test. The only honest readiness check is a Thrift call
 that answers, which is what the live tests are:
 
 ```sh
-until SNOOK_HIVE_TEST_URI=thrift://127.0.0.1:9083 \
+until ARTIO_HIVE_TEST_URI=thrift://127.0.0.1:9083 \
       go test ./internal/sources/ -run Hive -count=1 >/dev/null 2>&1; do
   sleep 5
 done
@@ -103,16 +103,16 @@ Then, from the repository root:
 
 ```sh
 docker run --rm --network artio-test_artio-test-net \
-  -v "$PWD/..":/src -v "$(go env GOMODCACHE)":/go/pkg/mod -w /src/snooketl \
-  -e SNOOK_HIVE_TEST_URI=thrift://metastore-hdfs:9083 \
-  -e SNOOK_HIVE_TEST_WAREHOUSE=hdfs://primary-nn:8020/warehouse \
+  -v "$PWD/..":/src -v "$(go env GOMODCACHE)":/go/pkg/mod -w /src/artio-etl \
+  -e ARTIO_HIVE_TEST_URI=thrift://metastore-hdfs:9083 \
+  -e ARTIO_HIVE_TEST_WAREHOUSE=hdfs://primary-nn:8020/warehouse \
   -e HADOOP_USER_NAME=root \
   golang:1.26 go test ./internal/sources/ ./internal/targets/ -run Hive -v
 ```
 
 `hdfs://` reaches the engine through `io/hdfs` in the iceberg-go fork, which
 does not exist upstream — the registry there knows `file`, `s3`, `gs` and
-`abfss` and nothing else. See `SNOOK-PATCHES.md` in that directory.
+`abfss` and nothing else. See `ARTIO-PATCHES.md` in that directory.
 
 ### Two things that will stop you
 
@@ -125,7 +125,7 @@ monitor. The fix is disk, not the flag — `docker builder prune` and
 
 **Both compose projects have a host named `postgres`.** On the shared network
 this metastore would resolve whichever answered first, so it addresses its
-database as `snooketl-hive-pg` instead. A metastore that exits at startup
+database as `artio-etl-hive-pg` instead. A metastore that exits at startup
 with a Hikari connection failure is this, not a broken password.
 
 ## The warehouse path

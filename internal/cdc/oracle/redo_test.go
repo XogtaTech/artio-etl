@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // The statements below are LogMiner's own output (Oracle Free 23ai, mined
@@ -32,8 +32,8 @@ func mustParse(t *testing.T, sql string) redoStmt {
 }
 
 func TestParseInsertRecorded(t *testing.T) {
-	st := mustParse(t, `insert into "SNOOK"."T1"("ID","CUSTOMER","AMOUNT","D","TS","TZ","R","NV","C","F","BIG") values ('1','it''s a "test"','12.34',TO_DATE('2020-02-03 04:05:06', 'YYYY-MM-DD HH24:MI:SS'),TO_TIMESTAMP('2020-02-03 04:05:06.123456'),TO_TIMESTAMP_TZ('2020-02-03 04:05:06.123456 +05:30'),HEXTORAW('00ff10'),UNISTR('h\00E9llo w\00F6rld'),EMPTY_CLOB(),'1.5E+010','123456789012345678901234567890')`)
-	if st.Op != cdc.Insert || st.Owner != "SNOOK" || st.Table != "T1" || len(st.Insert) != 11 {
+	st := mustParse(t, `insert into "ARTIO"."T1"("ID","CUSTOMER","AMOUNT","D","TS","TZ","R","NV","C","F","BIG") values ('1','it''s a "test"','12.34',TO_DATE('2020-02-03 04:05:06', 'YYYY-MM-DD HH24:MI:SS'),TO_TIMESTAMP('2020-02-03 04:05:06.123456'),TO_TIMESTAMP_TZ('2020-02-03 04:05:06.123456 +05:30'),HEXTORAW('00ff10'),UNISTR('h\00E9llo w\00F6rld'),EMPTY_CLOB(),'1.5E+010','123456789012345678901234567890')`)
+	if st.Op != cdc.Insert || st.Owner != "ARTIO" || st.Table != "T1" || len(st.Insert) != 11 {
 		t.Fatalf("%+v", st)
 	}
 	check := func(name string, want redoValue) {
@@ -61,7 +61,7 @@ func TestParseInsertRecorded(t *testing.T) {
 }
 
 func TestParseUpdateWithMultilineValueAndNull(t *testing.T) {
-	st := mustParse(t, "update \"SNOOK\".\"T1\" set \"CUSTOMER\" = 'x\ny', \"AMOUNT\" = NULL where \"ID\" = '1' and \"CUSTOMER\" = 'it''s a \"test\"' and \"AMOUNT\" = '12.34' and \"D\" IS NULL")
+	st := mustParse(t, "update \"ARTIO\".\"T1\" set \"CUSTOMER\" = 'x\ny', \"AMOUNT\" = NULL where \"ID\" = '1' and \"CUSTOMER\" = 'it''s a \"test\"' and \"AMOUNT\" = '12.34' and \"D\" IS NULL")
 	if st.Op != cdc.Update || len(st.Set) != 2 || len(st.Where) != 4 {
 		t.Fatalf("%+v", st)
 	}
@@ -77,7 +77,7 @@ func TestParseUpdateWithMultilineValueAndNull(t *testing.T) {
 }
 
 func TestParseDelete(t *testing.T) {
-	st := mustParse(t, `delete from "SNOOK"."T2" where "ID" = '20' and "A" = 'final' and "B" IS NULL and "C" IS NULL`)
+	st := mustParse(t, `delete from "ARTIO"."T2" where "ID" = '20' and "A" = 'final' and "B" IS NULL and "C" IS NULL`)
 	if st.Op != cdc.Delete || len(st.Where) != 4 || len(st.Set) != 0 {
 		t.Fatalf("%+v", st)
 	}
@@ -214,7 +214,7 @@ func TestParseCasesAndEdges(t *testing.T) {
 			},
 		},
 		"positional columns after an alter": {
-			`insert into "SNOOK"."T1"("COL 1","COL 2","COL 12") values (HEXTORAW('c103'),HEXTORAW('6265666f72652064646c'),NULL)`,
+			`insert into "ARTIO"."T1"("COL 1","COL 2","COL 12") values (HEXTORAW('c103'),HEXTORAW('6265666f72652064646c'),NULL)`,
 			func(t *testing.T, st redoStmt) {
 				if st.Insert[0].ColNo != 1 || st.Insert[2].ColNo != 12 || st.Insert[0].Val.Kind != vRaw {
 					t.Errorf("%+v", st.Insert)

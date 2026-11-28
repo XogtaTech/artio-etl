@@ -18,11 +18,11 @@ import (
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/memory"
-	"github.com/xogtatech/snook-etl/internal/sources"
-	"github.com/xogtatech/snook-etl/internal/spill"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/spill"
 )
 
 // The streamed history merge.

@@ -45,7 +45,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // DriverName is the contract's source.driver.

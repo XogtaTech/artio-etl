@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // Streamable reports whether a spec can be evaluated a morsel at a time.

@@ -1,11 +1,11 @@
 package runner
 
 // Live change-data-capture tests. They need a Postgres with wal_level=logical
-// and skip unless SNOOK_CDC_PG_URL names one:
+// and skip unless ARTIO_CDC_PG_URL names one:
 //
 //	docker run -d -p 55433:5432 -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=cdc postgres:16 \
 //	    -c wal_level=logical -c max_replication_slots=8 -c max_wal_senders=8
-//	SNOOK_CDC_PG_URL=postgresql://postgres:pw@127.0.0.1:55433/cdc go test ./internal/runner -run Live
+//	ARTIO_CDC_PG_URL=postgresql://postgres:pw@127.0.0.1:55433/cdc go test ./internal/runner -run Live
 //
 // Each test makes its own tables, slot and publication and drops them, and
 // writes its Iceberg catalog under t.TempDir().
@@ -29,9 +29,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 type live struct {
@@ -46,9 +46,9 @@ type live struct {
 
 func newLive(t *testing.T, table string) *live {
 	t.Helper()
-	url := os.Getenv("SNOOK_CDC_PG_URL")
+	url := os.Getenv("ARTIO_CDC_PG_URL")
 	if url == "" {
-		t.Skip("SNOOK_CDC_PG_URL is not set")
+		t.Skip("ARTIO_CDC_PG_URL is not set")
 	}
 	ctx := context.Background()
 	pg, err := pgx.Connect(ctx, url)
@@ -56,7 +56,7 @@ func newLive(t *testing.T, table string) *live {
 		t.Fatalf("postgres: %v", err)
 	}
 	dir := t.TempDir()
-	if d := os.Getenv("SNOOK_CDC_SCRATCH"); d != "" {
+	if d := os.Getenv("ARTIO_CDC_SCRATCH"); d != "" {
 		dir, _ = os.MkdirTemp(d, table)
 	}
 	_ = os.MkdirAll(filepath.Join(dir, "lake"), 0o755)
@@ -67,7 +67,7 @@ func newLive(t *testing.T, table string) *live {
 	t.Cleanup(func() {
 		e.cleanup()
 		pg.Close(ctx)
-		if os.Getenv("SNOOK_CDC_SCRATCH") != "" {
+		if os.Getenv("ARTIO_CDC_SCRATCH") != "" {
 			os.RemoveAll(dir)
 		}
 	})
@@ -727,11 +727,11 @@ var builtBin string
 func buildBinary(t *testing.T, dir string) string {
 	t.Helper()
 	buildOnce.Do(func() {
-		out := filepath.Join(os.TempDir(), fmt.Sprintf("snook-etl-cdc-test-%d", os.Getpid()))
-		if d := os.Getenv("SNOOK_CDC_SCRATCH"); d != "" {
-			out = filepath.Join(d, "snook-etl-test")
+		out := filepath.Join(os.TempDir(), fmt.Sprintf("artio-etl-cdc-test-%d", os.Getpid()))
+		if d := os.Getenv("ARTIO_CDC_SCRATCH"); d != "" {
+			out = filepath.Join(d, "artio-etl-test")
 		}
-		cmd := exec.Command("go", "build", "-o", out, "github.com/xogtatech/snook-etl/cmd/snook-etl")
+		cmd := exec.Command("go", "build", "-o", out, "github.com/xogtatech/artio-etl/cmd/artio-etl")
 		if b, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("build: %v\n%s", err, b)
 		}

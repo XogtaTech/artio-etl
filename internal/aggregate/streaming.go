@@ -9,8 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 // The streaming aggregate: the vector path's hash-partitioned division, fed a
@@ -190,11 +190,11 @@ func (r *Routed) recycle() {
 	}
 }
 
-// horizontalWhen is SNOOK_AGG_HORIZONTAL: "never" keeps every morsel on its
+// horizontalWhen is ARTIO_AGG_HORIZONTAL: "never" keeps every morsel on its
 // key's shard, for measurement and the tests. wideBatches counts the morsels
 // dealt out by row range.
 var (
-	horizontalWhen = os.Getenv("SNOOK_AGG_HORIZONTAL")
+	horizontalWhen = os.Getenv("ARTIO_AGG_HORIZONTAL")
 	wideBatches    atomic.Int64
 )
 

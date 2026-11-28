@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // The fifth round's documents (docs/COMPARISON-20261104.md).

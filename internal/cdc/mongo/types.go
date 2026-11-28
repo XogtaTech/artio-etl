@@ -13,9 +13,9 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/decimal"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // A collection has no schema, so the block's declared columns are the

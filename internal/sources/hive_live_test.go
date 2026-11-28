@@ -25,7 +25,7 @@ import (
 //	docker build -f Dockerfile.hadoop -t artio-test-hadoop:3.3.6 .
 //	docker-compose up -d postgres primary-nn primary-dn
 //	./seed-hms.sh && docker-compose --profile hms up -d primary-hms
-//	SNOOK_HIVE_TEST_URI=thrift://127.0.0.1:9083 go test ./internal/sources/ -run Hive
+//	ARTIO_HIVE_TEST_URI=thrift://127.0.0.1:9083 go test ./internal/sources/ -run Hive
 //
 // Against it, nothing completes — and the first diagnosis of that was wrong,
 // so it is written down properly here.
@@ -56,9 +56,9 @@ import (
 // Skipped without the variable, and it needs the kind registered before it
 // can pass.
 func TestHiveMetastoreTakesAnIcebergTable(t *testing.T) {
-	uri := os.Getenv("SNOOK_HIVE_TEST_URI")
+	uri := os.Getenv("ARTIO_HIVE_TEST_URI")
 	if uri == "" {
-		t.Skip("SNOOK_HIVE_TEST_URI is not set; see deploy/hive-test/README.md")
+		t.Skip("ARTIO_HIVE_TEST_URI is not set; see deploy/hive-test/README.md")
 	}
 	ctx := context.Background()
 	// The warehouse is a local directory, not an object store, and that is a
@@ -68,7 +68,7 @@ func TestHiveMetastoreTakesAnIcebergTable(t *testing.T) {
 	// tests the container, not this code. What is under the warehouse is the
 	// FileIO's business and is covered wherever S3 is covered; what is being
 	// proven here is the catalog protocol.
-	warehouse := os.Getenv("SNOOK_HIVE_TEST_WAREHOUSE")
+	warehouse := os.Getenv("ARTIO_HIVE_TEST_WAREHOUSE")
 	if warehouse == "" {
 		// deploy/hive-test mounts this directory into the metastore at the
 		// identical absolute path, so a location stored by one is readable by
@@ -95,7 +95,7 @@ func TestHiveMetastoreTakesAnIcebergTable(t *testing.T) {
 	// location it was first created under, so a run against a different
 	// warehouse inherits the old one and fails on a path this metastore
 	// cannot see — which is a property of the leftover, not of the code.
-	name := fmt.Sprintf("snook_probe_%d", time.Now().UnixNano())
+	name := fmt.Sprintf("artio_probe_%d", time.Now().UnixNano())
 	ns := table.Identifier{name}
 	if err := cat.CreateNamespace(ctx, ns, iceberg.Properties{}); err != nil &&
 		!errors.Is(err, icecatalog.ErrNamespaceAlreadyExists) {

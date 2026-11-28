@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 func litArgs(vs ...any) []Arg {

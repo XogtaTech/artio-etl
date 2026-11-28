@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // LagRows is the unit the lag of a numeric or binary sequence counts: change

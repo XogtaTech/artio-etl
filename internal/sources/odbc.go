@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // The ODBC dialect: odbc://, db2:// and teradata:// connections.
@@ -17,7 +17,7 @@ import (
 // or Windows ODBC manager and the vendor's ODBC driver on the host). That
 // drags a C toolchain into the build, so it is behind a build tag: the default
 // binary stays CGO-free and static, and a connection of these schemes is a
-// typed error naming the tag. `go build -tags odbcsql ./cmd/snook-etl` is the
+// typed error naming the tag. `go build -tags odbcsql ./cmd/artio-etl` is the
 // flavour that reads them. This file is the part that needs no C: the URL to
 // ODBC connection string translation and the flavour of a scheme, so both are
 // tested in the default build.

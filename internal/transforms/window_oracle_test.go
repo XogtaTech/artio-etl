@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // TestWindowMatchesSparkOracle replays testdata/window_spark_oracle.json, which

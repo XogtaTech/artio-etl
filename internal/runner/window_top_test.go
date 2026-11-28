@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/predicate"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/predicate"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // A block of row_number whose reader keeps the first few of each partition is
@@ -69,7 +69,7 @@ func TestAWindowBlockNumbersOnlyTheRowsItsReaderKeeps(t *testing.T) {
 							t.Fatalf("%v %+v", err, res.Failure)
 						}
 						if used := windowTopBlocks.Load() - top; (when == "" && c.bounded) != (used > 0) {
-							t.Fatalf("SNOOK_WINDOW_TOP=%q: %d blocks were answered in the bounded form", when, used)
+							t.Fatalf("ARTIO_WINDOW_TOP=%q: %d blocks were answered in the bounded form", when, used)
 						}
 						if used := twoPassBlocks.Load() - twice; (name == "read twice") != (used > 0) {
 							t.Fatalf("%d blocks were read twice", used)

@@ -113,7 +113,7 @@ if [ -n "$spark_ready" ]; then
 		echo "   the differential reads Iceberg inputs as Parquet and SKIPS the merge documents (scd2, cdc, append, overwrite-filter)"
 	fi
 	(cd pyspark && .venv/bin/python -m pytest)
-	echo "== engine differential (snook-etl against the PySpark engine, row for row)"
+	echo "== engine differential (artio-etl against the PySpark engine, row for row)"
 	"$py" scripts/engine_diff.py --work "$(mktemp -d)" --rows 100000
 else
 	echo "   SKIPPED: pyspark/.venv with Spark importable and a JDK are required (pyspark/README.md, Local development); the PySpark tests and the differential run were not run"
@@ -139,7 +139,7 @@ cat <<'GAPS'
     Postgres, MySQL, SQL Server, Snowflake or Databricks is reached from here.
     docs/CONFORMANCE.md is how those are run.
   - The PySpark engine's Delta writes and Cobrix reads. Its Iceberg writes and
-    SCD2/CDC merges are compared with snook-etl's only when the unreleased
+    SCD2/CDC merges are compared with artio-etl's only when the unreleased
     Spark 4.2 Iceberg runtime is present (ETL_ENGINE_ICEBERG_JAR or
     pyspark/.jars/); without it the differential reads an Iceberg table through
     its Parquet data files, captures the PySpark target to Parquet and skips the

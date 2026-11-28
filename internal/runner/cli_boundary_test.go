@@ -12,8 +12,8 @@ import (
 	"github.com/apache/arrow-go/v18/parquet/file"
 	"github.com/apache/arrow-go/v18/parquet/pqarrow"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // readParquetColumns reads every file of a written table into column -> cell texts.
@@ -50,7 +50,7 @@ func readParquetColumns(t *testing.T, files []string) map[string][]string {
 	return out
 }
 
-// A document goes to disk, comes back through the loader `snook-etl` uses
+// A document goes to disk, comes back through the loader `artio-etl` uses
 // (contract.LoadDocument), and runs. Spark types the SQL literal 2 as an integer,
 // and so must the CLI path: it once read every JSON number as a double, which made
 // try_element_at(tags, 2) and date_add(ts, 10) fail with DATATYPE_MISMATCH and

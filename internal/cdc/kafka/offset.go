@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // Driver is the name the contract's `driver` field carries.
@@ -20,9 +20,9 @@ const Driver = "kafka"
 // It is a value: methods never modify the receiver.
 //
 // Payload form. A JSON array of per-partition entries, the same shape the
-// estate's existing Kafka extract writes as its watermark (snook-extract's
+// estate's existing Kafka extract writes as its watermark (artio-extract's
 // kafka.offsets, value `[{"partition":0,"first":0,"last":100}]`), so
-// snook-load's watermark stays readable by the tooling that reads that one:
+// artio-load's watermark stays readable by the tooling that reads that one:
 //
 //	[{"partition":0,"last":1200},{"partition":1,"last":1187},{"partition":2,"last":1204}]
 //

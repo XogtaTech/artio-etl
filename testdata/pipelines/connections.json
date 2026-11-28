@@ -1,7 +1,7 @@
 {
   "connections": {
     "finance_pg": {
-      "url": "postgres://snook:snookpw@localhost:5433/sourcedb"
+      "url": "postgres://artio:artiopw@localhost:5433/sourcedb"
     }
   }
 }

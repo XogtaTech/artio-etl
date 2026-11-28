@@ -20,7 +20,7 @@ import (
 	"github.com/apache/arrow-go/v18/parquet"
 	"github.com/apache/arrow-go/v18/parquet/compress"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // Writer lands a stream of batches as one file.
@@ -136,14 +136,14 @@ func rowGroupRowsOf(target, rowBytes int64) int {
 }
 
 // rowGroupTargetBytes is the in-memory size a row group is cut at:
-// SNOOK_PQ_ROW_GROUP_BYTES when set (for A/B runs), else the table's
+// ARTIO_PQ_ROW_GROUP_BYTES when set (for A/B runs), else the table's
 // write.parquet.row-group-size-bytes when the table sets it, else
 // RowGroupBytes. The table's number is Iceberg's encoded size; here it is
 // compared with the batch's in-memory size, which is several times larger for
 // compressible data, so a table's setting yields smaller groups than a Spark
 // writer would cut. That is the safe side for a writer's memory.
 func rowGroupTargetBytes(table int64) int64 {
-	if v, err := strconv.ParseInt(os.Getenv("SNOOK_PQ_ROW_GROUP_BYTES"), 10, 64); err == nil && v > 0 {
+	if v, err := strconv.ParseInt(os.Getenv("ARTIO_PQ_ROW_GROUP_BYTES"), 10, 64); err == nil && v > 0 {
 		return v
 	}
 	if table > 0 {
@@ -795,7 +795,7 @@ func parquetProps(fields []frame.Field) *parquet.WriterProperties {
 // 64 KiB is eight thousand int64 rows a page, the least read; 16 KiB reads
 // more (the index itself grows) and compresses no better. The size cost is
 // zstd seeing less of a column at a time and is largest on highly repetitive
-// columns; SNOOK_PQ_PAGE_INDEX=0 returns to the old layout.
+// columns; ARTIO_PQ_PAGE_INDEX=0 returns to the old layout.
 //
 // The default stays at 1 MiB all the same, because of how this writer cuts
 // row groups: one per incoming batch, about 32K rows on a projected stream,
@@ -807,7 +807,7 @@ func parquetProps(fields []frame.Field) *parquet.WriterProperties {
 // to 8%; 1 MiB with the index on was within noise of no index at all and the
 // same size. The index is therefore free at 1 MiB and is what a reader uses
 // on files whose row groups are large; a table that wants finer pages sets
-// write.parquet.page-size-bytes (or SNOOK_PQ_PAGE_SIZE for a run).
+// write.parquet.page-size-bytes (or ARTIO_PQ_PAGE_SIZE for a run).
 const defaultPageBytes = 1 << 20
 
 // pageIndexOpts is what the Parquet writers add to their properties so the
@@ -816,19 +816,19 @@ const defaultPageBytes = 1 << 20
 // pages small enough for the index to be selective. A reader that filters on
 // a column then reads only the pages whose range can match.
 //
-// SNOOK_PQ_PAGE_INDEX=0 writes files without the index and with arrow-go's
-// default pages, for A/B measurement. SNOOK_PQ_PAGE_SIZE sets the page size in
+// ARTIO_PQ_PAGE_INDEX=0 writes files without the index and with arrow-go's
+// default pages, for A/B measurement. ARTIO_PQ_PAGE_SIZE sets the page size in
 // bytes; pageBytes, when non-zero, is a table property that wins over both
 // defaults (Iceberg's write.parquet.page-size-bytes, if the table sets it).
 func pageIndexOpts(pageBytes int64) []parquet.WriterProperty {
-	if os.Getenv("SNOOK_PQ_PAGE_INDEX") == "0" {
+	if os.Getenv("ARTIO_PQ_PAGE_INDEX") == "0" {
 		if pageBytes > 0 {
 			return []parquet.WriterProperty{parquet.WithDataPageSize(pageBytes)}
 		}
 		return nil
 	}
 	size := int64(defaultPageBytes)
-	if v, err := strconv.ParseInt(os.Getenv("SNOOK_PQ_PAGE_SIZE"), 10, 64); err == nil && v > 0 {
+	if v, err := strconv.ParseInt(os.Getenv("ARTIO_PQ_PAGE_SIZE"), 10, 64); err == nil && v > 0 {
 		size = v
 	}
 	if pageBytes > 0 {

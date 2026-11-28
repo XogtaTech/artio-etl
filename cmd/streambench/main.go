@@ -25,10 +25,10 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/joins"
-	"github.com/xogtatech/snook-etl/internal/memory"
-	"github.com/xogtatech/snook-etl/internal/targets"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/joins"
+	"github.com/xogtatech/artio-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/targets"
 )
 
 func probeFields(text int) []frame.Field {

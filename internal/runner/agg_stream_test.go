@@ -8,19 +8,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/aggregate"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/aggregate"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
-// SNOOK_NO_STREAM_AGG=1 and SNOOK_NO_STREAM_GATE=1 run grouping nodes and
+// ARTIO_NO_STREAM_AGG=1 and ARTIO_NO_STREAM_GATE=1 run grouping nodes and
 // quality gates on the frame path, so a benchmark can measure the two in one
 // session.
 func init() {
-	if os.Getenv("SNOOK_NO_STREAM_AGG") != "" {
+	if os.Getenv("ARTIO_NO_STREAM_AGG") != "" {
 		streamAggregates = false
 	}
-	if os.Getenv("SNOOK_NO_STREAM_GATE") != "" {
+	if os.Getenv("ARTIO_NO_STREAM_GATE") != "" {
 		streamGates = false
 	}
 }

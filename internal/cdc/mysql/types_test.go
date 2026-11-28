@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 func TestUnsignedIntegersAreWidenedAtTheirOwnWidth(t *testing.T) {

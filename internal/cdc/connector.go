@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // The units Distance counts in; the metrics print one as lagUnit.

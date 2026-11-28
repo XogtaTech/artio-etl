@@ -7,8 +7,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/aggregate"
-	"github.com/xogtatech/snook-etl/internal/transforms"
+	"github.com/xogtatech/artio-etl/internal/aggregate"
+	"github.com/xogtatech/artio-etl/internal/transforms"
 )
 
 // The document in the tree is the document this package produces.

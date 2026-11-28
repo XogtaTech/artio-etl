@@ -1,4 +1,4 @@
-// Command snook-etl runs a pipeline document without a JVM.
+// Command artio-etl runs a pipeline document without a JVM.
 //
 // The verbs mirror the PySpark engine's on purpose — validate, plan, lineage,
 // run — so the same document can be pointed at either engine and the outputs
@@ -11,8 +11,8 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"github.com/XogtaTech/snook-secrets"
-	"github.com/xogtatech/snook-etl/internal/version"
+	"github.com/XogtaTech/artio-secrets"
+	"github.com/xogtatech/artio-etl/internal/version"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -21,15 +21,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/guards"
-	"github.com/xogtatech/snook-etl/internal/lineage"
-	"github.com/xogtatech/snook-etl/internal/manifest"
-	"github.com/xogtatech/snook-etl/internal/memory"
-	"github.com/xogtatech/snook-etl/internal/observe"
-	"github.com/xogtatech/snook-etl/internal/progress"
-	"github.com/xogtatech/snook-etl/internal/runner"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/guards"
+	"github.com/xogtatech/artio-etl/internal/lineage"
+	"github.com/xogtatech/artio-etl/internal/manifest"
+	"github.com/xogtatech/artio-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/observe"
+	"github.com/xogtatech/artio-etl/internal/progress"
+	"github.com/xogtatech/artio-etl/internal/runner"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 func main() {
@@ -43,7 +43,7 @@ func main() {
 	// told what pipeline to run.
 	switch cmd {
 	case "-version", "--version", "version":
-		fmt.Println(version.String("snook-etl"))
+		fmt.Println(version.String("artio-etl"))
 		os.Exit(0)
 	}
 	if cmd == "maintain" {
@@ -56,7 +56,7 @@ func main() {
 	// commands read; every command still takes --file.
 	if cmd == "cdc" {
 		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-			fatal("USAGE", "snook-etl cdc status <document>")
+			fatal("USAGE", "artio-etl cdc status <document>")
 		}
 		cmd, args = "cdc "+args[0], args[1:]
 	}
@@ -76,8 +76,8 @@ func main() {
 	warehouse := fs.String("warehouse", "", "output root for landed files")
 	format := fs.String("format", "csv", "default landed file format: csv, jsonl or parquet; a target may declare its own")
 	manifestDir := fs.String("manifest-dir", "", "where to write the run manifest")
-	metricsPush := fs.String("metrics-push", os.Getenv("SNOOK_PUSHGATEWAY"),
-		"Prometheus Pushgateway base URL to push the run's last-run gauges to (default $SNOOK_PUSHGATEWAY); empty means no push")
+	metricsPush := fs.String("metrics-push", os.Getenv("ARTIO_PUSHGATEWAY"),
+		"Prometheus Pushgateway base URL to push the run's last-run gauges to (default $ARTIO_PUSHGATEWAY); empty means no push")
 	manifestIn := fs.String("manifest", "", "metrics: a run manifest to push the gauges of")
 	dryRun := fs.Bool("dry-run", false, "resolve and compute but write nothing")
 	progressAddr := fs.String("progress-addr", "",
@@ -149,7 +149,7 @@ func main() {
 		// that was down when the run ended, or a dashboard stood up after it.
 		// No document, no connections: the manifest is the whole input.
 		if *manifestIn == "" || *metricsPush == "" {
-			fatal("USAGE", "snook-etl metrics --manifest <run manifest> --metrics-push <pushgateway url>")
+			fatal("USAGE", "artio-etl metrics --manifest <run manifest> --metrics-push <pushgateway url>")
 		}
 		raw, err := os.ReadFile(*manifestIn)
 		if err != nil {
@@ -266,7 +266,7 @@ func main() {
 		// GC percentage and soft memory limit; see internal/memory/gcpolicy.go.
 		memory.ApplyGCPolicy(budget.Allocated)
 		// A heap profile nearest the run's peak, for a run whose RSS is the question.
-		defer memory.StartPeakProfile(os.Getenv("SNOOK_MEMPROFILE"))()
+		defer memory.StartPeakProfile(os.Getenv("ARTIO_MEMPROFILE"))()
 		// A run told to stop must be able to stop: the context reaches the
 		// database reads, so SIGINT or a pod's SIGTERM closes the cursors
 		// instead of leaving them until the process is killed.
@@ -497,23 +497,23 @@ func fatalErr(err error) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `snook-etl — run a pipeline document without a JVM
+	fmt.Fprintln(os.Stderr, `artio-etl — run a pipeline document without a JVM
 
-  snook-etl validate --file p.json
-  snook-etl plan     --file p.json
-  snook-etl lineage  --file p.json
-  snook-etl lineage  --dir  pipelines/
-  snook-etl run      --file p.json --connections-file connections.json \
+  artio-etl validate --file p.json
+  artio-etl plan     --file p.json
+  artio-etl lineage  --file p.json
+  artio-etl lineage  --dir  pipelines/
+  artio-etl run      --file p.json --connections-file connections.json \
                      --warehouse ./warehouse [--catalogs-file catalogs.json]
                      [--format csv|jsonl|parquet] [--manifest-dir m] [--dry-run] [--metrics-push url]
                      [--skip-bad-records N] [--skip-bad-fraction F]
-  snook-etl serve    <document> --connections-file connections.json --catalogs-file catalogs.json \\
+  artio-etl serve    <document> --connections-file connections.json --catalogs-file catalogs.json \\
                      [--progress-addr 127.0.0.1:8780] [--batch-rows 10000] [--batch-interval 1s] [--queue 4]
                      (a document with a cdc block; alias: stream. GET /healthz, /metrics)
-  snook-etl replay   <document> --from <offset|time> --connections-file ... --catalogs-file ...
-  snook-etl cdc status <document> --catalogs-file catalogs.json
-  snook-etl maintain <document | catalog table> --catalogs-file catalogs.json [--compact] [--expire]
+  artio-etl replay   <document> --from <offset|time> --connections-file ... --catalogs-file ...
+  artio-etl cdc status <document> --catalogs-file catalogs.json
+  artio-etl maintain <document | catalog table> --catalogs-file catalogs.json [--compact] [--expire]
                      [--target-file-size 128MiB] [--retention 7d] [--keep 3] [--dry-run]
                      (compact small files and drop dead delete files; expire old snapshots)
-  snook-etl metrics --manifest <run manifest> --metrics-push <pushgateway url>`)
+  artio-etl metrics --manifest <run manifest> --metrics-push <pushgateway url>`)
 }

@@ -62,8 +62,8 @@ import (
 	"github.com/segmentio/kafka-go/sasl"
 	"github.com/segmentio/kafka-go/sasl/plain"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 func init() { cdc.Register(driver{}) }
@@ -178,9 +178,9 @@ func open(cfg cdc.Config) (cdc.Connector, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &kg.Dialer{Timeout: 10 * time.Second, SASLMechanism: mech, ClientID: "snook-etl"}
+	d := &kg.Dialer{Timeout: 10 * time.Second, SASLMechanism: mech, ClientID: "artio-etl"}
 	newTr := func() *kg.Transport {
-		tr := &kg.Transport{SASL: mech, DialTimeout: 10 * time.Second, ClientID: "snook-etl"}
+		tr := &kg.Transport{SASL: mech, DialTimeout: 10 * time.Second, ClientID: "artio-etl"}
 		if useTLS {
 			tr.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
 		}

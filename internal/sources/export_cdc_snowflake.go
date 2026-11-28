@@ -1,8 +1,8 @@
 package sources
 
 import (
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // SnowflakeDSN is the gosnowflake connection string for a Snowflake

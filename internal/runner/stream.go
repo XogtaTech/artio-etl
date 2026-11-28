@@ -9,14 +9,14 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/xogtatech/snook-etl/internal/aggregate"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/guards"
-	"github.com/xogtatech/snook-etl/internal/joins"
-	"github.com/xogtatech/snook-etl/internal/predicate"
-	"github.com/xogtatech/snook-etl/internal/progress"
-	"github.com/xogtatech/snook-etl/internal/transforms"
+	"github.com/xogtatech/artio-etl/internal/aggregate"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/guards"
+	"github.com/xogtatech/artio-etl/internal/joins"
+	"github.com/xogtatech/artio-etl/internal/predicate"
+	"github.com/xogtatech/artio-etl/internal/progress"
+	"github.com/xogtatech/artio-etl/internal/transforms"
 )
 
 // node is a named intermediate in a run: a block's output or a join's.
@@ -1243,7 +1243,7 @@ func observed(s frame.Stream, report func(rows int, bytes int64)) frame.Stream {
 // back as it was.
 // windowChunkRows is the chunk a window block is streamed in; a test sets
 // it small to exercise many chunks over a small frame.
-var windowChunkRows = envInt("SNOOK_WINDOW_CHUNK_ROWS", 1<<17)
+var windowChunkRows = envInt("ARTIO_WINDOW_CHUNK_ROWS", 1<<17)
 
 // windowBatches is the block's frame with its window columns, a batch of
 // chunkRows rows at a time: the frame's own columns as views, the window
@@ -1308,12 +1308,12 @@ func (p *projection) windowChunks(in *frame.Frame, chunkRows int) ([]frame.Field
 // A block free of its input order is not thereby bound to the other one: it
 // takes whichever form moves less (transforms.OrderedMovesLess), which for a
 // block with a ranking or two is the input-ordered form it would have taken
-// anyway. windowOrderedWhen is that choice; SNOOK_WINDOW_ORDERED=always or
+// anyway. windowOrderedWhen is that choice; ARTIO_WINDOW_ORDERED=always or
 // never takes it away, for a measurement or a test of one form.
 var (
-	windowOrderedRows    = envInt("SNOOK_WINDOW_ORDERED_ROWS", 1<<17)
-	windowOrderedMaxPart = envInt("SNOOK_WINDOW_ORDERED_MAX_PART", 1<<20)
-	windowOrderedWhen    = os.Getenv("SNOOK_WINDOW_ORDERED")
+	windowOrderedRows    = envInt("ARTIO_WINDOW_ORDERED_ROWS", 1<<17)
+	windowOrderedMaxPart = envInt("ARTIO_WINDOW_ORDERED_MAX_PART", 1<<20)
+	windowOrderedWhen    = os.Getenv("ARTIO_WINDOW_ORDERED")
 )
 
 // windowOrdered is windowBatches for a block that does not ask for its input
@@ -1356,9 +1356,9 @@ func (p *projection) windowOrdered(in *frame.Frame, pieceRows int) (
 	}, wo.Pieces(), at, true, nil
 }
 
-// windowTopWhen is SNOOK_WINDOW_TOP: never keeps the full plan where the
+// windowTopWhen is ARTIO_WINDOW_TOP: never keeps the full plan where the
 // bounded form would have answered, for a measurement or a test of one form.
-var windowTopWhen = os.Getenv("SNOOK_WINDOW_TOP")
+var windowTopWhen = os.Getenv("ARTIO_WINDOW_TOP")
 
 // windowTopBlocks counts the window blocks answered in the bounded form, for
 // the tests that need to know it ran.

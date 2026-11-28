@@ -25,7 +25,7 @@ from etl_engine.sources.files import (
     resolve_location,
 )
 
-LAKE = Connection(name="lake", url="s3a://raaga-lake/landing")
+LAKE = Connection(name="lake", url="s3a://artio-orchestra-lake/landing")
 
 COLUMNS = [
     {"name": "region_cd", "type": "string", "keep": True},
@@ -84,7 +84,7 @@ class FakeSpark:
 # --- locations --------------------------------------------------------------
 
 def test_relative_path_is_anchored_to_the_connection() -> None:
-    assert plan().location == "s3a://raaga-lake/landing/regions/*.parquet"
+    assert plan().location == "s3a://artio-orchestra-lake/landing/regions/*.parquet"
 
 
 def test_separators_are_not_doubled() -> None:
@@ -108,7 +108,7 @@ def test_path_parameters_render_as_plain_text() -> None:
         block(path="regions/${run_date}").source, LAKE, {"run_date": TypedValue("date", date(2026, 7, 30))}
     )
 
-    assert location == "s3a://raaga-lake/landing/regions/2026-07-30"
+    assert location == "s3a://artio-orchestra-lake/landing/regions/2026-07-30"
 
 
 def test_traversal_in_a_parameter_is_rejected() -> None:
@@ -215,7 +215,7 @@ def test_reader_passes_format_schema_and_location_to_spark() -> None:
 
     assert frame == "frame"
     assert spark.read.format_name == "csv"
-    assert spark.read.location == "s3a://raaga-lake/landing/regions/*.parquet"
+    assert spark.read.location == "s3a://artio-orchestra-lake/landing/regions/*.parquet"
     assert "`region_cd` string" in spark.read.schema_ddl
 
 

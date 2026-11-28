@@ -26,8 +26,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/decimal"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // Spec is one aggregation. The owning column is the implicit and only argument.

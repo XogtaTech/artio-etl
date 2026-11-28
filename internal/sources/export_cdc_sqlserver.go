@@ -2,10 +2,10 @@ package sources
 
 import (
 	"fmt"
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 	"net/url"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // SQLServerDSN is the go-mssqldb connection string for a SQL Server
@@ -26,7 +26,7 @@ func SQLServerDSN(c contract.Connection) (string, error) {
 	}
 	q := u.Query()
 	if q.Get("app name") == "" {
-		q.Set("app name", "snook-etl cdc")
+		q.Set("app name", "artio-etl cdc")
 	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil

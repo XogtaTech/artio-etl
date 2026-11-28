@@ -3,7 +3,7 @@ package mysql
 // The recorder writes the raw binlog events of a scenario to testdata, so the
 // decoder is tested on bytes a real server produced. It runs only when asked:
 //
-//	SNOOK_CDC_MYSQL_URL=mysql://root:pw@127.0.0.1:3306/cdc SNOOK_CDC_MYSQL_RECORD=1 go test ./internal/cdc/mysql -run TestRecord
+//	ARTIO_CDC_MYSQL_URL=mysql://root:pw@127.0.0.1:3306/cdc ARTIO_CDC_MYSQL_RECORD=1 go test ./internal/cdc/mysql -run TestRecord
 
 import (
 	"context"
@@ -33,10 +33,10 @@ type recorded struct {
 }
 
 func record(t *testing.T, metadata, out string, stmts []string) {
-	raw := os.Getenv("SNOOK_CDC_MYSQL_URL")
+	raw := os.Getenv("ARTIO_CDC_MYSQL_URL")
 	u, err := url.Parse(raw)
 	if err != nil || raw == "" {
-		t.Skip("SNOOK_CDC_MYSQL_URL is not set")
+		t.Skip("ARTIO_CDC_MYSQL_URL is not set")
 	}
 	pass, _ := u.User.Password()
 	db, err := sql.Open("mysql", u.User.Username()+":"+pass+"@tcp("+u.Host+")/cdc?time_zone=%27%2B00%3A00%27")
@@ -105,8 +105,8 @@ func record(t *testing.T, metadata, out string, stmts []string) {
 }
 
 func TestRecord(t *testing.T) {
-	if os.Getenv("SNOOK_CDC_MYSQL_RECORD") == "" {
-		t.Skip("SNOOK_CDC_MYSQL_RECORD is not set")
+	if os.Getenv("ARTIO_CDC_MYSQL_RECORD") == "" {
+		t.Skip("ARTIO_CDC_MYSQL_RECORD is not set")
 	}
 	stmts := []string{
 		`INSERT INTO rec_types VALUES (1, -5, 250, -300, -70000, 16000000, -2000000000, 4000000000, -9000000000000000000, 18446744073709551615,

@@ -11,7 +11,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-spark"]
-# Private package; only the Raaga evidence file (--raaga-context) needs it.
+# Private package; only the Artio Orchestra evidence file (--artio-orchestra-context) needs it.
 governance = ["xogtatech-governance-bindings==1.1.0"]
 
 [project.scripts]

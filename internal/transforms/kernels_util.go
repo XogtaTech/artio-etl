@@ -4,7 +4,7 @@ import (
 	"math"
 	"unsafe"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // Shared pieces of the column kernels in kernels_*.go.

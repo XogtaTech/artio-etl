@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // A fake database/sql driver: a handler answers each statement with canned

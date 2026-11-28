@@ -38,8 +38,8 @@ import (
 
 	"context"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // fastMergeCommits counts merges committed by the direct write, for the tests

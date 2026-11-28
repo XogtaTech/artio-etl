@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 func TestSourceOptionsCarryTheTypedFields(t *testing.T) {

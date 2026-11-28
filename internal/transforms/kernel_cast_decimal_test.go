@@ -5,7 +5,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 func decimalOwner(vals []int64, nullEvery int, prec, scale int32) (*frame.Frame, *frame.Column, frame.Field) {

@@ -13,10 +13,10 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-SNOOK_ROOT = Path(__file__).resolve().parents[3]
-OVERLAY_SCHEMA_PATH = SNOOK_ROOT / "schemas/transform-registry.overlay.schema.json"
-OVERLAY_PATH = SNOOK_ROOT / "schemas/transform-registry.overlay.json"
-REGISTRY_SCHEMA_PATH = SNOOK_ROOT / "schemas/transform-registry.schema.json"
+ARTIO_ROOT = Path(__file__).resolve().parents[3]
+OVERLAY_SCHEMA_PATH = ARTIO_ROOT / "schemas/transform-registry.overlay.schema.json"
+OVERLAY_PATH = ARTIO_ROOT / "schemas/transform-registry.overlay.json"
+REGISTRY_SCHEMA_PATH = ARTIO_ROOT / "schemas/transform-registry.schema.json"
 
 
 def load(path: Path):

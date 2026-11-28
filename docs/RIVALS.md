@@ -109,7 +109,7 @@ Four design choices, each visible in that profile as its absence:
    collector's share of the join fell from nine percent to under two once the
    per-worker frames went. Where an arena pays is where strings are created:
    decoding records from a mainframe file, protecting values, reading Arrow.
-   That is the ingestion path in snook-extract more than this engine, and the
+   That is the ingestion path in artio-extract more than this engine, and the
    right shape for it is one batch layout the two share, so it is recorded
    here as the platform's next format decision rather than the engine's next
    optimisation.
@@ -449,7 +449,7 @@ source goes through, now stages scanned cells per column and appends them in
 bulk at the end of each batch; a column that receives a value of another
 kind falls back to the per-cell path and widens as before. Not measured
 here: it needs a live database (`decode_bench_test.go`,
-`SNOOK_ETL_BENCH_CONNECTIONS`), and the driver's own work per cell, which
+`ARTIO_ETL_BENCH_CONNECTIONS`), and the driver's own work per cell, which
 is most of a read, is untouched by it.
 
 ## The gaps, through the runner
@@ -745,7 +745,7 @@ every engine includes all four runs. The tables are not tuned for any engine,
 and every figure is the median of three runs.
 
 **Profiles of every shape Go loses by more than 1.5 times** (all eight; CPU
-profile of one 4-writer run, `SNOOK_GAPS_CPUPROFILE`; nothing was optimised):
+profile of one 4-writer run, `ARTIO_GAPS_CPUPROFILE`; nothing was optimised):
 
 | shape | top 3 frames by flat time | reading |
 |---|---|---|
@@ -1051,7 +1051,7 @@ string was not vectorised.
   Parquet schema does not match the table's (schema evolution, delete files, no
   field ids, a non-Parquet format, struct projections) falls back to iceberg-go
   for that file alone, in its place in the order. Kill switch:
-  `SNOOK_ICEBERG_FASTSCAN=0`.
+  `ARTIO_ICEBERG_FASTSCAN=0`.
 - *Window blocks computed once, the rest streamed*
   (`internal/runner/window_twopass.go`). The window is computed once over the
   columns it needs, and everything else in the block runs per morsel instead of
@@ -1059,7 +1059,7 @@ string was not vectorised.
   and the source can replay, a first pass reads just the window's columns,
   computes the windows and the filter and keeps which rows survive; a second
   pass reads everything and runs the other columns over the survivors only.
-  Kill switch: `SNOOK_NO_TWOPASS=1`.
+  Kill switch: `ARTIO_NO_TWOPASS=1`.
 - *Generator on the worker pool.* The explode no longer runs serially; it uses
   the same pool as the projection.
 - *`frame.Collect` fills once at final size* instead of growing and copying
@@ -1077,8 +1077,8 @@ string was not vectorised.
   longer evaluated for the rows it drops. An error that a dropped row would
   have raised (a cast of a bad value, say) is therefore no longer raised. Spark
   behaves the same way under predicate pushdown.
-- Two kill switches restore the earlier paths: `SNOOK_ICEBERG_FASTSCAN=0` and
-  `SNOOK_NO_TWOPASS=1`.
+- Two kill switches restore the earlier paths: `ARTIO_ICEBERG_FASTSCAN=0` and
+  `ARTIO_NO_TWOPASS=1`.
 
 **Memory.** The parallel row-group read-ahead raised peak RSS on several
 shapes. On the scalar shapes Go is still about a third of DuckDB's (4,148 MB to
@@ -1116,7 +1116,7 @@ every query shape except Postgres ingestion (a tie with Go), the Go engine is
 1.0 to 3.0x DuckDB on ten of eleven shapes and 4.0x on the quality gate, Spark
 in local mode is the slowest on all eleven and pays about 3.5 s of session start,
 and Spark is fastest on the Iceberg merge, which DuckDB and Polars cannot do.
-For ebcdic_ingest the Go column is the Artio two-stage pipeline: `snook-extract`
+For ebcdic_ingest the Go column is the Artio two-stage pipeline: `artio-extract`
 decodes the copybook file to Parquet (2.04 s default, 0.67 s with 12 decode workers,
 7.5M records/s), the engine reads that Parquet and writes the Spark run's target (3.2 to
 3.7 s); the two stage times are reported side by side and sum to 4,331 ms ("sequential
@@ -1125,9 +1125,9 @@ hand-off is Parquet files today. The designed hand-off is a stream, whose wall t
 would be bounded by the slower stage, which is now the engine's Iceberg write (3.2 to
 3.7 s for 5M rows by 18 columns); that is not measured. The earlier figures in this
 section (extract 15.6 s and 3.13 s, sum 6,618 ms, Spark 4,222 ms) were the old
-decoder; the converter in `snook-decode` was rewritten on the evening of 4 November
+decoder; the converter in `artio-decode` was rewritten on the evening of 4 November
 (column-at-a-time lookup-table decode, zero-copy Arrow, coalescing Parquet writer;
-kill switch `SNOOK_DECODE_FAST=off`) and the shape re-measured, Spark moving from 4,222
+kill switch `ARTIO_DECODE_FAST=off`) and the shape re-measured, Spark moving from 4,222
 to 4,370 ms between sessions (machine load). The extract is no longer the bottleneck for
 mainframe files; the engine's Iceberg write path is, as in scalar_wide. The round found three Go bugs, listed in section 9
 of the comparison.
@@ -1144,7 +1144,7 @@ parallel (`036c154`); the ranking and navigation window columns of one plan are 
 in one interleaved pass (`c8c42f7`); each column goroutine compresses its own last page
 instead of arrow-go doing all of them serially at row-group close, and the sink keeps
 large buffers instead of copying them (`b760122`). Also: the harness now applies the
-engine's collector policy (`edd6507`), because `SNOOK_GOGC` and `SNOOK_MEMORY_LIMIT` were
+engine's collector policy (`edd6507`), because `ARTIO_GOGC` and `ARTIO_MEMORY_LIMIT` were
 applied only by the CLI and the GC experiments reported with the eleventh measurement had
 measured nothing. Not done, with reasons: group-range tasks inside a partition's finish
 (twelve balanced partitions already end within 3 ms; nothing to overlap), a radix sort
@@ -1184,10 +1184,10 @@ with the default:
 
 - GOGC=50: RSS 13 to 28% lower, time 15 to 20% higher on three of four shapes. Not taken.
 - GOGC=75: RSS 4 to 10% lower, time 5 to 8% higher. Not taken.
-- Read-ahead 2 and 2 (`SNOOK_FAST_AHEAD`, `SNOOK_FAST_CHAN`): neutral but on aggregate_wide
+- Read-ahead 2 and 2 (`ARTIO_FAST_AHEAD`, `ARTIO_FAST_CHAN`): neutral but on aggregate_wide
   (RSS 14% lower, time the same). Not changed; the gain is one shape.
 - Reader batches of 64K rows: filter_heavy RSS 10% lower, elsewhere neutral. Not changed.
-- Pages of 256 KiB (`SNOOK_PQ_PAGE_SIZE`): quality_gate 171 to 152 ms and RSS 9% lower,
+- Pages of 256 KiB (`ARTIO_PQ_PAGE_SIZE`): quality_gate 171 to 152 ms and RSS 9% lower,
   window_wide RSS 16% lower, at 28 to 30% more output bytes on the narrow tables (the page
   index grows with the page count and zstd sees less at a time); scalar_wide and the EBCDIC
   stage unchanged in time. The default stays 1 MiB: output bytes are paid on every read for
@@ -1251,7 +1251,7 @@ reason that was measured and decided rather than left:
   C toolchain is not that binary. Level 1 was measured too: 20% more bytes for 9% of time,
   not taken. snappy per table stays available through `write.parquet.compression-codec`
   (5 to 8 ms here, 2.8x the bytes). The GC runs reported with it at the time were void
-  (SNOOK_GOGC was applied only by the CLI, not by the harness; corrected in the twelfth
+  (ARTIO_GOGC was applied only by the CLI, not by the harness; corrected in the twelfth
   measurement below).
 - **join_window_agg's 15 ms is spread thin**: read 21 ms, the collect for the window 6, the
   window plan 15, then a filter, a join and an aggregate whose hand-offs between stages cost
@@ -1281,7 +1281,7 @@ what was done:
   arrow-go's buffered row group with a goroutine per column, fed batch by batch as the
   batches arrive, and the file is byte for byte the serial file (`578c4cc`, `5c30644`; a
   test compares the bytes across row groups of every flat kind and of list columns with
-  null, empty and null-element lists; `SNOOK_PQ_PARALLEL_COLS=0` restores the old path).
+  null, empty and null-element lists; `ARTIO_PQ_PARALLEL_COLS=0` restores the old path).
   quality_gate 254 to 180 ms at four writers; one writer 737 to 270.
 - **Window partitioning was memory-bound.** The per-bucket grouping read the key, the
   order column and the hash at random positions of a five-million-row frame, and its CPU
@@ -1375,19 +1375,19 @@ new at 16 MiB; quality_gate and ebcdic_ingest, twice each) separates the causes:
   64 KiB against 1,560 to 1,650 at 1 MiB with either binary; scalar_wide 3.6 to 4.2 GB against
   4.7 to 5.1. So 1 MiB pages buy about 10% write time and 14% fewer bytes on the wide shape at
   the cost of a quarter to a third more resident memory on writes. The knob is
-  `write.parquet.page-size-bytes` / `SNOOK_PQ_PAGE_SIZE`; the default stays 1 MiB because time
+  `write.parquet.page-size-bytes` / `ARTIO_PQ_PAGE_SIZE`; the default stays 1 MiB because time
   against DuckDB is the first goal, and this is recorded so the trade can be reversed.
 - **Row groups add about 200 MB on ebcdic_ingest only.** The new estimate cuts 125K-row groups
   there (10 per file) where the nominal-width estimate cut 78K (16 per file); quality_gate is
   at the 262,144-row cap under both. Time did not move (old 1,012, new 985 to 1,020, 16 MiB
-  1,007 to 1,050 ms). Left as is; `SNOOK_PQ_ROW_GROUP_BYTES=16777216` returns the memory.
+  1,007 to 1,050 ms). Left as is; `ARTIO_PQ_ROW_GROUP_BYTES=16777216` returns the memory.
 
 ### Eighth measurement (2026-11-05, morning): page index, in-process EBCDIC, Iceberg dead letters, aggregator memory
 
 Internal measurement after four changes landed together: the Parquet writers write the
 page index (column and offset indexes) and the fast Iceberg reader prunes pages and seeks
 by byte range through the offset index (`ec5d9f0`, `0628e72`); the engine runs an EBCDIC
-`file` source with a copybook layout in process through snook-decode, so the mainframe
+`file` source with a copybook layout in process through artio-decode, so the mainframe
 document is one stage with no intermediate Parquet (`02b66bb`, `82b88ed`); a quality gate's
 dead letter declared `format: iceberg` is appended to a real Iceberg table through both
 gate paths and the harness no longer drops those fields for Go (`1415697`), and a nil
@@ -1438,7 +1438,7 @@ What the measurement says per change:
   (int32, bool, nested other than list<string>) get no page pruning; only integer
   comparisons are judged per page.
 - **In-process EBCDIC.** 2,835 ms single stage against 4,069 two-stage, one write instead of
-  two, 1.44x faster than Spark's one stage. Fixed-width flat layouts take snook-decode's
+  two, 1.44x faster than Spark's one stage. Fixed-width flat layouts take artio-decode's
   exported `FlatPlan.DecodeBlock` straight into typed columns; RDW/BDW framing and a block
   the fast kernel declines go through the record writer with a capturing `Transform` hook
   (correct, slower, not on the benchmark path). `to_date(int, pattern)` now reads the
@@ -1525,7 +1525,7 @@ a GC policy; Postgres timestamp and date pushdown; column kernels for regex,
 datetime, strings, hashes, math and conditionals; a streaming quality gate and
 streaming grouped aggregate), and the whole round was re-run sequentially on a quiet
 machine (REPS=4, medians of the last three, all four engines in the same session, the
-new `snook-extract` binary). Every one of the 36 output comparisons is MATCH (the
+new `artio-extract` binary). Every one of the 36 output comparisons is MATCH (the
 approx_count_distinct errors and the DuckDB/Polars evidence-column exclusions are as in
 the fifth round). Full write-up, tables with RSS and the per-commit mechanisms: the
 "Sixth measurement" section of `docs/COMPARISON-20261104-history.md`; rows in
@@ -1637,7 +1637,7 @@ derives the row count from its first batch's bytes per row (bounded to 1,024
 to 262,144 rows), where it used to take a nominal row from the schema alone.
 `write.parquet.row-group-size-bytes`, when the table sets it, replaces the
 32 MiB, `write.parquet.row-group-size-limit` stays a row ceiling, and
-`SNOOK_PQ_ROW_GROUP_BYTES` overrides both for an A/B run. A projected stream
+`ARTIO_PQ_ROW_GROUP_BYTES` overrides both for an A/B run. A projected stream
 of 32K-row batches is therefore one row group per batch on a 52-column row
 (about 1 KB in memory, 3 MB encoded); that is the target working, not batch
 following. See "Row groups" below for why the default stays.
@@ -1652,7 +1652,7 @@ four writers, median of five runs after a warm-up):
 | ebcdic_ingest (engine document) | 816-837 ms | 742-761 ms | 18.5 MB | 14.4 MB |
 
 zstd already finds the repeats a dictionary would, so the dictionary is more
-work for a larger file; `SNOOK_ICEBERG_STRDICT=1` forces it back.
+work for a larger file; `ARTIO_ICEBERG_STRDICT=1` forces it back.
 
 `--target-writers 0` (the default) writes an Iceberg table with half the cores,
 at most eight (six here), and any other target with one file; `1` keeps one
@@ -1678,7 +1678,7 @@ four and six writers, differed by under 2 ms, and a single-writer file grew
 
 scalar_wide at 5M rows, four writers, 52 columns, written to an Iceberg table
 and read back (this box, interleaved runs, medians; the byte target is
-`SNOOK_PQ_ROW_GROUP_BYTES`, in-memory bytes of the batches coalesced):
+`ARTIO_PQ_ROW_GROUP_BYTES`, in-memory bytes of the batches coalesced):
 
 | target | rows / group | groups / file | file bytes (4 files) | write ms | peak RSS | Go filter scan, 3 cols | Go selective scan | DuckDB full agg |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -1728,8 +1728,8 @@ limit (80% of memory) is what bounds it.
 
 1. *One zstd decoder, four at a time.* The first profile said join_window_agg spent 460 ms of
    750 reading and collecting its three columns, and `/proc/stat` sampled every 20 ms showed
-   that phase running on 6.5 of 48 cores whatever the read-ahead was (`SNOOK_FAST_INIT`,
-   `SNOOK_FAST_CHAN` and `SNOOK_FAST_AHEAD` were each tried and none moved it). arrow-go
+   that phase running on 6.5 of 48 cores whatever the read-ahead was (`ARTIO_FAST_INIT`,
+   `ARTIO_FAST_CHAN` and `ARTIO_FAST_AHEAD` were each tried and none moved it). arrow-go
    decodes every page through one process-wide `zstd.Decoder` built with klauspost's default
    decoder concurrency, `min(4, GOMAXPROCS)`; `DecodeAll` waits for one of four internal
    decoders. The registered codec now draws a single-use decoder from a pool per call (the
@@ -1751,7 +1751,7 @@ limit (80% of memory) is what bounds it.
    buy nothing against a phase that is 20% of the run.
 4. *GC policy.* `memory.ApplyGCPolicy` took GOGC 100 on every machine. The default percentage
    now follows the memory the process may use (host, or the cgroup limit when lower): 100 below
-   32 GiB, 200 from 32 GiB, 400 from 128 GiB; `SNOOK_GOGC` and `GOGC` still win, and the 80%
+   32 GiB, 200 from 32 GiB, 400 from 128 GiB; `ARTIO_GOGC` and `GOGC` still win, and the 80%
    soft limit is unchanged. Before the decoder fix, best of six, GOGC 100 to 400: everything
    2,689 to 2,208, quality_gate 1,211 to 1,080, window_wide 1,183 to 1,088, postgres_ingest
    3,607 to 3,329, join_window_agg 738 to 701, filter_heavy 108 to 103, explode_agg 665 to 710
@@ -1764,7 +1764,7 @@ limit (80% of memory) is what bounds it.
    and a partitioned read decodes binary results straight into the staging columns for the
    declared-kind and type pairs `convert` handles, instead of boxing every cell through
    database/sql (54% of the client CPU before). A differential test against a live Postgres
-   (`SNOOK_TEST_PG_DSN`) checks nulls, NaN, infinities and pre-2000 dates cell for cell. With
+   (`ARTIO_TEST_PG_DSN`) checks nulls, NaN, infinities and pre-2000 dates cell for cell. With
    the native read, 8, 16 and 24 readers took ingest 2,911, 1,916 and 1,588 ms and join_agg 748,
    513 and 449 ms (`345710b`). `--source-readers` stays opt-in (batches arrive unordered); the
    24-reader rows are what the flag gives on this box. At 8 readers the engine remains 1.2x
@@ -1793,9 +1793,9 @@ On this box the state at the start of the round measured everything 74.2 GB, win
 31.8 GB, quality_gate 24.2 GB, join_window_agg 15.0 GB, scalar_wide 83.7 GB, scalar_extra
 92.0 GB.
 
-**Where it was.** Two new switches made the question answerable: `SNOOK_MEMPROFILE` writes
-the heap profile nearest the run's peak (with `SNOOK_MEMPROFILE_GC=live` the profile is of the
-live heap's highs, after a forced collection each sample), and `SNOOK_MEMTRACE` logs the
+**Where it was.** Two new switches made the question answerable: `ARTIO_MEMPROFILE` writes
+the heap profile nearest the run's peak (with `ARTIO_MEMPROFILE_GC=live` the profile is of the
+live heap's highs, after a forced collection each sample), and `ARTIO_MEMTRACE` logs the
 heap's course. The live heap at everything's peak on this box was about 10 GB; the resident
 set was five to seven times that, which is the collector's percentage (400 on a host this
 size, from the thirteenth round) over a heap that is mostly in-flight batches. The in-flight
@@ -1811,7 +1811,7 @@ long as the rows lived.
 
 1. *An in-flight gate over the whole scan.* A unit takes a place before it decodes a batch;
    the consumer gives it back when it has the batch. Two places per thread
-   (`SNOOK_FAST_INFLIGHT`), with the unit at the head of the delivery order and the two behind
+   (`ARTIO_FAST_INFLIGHT`), with the unit at the head of the delivery order and the two behind
    it exempt: without the exemption the units ahead could hold every place while the consumer
    waited on the one unit that could not get one, a deadlock the seven-row-batch decode test
    found at once; without the lookahead the consumer stalled at every unit boundary.
@@ -1822,7 +1822,7 @@ long as the rows lived.
    the gate in place, GOGC 200 against 400: everything 1,844 against 1,978 ms for 34 against
    54 GB, quality_gate 849 against 883 ms for 14 against 21 GB, join_window_agg 566 against
    635 ms for 9 against 13 GB, window_wide and filter_heavy level.
-4. *A soft limit that follows the live heap* (`SNOOK_LIVE_FACTOR`, `internal/memory/livelimit.go`)
+4. *A soft limit that follows the live heap* (`ARTIO_LIVE_FACTOR`, `internal/memory/livelimit.go`)
    was built and measured and is off: at three times the live heap the collector runs all the
    time (everything 3,076 ms for the same 34 GB that GOGC 200 gives at 1,844); at five it saved
    5 GB of 54 and cost nothing, which the percentage does better. It stays as a knob for a host
@@ -1841,7 +1841,7 @@ MATCH on every row):
 
 Two places per thread is the default: one place costs join_window_agg 12% over six reps
 (507 against 461 ms; the state before the round, 450) for 8 GB on everything and nothing on
-the others. Batches of 65,536 rows (`SNOOK_FAST_BATCH_ROWS`) take everything to 19.9 GB and
+the others. Batches of 65,536 rows (`ARTIO_FAST_BATCH_ROWS`) take everything to 19.9 GB and
 cost it 14%, join_window_agg 38% and filter_heavy 20%, so the batch stays at 131,072. GOGC
 100 takes everything to 24.1 GB at 2,129 ms and quality_gate to 10.1 GB at 940 ms.
 
@@ -1856,9 +1856,9 @@ order, as a trailing column) and the second is opened with the survivors' positi
 (`ReadOptions.Keep`): row groups with no kept row are skipped, each batch's selection is the
 scan's own filters intersected with the kept rows, and the late columns are read for those
 rows only. With it: the direct column decoders run one batch ahead of their unit rather than
-four (`SNOOK_FAST_DECODE_AHEAD`; the gate counts a batch when the unit's loop takes it, and
+four (`ARTIO_FAST_DECODE_AHEAD`; the gate counts a batch when the unit's loop takes it, and
 the decoders had been running four ahead of that), a scan keeps half the threads' worth of
-units alive rather than all of them (`SNOOK_FAST_UNITS`), the late readers take their decode
+units alive rather than all of them (`ARTIO_FAST_UNITS`), the late readers take their decode
 scratch from a pool for one read and give it back, the first pass holds only the windows' and
 the early filter's columns (the source's filter columns are read for the selection and dropped
 batch by batch), and `frame.CollectOwned` lets go of each batch's column as it is copied.
@@ -1963,7 +1963,7 @@ default.
 **Off (the default).** The engine is free to choose, and takes whichever of the two forms
 moves less per row (below). In the partition-ordered form the plan is built once over the
 collected frame. It is then cut into runs of whole partitions of about 131,072 rows
-(`SNOOK_WINDOW_ORDERED_ROWS`); a piece's rows are gathered, answered, filtered and projected
+(`ARTIO_WINDOW_ORDERED_ROWS`); a piece's rows are gathered, answered, filtered and projected
 together on one core and handed on, in the plan's order, with about as many pieces in flight
 as there are workers. The rows leave grouped by partition. Nothing holds answers for the
 whole frame.
@@ -1979,7 +1979,7 @@ for a fixed-width column, 16 and a sampled average length for a string) against 
 answers' (4 for an integer ranking, 8 for a fractional ranking or an aggregate, 4 and the
 owner column's bytes for lag, lead, first_value, last_value and nth_value). The rows leave
 by partition only when the answers are strictly the larger; a tie goes to input order.
-`SNOOK_WINDOW_ORDERED=always|never` overrides the choice, for measurement and for the tests.
+`ARTIO_WINDOW_ORDERED=always|never` overrides the choice, for measurement and for the tests.
 
 The rule was fitted at 50M rows on 48 threads (the box below, four writers, one run to a
 process) over a frame of four bigint columns, 32 bytes a row, adding window columns one
@@ -2002,7 +2002,7 @@ settings.
 Apart from that choice the rows keep their input order, whatever the setting, where the
 block takes the two-pass read (a replayable source, a computed column and a filter on the
 window: everything here), where its window columns do not share one OVER clause, or where
-a partition is larger than 1,048,576 rows (`SNOOK_WINDOW_ORDERED_MAX_PART`): a piece is never
+a partition is larger than 1,048,576 rows (`ARTIO_WINDOW_ORDERED_MAX_PART`): a piece is never
 less than a partition, and past that size the input-ordered path spreads one partition's
 evaluation over the cores, which a piece does not.
 
@@ -2062,7 +2062,7 @@ DuckDB on time, 673 to 786 ms against 838 to 840, at 8.8 to 9.8 GB against 4.1; 
 ms and 10.3 to 10.4 GB. The same document corrects the fourteenth round's writer count (that
 harness ran with four, not twelve) and sets the two counts side by side. Open from that
 run: join_window_agg's time at 50M moves between 650 and 1,400 ms from rep to rep, at both
-writer counts and with `SNOOK_WINDOW_ORDERED=never`, so it is not the row-order choice;
+writer counts and with `ARTIO_WINDOW_ORDERED=never`, so it is not the row-order choice;
 DuckDB and Polars are steady on the shape.
 
 **What the default costs.**
@@ -2104,7 +2104,7 @@ window of the block is row_number over the same clause, the block is now answere
 first k rows of each partition alone (`transforms.ComputeWindowTop`): rows past the bound
 are never numbered, gathered or projected. Both forms of a window block take it, the whole
 frame and the two-pass one, with `preserveOrder` on or off; the reader's other filters are
-applied to the kept rows as before. `SNOOK_WINDOW_TOP=never` answers in full. The answers are
+applied to the kept rows as before. `ARTIO_WINDOW_TOP=never` answers in full. The answers are
 the full plan's, row for row: the runner test runs both and compares, and the engine_diff,
 DuckDB and Polars gates match.
 
@@ -2162,8 +2162,8 @@ later runs pay it at every boundary. Measured on join_window_agg, four runs to a
 | | reps, ms | peak RSS |
 |---|---:|---:|
 | as shipped | 600 then 1,000 to 1,300 | 4.6 GB |
-| `SNOOK_NO_RECLAIM=1` | 611 to 830 | 12.3 GB |
-| `SNOOK_RECLAIM_FLOOR=2g` | 606 to 651 | 9.4 GB |
+| `ARTIO_NO_RECLAIM=1` | 611 to 830 | 12.3 GB |
+| `ARTIO_RECLAIM_FLOOR=2g` | 606 to 651 | 9.4 GB |
 | `GODEBUG=madvdontneed=0` (MADV_FREE) | 607 to 923 | 5.0 to 5.5 GB |
 | transparent huge pages on (`always`) | 580 to 635 | 4.8 GB |
 
@@ -2279,7 +2279,7 @@ is a few groups with several float accumulators: `bench/rivals5m/docs/region_sum
 groups the 50M events by region (eight groups) with a count, two sums, two averages, a min, a
 max and a distinct count over amount_cents, price and qty. On the box with huge pages on,
 four runs to a process, two processes each: dealt out by row range 335 to 394 ms, kept on
-the key's shards (`SNOOK_AGG_HORIZONTAL=never`) 475 to 542, both 5.0 GB; a third off. The
+the key's shards (`ARTIO_AGG_HORIZONTAL=never`) 475 to 542, both 5.0 GB; a third off. The
 two routings' outputs are the same bits, floats included, which is what the binned sum is
 for. The full harness run on the same build (`results-thp4` on the box) is within noise of
 the round above on every shape, all 26 gates matching.

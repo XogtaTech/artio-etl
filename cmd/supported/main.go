@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/xogtatech/snook-etl/internal/envelope"
+	"github.com/xogtatech/artio-etl/internal/envelope"
 )
 
 func main() {

@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // orderedFrame is a frame with an id column naming each row's input position,

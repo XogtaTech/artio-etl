@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // capturedCol is one column of a capture instance's change table.

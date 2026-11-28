@@ -23,9 +23,9 @@ import (
 	"os"
 	"sort"
 
-	"github.com/xogtatech/snook-etl/internal/aggregate"
-	"github.com/xogtatech/snook-etl/internal/conform"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/aggregate"
+	"github.com/xogtatech/artio-etl/internal/conform"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 type column struct {

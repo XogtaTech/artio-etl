@@ -5,7 +5,7 @@ import (
 	"os"
 	"sync/atomic"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // EvalColumn evaluates a call over a whole column and returns the output column.
@@ -105,7 +105,7 @@ var kernelHits atomic.Int64
 var kernelsOff atomic.Bool
 
 func init() {
-	if os.Getenv("SNOOK_KERNELS_OFF") != "" {
+	if os.Getenv("ARTIO_KERNELS_OFF") != "" {
 		kernelsOff.Store(true)
 	}
 }

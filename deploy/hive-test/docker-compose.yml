@@ -7,14 +7,14 @@
 # harness needs an HDFS warehouse and this one needs a warehouse the host can
 # write to. Both are listed in README.md.
 
-name: snooketl-hive-test
+name: artio-etl-hive-test
 
 services:
 
   postgres:
     image: postgres:15
     hostname: postgres
-    container_name: snooketl-hive-pg
+    container_name: artio-etl-hive-pg
     environment:
       POSTGRES_DB: postgres
       POSTGRES_USER: hive
@@ -29,7 +29,7 @@ services:
   metastore:
     image: apache/hive:3.1.3
     hostname: metastore
-    container_name: snooketl-hive-metastore
+    container_name: artio-etl-hive-metastore
     environment:
       SERVICE_NAME: metastore
       DB_DRIVER: postgres
@@ -38,7 +38,7 @@ services:
       # fails with "guarantee(PageArmed == 0)" and the JVM aborts mid-startup.
       # The flag swaps that mechanism for memory barriers. Emulation-only
       # workaround; harmless on a native amd64 host.
-      SERVICE_OPTS: "-XX:+UseMembar -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://snooketl-hive-pg:5432/metastore_snooketl"
+      SERVICE_OPTS: "-XX:+UseMembar -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://artio-etl-hive-pg:5432/metastore_artio_etl"
       # Skip schematool: seed.sh provisions the schema. Under emulation
       # schematool hangs or core-dumps, and it has nothing to do once the
       # schema exists.
@@ -46,7 +46,7 @@ services:
     volumes:
       - ./conf:/hive_custom_conf:ro
       # The warehouse is bind-mounted at the identical path on both sides so
-      # the URIs the metastore stores mean the same thing to snooketl. It sits
+      # the URIs the metastore stores mean the same thing to artio-etl. It sits
       # beside this file rather than under /tmp because Docker Desktop shares
       # the home directory and need not share /tmp — an unshared path is
       # silently replaced by an empty directory inside the VM, which shows up
@@ -65,20 +65,20 @@ services:
   # to run on that network too, because HDFS hands a reader a datanode address
   # the host cannot route to.
   #
-  # Its database is addressed as snooketl-hive-pg, not postgres: artio's
+  # Its database is addressed as artio-etl-hive-pg, not postgres: artio's
   # compose has a host of that name on the shared network too, and this
   # container would otherwise resolve whichever answered first and die on a
   # database that is not there.
   metastore-hdfs:
     image: apache/hive:3.1.3
     hostname: metastore-hdfs
-    container_name: snooketl-hive-metastore-hdfs
+    container_name: artio-etl-hive-metastore-hdfs
     profiles: ["hdfs"]
     environment:
       SERVICE_NAME: metastore
       DB_DRIVER: postgres
       HIVE_CUSTOM_CONF_DIR: /hive_custom_conf
-      SERVICE_OPTS: "-XX:+UseMembar -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://snooketl-hive-pg:5432/metastore_snooketl"
+      SERVICE_OPTS: "-XX:+UseMembar -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://artio-etl-hive-pg:5432/metastore_artio_etl"
       IS_RESUME: "true"
     volumes:
       - ./conf-hdfs:/hive_custom_conf:ro

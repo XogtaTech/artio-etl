@@ -3,7 +3,7 @@ package sources
 import (
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // A text column declared decimal reads as the number it says, at the scale

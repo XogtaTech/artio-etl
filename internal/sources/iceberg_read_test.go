@@ -20,7 +20,7 @@ import (
 	"github.com/apache/iceberg-go"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // writeFixtureTable creates lake.sales.orders in a temp warehouse and returns

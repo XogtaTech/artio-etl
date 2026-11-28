@@ -6,8 +6,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 // The two merges are two implementations, and they have to land one table.

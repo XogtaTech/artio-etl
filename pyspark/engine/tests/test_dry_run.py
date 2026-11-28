@@ -28,9 +28,9 @@ from etl_engine.parameters import TypedValue
 # schemas/ (see etl_engine/repository.py).
 CURATED_REGISTRY = Path(__file__).resolve().parent / "golden/curated-registry.json"
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-SNOOK_ROOT = Path(__file__).resolve().parents[3]
+ARTIO_ROOT = Path(__file__).resolve().parents[3]
 REGISTRY = json.loads((CURATED_REGISTRY).read_text())
-EXAMPLES = SNOOK_ROOT / "examples"
+EXAMPLES = ARTIO_ROOT / "examples"
 FIXTURES = EXAMPLES / "fixtures"
 
 EXAMPLE_NAMES = ["customer_dim_load", "orders_cdc_load", "zone_to_zone_load"]

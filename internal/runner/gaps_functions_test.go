@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // The fourth round: function-heavy shapes, end to end through Run.
@@ -24,34 +24,34 @@ import (
 // Parquet files, scripts/polars_fnbench.py the idiomatic ones in Polars, and
 // scripts/fnbench_compare.py proves the outputs equal before any timing counts.
 //
-// Environment, on top of the gaps test's SNOOK_GAPS_ROWS, SNOOK_GAPS_DIR and
-// SNOOK_GAPS_WRITERS:
+// Environment, on top of the gaps test's ARTIO_GAPS_ROWS, ARTIO_GAPS_DIR and
+// ARTIO_GAPS_WRITERS:
 //
-//	SNOOK_GAPS_SHAPES      comma-separated shape names; default all
-//	SNOOK_GAPS_REUSE=1     keep the lake already under SNOOK_GAPS_DIR
-//	SNOOK_GAPS_REPS        runs per shape (default 1); the first is the warm-up
-//	SNOOK_GAPS_CPUPROFILE  a directory; each shape's runs are profiled into it
+//	ARTIO_GAPS_SHAPES      comma-separated shape names; default all
+//	ARTIO_GAPS_REUSE=1     keep the lake already under ARTIO_GAPS_DIR
+//	ARTIO_GAPS_REPS        runs per shape (default 1); the first is the warm-up
+//	ARTIO_GAPS_CPUPROFILE  a directory; each shape's runs are profiled into it
 //
-//	SNOOK_GAPS_ROWS=5000000 SNOOK_GAPS_DIR=/tmp/gaps-fn go test ./internal/runner/ -run GapsFunction -v -count=1 -timeout 60m
+//	ARTIO_GAPS_ROWS=5000000 ARTIO_GAPS_DIR=/tmp/gaps-fn go test ./internal/runner/ -run GapsFunction -v -count=1 -timeout 60m
 func TestGapsFunctionShapes(t *testing.T) {
-	rowsEnv := os.Getenv("SNOOK_GAPS_ROWS")
+	rowsEnv := os.Getenv("ARTIO_GAPS_ROWS")
 	if rowsEnv == "" {
-		t.Skip("set SNOOK_GAPS_ROWS to run the function-heavy shapes")
+		t.Skip("set ARTIO_GAPS_ROWS to run the function-heavy shapes")
 	}
 	n, err := strconv.Atoi(rowsEnv)
 	if err != nil || n < 1 {
-		t.Fatalf("SNOOK_GAPS_ROWS=%q is not a row count", rowsEnv)
+		t.Fatalf("ARTIO_GAPS_ROWS=%q is not a row count", rowsEnv)
 	}
-	dir := os.Getenv("SNOOK_GAPS_DIR")
+	dir := os.Getenv("ARTIO_GAPS_DIR")
 	if dir == "" {
 		dir = t.TempDir()
 	}
-	writers, _ := strconv.Atoi(os.Getenv("SNOOK_GAPS_WRITERS"))
-	reps, _ := strconv.Atoi(os.Getenv("SNOOK_GAPS_REPS"))
+	writers, _ := strconv.Atoi(os.Getenv("ARTIO_GAPS_WRITERS"))
+	reps, _ := strconv.Atoi(os.Getenv("ARTIO_GAPS_REPS"))
 	reps = max(reps, 1)
 	lake := filepath.Join(dir, "lake")
 	cats := sources.Catalogs{"lake": {Kind: "hadoop", Warehouse: lake, Access: "readwrite"}}
-	if os.Getenv("SNOOK_GAPS_REUSE") == "" {
+	if os.Getenv("ARTIO_GAPS_REUSE") == "" {
 		os.RemoveAll(lake)
 		if err := os.MkdirAll(lake, 0o755); err != nil {
 			t.Fatal(err)
@@ -62,12 +62,12 @@ func TestGapsFunctionShapes(t *testing.T) {
 	}
 
 	want := map[string]bool{}
-	for _, s := range strings.Split(os.Getenv("SNOOK_GAPS_SHAPES"), ",") {
+	for _, s := range strings.Split(os.Getenv("ARTIO_GAPS_SHAPES"), ",") {
 		if s = strings.TrimSpace(s); s != "" {
 			want[s] = true
 		}
 	}
-	profDir := os.Getenv("SNOOK_GAPS_CPUPROFILE")
+	profDir := os.Getenv("ARTIO_GAPS_CPUPROFILE")
 	if profDir != "" {
 		if err := os.MkdirAll(profDir, 0o755); err != nil {
 			t.Fatal(err)

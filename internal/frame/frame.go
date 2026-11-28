@@ -24,7 +24,7 @@ package frame
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/xogtatech/snook-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/decimal"
 	"iter"
 	"strconv"
 	"strings"

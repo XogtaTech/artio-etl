@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // skipFixture writes a 300-record EBCDIC file with records 11 and 65
@@ -20,7 +20,7 @@ func skipFixture(t *testing.T) (root string, doc *contract.Document) {
 	t.Helper()
 	root = t.TempDir()
 	bin := filepath.Join(root, "ebcdicgen")
-	if out, err := exec.Command("go", "build", "-o", bin, "github.com/xogtatech/snook-etl/cmd/ebcdicgen").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", bin, "github.com/xogtatech/artio-etl/cmd/ebcdicgen").CombinedOutput(); err != nil {
 		t.Skipf("cannot build the generator: %s", out)
 	}
 	land := filepath.Join(root, "landing")

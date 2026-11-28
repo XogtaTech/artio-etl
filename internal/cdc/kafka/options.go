@@ -1,6 +1,6 @@
 package kafka
 
-import "github.com/xogtatech/snook-etl/internal/cdc"
+import "github.com/xogtatech/artio-etl/internal/cdc"
 
 // options are the kafka driver's settings, read from cdc.Options with the
 // defaults applied: format debezium, onBadRecord fail, onNewColumn add, start

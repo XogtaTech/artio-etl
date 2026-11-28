@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // extInput is vectorInput's sibling for the extended aggregates: keys of every

@@ -80,7 +80,7 @@ def main() -> None:
             "timed": ";".join(f"{r[2]:.0f}" for r in timed), "cold_ms": warm[2], "session_ms": session,
             "oneshot_ms": warm[2] + session, "peak_rss_mb": peak, "match": verdict,
         })
-    # The Artio EBCDIC pipeline: snook-extract (stage one, labels x1/x12 for the default and 12-way decode,
+    # The Artio EBCDIC pipeline: artio-extract (stage one, labels x1/x12 for the default and 12-way decode,
     # phase "extract") then the engine (stage two, labels xengine1/xengine12). The hand-off today is Parquet
     # files, so the stages run one after the other and the total is their sum ("sequential today"); the
     # designed hand-off is a stream, whose wall time would be bounded by the slower stage, which is not measured.

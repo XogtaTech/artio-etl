@@ -4,7 +4,7 @@
 # the reporting step discards). Go runs with 4 writers and with 1, DuckDB and
 # Polars with 12 threads. Needs the lake: generate it first with
 #
-#   SNOOK_GAPS_ROWS=5000000 SNOOK_GAPS_DIR=/tmp/gaps-fn SNOOK_GAPS_SHAPES=explode_agg \
+#   ARTIO_GAPS_ROWS=5000000 ARTIO_GAPS_DIR=/tmp/gaps-fn ARTIO_GAPS_SHAPES=explode_agg \
 #     go test ./internal/runner/ -run GapsFunction -count=1
 #
 # usage: scripts/fnbench_run.sh /tmp/gaps-fn [scratch-dir]
@@ -21,7 +21,7 @@ rss() { awk '/maximum resident set size/ {print $1}' "$1"; }
 
 for shape in $SHAPES; do
   for w in 4 1; do
-    SNOOK_GAPS_ROWS=$ROWS SNOOK_GAPS_DIR=$DIR SNOOK_GAPS_REUSE=1 SNOOK_GAPS_WRITERS=$w SNOOK_GAPS_REPS=$REPS SNOOK_GAPS_SHAPES=$shape \
+    ARTIO_GAPS_ROWS=$ROWS ARTIO_GAPS_DIR=$DIR ARTIO_GAPS_REUSE=1 ARTIO_GAPS_WRITERS=$w ARTIO_GAPS_REPS=$REPS ARTIO_GAPS_SHAPES=$shape \
       /usr/bin/time -l "$BIN" -test.run GapsFunction -test.timeout 60m > "$SCRATCH/go-$shape-$w.out" 2> "$SCRATCH/go-$shape-$w.time"
     printf '%s\tgo%sw\t%s\n' "$shape" "$w" "$(rss "$SCRATCH/go-$shape-$w.time")" >> "$DIR/fn-rss.tsv"
     echo "go $w writers $shape done"

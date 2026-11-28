@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 // The budget under workloads chosen to break it.

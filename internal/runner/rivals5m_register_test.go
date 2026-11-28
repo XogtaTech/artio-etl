@@ -13,11 +13,11 @@ import (
 	"github.com/apache/iceberg-go"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // TestRivals5mRegister is the hand-off of the EBCDIC shape's second stage: it
-// registers the Parquet files snook-extract wrote as an Iceberg table
+// registers the Parquet files artio-extract wrote as an Iceberg table
 // (lake.bench.txn_extract) without copying a row. The engine reads Parquet only
 // through an Iceberg catalog, so this is how the round presents the extract's
 // output to it, the same way the other shapes' lake is presented.

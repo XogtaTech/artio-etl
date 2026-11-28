@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/transforms"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/transforms"
 )
 
 // The values that separate an exact comparison from an approximate one.

@@ -1,7 +1,7 @@
 package cdc
 
 import (
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // Final is the state a key ends a batch in.

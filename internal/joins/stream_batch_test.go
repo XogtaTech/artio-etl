@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 // One output batch is resident even though the total streams past.

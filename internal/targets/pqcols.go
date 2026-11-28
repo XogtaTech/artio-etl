@@ -16,7 +16,7 @@ import (
 	"github.com/apache/arrow-go/v18/parquet/metadata"
 	"github.com/apache/arrow-go/v18/parquet/pqarrow"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // Column-parallel, batch-at-a-time Parquet encoding.
@@ -49,10 +49,10 @@ import (
 //
 // The column goroutines of every writer in the process share one bound of
 // GOMAXPROCS slots, so a wide table across several writers does not hold
-// hundreds of page buffers and compressors at once. SNOOK_PQ_PARALLEL_COLS=0
+// hundreds of page buffers and compressors at once. ARTIO_PQ_PARALLEL_COLS=0
 // turns the parallel path off for comparison.
 
-var parallelColumns = os.Getenv("SNOOK_PQ_PARALLEL_COLS") != "0"
+var parallelColumns = os.Getenv("ARTIO_PQ_PARALLEL_COLS") != "0"
 
 // encodeSlots bounds the column encodes in flight across the process.
 var encodeSlots = make(chan struct{}, max(runtime.GOMAXPROCS(0), 1))

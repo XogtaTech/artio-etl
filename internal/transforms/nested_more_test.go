@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 func ints(v ...int64) frame.Value {

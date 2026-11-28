@@ -29,14 +29,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/XogtaTech/snook-catalog"
+	"github.com/XogtaTech/artio-catalog"
 	"github.com/apache/iceberg-go"
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
 
 	// Registered for their init side effects: each catalog kind adds itself to
 	// the registry that catalog.Load dispatches through.
-	"github.com/XogtaTech/snook-secrets"
+	"github.com/XogtaTech/artio-secrets"
 	_ "github.com/apache/iceberg-go/catalog/glue"
 	_ "github.com/apache/iceberg-go/catalog/hadoop"
 	_ "github.com/apache/iceberg-go/catalog/hive"
@@ -58,7 +58,7 @@ const (
 // to the same types the loader had, spelled that way — the comment said so —
 // "because the loader's catalog profiles spell them that way". Two copies of a
 // fact do not stay equal: these two had already drifted, this one carrying
-// hadoop and the loader's carrying sql. snook-catalog holds what a provider
+// hadoop and the loader's carrying sql. artio-catalog holds what a provider
 // is; each engine holds which it offers.
 //
 // sql exists in the dependency and is deliberately absent here: surface with
@@ -83,7 +83,7 @@ func kindsFor(kinds ...string) map[string]string {
 	for _, k := range kinds {
 		protocol, ok := catalog.Protocol(k)
 		if !ok {
-			panic("sources: catalog kind " + k + " is not one snook-catalog knows")
+			panic("sources: catalog kind " + k + " is not one artio-catalog knows")
 		}
 		out[k] = protocol
 	}

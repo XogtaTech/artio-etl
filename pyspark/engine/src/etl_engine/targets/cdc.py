@@ -68,7 +68,7 @@ class CdcColumns:
     operations: Mapping[str, Tuple[str, ...]]
     delete_mode: str = "hard"
     #: `deleteMode: soft` keeps a deleted key's row and sets this column on it
-    #: (snook-etl's name for it, which a cdc load cannot override).
+    #: (artio-etl's name for it, which a cdc load cannot override).
     deleted_flag: str = DEFAULT_DELETED_FLAG
 
     @property

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 func vec(kv ...int64) Vec {
@@ -31,7 +31,7 @@ func TestVecSerialisesAsThePerPartitionArray(t *testing.T) {
 	if got.Payload() != want {
 		t.Errorf("round trip %s", got.Payload())
 	}
-	// The estate's existing watermark written by snook-extract also reads.
+	// The estate's existing watermark written by artio-extract also reads.
 	ext, err := ParseVec(`[{"partition":0,"first":0,"last":100},{"partition":1,"first":5,"last":90}]`)
 	if err != nil || ext.Payload() != `[{"partition":0,"last":100},{"partition":1,"last":90}]` {
 		t.Errorf("extract watermark: %v %v", ext, err)

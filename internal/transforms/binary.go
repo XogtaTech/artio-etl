@@ -19,7 +19,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // castToBinary is CAST(x AS BINARY) under ANSI: only strings (and binary,

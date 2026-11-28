@@ -3,7 +3,7 @@ package transforms
 import (
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 func listOf(t *testing.T, elems ...string) frame.Value {

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // cell builds a one-row column of the given field and hands back its value, so

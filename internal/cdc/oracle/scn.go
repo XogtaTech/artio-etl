@@ -1,7 +1,7 @@
 // Package oracle is the Oracle change-data-capture driver. It reads the redo
 // log through LogMiner, driven entirely with SQL: no Oracle client, no
 // GoldenGate, no triggers, no change table. The wire library is go-ora (pure
-// Go), the same one the estate's snook-extract uses.
+// Go), the same one the estate's artio-extract uses.
 //
 // # How a change is read
 //
@@ -41,7 +41,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // DriverName is the contract's source.driver.

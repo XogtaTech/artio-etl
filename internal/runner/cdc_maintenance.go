@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/maintain"
-	"github.com/xogtatech/snook-etl/internal/targets"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/maintain"
+	"github.com/xogtatech/artio-etl/internal/targets"
 )
 
 // maintenance is a block's maintenance policy and its schedule.

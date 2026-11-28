@@ -24,8 +24,8 @@ asserts against.
    database.
 3. Build and run:
 
-       go build -o ./snook-etl ./cmd/snook-etl
-       python3 scripts/run_pipelines.py --snook-etl ./snook-etl \
+       go build -o ./artio-etl ./cmd/artio-etl
+       python3 scripts/run_pipelines.py --artio-etl ./artio-etl \
            --connections testdata/pipelines/connections.json \
            --warehouse /tmp/pipeline-test-wh \
            --param run_mode=full
@@ -37,7 +37,7 @@ row count — and the dead-letter count for the quality pipeline — against
 
 `validate` and `plan` work without a database, so schema derivation, window
 detection and capability checks can be verified offline:
-`snook-etl plan --file <doc>` for any document here.
+`artio-etl plan --file <doc>` for any document here.
 
 ## Notes
 

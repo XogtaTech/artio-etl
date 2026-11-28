@@ -12,7 +12,7 @@
       }
     },
     "parameters": [
-      { "name": "load_date", "type": "date", "description": "Supplied by Raaga job additional metadata" }
+      { "name": "load_date", "type": "date", "description": "Supplied by Artio Orchestra job additional metadata" }
     ],
     "blocks": [
       {

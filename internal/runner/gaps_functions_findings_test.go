@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // TestGapsFunctionFindings runs, one column at a time, the expressions the
@@ -15,16 +15,16 @@ import (
 // point is that the list is reproducible, and when one of them is fixed its
 // line changes from PANIC or ERR to ok.
 //
-//	SNOOK_GAPS_ROWS=5000000 SNOOK_GAPS_DIR=/tmp/gaps-fn go test ./internal/runner/ -run GapsFunctionFindings -v -count=1
+//	ARTIO_GAPS_ROWS=5000000 ARTIO_GAPS_DIR=/tmp/gaps-fn go test ./internal/runner/ -run GapsFunctionFindings -v -count=1
 //
 // Types are read back from the written Parquet by scripts, not here; the two
 // type findings (coalesce and its aliases answering a string for a bigint) are
 // visible in the output file's schema.
 func TestGapsFunctionFindings(t *testing.T) {
-	if os.Getenv("SNOOK_GAPS_ROWS") == "" || os.Getenv("SNOOK_GAPS_DIR") == "" {
-		t.Skip("set SNOOK_GAPS_ROWS and SNOOK_GAPS_DIR (a lake the function round built)")
+	if os.Getenv("ARTIO_GAPS_ROWS") == "" || os.Getenv("ARTIO_GAPS_DIR") == "" {
+		t.Skip("set ARTIO_GAPS_ROWS and ARTIO_GAPS_DIR (a lake the function round built)")
 	}
-	dir := os.Getenv("SNOOK_GAPS_DIR")
+	dir := os.Getenv("ARTIO_GAPS_DIR")
 	cats := sources.Catalogs{"lake": {Kind: "hadoop", Warehouse: filepath.Join(dir, "lake"), Access: "readwrite"}}
 	probes := []contract.Column{
 		tx("price", "cast_decimal", "cast", lit("decimal(12,2)")),

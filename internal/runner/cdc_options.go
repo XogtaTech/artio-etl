@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/cdc/changetable"
-	"github.com/xogtatech/snook-etl/internal/cdc/oracle"
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc/changetable"
+	"github.com/xogtatech/artio-etl/internal/cdc/oracle"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // CDCSourceOptions fills a driver's cdc.Options from the source's typed contract

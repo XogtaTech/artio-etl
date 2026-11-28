@@ -12,7 +12,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 func compileMarker(v *ast.FunctionCall) (condition, error) {

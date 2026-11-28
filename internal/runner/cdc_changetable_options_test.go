@@ -3,9 +3,9 @@ package runner
 import (
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/cdc/changetable"
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc/changetable"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // The typed fields of a changetable source reach the driver as its options,

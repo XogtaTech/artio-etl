@@ -1,9 +1,9 @@
 package runner
 
-// Maintenance against a live Postgres stream. Skips unless SNOOK_CDC_PG_URL
+// Maintenance against a live Postgres stream. Skips unless ARTIO_CDC_PG_URL
 // names a Postgres with wal_level=logical (see cdc_live_test.go).
 //
-// SNOOK_MAINTAIN_BREAK_VALIDATION=1 switches the rewrite's commit-time check
+// ARTIO_MAINTAIN_BREAK_VALIDATION=1 switches the rewrite's commit-time check
 // off for TestLiveCompactionRacingTheStream. The test is then expected to FAIL:
 // that is how it is shown to be capable of catching a broken check.
 
@@ -25,10 +25,10 @@ import (
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/maintain"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/maintain"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // twinDoc is the live document with a second block reading the same source into
@@ -170,7 +170,7 @@ func (e *live) churn(stop <-chan struct{}, wg *sync.WaitGroup, every time.Durati
 // historized one. At the end the target equals the source (replace) and every
 // version of the compacted table equals the untouched twin's (both).
 func TestLiveCompactionRacingTheStream(t *testing.T) {
-	if os.Getenv("SNOOK_MAINTAIN_BREAK_VALIDATION") != "" {
+	if os.Getenv("ARTIO_MAINTAIN_BREAK_VALIDATION") != "" {
 		maintain.TestingDisableValidation = true
 		defer func() { maintain.TestingDisableValidation = false }()
 		t.Log("VALIDATION IS OFF: this run is expected to fail")

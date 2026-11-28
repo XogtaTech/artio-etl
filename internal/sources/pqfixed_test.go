@@ -4,7 +4,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // The direct fixed-width decode gives the cells the Arrow record reader gives,

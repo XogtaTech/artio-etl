@@ -3,7 +3,7 @@ package oracle
 import (
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 func TestSCNPayloadAndParse(t *testing.T) {

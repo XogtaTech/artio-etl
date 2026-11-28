@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parents[1]  # pyspark/
-REPO = ROOT.parent  # the repository: schemas/ and examples/ are shared with snook-etl
+REPO = ROOT.parent  # the repository: schemas/ and examples/ are shared with artio-etl
 sys.path.insert(0, str(ROOT / "engine" / "src"))
 
 OK = "ok"

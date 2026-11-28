@@ -5,7 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // This file holds what the newer aggregates add to the row path: Spark's

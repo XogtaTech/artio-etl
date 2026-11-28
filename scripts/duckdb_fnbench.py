@@ -3,7 +3,7 @@ shapes internal/runner/gaps_functions_test.go runs through the Go runner, over
 the same Parquet files, written to Parquet the same way.
 
 Reads the data files of bench.events and bench.customers under
-SNOOK_GAPS_DIR/lake, runs each shape as one COPY statement --reps times, and
+ARTIO_GAPS_DIR/lake, runs each shape as one COPY statement --reps times, and
 appends one line per run to <dir>/fn-duckdb.tsv. The first run of a shape is
 the warm-up; the reporting script discards it. Peak RSS is the process's, so
 run one shape per process to get a per-shape figure (scripts/fnbench_run.sh

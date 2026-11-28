@@ -139,7 +139,7 @@ def _check_contract_features(pipeline: PipelineDefinition, errors: ErrorAccumula
             errors.add(
                 ErrorCode.CDC_REQUIRES_SERVE,
                 base + pointer("source"),
-                "A cdc block runs under snook-etl serve, not on Spark: block {!r} reads a log of "
+                "A cdc block runs under artio-etl serve, not on Spark: block {!r} reads a log of "
                 "changes and its offsets are committed with the sink by a resident stream, which "
                 "this batch engine is not.".format(block.name),
                 block=block.name,
@@ -272,7 +272,7 @@ def _check_scd2_deletes(
     """The delete half of an scd2 load (contract 1.6, ADR 0003).
 
     `none` (the source never deletes) and `operation` (a delete event carries a
-    code) are implemented, with the snook-etl semantics the differential run in
+    code) are implemented, with the artio-etl semantics the differential run in
     scripts/engine_diff.py compares: a delete closes the key's open version at
     its own effectiveFrom, marks it with the deleted flag and opens nothing.
 
@@ -291,7 +291,7 @@ def _check_scd2_deletes(
             base + pointer("deletes", "detectedBy"),
             "scd2 deletes detected by {!r} are not supported on Spark: this engine does not close "
             "a version because a key is missing from a snapshot. Declare detectedBy 'operation' or "
-            "'none', or run the document under snook-etl.".format(mode),
+            "'none', or run the document under artio-etl.".format(mode),
             detectedBy=mode,
         )
     elif mode == "operation":

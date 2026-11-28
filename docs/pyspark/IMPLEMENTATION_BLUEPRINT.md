@@ -416,7 +416,7 @@ not a shell-expanded JSON string:
 
 ```sh
 etl-engine run --pipeline pipelines/customer.json --ref main \
-  --parameters-file /run/raaga/parameters.json
+  --parameters-file /run/artio-orchestra/parameters.json
 ```
 
 For each declared parameter:

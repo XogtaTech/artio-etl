@@ -238,7 +238,7 @@ class Transport:
         try:
             payload = json.dumps(body).encode() if isinstance(body, dict) else body
             headers = {"Authorization": self.authorization, "Accept": "application/json",
-                       "User-Agent": "snooketl-local-api", "Content-Type": content_type}
+                       "User-Agent": "artio-etl-local-api", "Content-Type": content_type}
             if self.host == "api.github.com":
                 headers["X-GitHub-Api-Version"] = "2022-11-28"
             conn.request(method, path, body=payload, headers=headers)
@@ -289,7 +289,7 @@ def web_url(provider, repo, suffix):
 def pipeline_branch(name, target):
     slug = re.sub(r"[^a-z0-9]+", "-", name[:-len(".pipeline.json")].lower()).strip("-")[:40] or "pipeline"
     digest = hashlib.sha256((target + "\0" + name).encode()).hexdigest()
-    return "snooketl/" + slug + "-" + digest
+    return "artio-etl/" + slug + "-" + digest
 
 
 class Publisher:
@@ -341,7 +341,7 @@ class Publisher:
                 body["sha"] = commit_hash(previous["sha"])
             _, result = self.request("PUT", endpoint, body, allowed=(200, 201))
             return commit_hash(result["commit"]["sha"])
-        boundary = "snooketl-" + uuid.uuid4().hex
+        boundary = "artio-etl-" + uuid.uuid4().hex
         chunks = []
         for key, value in (("branch", branch), ("parents", parent), ("message", message)):
             chunks.append(("--" + boundary + '\r\nContent-Disposition: form-data; name="' + key

@@ -1,15 +1,15 @@
 package kafka_test
 
 // Live tests against a Kafka-compatible broker. They skip unless
-// SNOOK_CDC_KAFKA_BROKERS names one (host:port):
+// ARTIO_CDC_KAFKA_BROKERS names one (host:port):
 //
 //	docker run -d --name rp -p 19092:19092 docker.redpanda.com/redpandadata/redpanda:latest redpanda start \
 //	  --mode dev-container --smp 1 --memory 1G --reserve-memory 0M --overprovisioned --node-id 0 --check=false \
 //	  --kafka-addr 0.0.0.0:19092 --advertise-kafka-addr 127.0.0.1:19092 --set redpanda.auto_create_topics_enabled=false
-//	SNOOK_CDC_KAFKA_BROKERS=127.0.0.1:19092 go test ./internal/cdc/kafka -run Live -v
+//	ARTIO_CDC_KAFKA_BROKERS=127.0.0.1:19092 go test ./internal/cdc/kafka -run Live -v
 //
-// SNOOK_CDC_KAFKA_RPK names the container to run `rpk` in, for the test that
-// trims a topic's log. SNOOK_CDC_KAFKA_BENCH=1 runs the 1M-record measurement.
+// ARTIO_CDC_KAFKA_RPK names the container to run `rpk` in, for the test that
+// trims a topic's log. ARTIO_CDC_KAFKA_BENCH=1 runs the 1M-record measurement.
 // Each test makes its own topic and an Iceberg catalog under t.TempDir().
 
 import (
@@ -31,10 +31,10 @@ import (
 
 	kg "github.com/segmentio/kafka-go"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/runner"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/runner"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 type kenv struct {
@@ -49,12 +49,12 @@ type kenv struct {
 
 func newEnv(t *testing.T, name string, partitions int) *kenv {
 	t.Helper()
-	b := os.Getenv("SNOOK_CDC_KAFKA_BROKERS")
+	b := os.Getenv("ARTIO_CDC_KAFKA_BROKERS")
 	if b == "" {
-		t.Skip("SNOOK_CDC_KAFKA_BROKERS is not set")
+		t.Skip("ARTIO_CDC_KAFKA_BROKERS is not set")
 	}
 	dir := t.TempDir()
-	if d := os.Getenv("SNOOK_CDC_SCRATCH"); d != "" {
+	if d := os.Getenv("ARTIO_CDC_SCRATCH"); d != "" {
 		dir, _ = os.MkdirTemp(d, name)
 		t.Cleanup(func() { os.RemoveAll(dir) })
 	}
@@ -478,11 +478,11 @@ func TestLiveConnectorResumeHasNoGapAndNoDuplicate(t *testing.T) {
 
 func buildBinary(t *testing.T) string {
 	t.Helper()
-	out := filepath.Join(t.TempDir(), "snook-etl")
-	if d := os.Getenv("SNOOK_CDC_SCRATCH"); d != "" {
-		out = filepath.Join(d, "snook-etl-kafka")
+	out := filepath.Join(t.TempDir(), "artio-etl")
+	if d := os.Getenv("ARTIO_CDC_SCRATCH"); d != "" {
+		out = filepath.Join(d, "artio-etl-kafka")
 	}
-	if b, err := exec.Command("go", "build", "-o", out, "github.com/xogtatech/snook-etl/cmd/snook-etl").CombinedOutput(); err != nil {
+	if b, err := exec.Command("go", "build", "-o", out, "github.com/xogtatech/artio-etl/cmd/artio-etl").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, b)
 	}
 	t.Cleanup(func() { os.Remove(out) })
@@ -612,9 +612,9 @@ func TestLiveJSONAppendOnly(t *testing.T) {
 // A start position the log no longer holds is refused with the retention
 // explanation, never silently skipped.
 func TestLiveRetentionExpiredStartIsRefused(t *testing.T) {
-	rpk := os.Getenv("SNOOK_CDC_KAFKA_RPK")
+	rpk := os.Getenv("ARTIO_CDC_KAFKA_RPK")
 	if rpk == "" {
-		t.Skip("SNOOK_CDC_KAFKA_RPK (the broker's container) is not set")
+		t.Skip("ARTIO_CDC_KAFKA_RPK (the broker's container) is not set")
 	}
 	e := newEnv(t, "ret", 1)
 	g := newGen(4)
@@ -692,11 +692,11 @@ func TestLiveNewColumnReachesTheTarget(t *testing.T) {
 	_ = s.stop()
 }
 
-// SNOOK_CDC_KAFKA_BENCH=1: 1M Debezium records over 3 partitions produced
+// ARTIO_CDC_KAFKA_BENCH=1: 1M Debezium records over 3 partitions produced
 // while the real binary runs; throughput, produce-to-commit latency, peak RSS.
 func TestLiveBenchThroughputAndLatency(t *testing.T) {
-	if os.Getenv("SNOOK_CDC_KAFKA_BENCH") != "1" {
-		t.Skip("SNOOK_CDC_KAFKA_BENCH is not 1")
+	if os.Getenv("ARTIO_CDC_KAFKA_BENCH") != "1" {
+		t.Skip("ARTIO_CDC_KAFKA_BENCH is not 1")
 	}
 	for _, wrapped := range []bool{false, true} {
 		n := 1_000_000

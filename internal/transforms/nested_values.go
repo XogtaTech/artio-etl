@@ -15,8 +15,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/decimal"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // fieldOfValue is the declared field a column holding v would need. A null

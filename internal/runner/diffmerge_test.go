@@ -15,7 +15,7 @@ import (
 // The documents TestDumpDiffCorpus writes are single runs into an empty target,
 // so they cannot say whether two engines agree about a merge: that needs a
 // target that already holds history. Each scenario here is a sequence of
-// batches against ONE target, every batch one `snook-etl run` (or, for a cdc
+// batches against ONE target, every batch one `artio-etl run` (or, for a cdc
 // load, one batch handed to the cdc sink: `run` refuses a cdc load by name and
 // a stream needs a live source) and one PySpark run, each engine with its own
 // warehouse. scripts/engine_diff.py compares the whole table after every batch.
@@ -23,11 +23,11 @@ import (
 // The batches are generated from a model of the target, so every batch is
 // valid for BOTH engines. That matters because the engines are not equally
 // strict: the PySpark cdc writer fails an insert for a key that exists and an
-// update for one that does not, where snook-etl's replace merge takes either as
+// update for one that does not, where artio-etl's replace merge takes either as
 // an upsert (docs/PARITY.md section 17). A differential that fed the lenient
 // one input the strict one refuses would measure the refusal and nothing else.
 //
-// Written under SNOOK_DIFF_DIR/merge:
+// Written under ARTIO_DIFF_DIR/merge:
 //
 //	corpus.json                         the index
 //	<scenario>/spec.json                the input tables, one per batch (cmd/difflake -spec)
@@ -50,7 +50,7 @@ type mergeBatch struct {
 type mergeScenario struct {
 	Name   string `json:"name"`
 	Kind   string `json:"kind"`
-	Driver string `json:"driver"` // "run": snook-etl run; "sink": the cdc sink
+	Driver string `json:"driver"` // "run": artio-etl run; "sink": the cdc sink
 	Lake   string `json:"lake"`
 	Spec   string `json:"spec"`
 	Target string `json:"target"`

@@ -1,7 +1,7 @@
 // Package version is what this binary says it is.
 //
-// The same job as snook-obs/version on the ingestion side, kept separate
-// because snooketl is its own module with its own release cadence and taking
+// The same job as artio-obs/version on the ingestion side, kept separate
+// because artio-etl is its own module with its own release cadence and taking
 // a dependency across that line to carry one string would be the tail wagging
 // the dog. Both are stamped by the installer that builds them.
 package version
@@ -13,7 +13,7 @@ import (
 
 // Version is set at link time:
 //
-//	-ldflags "-X github.com/xogtatech/snook-etl/internal/version.Version=v1.0.0"
+//	-ldflags "-X github.com/xogtatech/artio-etl/internal/version.Version=v1.0.0"
 var Version = "dev"
 
 // Revision is the source revision, stamped the same way; empty falls back to

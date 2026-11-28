@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // randomWideFrame is benchWideFrame's schema filled from a seeded generator:

@@ -1,11 +1,11 @@
 # engine/
 
-**The PySpark interpreter** (Spark 4.2). A single generic application launched as a **Raaga job**: Raaga fires it on schedule/calendar/event with the pipeline name, git ref, and run parameters (from the job's additional metadata). It fetches the pipeline JSON from Bitbucket and executes it. No per-pipeline code exists anywhere.
+**The PySpark interpreter** (Spark 4.2). A single generic application launched as a **Artio Orchestra job**: Artio Orchestra fires it on schedule/calendar/event with the pipeline name, git ref, and run parameters (from the job's additional metadata). It fetches the pipeline JSON from Bitbucket and executes it. No per-pipeline code exists anywhere.
 
 Run lifecycle (spec §6):
 
 1. **fetch** — pull JSON from Bitbucket at ref, record commit SHA
-2. **validate** — against `schemas/pipeline.schema.json`, hard-fail on violation; check all declared parameters have Raaga-supplied values and substitute `${name}` references
+2. **validate** — against `schemas/pipeline.schema.json`, hard-fail on violation; check all declared parameters have Artio Orchestra-supplied values and substitute `${name}` references
 3. **plan** — build the dataframe DAG, topo-order it, auto-mark any dataframe referenced more than once for caching
 4. **execute** — read sources → keep/drop → transforms → joins → write targets (array; append / overwrite / SCD2 merge / CDC apply per target)
 5. **manifest** — emit the run record
@@ -163,10 +163,10 @@ etl-engine dry-run  --file pipelines/customer.json --fixtures fixtures/customer
 etl-engine skew-report --event-log spark-events/eventlog_v2_<application-id>
 etl-engine lineage  --file pipelines/customer.json --connections-file connections.json
 etl-engine run      --pipeline pipelines/customer.json --ref main \
-                    --parameters-file /run/raaga/parameters.json \
+                    --parameters-file /run/artio-orchestra/parameters.json \
                     --connections-file /run/secrets/connections.json \
                     --manifest-dir /var/run/etl-engine/manifests \
-                    --raaga-context /run/raaga/context.json \
+                    --artio-orchestra-context /run/artio-orchestra/context.json \
                     --evidence-out /var/run/etl-engine/handoff/evidence.json
 ```
 
@@ -180,9 +180,9 @@ Connections are supplied as a JSON document — `{"connections": {"<name>": {"ur
 A pipeline names a connection and never describes one, which is why the
 repository holds no credentials.
 
-## Manual Raaga scheduling and governance
+## Manual Artio Orchestra scheduling and governance
 
-Register `etl-engine run` manually as a Raaga shell or container job. Raaga is
+Register `etl-engine run` manually as a Artio Orchestra shell or container job. Artio Orchestra is
 the only scheduler: it owns the schedule, dependencies, retry policy, execution
 identity, and parameters, while the engine performs exactly one run and exits.
 No automatic job registration is required. Mount a non-secret execution context
@@ -205,22 +205,22 @@ alongside parameters:
 }
 ```
 
-`--raaga-context` writes a transport-neutral bundle on both success and failure.
+`--artio-orchestra-context` writes a transport-neutral bundle on both success and failure.
 It contains an API-ready run-manifest artifact, a successful dataset version, a
 `TRANSFORM` evidence event, and OpenLineage 2.0.2 `START` plus
 `COMPLETE`/`FAIL` RunEvents. If `--evidence-out` is omitted, the bundle is
-written as `<runId>.raaga-evidence.json` in `--manifest-dir` (or the working
+written as `<runId>.artio-orchestra-evidence.json` in `--manifest-dir` (or the working
 directory). Context files must not contain endpoint credentials or source
 secrets.
 
 A trusted-side handoff registers `artifacts`, `dataset_versions`, and
-`evidence_events` with the corresponding Raaga project governance APIs, then
+`evidence_events` with the corresponding Artio Orchestra project governance APIs, then
 posts each `openlineage_events` item to
 `/projects/{project_id}/governance/openlineage`. This file boundary supports an
 isolated execution zone that cannot expose source endpoints or call cloud APIs.
 
 For an OCDS-governed dataset, register its OCDS publication profile and mapping
-artifacts in Raaga before scheduling the job. The engine records transformation
+artifacts in Artio Orchestra before scheduling the job. The engine records transformation
 and lineage evidence; it does not claim that arbitrary target rows form a valid
 OCDS release or record package.
 

@@ -6,7 +6,7 @@ import (
 	"github.com/apache/iceberg-go"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 func TestWriterPropsCarryPageIndex(t *testing.T) {
@@ -23,11 +23,11 @@ func TestWriterPropsCarryPageIndex(t *testing.T) {
 	if ip.DataPageSize() != 4096 {
 		t.Fatalf("the table's page size is ignored: %d", ip.DataPageSize())
 	}
-	t.Setenv("SNOOK_PQ_PAGE_INDEX", "0")
+	t.Setenv("ARTIO_PQ_PAGE_INDEX", "0")
 	if p := parquetProps(fields); p.PageIndexEnabled() {
-		t.Fatal("SNOOK_PQ_PAGE_INDEX=0 left the page index on")
+		t.Fatal("ARTIO_PQ_PAGE_INDEX=0 left the page index on")
 	}
 	if p, _ := icebergParquetProps(fields, iceberg.Properties{}); p.PageIndexEnabled() {
-		t.Fatal("SNOOK_PQ_PAGE_INDEX=0 left the page index on (iceberg)")
+		t.Fatal("ARTIO_PQ_PAGE_INDEX=0 left the page index on (iceberg)")
 	}
 }

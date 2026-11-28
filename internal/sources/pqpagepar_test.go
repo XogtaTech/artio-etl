@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // readBatches reads pg.t and returns one string per batch holding every cell

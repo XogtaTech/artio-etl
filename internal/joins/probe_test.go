@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // The flat table has to behave exactly as the map it replaced: every key

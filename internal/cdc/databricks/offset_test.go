@@ -3,7 +3,7 @@ package databricks
 import (
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 func TestOffsetRoundTrip(t *testing.T) {

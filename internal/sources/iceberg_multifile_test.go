@@ -11,7 +11,7 @@ import (
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // writeMultiFileTable builds lake.bench.events through the repo's writer the
@@ -151,7 +151,7 @@ func TestMultiFileMultiRowGroupIcebergTableIsReadOnce(t *testing.T) {
 
 	cols := []contract.Column{{Name: "event_id", Type: "bigint", Keep: true}, {Name: "region", Type: "string", Keep: true}}
 	for _, off := range []string{"", "0"} {
-		t.Setenv("SNOOK_PQ_PAGE_PARALLEL", off)
+		t.Setenv("ARTIO_PQ_PAGE_PARALLEL", off)
 		f, _, err := Read(contract.Source{Kind: "iceberg", Catalog: "lake", Table: "bench.events"}, cols, nil, cats)
 		if err != nil {
 			t.Fatal(err)

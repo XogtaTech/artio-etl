@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 func lg(thread int, seq int64, first, next uint64) logFile {

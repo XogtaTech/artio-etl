@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // The newer aggregates, DISTINCT, and their refusals. Every expectation here

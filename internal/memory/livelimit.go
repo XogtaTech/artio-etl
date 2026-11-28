@@ -24,7 +24,7 @@ import (
 // does better. So it is off by default and the percentage carries the trade;
 // the knob stays for a host where a hard ceiling matters more than the time.
 //
-//	SNOOK_LIVE_FACTOR   the multiple (default 0, off)
+//	ARTIO_LIVE_FACTOR   the multiple (default 0, off)
 const liveLimitFactor = 0.0
 
 // startLiveLimit runs the controller until the process ends. ceiling is the

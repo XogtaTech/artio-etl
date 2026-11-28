@@ -3,7 +3,7 @@ package sqlserver
 import (
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 func mustLSN(t *testing.T, s string) LSN {

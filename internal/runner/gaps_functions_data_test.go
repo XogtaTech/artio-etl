@@ -12,7 +12,7 @@ import (
 	"github.com/apache/iceberg-go"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // The function-heavy round's tables. bench.events keeps the first six columns

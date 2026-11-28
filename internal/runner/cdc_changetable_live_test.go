@@ -10,14 +10,14 @@ package runner
 //	              X-prefixed before images, key changes as a D and an I) with the
 //	              register table ASN.IBMSNAP_REGISTER beside it
 //
-// They skip unless SNOOK_CDC_CT_URL names a Postgres database:
+// They skip unless ARTIO_CDC_CT_URL names a Postgres database:
 //
 //	docker run -d -p 55471:5432 -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=ct postgres:16
-//	SNOOK_CDC_CT_URL=postgresql://postgres:pw@127.0.0.1:55471/ct go test ./internal/runner -run LiveCT -v
+//	ARTIO_CDC_CT_URL=postgresql://postgres:pw@127.0.0.1:55471/ct go test ./internal/runner -run LiveCT -v
 //
 // DB2 and Teradata themselves are not run here (no arm64 images). Each test
 // makes its own tables and drops them; the Iceberg catalog is under t.TempDir().
-// SNOOK_CDC_CT_BENCH=1 adds the throughput run.
+// ARTIO_CDC_CT_BENCH=1 adds the throughput run.
 
 import (
 	"context"
@@ -34,9 +34,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 type ctVariant struct {
@@ -64,9 +64,9 @@ type ctLive struct {
 
 func newCTLive(t *testing.T, name string, v ctVariant) *ctLive {
 	t.Helper()
-	url := os.Getenv("SNOOK_CDC_CT_URL")
+	url := os.Getenv("ARTIO_CDC_CT_URL")
 	if url == "" {
-		t.Skip("SNOOK_CDC_CT_URL is not set")
+		t.Skip("ARTIO_CDC_CT_URL is not set")
 	}
 	ctx := context.Background()
 	pg, err := pgx.Connect(ctx, url)

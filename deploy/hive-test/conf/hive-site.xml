@@ -5,15 +5,15 @@
   The warehouse is an ordinary local directory rather than HDFS, and the
   container sees it at the same absolute path the host does. That matters:
   the metastore stores a table's location as a URI and hands it back
-  verbatim, so `file:/tmp/snooketl-hive-warehouse/...` has to name the same
-  bytes on both sides. snooketl writes the Iceberg metadata and data itself
+  verbatim, so `file:/tmp/artio-etl-hive-warehouse/...` has to name the same
+  bytes on both sides. artio-etl writes the Iceberg metadata and data itself
   and the metastore only records where they went, which is exactly the
   division of labour a real deployment has with S3 or ADLS underneath.
 -->
 <configuration>
   <property>
     <name>javax.jdo.option.ConnectionURL</name>
-    <value>jdbc:postgresql://postgres:5432/metastore_snooketl</value>
+    <value>jdbc:postgresql://postgres:5432/metastore_artio_etl</value>
   </property>
   <property>
     <name>javax.jdo.option.ConnectionDriverName</name>

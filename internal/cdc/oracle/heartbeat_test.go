@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 func TestIdleBeatDecision(t *testing.T) {

@@ -3,8 +3,8 @@ package targets
 import (
 	"fmt"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/spill"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/spill"
 )
 
 // Splitting a batch into the key partitions of a spill run, a batch at a time

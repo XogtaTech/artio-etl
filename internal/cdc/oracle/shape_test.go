@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // testCatalog is ALL_TAB_COLS of
@@ -16,7 +16,7 @@ import (
 // as the live database returns it.
 func testCatalog() catalogRows {
 	return catalogRows{
-		DBName: "FREE", LogMode: "ARCHIVELOG", SuppMin: "YES", CDB: true, User: "C##SNOOK", Container: "CDB$ROOT", ConID: 1, Charset: "AL32UTF8",
+		DBName: "FREE", LogMode: "ARCHIVELOG", SuppMin: "YES", CDB: true, User: "C##ARTIO", Container: "CDB$ROOT", ConID: 1, Charset: "AL32UTF8",
 		SessionPrivs: []string{"CREATE SESSION", "LOGMINING", "SELECT ANY TRANSACTION", "SET CONTAINER"}, LogMinerExec: true,
 		PDB: &pdbRow{Name: "FREEPDB1", ConID: 3, OpenMode: "READ WRITE"},
 		Table: tableRows{Found: true, Kind: "TABLE", ObjectID: 100,

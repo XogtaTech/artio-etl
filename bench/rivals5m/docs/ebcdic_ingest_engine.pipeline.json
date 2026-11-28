@@ -2,7 +2,7 @@
   "version": "1.7",
   "pipeline": {
     "name": "r5m_ebcdic_ingest_engine",
-    "description": "Second stage of the Artio EBCDIC pipeline. snook-extract (unload -copybook) has decoded the 5M fixed-length CP037 records to Parquet; the Parquet is registered as the Iceberg table lake.bench.txn_extract (scripts/rivals5m_run.sh, TestRivals5mRegister). This document casts dates and decimals and writes the same target as ebcdic_ingest.pipeline.json (the single-stage Cobrix document).",
+    "description": "Second stage of the Artio EBCDIC pipeline. artio-extract (unload -copybook) has decoded the 5M fixed-length CP037 records to Parquet; the Parquet is registered as the Iceberg table lake.bench.txn_extract (scripts/rivals5m_run.sh, TestRivals5mRegister). This document casts dates and decimals and writes the same target as ebcdic_ingest.pipeline.json (the single-stage Cobrix document).",
     "blocks": [
       {
         "name": "df_txn",

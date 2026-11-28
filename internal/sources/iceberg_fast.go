@@ -50,9 +50,9 @@ import (
 	iceio "github.com/apache/iceberg-go/io"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/predicate"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/predicate"
 )
 
 // rowGroupsSkipped counts the row groups pruned by their statistics, for the
@@ -60,13 +60,13 @@ import (
 var rowGroupsSkipped atomic.Int64
 
 // pagePrune switches page-level pruning (pqpages.go); the row-group pruning
-// and the whole-group read remain when it is off. SNOOK_PQ_PAGE_PRUNE=0 for
+// and the whole-group read remain when it is off. ARTIO_PQ_PAGE_PRUNE=0 for
 // A/B measurement against the same files.
-var pagePrune = os.Getenv("SNOOK_PQ_PAGE_PRUNE") != "0"
+var pagePrune = os.Getenv("ARTIO_PQ_PAGE_PRUNE") != "0"
 
-// scanStats, with SNOOK_PQ_STATS=1, prints what the scan skipped and the bytes
+// scanStats, with ARTIO_PQ_STATS=1, prints what the scan skipped and the bytes
 // it asked of the files when it finishes.
-var scanStats = os.Getenv("SNOOK_PQ_STATS") == "1"
+var scanStats = os.Getenv("ARTIO_PQ_STATS") == "1"
 
 // bytesRead counts the bytes read from data files while scanStats is on.
 var bytesRead atomic.Int64
@@ -90,14 +90,14 @@ func (c countingFile) ReadAt(p []byte, off int64) (int, error) {
 // faster (fewer hand-offs, less per-batch overhead) and cost memory in
 // proportion; 131072 is iceberg-go's own default. A variable only so a test
 // can make batches smaller than a row group.
-var fastBatchRows = envInt("SNOOK_FAST_BATCH_ROWS", 1<<17)
+var fastBatchRows = envInt("ARTIO_FAST_BATCH_ROWS", 1<<17)
 
 // fastKeepBatchRows is the batch for a read told which rows to keep
 // (ReadOptions.Keep): such a read decodes little per batch, so a smaller
 // batch bounds the rows in flight at half for little cost. Measured on
 // everything at 50M (fourteenth round): 131,072 rows 20.2 GB at 1,622 ms,
 // 65,536 11.0 GB at 1,825 ms, 32,768 10.1 GB at 2,476 ms.
-var fastKeepBatchRows = envInt("SNOOK_FAST_KEEP_BATCH_ROWS", 1<<16)
+var fastKeepBatchRows = envInt("ARTIO_FAST_KEEP_BATCH_ROWS", 1<<16)
 
 const (
 	// fastAhead is how many decoded batches of one row group may be waiting
@@ -128,22 +128,22 @@ var (
 	// every row; with that read cut to the kept rows, one measured level on
 	// time across eight shapes at 50M on 48 threads and held explode_agg at
 	// 5.2 GB against 8.4, scalar_wide at 49 against 55 (fourteenth round).
-	fastInflightPer = envInt("SNOOK_FAST_INFLIGHT", 1)
-	fastAhead       = envInt("SNOOK_FAST_AHEAD", 4)
+	fastInflightPer = envInt("ARTIO_FAST_INFLIGHT", 1)
+	fastAhead       = envInt("ARTIO_FAST_AHEAD", 4)
 	// fastDecodeAhead is how many batches a direct column decoder may run
 	// ahead of its unit's main loop. The main loop takes an in-flight place
 	// per batch; the decoders do not, so this is what bounds them, and at
 	// one each a unit holds at most two batches of its direct columns that
 	// the gate has not counted (fourteenth round; it was fastAhead, four).
-	fastDecodeAhead = envInt("SNOOK_FAST_DECODE_AHEAD", 1)
+	fastDecodeAhead = envInt("ARTIO_FAST_DECODE_AHEAD", 1)
 	// fastUnitsAlive is the units a scan keeps alive at once, as a fraction
 	// of the threads: the order channel's capacity, so this many wait their
 	// turn with their readers open and their first batches decoded. Half the
 	// threads; the thirteenth round found a quarter enough to fill them.
-	fastUnitsAlive   = envInt("SNOOK_FAST_UNITS", 0)
-	fastChan         = envInt("SNOOK_FAST_CHAN", 3)
-	fastInitialUnits = envInt("SNOOK_FAST_INIT", initialUnitsFor(runtime.GOMAXPROCS(0)))
-	fastStarveEvery  = envInt("SNOOK_FAST_STARVE", fastStarveEveryDefault)
+	fastUnitsAlive   = envInt("ARTIO_FAST_UNITS", 0)
+	fastChan         = envInt("ARTIO_FAST_CHAN", 3)
+	fastInitialUnits = envInt("ARTIO_FAST_INIT", initialUnitsFor(runtime.GOMAXPROCS(0)))
+	fastStarveEvery  = envInt("ARTIO_FAST_STARVE", fastStarveEveryDefault)
 )
 
 // initialUnitsFor is the row groups admitted before any starvation: two on a
@@ -167,9 +167,9 @@ func envInt(name string, def int) int {
 
 // directStrings switches the direct string decode (pqstrings.go); the Arrow
 // path remains for comparison.
-var lateScan = os.Getenv("SNOOK_PQ_LATE") != "0"
+var lateScan = os.Getenv("ARTIO_PQ_LATE") != "0"
 
-var directStrings = os.Getenv("SNOOK_PQ_DIRECT_STRINGS") != "0"
+var directStrings = os.Getenv("ARTIO_PQ_DIRECT_STRINGS") != "0"
 
 // fastScan is the state shared by every unit of one read.
 type fastScan struct {
@@ -325,7 +325,7 @@ func (s *fastScan) stream(ctx context.Context) frame.Stream {
 		if scanStats {
 			rg0, pg0, b0 := rowGroupsSkipped.Load(), pagesSkipped.Load(), bytesRead.Load()
 			defer func() {
-				fmt.Fprintf(os.Stderr, "snook pq stats: rowGroupsSkipped=%d pagesSkipped=%d bytesRead=%d\n",
+				fmt.Fprintf(os.Stderr, "artio pq stats: rowGroupsSkipped=%d pagesSkipped=%d bytesRead=%d\n",
 					rowGroupsSkipped.Load()-rg0, pagesSkipped.Load()-pg0, bytesRead.Load()-b0)
 			}()
 		}
@@ -1302,7 +1302,7 @@ func (s *fastScan) mayMatch(n predicate.FilterNode, rg *metadata.RowGroupMetaDat
 // read should go through iceberg-go entirely: the reader is switched off, or
 // the projection holds a type this reader does not decode.
 func newFastScan(tbl *icetable.Table, scan *icetable.Scan, cols []contract.Column, opt ReadOptions) (*fastScan, error) {
-	if os.Getenv("SNOOK_ICEBERG_FASTSCAN") == "0" {
+	if os.Getenv("ARTIO_ICEBERG_FASTSCAN") == "0" {
 		return nil, nil
 	}
 	proj, err := scan.Projection()

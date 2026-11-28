@@ -28,7 +28,7 @@
       {
         "name": "load_date",
         "type": "date",
-        "description": "Supplied by Raaga job additional metadata"
+        "description": "Supplied by Artio Orchestra job additional metadata"
       }
     ],
     "blocks": [

@@ -26,8 +26,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/xogtatech/snook-etl/internal/decimal"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // operandNumber coerces a numeric operand the way Spark's arithmetic does:

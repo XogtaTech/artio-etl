@@ -33,11 +33,11 @@ type Offset interface {
 
 // Watermark is how an offset travels in an Iceberg snapshot summary, in the
 // properties the rest of the estate already reads as a source watermark
-// (snook-load's LatestWatermark: newest snapshot first, value opaque). The
+// (artio-load's LatestWatermark: newest snapshot first, value opaque). The
 // column is "cdc:<driver>" and the value is the offset's Payload.
 const (
-	WatermarkColumnProp = "snook-load.watermark-column"
-	WatermarkValueProp  = "snook-load.watermark-value"
+	WatermarkColumnProp = "artio-load.watermark-column"
+	WatermarkValueProp  = "artio-load.watermark-value"
 	WatermarkPrefix     = "cdc:"
 )
 

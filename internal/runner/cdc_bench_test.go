@@ -18,12 +18,12 @@ import (
 
 // The throughput and latency measurement behind the numbers in the report. It
 // runs the real binary as a subprocess so its resident memory is the
-// process's, and is off unless SNOOK_CDC_BENCH=1:
+// process's, and is off unless ARTIO_CDC_BENCH=1:
 //
-//	SNOOK_CDC_BENCH=1 SNOOK_CDC_PG_URL=... go test ./internal/runner -run LiveBench -v
+//	ARTIO_CDC_BENCH=1 ARTIO_CDC_PG_URL=... go test ./internal/runner -run LiveBench -v
 func TestLiveBenchThroughputAndLatency(t *testing.T) {
-	if os.Getenv("SNOOK_CDC_BENCH") != "1" {
-		t.Skip("SNOOK_CDC_BENCH is not 1")
+	if os.Getenv("ARTIO_CDC_BENCH") != "1" {
+		t.Skip("ARTIO_CDC_BENCH is not 1")
 	}
 	for _, strategy := range []string{"copy-on-write", "merge-on-read"} {
 		t.Run(strategy, func(t *testing.T) { benchOnce(t, strategy) })
@@ -92,7 +92,7 @@ func benchOnce(t *testing.T, strategy string) {
 		// Copy-on-write rewrites the files its keys live in and keeps the old
 		// ones until snapshots expire, so a burst of a thousand commits writes
 		// gigabytes; it is run only when asked for.
-		if strategy == "copy-on-write" && phase.every == 0 && os.Getenv("SNOOK_CDC_BENCH_COW_BURST") != "1" {
+		if strategy == "copy-on-write" && phase.every == 0 && os.Getenv("ARTIO_CDC_BENCH_COW_BURST") != "1" {
 			continue
 		}
 		e := newLive(t, "cdc_bench")

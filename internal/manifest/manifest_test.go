@@ -9,9 +9,9 @@ import (
 
 	"github.com/xeipuuv/gojsonschema"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/runner"
-	"github.com/xogtatech/snook-etl/internal/targets"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/runner"
+	"github.com/xogtatech/artio-etl/internal/targets"
 )
 
 // The schema is the contract the control-plane API and the UI are written

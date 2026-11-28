@@ -17,7 +17,7 @@ import (
 	icetable "github.com/apache/iceberg-go/table"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // The fifth round's generated inputs, one step per R5M_GEN value:
@@ -25,8 +25,8 @@ import (
 //	R5M_GEN=scd2  R5M_DIR=/tmp/rivals5m/lake-scd2  R5M_ROWS=5000000   two Iceberg tables
 //	R5M_GEN=pg    R5M_PG=postgres://bench:bench@localhost:54329/bench R5M_ROWS=5000000
 //
-// (The events/customers lake is the fourth round's: SNOOK_GAPS_ROWS=5000000
-// SNOOK_GAPS_DIR=/tmp/rivals5m SNOOK_GAPS_SHAPES=none go test ./internal/runner
+// (The events/customers lake is the fourth round's: ARTIO_GAPS_ROWS=5000000
+// ARTIO_GAPS_DIR=/tmp/rivals5m ARTIO_GAPS_SHAPES=none go test ./internal/runner
 // -run GapsFunction. The EBCDIC file is cmd/ebcdicgen.)
 func TestRivals5mData(t *testing.T) {
 	gen := os.Getenv("R5M_GEN")

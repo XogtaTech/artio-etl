@@ -8,7 +8,7 @@
  */
 
 :root {
-  /* One palette with the ingestion tool. These are Snook's values under this
+  /* One palette with the ingestion tool. These are Artio Ingest's values under this
      tool's variable names, so the two read as one product without 1,400 lines
      of rules being rewritten to match. Change them here and the whole editor
      follows. */
@@ -492,15 +492,15 @@ table.grid tbody tr:hover {
 /* The mark, coloured the same way it is in the ingestion tool: the fish takes
    the accent and the stream a cooler relative of it, so the logo is one object
    in both products and in both themes rather than two exported files that
-   drift. Kept in step with snook-ui/src/styles/snook.css. */
+   drift. Kept in step with artio-ingest-ui/src/styles/artio.css. */
 :root {
   --accent: var(--blue-600);
   --canvas: var(--card);
   --brand-body: var(--accent);
   --brand-stream: color-mix(in srgb, var(--accent) 45%, #17b2c9);
 }
-.snook-mark .snook-body path { fill: var(--brand-body); }
-.snook-mark .snook-fin { fill: color-mix(in srgb, var(--brand-body) 72%, var(--brand-stream)); }
-.snook-mark .snook-packets rect { fill: var(--brand-stream); }
-.snook-mark .snook-eye { fill: var(--canvas); }
-.snook-mark .snook-stream path { stroke: var(--brand-stream); }
+.artio-mark .artio-body path { fill: var(--brand-body); }
+.artio-mark .artio-fin { fill: color-mix(in srgb, var(--brand-body) 72%, var(--brand-stream)); }
+.artio-mark .artio-packets rect { fill: var(--brand-stream); }
+.artio-mark .artio-eye { fill: var(--canvas); }
+.artio-mark .artio-stream path { stroke: var(--brand-stream); }

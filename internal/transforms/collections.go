@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // listElems materialises every element of a list cell. False for a null cell

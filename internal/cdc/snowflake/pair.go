@@ -4,8 +4,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // changeRow is one row of a CHANGES result: the table's columns and the three

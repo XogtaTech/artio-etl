@@ -4,11 +4,11 @@ This **unauthenticated loopback development API is not a production public API**
 It binds to `127.0.0.1`. Do not expose it through a public reverse proxy, port
 forward, or shared machine without a separate authenticated security boundary.
 Local processes are trusted. Host/Origin checks mitigate browser attacks; they
-are not user authentication. Snook authentication is not used or changed.
+are not user authentication. Artio Ingest authentication is not used or changed.
 
 Run the existing control-plane script with `--pipelines`, optionally
-`--snook-etl`, `--port`, and the new `--git-settings` argument. Git settings default
-to the current user's `.snooketl/remote.json` in their home directory. Direct
+`--artio-etl`, `--port`, and the new `--git-settings` argument. Git settings default
+to the current user's `.artio-etl/remote.json` in their home directory. Direct
 script execution and namespace-package imports are both supported. Only the
 Python standard library is required.
 
@@ -140,7 +140,7 @@ Error bodies use a static `detail` unless returning engine validation findings:
 ### Provider behavior and concurrency limits
 
 - Push writes the configured target branch. PR mode uses a deterministic
-  `snooketl/<filename-slug>-<full-SHA256>` branch derived from the original filename
+  `artio-etl/<filename-slug>-<full-SHA256>` branch derived from the original filename
   **and target branch**, avoiding collisions between similar sanitized names.
 - Missing PR branches are created from the target. Creation statuses and ref
   existence are checked explicitly, including a concurrent branch creator;
@@ -198,7 +198,7 @@ signs people in and forwards to it. An oauth2-proxy or Pomerium sidecar can
 reach `127.0.0.1` and passes the signed-in identity's groups on in
 `X-Forwarded-Groups`. In that arrangement:
 
-    SNOOKETL_ADMIN_GROUP=etl-admins
+    ARTIO_ETL_ADMIN_GROUP=etl-admins
 
 names the group that may change the git remote. Everybody else may still list,
 open, save and publish pipelines, and may read the remote — an author
@@ -218,15 +218,15 @@ work, because the whole header value is compared as well as each part, but a
 list containing one cannot be represented.
 
 The rest of the estate does its own authentication rather than relying on a
-proxy: `snook-api` binds a directory or an identity provider itself
-(`snook/docs/AUTHORIZATION.md`), and Raaga verifies a signed token
-(`raaga/docs/AUTHORIZATION.md`). This service is the local one, and the
+proxy: `artio-ingest-api` binds a directory or an identity provider itself
+(`artio/docs/AUTHORIZATION.md`), and Artio Orchestra verifies a signed token
+(`artio-orchestra/docs/AUTHORIZATION.md`). This service is the local one, and the
 difference is deliberate rather than an omission.
 
 ### Cross-site mutations
 
 Mutations require a loopback `Host` and refuse a cross-site `Sec-Fetch-Site`.
-`SNOOKETL_ALLOWED_ORIGINS` pins exact origins for a deployment that wants
+`ARTIO_ETL_ALLOWED_ORIGINS` pins exact origins for a deployment that wants
 them; unset accepts any loopback origin, because Vite falls back to the next
 free port when 5173 is taken and pinning two origins by default would break
 the editor the first time another dev server was running.
@@ -254,7 +254,7 @@ over it.
 From the repository root, run the stdlib suite using
 `python -B -m unittest discover -s services/api -p 'test_*.py' -v`, or use package
 imports with `python -B -m unittest services.api.test_remotes services.api.test_control_plane`.
-Set `SNOOK_ETL_TEST_BIN` to an installed local engine executable to enable the
+Set `ARTIO_ETL_TEST_BIN` to an installed local engine executable to enable the
 optional real-validator HTTP integration test. That test validates only; it does
 not execute its JDBC/Iceberg pipeline. All provider connections are mocked.
 

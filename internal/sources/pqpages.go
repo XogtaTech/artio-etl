@@ -34,7 +34,7 @@ import (
 	"github.com/apache/arrow-go/v18/parquet/file"
 	"github.com/apache/arrow-go/v18/parquet/metadata"
 
-	"github.com/xogtatech/snook-etl/internal/predicate"
+	"github.com/xogtatech/artio-etl/internal/predicate"
 )
 
 // pagesSkipped counts the column pages (one per column, per page) that

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // TestGapsProjectionCost reads a function shape's source once into memory and
@@ -17,11 +17,11 @@ import (
 // own, in serial, and then the whole block through the parallel stage. It is
 // the profile a scan and a write cannot blur.
 //
-//	SNOOK_GAPS_DIR=/tmp/gaps-proj SNOOK_GAPS_PROJ=scalar_wide go test ./internal/runner/ -run GapsProjectionCost -v -count=1
+//	ARTIO_GAPS_DIR=/tmp/gaps-proj ARTIO_GAPS_PROJ=scalar_wide go test ./internal/runner/ -run GapsProjectionCost -v -count=1
 func TestGapsProjectionCost(t *testing.T) {
-	dir, shape := os.Getenv("SNOOK_GAPS_DIR"), os.Getenv("SNOOK_GAPS_PROJ")
+	dir, shape := os.Getenv("ARTIO_GAPS_DIR"), os.Getenv("ARTIO_GAPS_PROJ")
 	if dir == "" || shape == "" {
-		t.Skip("set SNOOK_GAPS_DIR and SNOOK_GAPS_PROJ (a function shape over a lake the round built)")
+		t.Skip("set ARTIO_GAPS_DIR and ARTIO_GAPS_PROJ (a function shape over a lake the round built)")
 	}
 	var doc *contract.Document
 	for _, s := range fnShapes(1000000) {

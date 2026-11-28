@@ -3,7 +3,7 @@ package transforms
 import (
 	"strconv"
 
-	"github.com/xogtatech/snook-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/decimal"
 )
 
 // roundFloatFast rounds a double to scale places (0 to 17) on the digits of its

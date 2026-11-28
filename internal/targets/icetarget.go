@@ -9,15 +9,15 @@ import (
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // The Iceberg target: a frame committed to a table through a catalog.
 //
 // The engine's first design stopped at landed files, leaving the commit to
-// snook-load. That still holds for a file target. A catalog target commits
+// artio-load. That still holds for a file target. A catalog target commits
 // here, because the historized merge (ADR 0002) is this engine's and nobody
 // else's: closing a key's open version when a tracked column changes is a
 // question about the incoming frame and the table together, and only the

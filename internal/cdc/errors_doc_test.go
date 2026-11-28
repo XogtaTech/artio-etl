@@ -13,7 +13,7 @@ import (
 // drift from errors.go again. To rewrite the block after changing a code or a
 // meaning:
 //
-//	SNOOK_REGEN_CDC_DOC=1 go test ./internal/cdc -run TestDocCatalogueMatches
+//	ARTIO_REGEN_CDC_DOC=1 go test ./internal/cdc -run TestDocCatalogueMatches
 const (
 	docBegin = "<!-- cdc-codes:begin (generated from internal/cdc/errors.go; see errors_doc_test.go) -->"
 	docEnd   = "<!-- cdc-codes:end -->"
@@ -45,7 +45,7 @@ func TestDocCatalogueMatches(t *testing.T) {
 	if have == want {
 		return
 	}
-	if os.Getenv("SNOOK_REGEN_CDC_DOC") != "" {
+	if os.Getenv("ARTIO_REGEN_CDC_DOC") != "" {
 		out := doc[:i+len(docBegin)+1] + want + doc[j:]
 		if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
 			t.Fatal(err)
@@ -64,7 +64,7 @@ func TestDocCatalogueMatches(t *testing.T) {
 		}
 		if h != w {
 			t.Fatalf("docs/CDC.md's error catalogue differs from internal/cdc/errors.go at line %d of the block:\n doc: %s\ncode: %s\n"+
-				"regenerate with: SNOOK_REGEN_CDC_DOC=1 go test ./internal/cdc -run TestDocCatalogueMatches", k+1, h, w)
+				"regenerate with: ARTIO_REGEN_CDC_DOC=1 go test ./internal/cdc -run TestDocCatalogueMatches", k+1, h, w)
 		}
 	}
 }

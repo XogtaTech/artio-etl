@@ -3,7 +3,7 @@ package sources
 import (
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 func TestAFilterOnAnAliasBindsTheSourceColumn(t *testing.T) {

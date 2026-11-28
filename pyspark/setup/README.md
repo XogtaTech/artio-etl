@@ -1,9 +1,9 @@
 # pyspark/setup/
 
-> **After the integration into snooketl.** `engine` install, `doctor.py` and the
+> **After the integration into artio-etl.** `engine` install, `doctor.py` and the
 > Spark/Iceberg build scripts are current: paths resolve the repository's own
 > `schemas/` and `examples/`, and the engine reads the same pipeline schema as
-> `snook-etl`. The control-plane half is **not ported**: `e2e.sh`, the `api`
+> `artio-etl`. The control-plane half is **not ported**: `e2e.sh`, the `api`
 > role, the compose file's `api` service and the UI build were written for the
 > archive's `services/api/src` and `ui/`, which were deleted from `pyspark/`
 > because the repository's top-level `services/` and `ui/` are the maintained

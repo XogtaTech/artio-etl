@@ -11,22 +11,22 @@ import (
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 // A merge's data files are written by the parallel writers (mergewrite.go) and
 // committed by path. This proves the table that results is the one iceberg-go's
-// own writer lands (SNOOK_ICEBERG_FASTWRITE=0), for each encoding, resident and
+// own writer lands (ARTIO_ICEBERG_FASTWRITE=0), for each encoding, resident and
 // streamed, with the properties a commit carries, and that the direct path is
 // what ran.
 
 func fastMergeOutcome(t *testing.T, fast bool, run func(t *testing.T) []string) ([]string, int64) {
 	t.Helper()
 	if fast {
-		t.Setenv("SNOOK_ICEBERG_FASTWRITE", "1")
+		t.Setenv("ARTIO_ICEBERG_FASTWRITE", "1")
 	} else {
-		t.Setenv("SNOOK_ICEBERG_FASTWRITE", "0")
+		t.Setenv("ARTIO_ICEBERG_FASTWRITE", "0")
 	}
 	before := fastMergeCommits.Load()
 	got := run(t)
@@ -81,16 +81,16 @@ func TestTheDirectMergeWriteLandsWhatIcebergGoLands(t *testing.T) {
 			tbl = reload(t, cat)
 			if _, err := MergeIceberg(ctx, tbl, frameOf(t, big()), MergeSpec{
 				Keys: []string{"cust_id"}, Strategy: tc.enc, Retention: RetainNothing,
-				SnapshotProps: iceberg.Properties{"snook.test": "snap"},
-				TableProps:    iceberg.Properties{"snook.test.table": "tbl"},
+				SnapshotProps: iceberg.Properties{"artio.test": "snap"},
+				TableProps:    iceberg.Properties{"artio.test.table": "tbl"},
 			}); err != nil {
 				t.Fatal(err)
 			}
 			tbl = reload(t, cat)
-			if got := tbl.Properties()["snook.test.table"]; got != "tbl" {
+			if got := tbl.Properties()["artio.test.table"]; got != "tbl" {
 				t.Fatalf("table property = %q", got)
 			}
-			if got := tbl.CurrentSnapshot().Summary.Properties["snook.test"]; got != "snap" {
+			if got := tbl.CurrentSnapshot().Summary.Properties["artio.test"]; got != "snap" {
 				t.Fatalf("snapshot property = %q", got)
 			}
 			return contents(t, tbl)

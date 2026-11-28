@@ -1,6 +1,6 @@
 package transforms
 
-import "github.com/xogtatech/snook-etl/internal/frame"
+import "github.com/xogtatech/artio-etl/internal/frame"
 
 // Kernels over lists of strings that answer a list or one element of it. They
 // read the owner's offsets and element array directly and write the answer's

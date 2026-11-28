@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // perCell is the definition of a column evaluation: Apply on every row.
@@ -227,7 +227,7 @@ func TestEvalColumnMatchesApply(t *testing.T) {
 		}
 		for _, o := range owners {
 			for _, args := range argSets {
-				if path := os.Getenv("SNOOK_TRACE"); path != "" {
+				if path := os.Getenv("ARTIO_TRACE"); path != "" {
 					_ = os.WriteFile(path, []byte(fmt.Sprintf("%s(%s%s)\n", fn, o.name, argText(args))), 0o644)
 				}
 				ownerField := o.f

@@ -1,4 +1,4 @@
-"""Raaga evidence stays transport-neutral and reuses native lineage."""
+"""Artio Orchestra evidence stays transport-neutral and reuses native lineage."""
 
 import hashlib
 import json
@@ -13,14 +13,14 @@ pytest.importorskip(
 )
 
 from etl_engine.errors import ErrorCode, RuntimeExecutionError, ValidationError
-from etl_engine.governance import RaagaContext, load_context, write_evidence
+from etl_engine.governance import ArtioOrchestraContext, load_context, write_evidence
 from etl_engine.interpreter.execute import ExecutionResult, StageResult
 from etl_engine.lineage import LineageContext
 from etl_engine.manifest import RunContext, build_manifest
 from etl_engine.models import parse_pipeline
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-SNOOK_ROOT = Path(__file__).resolve().parents[3]
+ARTIO_ROOT = Path(__file__).resolve().parents[3]
 RUN_ID = "01924f1e-6d7b-7c3a-9f21-6b1f2c3d4e5f"
 START = datetime(2026, 8, 1, 10, 0, tzinfo=timezone.utc)
 END = START + timedelta(minutes=1)
@@ -28,13 +28,13 @@ END = START + timedelta(minutes=1)
 
 def pipeline():
     document = json.loads(
-        (SNOOK_ROOT / "examples/customer_dim_load.pipeline.json").read_text()
+        (ARTIO_ROOT / "examples/customer_dim_load.pipeline.json").read_text()
     )
     return parse_pipeline(document)
 
 
-def raaga_context() -> RaagaContext:
-    return RaagaContext(
+def artio_orchestra_context() -> ArtioOrchestraContext:
+    return ArtioOrchestraContext(
         tenant_id="xogta",
         project_id="finance",
         dataset_id="gold.customer_dim",
@@ -83,7 +83,7 @@ def test_success_bundle_contains_api_ready_governance_and_native_lineage(tmp_pat
 
     bundle = write_evidence(
         output,
-        raaga_context(),
+        artio_orchestra_context(),
         pipeline(),
         successful_manifest(),
         LineageContext(repository="https://bitbucket.org/xogtatech/pipelines"),
@@ -122,7 +122,7 @@ def test_failed_run_produces_failure_evidence_but_no_dataset_version(tmp_path: P
         started_at=START, finished_at=END,
     )
 
-    bundle = write_evidence(tmp_path / "evidence.json", raaga_context(), pipeline(), manifest)
+    bundle = write_evidence(tmp_path / "evidence.json", artio_orchestra_context(), pipeline(), manifest)
 
     event = bundle["evidence_events"][0]
     assert bundle["dataset_versions"] == []
@@ -132,7 +132,7 @@ def test_failed_run_produces_failure_evidence_but_no_dataset_version(tmp_path: P
     assert bundle["openlineage_events"][-1]["eventType"] == "FAIL"
 
 
-def test_context_loader_requires_raaga_audit_identity(tmp_path: Path) -> None:
+def test_context_loader_requires_artio_orchestra_audit_identity(tmp_path: Path) -> None:
     path = tmp_path / "context.json"
     path.write_text(json.dumps({"tenant_id": "xogta"}))
 
@@ -141,4 +141,4 @@ def test_context_loader_requires_raaga_audit_identity(tmp_path: Path) -> None:
     except ValueError as error:
         assert "identity_audit_handle" in str(error)
     else:
-        raise AssertionError("incomplete Raaga context was accepted")
+        raise AssertionError("incomplete Artio Orchestra context was accepted")

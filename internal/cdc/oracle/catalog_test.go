@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // loadRecorded reads the dictionary rows recorded from a live Oracle Free 23ai
-// (TestLiveReadCatalogAndRecord with SNOOK_CDC_ORACLE_RECORD=testdata).
+// (TestLiveReadCatalogAndRecord with ARTIO_CDC_ORACLE_RECORD=testdata).
 func loadRecorded(t *testing.T) catalogRows {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/free23_catalog.json")
@@ -25,7 +25,7 @@ func loadRecorded(t *testing.T) catalogRows {
 }
 
 func recordedReq() requirements {
-	return requirements{Owner: "C##SNOOKCDC", Table: "CAT_T", PDB: "FREEPDB1", Declared: map[string]string{"id": "bigint", "customer": "string"}}
+	return requirements{Owner: "C##ARTIOCDC", Table: "CAT_T", PDB: "FREEPDB1", Declared: map[string]string{"id": "bigint", "customer": "string"}}
 }
 
 func TestRecordedDatabasePassesEveryCheck(t *testing.T) {
@@ -68,7 +68,7 @@ func TestEveryPrerequisiteIsRefusedWithTheStatementThatFixesIt(t *testing.T) {
 			[]string{"ALTER DATABASE ADD SUPPLEMENTAL LOG DATA;"}},
 		"implicit minimal logging is enough": {func(c *catalogRows, r *requirements) { c.SuppMin = "IMPLICIT" }, "", nil},
 		"table logs nothing": {func(c *catalogRows, r *requirements) { c.Table.LogGroups = nil }, cdc.ErrSupplementalLogging,
-			[]string{"ALTER TABLE C##SNOOKCDC.CAT_T ADD SUPPLEMENTAL LOG DATA (ALL) COLUMNS"}},
+			[]string{"ALTER TABLE C##ARTIOCDC.CAT_T ADD SUPPLEMENTAL LOG DATA (ALL) COLUMNS"}},
 		"table logs the key only": {func(c *catalogRows, r *requirements) { c.Table.LogGroups = []string{"PRIMARY KEY LOGGING"} }, cdc.ErrSupplementalLogging,
 			[]string{"Primary key logging is on", "ADD SUPPLEMENTAL LOG DATA (ALL) COLUMNS"}},
 		"database logs every column": {func(c *catalogRows, r *requirements) { c.Table.LogGroups = nil; c.SuppAll = true }, "", nil},
@@ -91,13 +91,13 @@ func TestEveryPrerequisiteIsRefusedWithTheStatementThatFixesIt(t *testing.T) {
 		"a table in root of a container database": {func(c *catalogRows, r *requirements) { r.PDB = ""; c.PDB = nil }, "", nil},
 		"non-container database":                  {func(c *catalogRows, r *requirements) { c.CDB = false; c.Container = "ORCL"; c.PDB = nil; r.PDB = "" }, "", nil},
 		"table missing": {func(c *catalogRows, r *requirements) { c.Table = tableRows{} }, cdc.ErrTableNotFound,
-			[]string{"C##SNOOKCDC.CAT_T", "GRANT SELECT ON"}},
+			[]string{"C##ARTIOCDC.CAT_T", "GRANT SELECT ON"}},
 		"table is a view":    {func(c *catalogRows, r *requirements) { c.Table.Kind = "VIEW" }, cdc.ErrTableNotFound, []string{"is a view, not a table"}},
 		"table is temporary": {func(c *catalogRows, r *requirements) { c.Table.Temporary = true }, cdc.ErrTableNotFound, []string{"temporary"}},
 		"cannot select the table": {func(c *catalogRows, r *requirements) { c.Table.SelectDenied = 942 }, cdc.ErrPrivilege,
-			[]string{"ORA-00942", "GRANT SELECT ON C##SNOOKCDC.CAT_T TO "}},
+			[]string{"ORA-00942", "GRANT SELECT ON C##ARTIOCDC.CAT_T TO "}},
 		"cannot flash the table back": {func(c *catalogRows, r *requirements) { c.Table.FlashbackDenied = 1031 }, cdc.ErrPrivilege,
-			[]string{"as of an SCN", "GRANT FLASHBACK ON C##SNOOKCDC.CAT_T TO "}},
+			[]string{"as of an SCN", "GRANT FLASHBACK ON C##ARTIOCDC.CAT_T TO "}},
 		"no key":                          {func(c *catalogRows, r *requirements) { c.Table.PK = nil }, cdc.ErrNoKey, []string{"no primary key"}},
 		"no key but the target names one": {func(c *catalogRows, r *requirements) { c.Table.PK = nil; r.Keys = []string{"customer"} }, "", nil},
 		"a merge key that is no column":   {func(c *catalogRows, r *requirements) { r.Keys = []string{"nope"} }, cdc.ErrColumnNotFound, []string{`"nope"`}},

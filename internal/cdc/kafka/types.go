@@ -1,6 +1,6 @@
 package kafka
 
-import "github.com/xogtatech/snook-etl/internal/frame"
+import "github.com/xogtatech/artio-etl/internal/frame"
 
 // frameStream is frame.Stream, named here so the connector's Snapshot reads
 // as the interface's does.

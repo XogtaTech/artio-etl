@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // outputLines is every data line of every file a run landed under dir, sorted,
@@ -92,8 +92,8 @@ func TestAWindowBlockOverIcebergGivesOneAnswerHoweverItIsRead(t *testing.T) {
 		env  map[string]string
 	}{
 		{"two-pass", nil},
-		{"one-pass", map[string]string{"SNOOK_NO_TWOPASS": "1"}},
-		{"iceberg-go", map[string]string{"SNOOK_ICEBERG_FASTSCAN": "0"}},
+		{"one-pass", map[string]string{"ARTIO_NO_TWOPASS": "1"}},
+		{"iceberg-go", map[string]string{"ARTIO_ICEBERG_FASTSCAN": "0"}},
 	}
 	for name, doc := range shapes {
 		for _, keep := range []bool{true, false} {
@@ -107,7 +107,7 @@ func TestAWindowBlockOverIcebergGivesOneAnswerHoweverItIsRead(t *testing.T) {
 			t.Run(sub, func(t *testing.T) {
 				var base []string
 				for i, m := range modes {
-					for _, k := range []string{"SNOOK_NO_TWOPASS", "SNOOK_ICEBERG_FASTSCAN"} {
+					for _, k := range []string{"ARTIO_NO_TWOPASS", "ARTIO_ICEBERG_FASTSCAN"} {
 						t.Setenv(k, m.env[k])
 					}
 					out := t.TempDir()
@@ -177,7 +177,7 @@ func TestAWindowBlockKeepsItsInputOrderOnlyWhenAsked(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFnTables(t, cats, n)
-	t.Setenv("SNOOK_NO_TWOPASS", "1")
+	t.Setenv("ARTIO_NO_TWOPASS", "1")
 	run := func(doc *contract.Document) []string {
 		t.Helper()
 		out := t.TempDir()

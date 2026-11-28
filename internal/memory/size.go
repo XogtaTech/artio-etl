@@ -3,7 +3,7 @@ package memory
 import (
 	"unsafe"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // ValueSize is what one materialised cell costs in the row view.

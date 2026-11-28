@@ -3,8 +3,8 @@ package runner
 import (
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/guards"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/guards"
 )
 
 func TestATargetsOverwriteFilterIsExpandedFromTheParameters(t *testing.T) {

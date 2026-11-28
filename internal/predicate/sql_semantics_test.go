@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 func evalOn(t *testing.T, expr string, names []string, row ...frame.Value) (bool, error) {

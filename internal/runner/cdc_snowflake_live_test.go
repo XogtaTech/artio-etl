@@ -10,7 +10,7 @@ package runner
 // passed once. Treat the first run as a test of the driver, not only of a
 // change.
 //
-// They skip unless SNOOK_CDC_SNOWFLAKE_DSN is set to the engine's own
+// They skip unless ARTIO_CDC_SNOWFLAKE_DSN is set to the engine's own
 // Snowflake connection URL (the form a connections file holds):
 //
 //	snowflake://USER:PASSWORD@ACCOUNT.snowflakecomputing.com/DATABASE/SCHEMA?warehouse=WH&role=ROLE
@@ -24,9 +24,9 @@ package runner
 // minutes. Expect a few credits at most; a trial account's credit covers
 // hundreds of runs.
 //
-//	SNOOK_CDC_SNOWFLAKE_DSN='snowflake://...' go test ./internal/runner -run LiveSnowflake -v -timeout 40m
+//	ARTIO_CDC_SNOWFLAKE_DSN='snowflake://...' go test ./internal/runner -run LiveSnowflake -v -timeout 40m
 //
-// The tests that use a separate process (kill -9) build the snook-etl binary.
+// The tests that use a separate process (kill -9) build the artio-etl binary.
 // The Iceberg catalog is written under t.TempDir().
 
 import (
@@ -47,9 +47,9 @@ import (
 
 	_ "github.com/snowflakedb/gosnowflake"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 type sfLive struct {
@@ -65,9 +65,9 @@ type sfLive struct {
 
 func newSFLive(t *testing.T, table string) *sfLive {
 	t.Helper()
-	u := os.Getenv("SNOOK_CDC_SNOWFLAKE_DSN")
+	u := os.Getenv("ARTIO_CDC_SNOWFLAKE_DSN")
 	if u == "" {
-		t.Skip("SNOOK_CDC_SNOWFLAKE_DSN is not set (no Snowflake account: this suite has not been run)")
+		t.Skip("ARTIO_CDC_SNOWFLAKE_DSN is not set (no Snowflake account: this suite has not been run)")
 	}
 	native, err := sources.SnowflakeDSN(contract.Connection{URL: u})
 	if err != nil {
@@ -75,11 +75,11 @@ func newSFLive(t *testing.T, table string) *sfLive {
 	}
 	pu, err := url.Parse(u)
 	if err != nil {
-		t.Fatal("SNOOK_CDC_SNOWFLAKE_DSN is not a URL")
+		t.Fatal("ARTIO_CDC_SNOWFLAKE_DSN is not a URL")
 	}
 	parts := strings.Split(strings.Trim(pu.Path, "/"), "/")
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		t.Fatal("SNOOK_CDC_SNOWFLAKE_DSN needs /DATABASE/SCHEMA in its path")
+		t.Fatal("ARTIO_CDC_SNOWFLAKE_DSN needs /DATABASE/SCHEMA in its path")
 	}
 	db, err := sql.Open("snowflake", native)
 	if err != nil {

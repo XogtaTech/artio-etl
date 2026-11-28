@@ -10,13 +10,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/XogtaTech/snook-secrets"
+	"github.com/XogtaTech/artio-secrets"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/guards"
-	"github.com/xogtatech/snook-etl/internal/runner"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/guards"
+	"github.com/xogtatech/artio-etl/internal/runner"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 type cdcFlags struct {
@@ -32,7 +32,7 @@ type cdcFlags struct {
 // whose blocks read a change log.
 func runCDC(cmd string, doc *contract.Document, f cdcFlags) {
 	if !doc.HasCDC() {
-		fatal(cdc.ErrNoCDCBlock, fmt.Sprintf("%s: the document has no cdc block; `snook-etl run` is the command for it", cmd))
+		fatal(cdc.ErrNoCDCBlock, fmt.Sprintf("%s: the document has no cdc block; `artio-etl run` is the command for it", cmd))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

@@ -17,12 +17,12 @@ from etl_engine.interpreter.plan import build_plan
 from etl_engine.models import parse_pipeline
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-SNOOK_ROOT = Path(__file__).resolve().parents[3]
+ARTIO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def document():
     return json.loads(
-        (SNOOK_ROOT / "examples/customer_dim_load.pipeline.json").read_text()
+        (ARTIO_ROOT / "examples/customer_dim_load.pipeline.json").read_text()
     )
 
 

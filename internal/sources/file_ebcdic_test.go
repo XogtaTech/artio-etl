@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // The EBCDIC file source against the benchmark generator's records: zoned
@@ -36,7 +36,7 @@ func generated(t *testing.T) (dir string, expected [][]string) {
 			return
 		}
 		bin := filepath.Join(genDir, "ebcdicgen")
-		build := exec.Command("go", "build", "-o", bin, "github.com/xogtatech/snook-etl/cmd/ebcdicgen")
+		build := exec.Command("go", "build", "-o", bin, "github.com/xogtatech/artio-etl/cmd/ebcdicgen")
 		if out, err := build.CombinedOutput(); err != nil {
 			genErr = &exec.ExitError{Stderr: out}
 			return

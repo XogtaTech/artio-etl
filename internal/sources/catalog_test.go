@@ -2,7 +2,7 @@ package sources
 
 import (
 	"context"
-	"github.com/XogtaTech/snook-secrets"
+	"github.com/XogtaTech/artio-secrets"
 	"strings"
 	"testing"
 

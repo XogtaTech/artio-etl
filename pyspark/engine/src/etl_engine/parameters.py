@@ -2,7 +2,7 @@
 
 Two separate jobs live here.
 
-**Parsing** turns the JSON object Raaga supplies into typed values, rejecting
+**Parsing** turns the JSON object Artio Orchestra supplies into typed values, rejecting
 anything ambiguous. `true` is not an integer even though Python says
 `isinstance(True, int)`; a decimal arrives as a string because a JSON number has
 already lost precision by the time it reaches us; a timestamp without an offset

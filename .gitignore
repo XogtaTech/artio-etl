@@ -10,7 +10,7 @@ ui/dist/
 __pycache__/
 .bench-venv/
 /conformance
-/snook-etl
+/artio-etl
 pyspark/.venv/
 .engine-diff/
 *.test

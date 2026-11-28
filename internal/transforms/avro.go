@@ -22,7 +22,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 type avroField struct {

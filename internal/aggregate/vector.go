@@ -60,8 +60,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/xogtatech/snook-etl/internal/decimal"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // partitionsPerWorker is how many hash partitions the many-groups division

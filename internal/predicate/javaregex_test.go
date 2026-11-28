@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // javaValidEngineRefuses are the patterns Spark (java.util.regex) answers and

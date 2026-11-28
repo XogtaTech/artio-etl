@@ -33,7 +33,7 @@ class HttpTests(unittest.TestCase):
         self.settings_path = self.root / "remote.json"
         self.settings = remotes.Settings(str(self.settings_path))
         args = SimpleNamespace(pipelines=str(self.root), git_settings=str(self.settings_path),
-                               snook_etl="snook-etl", connections=None, manifests=None)
+                               artio_etl="artio-etl", connections=None, manifests=None)
         self.logs = io.StringIO()
         for patcher in (patch.object(api, "ARGS", args), patch.object(api.sys, "stderr", self.logs),
                         patch.dict(os.environ, {"ETL_GIT_TOKEN": SECRET}),
@@ -364,7 +364,7 @@ class HttpTests(unittest.TestCase):
         self.validator.stop()
         self.configured()
         def engine(command, **kwargs):
-            self.assertEqual(command[:3], ["snook-etl", "validate", "--file"])
+            self.assertEqual(command[:3], ["artio-etl", "validate", "--file"])
             self.assertEqual(json.loads(Path(command[3]).read_bytes()), json.loads(RAW))
             self.assertEqual(kwargs["timeout"], 120)
             return subprocess.CompletedProcess(command, 1, "INVALID: test finding", "")
@@ -375,10 +375,10 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(result["errors"][0]["code"], "INVALID")
         publish.assert_not_called()
 
-    @unittest.skipUnless(os.environ.get("SNOOK_ETL_TEST_BIN"), "optional local snook-etl validator integration")
+    @unittest.skipUnless(os.environ.get("ARTIO_ETL_TEST_BIN"), "optional local artio-etl validator integration")
     def test_real_engine_accepts_saved_snapshot_and_rejects_invalid_document(self):
         self.validator.stop()
-        api.ARGS.snook_etl = os.environ["SNOOK_ETL_TEST_BIN"]
+        api.ARGS.artio_etl = os.environ["ARTIO_ETL_TEST_BIN"]
         document = {"version": "1.0", "pipeline": {"name": "offline_validation", "blocks": [
             {"name": "rows", "source": {"kind": "jdbc", "connection": "unused", "mode": "table", "table": "example"},
              "columns": [{"name": "id", "type": "bigint", "keep": True}]}], "targets": [
@@ -406,7 +406,7 @@ class AdminGroup(HttpTests):
     This service binds loopback and authenticates nobody, so on a workstation
     every caller is the one person who started it. The deployable shape is a
     proxy on the same host that signs people in and forwards their groups in
-    X-Forwarded-Groups. SNOOKETL_ADMIN_GROUP declares that arrangement exists
+    X-Forwarded-Groups. ARTIO_ETL_ADMIN_GROUP declares that arrangement exists
     and names the group; unset is the workstation case.
     """
 
@@ -416,14 +416,14 @@ class AdminGroup(HttpTests):
         return {"X-Forwarded-Groups": ",".join(groups)} if groups else {}
 
     def test_without_the_variable_the_local_user_administers_their_own_tool(self):
-        os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
+        os.environ.pop("ARTIO_ETL_ADMIN_GROUP", None)
 
         status, _ = self.request("PUT", "/v1/remote", config())
 
         self.assertEqual(status, 200)
 
     def test_a_member_may_change_the_remote(self):
-        os.environ["SNOOKETL_ADMIN_GROUP"] = self.GROUP
+        os.environ["ARTIO_ETL_ADMIN_GROUP"] = self.GROUP
         try:
             status, _ = self.request("PUT", "/v1/remote", config(),
                                      headers=self.as_group(self.GROUP))
@@ -431,10 +431,10 @@ class AdminGroup(HttpTests):
             status, _ = self.request("DELETE", "/v1/remote", headers=self.as_group(self.GROUP))
             self.assertEqual(status, 204)
         finally:
-            os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
+            os.environ.pop("ARTIO_ETL_ADMIN_GROUP", None)
 
     def test_someone_outside_it_may_not(self):
-        os.environ["SNOOKETL_ADMIN_GROUP"] = self.GROUP
+        os.environ["ARTIO_ETL_ADMIN_GROUP"] = self.GROUP
         try:
             for method, body in (("PUT", config()), ("DELETE", None)):
                 status, detail = self.request(method, "/v1/remote", body,
@@ -445,7 +445,7 @@ class AdminGroup(HttpTests):
             status, _ = self.request("PUT", "/v1/remote", config())
             self.assertEqual(status, 403)
         finally:
-            os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
+            os.environ.pop("ARTIO_ETL_ADMIN_GROUP", None)
 
     def test_an_author_may_still_save_and_publish(self):
         """The positive half.
@@ -455,7 +455,7 @@ class AdminGroup(HttpTests):
         pipeline is the work; choosing the repository it publishes to is not.
         """
         self.configured()
-        os.environ["SNOOKETL_ADMIN_GROUP"] = self.GROUP
+        os.environ["ARTIO_ETL_ADMIN_GROUP"] = self.GROUP
         try:
             document = json.loads(self.pipeline.read_text())
             status, _ = self.request(
@@ -464,27 +464,27 @@ class AdminGroup(HttpTests):
                 headers=self.as_group("CN=everyone"))
             self.assertEqual(status, 200)
         finally:
-            os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
+            os.environ.pop("ARTIO_ETL_ADMIN_GROUP", None)
 
     def test_reading_the_remote_is_not_restricted(self):
         """An author publishes to it, so an author has to be able to see it."""
         self.configured()
-        os.environ["SNOOKETL_ADMIN_GROUP"] = self.GROUP
+        os.environ["ARTIO_ETL_ADMIN_GROUP"] = self.GROUP
         try:
             status, body = self.request("GET", "/v1/remote", headers=self.as_group("CN=everyone"))
             self.assertEqual(status, 200)
             self.assertTrue(body.get("configured", True))
         finally:
-            os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
+            os.environ.pop("ARTIO_ETL_ADMIN_GROUP", None)
 
     def test_a_group_matches_regardless_of_case(self):
-        os.environ["SNOOKETL_ADMIN_GROUP"] = "ETL-Admins"
+        os.environ["ARTIO_ETL_ADMIN_GROUP"] = "ETL-Admins"
         try:
             status, _ = self.request("PUT", "/v1/remote", config(),
                                      headers=self.as_group("etl-admins"))
             self.assertEqual(status, 200)
         finally:
-            os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
+            os.environ.pop("ARTIO_ETL_ADMIN_GROUP", None)
 
     def test_a_lone_distinguished_name_still_matches(self):
         """The header is comma separated and a DN contains commas.
@@ -496,13 +496,13 @@ class AdminGroup(HttpTests):
         documented as unsupported rather than guessed at.
         """
         dn = "CN=etl-admins,OU=Groups,DC=corp,DC=example"
-        os.environ["SNOOKETL_ADMIN_GROUP"] = "CN=etl-admins, OU=Groups, DC=corp, DC=example"
+        os.environ["ARTIO_ETL_ADMIN_GROUP"] = "CN=etl-admins, OU=Groups, DC=corp, DC=example"
         try:
             status, _ = self.request("PUT", "/v1/remote", config(),
                                      headers=self.as_group(dn))
             self.assertEqual(status, 200)
         finally:
-            os.environ.pop("SNOOKETL_ADMIN_GROUP", None)
+            os.environ.pop("ARTIO_ETL_ADMIN_GROUP", None)
 
 
 class CsrfSurface(HttpTests):
@@ -537,14 +537,14 @@ class CsrfSurface(HttpTests):
         self.assertEqual(status, 200)
 
     def test_a_deployment_can_pin_exact_origins(self):
-        os.environ["SNOOKETL_ALLOWED_ORIGINS"] = "https://etl.corp.example"
+        os.environ["ARTIO_ETL_ALLOWED_ORIGINS"] = "https://etl.corp.example"
         try:
             self.assertEqual(self.request("PUT", "/v1/remote", config(),
                              headers={"Origin": "https://etl.corp.example"})[0], 200)
             self.assertEqual(self.request("PUT", "/v1/remote", config(),
                              headers={"Origin": "http://localhost:5173"})[0], 403)
         finally:
-            os.environ.pop("SNOOKETL_ALLOWED_ORIGINS", None)
+            os.environ.pop("ARTIO_ETL_ALLOWED_ORIGINS", None)
 
     def test_a_cross_origin_preflight_does_not_succeed(self):
         """The defence a browser actually runs into.

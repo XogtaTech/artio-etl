@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/transforms"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/transforms"
 )
 
 // current_timestamp is the instant the run began, not the instant the process

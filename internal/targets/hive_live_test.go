@@ -13,7 +13,7 @@ package targets
 //
 //	cd deploy/hive-test
 //	docker-compose up -d postgres && ./seed.sh && docker-compose up -d metastore
-//	SNOOK_HIVE_TEST_URI=thrift://127.0.0.1:9083 go test ./internal/targets/ -run Hive
+//	ARTIO_HIVE_TEST_URI=thrift://127.0.0.1:9083 go test ./internal/targets/ -run Hive
 
 import (
 	"context"
@@ -30,16 +30,16 @@ import (
 
 	_ "github.com/apache/iceberg-go/catalog/hive"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 func hiveCatalog(t *testing.T) (icecatalog.Catalog, string) {
 	t.Helper()
-	uri := os.Getenv("SNOOK_HIVE_TEST_URI")
+	uri := os.Getenv("ARTIO_HIVE_TEST_URI")
 	if uri == "" {
-		t.Skip("SNOOK_HIVE_TEST_URI is not set; see deploy/hive-test/README.md")
+		t.Skip("ARTIO_HIVE_TEST_URI is not set; see deploy/hive-test/README.md")
 	}
-	warehouse := os.Getenv("SNOOK_HIVE_TEST_WAREHOUSE")
+	warehouse := os.Getenv("ARTIO_HIVE_TEST_WAREHOUSE")
 	if warehouse == "" {
 		abs, err := filepath.Abs("../../deploy/hive-test/warehouse")
 		if err != nil {
@@ -57,7 +57,7 @@ func hiveCatalog(t *testing.T) (icecatalog.Catalog, string) {
 
 	// A namespace per run, so a failed run never poisons the next one and two
 	// runs at once do not collide.
-	ns := fmt.Sprintf("snook_write_%d", time.Now().UnixNano())
+	ns := fmt.Sprintf("artio_write_%d", time.Now().UnixNano())
 	if err := cat.CreateNamespace(ctx, icetable.Identifier{ns}, iceberg.Properties{}); err != nil &&
 		!errors.Is(err, icecatalog.ErrNamespaceAlreadyExists) {
 		t.Fatalf("create the namespace: %v", err)

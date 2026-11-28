@@ -17,9 +17,9 @@ import (
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/quality"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/quality"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // The gaps analysis: the daily shapes, end to end through Run, on this
@@ -36,29 +36,29 @@ import (
 // what each cost. scripts/duckdb_gaps.py runs the same five over the same
 // Parquet files, and the two together are the gap.
 //
-// It runs only when SNOOK_GAPS_ROWS is set, because at a useful size it takes
-// a minute and a few gigabytes. SNOOK_GAPS_DIR keeps the warehouse and the
+// It runs only when ARTIO_GAPS_ROWS is set, because at a useful size it takes
+// a minute and a few gigabytes. ARTIO_GAPS_DIR keeps the warehouse and the
 // profiles where the DuckDB half and pprof can find them; without it a temp
 // directory is used and removed.
 //
-//	SNOOK_GAPS_ROWS=5000000 SNOOK_GAPS_DIR=/tmp/gaps go test ./internal/runner/ -run Gaps -v -count=1 -timeout 30m
+//	ARTIO_GAPS_ROWS=5000000 ARTIO_GAPS_DIR=/tmp/gaps go test ./internal/runner/ -run Gaps -v -count=1 -timeout 30m
 func TestGapsThroughTheRunner(t *testing.T) {
-	rowsEnv := os.Getenv("SNOOK_GAPS_ROWS")
+	rowsEnv := os.Getenv("ARTIO_GAPS_ROWS")
 	if rowsEnv == "" {
-		t.Skip("set SNOOK_GAPS_ROWS to run the gaps analysis")
+		t.Skip("set ARTIO_GAPS_ROWS to run the gaps analysis")
 	}
 	n, err := strconv.Atoi(rowsEnv)
 	if err != nil || n < 1 {
-		t.Fatalf("SNOOK_GAPS_ROWS=%q is not a row count", rowsEnv)
+		t.Fatalf("ARTIO_GAPS_ROWS=%q is not a row count", rowsEnv)
 	}
-	dir := os.Getenv("SNOOK_GAPS_DIR")
+	dir := os.Getenv("ARTIO_GAPS_DIR")
 	if dir == "" {
 		dir = t.TempDir()
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writers, _ := strconv.Atoi(os.Getenv("SNOOK_GAPS_WRITERS"))
+	writers, _ := strconv.Atoi(os.Getenv("ARTIO_GAPS_WRITERS"))
 
 	lake := filepath.Join(dir, "lake")
 	if err := os.MkdirAll(lake, 0o755); err != nil {
@@ -229,10 +229,10 @@ func writeGapsTable(
 ) {
 	t.Helper()
 	ctx := context.Background()
-	// SNOOK_GAPS_TARGET_BYTES lowers write.target-file-size-bytes so a small
+	// ARTIO_GAPS_TARGET_BYTES lowers write.target-file-size-bytes so a small
 	// lake rolls to several data files, as a 50M-row lake does at the default.
 	var createOpts []icecatalog.CreateTableOpt
-	if v := os.Getenv("SNOOK_GAPS_TARGET_BYTES"); v != "" {
+	if v := os.Getenv("ARTIO_GAPS_TARGET_BYTES"); v != "" {
 		createOpts = append(createOpts, icecatalog.WithProperties(iceberg.Properties{"write.target-file-size-bytes": v}))
 	}
 	tbl, err := cat.CreateTable(ctx, icetable.Identifier{"bench", name}, schema, createOpts...)

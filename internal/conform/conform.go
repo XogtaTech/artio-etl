@@ -39,8 +39,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/decimal"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // FloatDigits is the significant-digit tolerance applied to approximate

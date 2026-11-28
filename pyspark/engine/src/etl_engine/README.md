@@ -1,6 +1,6 @@
 # etl_engine (package root)
 
-The engine package. `main.py` is the entrypoint (`python -m etl_engine.main --pipeline <name> --ref <git-ref>`), invoked by Raaga with run parameters from the job's additional metadata.
+The engine package. `main.py` is the entrypoint (`python -m etl_engine.main --pipeline <name> --ref <git-ref>`), invoked by Artio Orchestra with run parameters from the job's additional metadata.
 
 Modules map to the run lifecycle (see engine/README.md and docs/SPEC.md §6):
 

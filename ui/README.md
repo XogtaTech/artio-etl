@@ -1,6 +1,6 @@
 # ui/
 
-**React + Vite** web app — the design surface. Follows the xogtatech house design system used by Palate and Raaga (sidebar shell with active-pill nav, "BY XOGTATECH" brand block, eyebrow+title headers, small-caps labels, white rounded cards, blue primary buttons, system-driven light/dark theme).
+**React + Vite** web app — the design surface. Follows the xogtatech house design system used by Palate and Artio Orchestra (sidebar shell with active-pill nav, "BY XOGTATECH" brand block, eyebrow+title headers, small-caps labels, white rounded cards, blue primary buttons, system-driven light/dark theme).
 
 The UI produces and consumes **pipeline JSON** exclusively — it never talks to Spark directly. Save writes a local pipeline file through the control-plane API; **Save does not publish to Git**. Loading re-renders valid JSON back onto the canvas (round-trip fidelity is a hard requirement).
 
@@ -16,7 +16,7 @@ Layout:
   can. Built from the documents themselves, so a pipeline that has never run
   appears. Dataset names come from `src/state/lineage.ts`, which mirrors the
   engine's `internal/lineage` and is pinned to it by goldens emitted from
-  `snook-etl lineage --dir` — if the two ever disagree the graph quietly splits
+  `artio-etl lineage --dir` — if the two ever disagree the graph quietly splits
   into disconnected halves, so a test fails instead.
 - `src/state/` — canvas/pipeline state and JSON (de)serialization against `schemas/pipeline.schema.json`
 - `src/screens/` — one module per screen, assembled by the shell

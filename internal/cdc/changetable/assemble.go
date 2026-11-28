@@ -4,8 +4,8 @@ import (
 	"hash/fnv"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // changeRow is one row of the change table as read: where it sits, what it

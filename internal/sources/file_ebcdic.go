@@ -6,7 +6,7 @@ package sources
 //	 "path": "txn.dat", "layout": {"kind": "copybook", "ref": "layouts/txn.cpy"}}
 //
 // The PySpark engine reads this through Cobrix; this reads it through
-// snook-decode, the converter the estate's extract tool already runs, and
+// artio-decode, the converter the estate's extract tool already runs, and
 // hands its columns straight to the frame without a Parquet file in between.
 //
 // What the contract fixes, and where this follows the PySpark engine
@@ -37,20 +37,20 @@ package sources
 //     column.
 //
 // A record that does not decode stops the run (READ_FAILED, naming the
-// record). snook-decode can skip such a record and count it, but the PySpark
+// record). artio-decode can skip such a record and count it, but the PySpark
 // engine's audited option set does not include on_record_error, so a document
 // cannot ask for it here either: on_record_error stays refused. Skipping is
 // instead a run-level choice of the caller (ReadOptions.Skip, runner
 // Options.SkipBadRecords, the CLI's --skip-bad-records), outside the document,
 // and the count lands on the run result (SkipLog). Only a record that fails to
 // decode is skipped; a framing error (a partial record, an unreadable RDW)
-// still fails the run, as snook-decode's own skip does.
+// still fails the run, as artio-decode's own skip does.
 //
 // How it decodes. Fixed-width records of a flat layout take
-// parquetw.FlatPlan.DecodeBlock, snook-decode's column-at-a-time decoder: a
+// parquetw.FlatPlan.DecodeBlock, artio-decode's column-at-a-time decoder: a
 // block of whole records in, typed Arrow columns out, no Parquet involved.
 // Anything that path declines (an invalid digit in a block, a variable-length
-// framing, a layout it does not cover) goes through snook-decode's
+// framing, a layout it does not cover) goes through artio-decode's
 // record-at-a-time writer with a Transform hook that captures each batch it
 // would have written and writes zero rows to a discarded sink instead. That
 // fallback does the same decoding and error rules, but pays for the Arrow
@@ -74,8 +74,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/XogtaTech/snook-decode/config"
-	"github.com/XogtaTech/snook-decode/parquetw"
+	"github.com/XogtaTech/artio-decode/config"
+	"github.com/XogtaTech/artio-decode/parquetw"
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/parquet/compress"
@@ -83,10 +83,10 @@ import (
 	"github.com/xogtatech/gomainframe/encoding"
 	"github.com/xogtatech/gomainframe/reader"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/decimal"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/predicate"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/predicate"
 )
 
 // ebcdicOptions are the reader options an ebcdic source may set: Cobrix's own
@@ -658,7 +658,7 @@ func (p *ebcdicPlan) decode(j *ebcdicJob, sc *parquetw.Scratch) (*frame.Frame, b
 		// The column-at-a-time path cannot say which record of a block was bad:
 		// it declines the whole block (ok false) on the first invalid cell. A
 		// block it declines is replayed record by record below, which is how
-		// snook-extract does it too, and which isolates exactly the bad record.
+		// artio-extract does it too, and which isolates exactly the bad record.
 		if rec, ok := p.flat.DecodeBlock(j.buf, j.n, sc); ok {
 			batches = []arrow.RecordBatch{rec}
 		}

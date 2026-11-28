@@ -4,8 +4,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 // WindowTop is a block's window answers when every one of them is row_number

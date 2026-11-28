@@ -3,7 +3,7 @@ package runner
 import (
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // A stream nobody ranges over never returns, so the cursor behind it stays

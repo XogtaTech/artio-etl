@@ -30,7 +30,7 @@ func TestRunPrintsTheSkippedRecordCount(t *testing.T) {
 	cli := buildCLI(t)
 	root := t.TempDir()
 	gen := filepath.Join(root, "ebcdicgen")
-	if out, err := exec.Command("go", "build", "-o", gen, "github.com/xogtatech/snook-etl/cmd/ebcdicgen").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", gen, "github.com/xogtatech/artio-etl/cmd/ebcdicgen").CombinedOutput(); err != nil {
 		t.Skipf("cannot build the generator: %s", out)
 	}
 	for _, d := range []string{"landing", "repo/layouts", "repo/docs"} {

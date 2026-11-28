@@ -3,7 +3,7 @@ package aggregate
 import (
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // The banking case, end to end through the accumulator: a hundred thousand

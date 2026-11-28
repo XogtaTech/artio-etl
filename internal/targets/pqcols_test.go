@@ -11,7 +11,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/parquet/file"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // mixedFixture is rows of every flat kind the writer wraps or builds, with
@@ -115,7 +115,7 @@ func writeParquetWith(t *testing.T, parallel bool, f *frame.Frame, batch int) []
 // page index and footer, byte for byte, across several row groups of several
 // batches each.
 func TestParallelColumnsWriteTheSerialFile(t *testing.T) {
-	t.Setenv("SNOOK_PQ_ROW_GROUP_BYTES", itoa(1<<20))
+	t.Setenv("ARTIO_PQ_ROW_GROUP_BYTES", itoa(1<<20))
 	f := mixedFixture(t, 60_000)
 	serial := writeParquetWith(t, false, f, 7_000)
 	parallel := writeParquetWith(t, true, f, 7_000)
@@ -235,7 +235,7 @@ func TestWrappedTextWritesTheBuiltFile(t *testing.T) {
 // list, page boundaries that fall at different rows (the batch sizes differ),
 // which is what the tail-page flush at each group's end has to get right.
 func TestSinkOwningLargeWritesWritesTheSameBytes(t *testing.T) {
-	t.Setenv("SNOOK_PQ_ROW_GROUP_BYTES", itoa(1<<20))
+	t.Setenv("ARTIO_PQ_ROW_GROUP_BYTES", itoa(1<<20))
 	f := mixedFixture(t, 50_000)
 	for _, batch := range []int{1_000, 4_096, 7_000, 50_000} {
 		serial := writeParquetWith(t, false, f, batch)

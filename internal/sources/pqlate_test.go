@@ -4,7 +4,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // Late materialisation keeps exactly the rows iceberg-go's reader and the
@@ -36,9 +36,9 @@ func TestLateMaterialisationMatchesIcebergGo(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("SNOOK_ICEBERG_FASTSCAN", "0")
+			t.Setenv("ARTIO_ICEBERG_FASTSCAN", "0")
 			want := fastRows(t, cats, cols, c.filters)
-			t.Setenv("SNOOK_ICEBERG_FASTSCAN", "")
+			t.Setenv("ARTIO_ICEBERG_FASTSCAN", "")
 			for _, late := range []bool{true, false} {
 				was := lateScan
 				lateScan = late

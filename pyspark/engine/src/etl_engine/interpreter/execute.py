@@ -534,7 +534,7 @@ def _execute_join(
                 frame = left.join(right, on=list(join.using), how=JOIN_HOW[join.type])
                 if join.type not in LEFT_ONLY_JOINS:
                     # Spark puts the USING keys first. The contract (and the
-                    # engine's own static column model, and snook-etl) is the
+                    # engine's own static column model, and artio-etl) is the
                     # left input's columns in their order, then the right's
                     # non-key columns: the order a positional write sees.
                     keys = set(join.using)

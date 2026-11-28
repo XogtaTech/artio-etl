@@ -408,7 +408,7 @@ class CdcSource:
     """A table read as a log of changes (contract 1.9).
 
     Only the identity is modelled. Everything else (slots, offsets, snapshot
-    modes, ...) belongs to the resident stream under `snook-etl serve`, and this
+    modes, ...) belongs to the resident stream under `artio-etl serve`, and this
     engine refuses the block before it would read any of it
     (CDC_REQUIRES_SERVE).
     """

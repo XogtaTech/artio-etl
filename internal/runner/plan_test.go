@@ -7,10 +7,10 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/guards"
-	"github.com/xogtatech/snook-etl/internal/quality"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/guards"
+	"github.com/xogtatech/artio-etl/internal/quality"
 )
 
 func cols(names ...string) []contract.Column {

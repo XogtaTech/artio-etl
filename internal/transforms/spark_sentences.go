@@ -24,7 +24,7 @@ import (
 	"unicode"
 	"unicode/utf16"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 //go:embed breakdata/sentence.bin

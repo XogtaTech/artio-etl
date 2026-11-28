@@ -106,7 +106,7 @@ to surface.
 ## Level 1 — unit, no databases
 
 ```bash
-cd ~/Desktop/XogtaTech/snooketl
+cd ~/Desktop/XogtaTech/artio-etl
 go test ./...
 ```
 
@@ -122,11 +122,11 @@ Requires the e2e stack's containers (`src-postgres`, `src-mysql`) to be up.
 ```bash
 ~/Desktop/xogtatech-e2e/stack.sh status     # containers should be up
 bash <<'SH'
-SNOOK_ETL=./snook-etl
+ARTIO_ETL=./artio-etl
 W=~/Desktop/xogtatech-e2e/live/work
 for t in inner:3 left:5 right:5 full:7 semi:3 anti:2 cross:25 passthrough:3; do
   name="join_${t%%:*}"; want="${t##*:}"
-  got=$("$SNOOK_ETL" run --file "$W/$name.pipeline.json" \
+  got=$("$ARTIO_ETL" run --file "$W/$name.pipeline.json" \
         --connections-file "$W/connections.json" \
         --warehouse /tmp/gowarehouse \
       | python3 -c "import json,sys; print(json.load(sys.stdin)['nodeRowCounts']['df_j'])")
@@ -147,7 +147,7 @@ The strongest check, and the one to add next: run the same document through both
 engines and compare outputs rather than counts.
 
 ```
-snook-etl run --file p.json --format jsonl --warehouse /tmp/go-out
+artio-etl run --file p.json --format jsonl --warehouse /tmp/go-out
 <pyspark engine> run --file p.json ...   # then export the target to jsonl
 ```
 

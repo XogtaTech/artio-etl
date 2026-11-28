@@ -8,7 +8,7 @@ the document format moved to 1.11.
 The two registries in that directory are not interchangeable:
 
 * `transform-registry.json` is generated from the Go engine's own function
-  table (scripts/gen_ui_registry.py). It lists what snook-etl executes, which
+  table (scripts/gen_ui_registry.py). It lists what artio-etl executes, which
   is what the editor offers, so a document that passes it runs on both engines.
 * `transform-registry.spark.json` is harvested from Spark's own catalog. It is
   the right vocabulary for *this* engine, which hands any registered name to

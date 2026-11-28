@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 func mustFailWith(t *testing.T, code, expr string, names []string, row ...frame.Value) *EvalError {
@@ -98,7 +98,7 @@ func TestRefusedAtCompile(t *testing.T) {
 		"s LIKE 'a!b' ESCAPE '!'":                 "ESC_IN_THE_MIDDLE",
 		"s LIKE 'a!' ESCAPE '!'":                  "ESC_AT_THE_END",
 		"(a IS DISTINCT FROM b) = true":           "conditions",
-		"__snook_distinct(a, b)":                  "reserved",
+		"__artio_distinct(a, b)":                  "reserved",
 		"upper(a IS DISTINCT FROM b) = 'x'":       "conditions",
 	} {
 		_, err := Compile(expr)

@@ -2,17 +2,17 @@
 
     python3 services/api/control_plane.py --pipelines <dir> [--port 8000]
                                           [--connections <connections.json>]
-                                          [--manifests <dir>] [--snook-etl <bin>]
+                                          [--manifests <dir>] [--artio-etl <bin>]
                                           [--git-settings <remote.json>]
 
 The editor's contract, exactly: GET /v1/pipelines lists every
 *.pipeline.json in the directory with the SHA of its bytes; GET
 /v1/pipelines/<path> returns one with its document; PUT /v1/pipelines/<path>
 takes {document, expectedCommitSha} and writes the file when the SHA still
-matches (409 with the current SHA when it does not, 422 with snook-etl's
+matches (409 with the current SHA when it does not, 422 with artio-etl's
 findings when the document is not valid). /v1/connections comes from the
 connections file the pipelines run with, minus every credential;
-/v1/runs lists the manifests snook-etl wrote. The directory remains the
+/v1/runs lists the manifests artio-etl wrote. The directory remains the
 source of saved pipeline truth; /v1/remote configures explicit publishing
 of a saved snapshot to public GitHub or Bitbucket Cloud. This unauthenticated
 loopback service is for local development, not a production public API.
@@ -28,6 +28,18 @@ import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
+# Before release this product was called Snook ETL and its variables were
+# SNOOKETL_* or SNOOK_*. Each one without its ARTIO_ETL_* or ARTIO_* successor
+# is copied across here, before anything reads the environment, with a warning.
+for _name, _value in list(os.environ.items()):
+    for _old, _new in (("SNOOKETL_", "ARTIO_ETL_"), ("SNOOK_", "ARTIO_")):
+        if _name.startswith(_old):
+            _target = _new + _name[len(_old):]
+            if _target not in os.environ:
+                os.environ[_target] = _value
+                print(f"warning: {_name} is deprecated and will be removed; set {_target} instead", file=sys.stderr)
+            break
+
 if __package__:
     from . import remotes
 else:
@@ -41,14 +53,14 @@ ARGS = None
 #
 # This service binds 127.0.0.1 and has no authentication of its own, so on a
 # workstation there is one caller — the person who started it — and they are
-# the administrator. That is the same position snook-api takes for
-# SNOOK_AUTH=none, and for the same reason: roles divide a shared deployment,
+# the administrator. That is the same position artio-ingest-api takes for
+# ARTIO_AUTH=none, and for the same reason: roles divide a shared deployment,
 # and this is the un-shared one.
 #
 # It is also deployable, in one shape: something on the same host that
 # authenticates and forwards. An oauth2-proxy or Pomerium sidecar can reach
 # 127.0.0.1 and passes the signed-in identity's groups on in
-# X-Forwarded-Groups. Where that is the arrangement, SNOOKETL_ADMIN_GROUP says
+# X-Forwarded-Groups. Where that is the arrangement, ARTIO_ETL_ADMIN_GROUP says
 # which group may change the git remote, and everybody else authors pipelines.
 #
 # Setting the variable is what declares that arrangement exists. Unset means
@@ -57,10 +69,10 @@ ARGS = None
 # that puts a proxy in front and does not set it gets the workstation rule for
 # a shared service, which is why the README says to set it in the same breath
 # as the proxy.
-ADMIN_GROUP_ENV = "SNOOKETL_ADMIN_GROUP"
+ADMIN_GROUP_ENV = "ARTIO_ETL_ADMIN_GROUP"
 
-# Browser origins allowed to make a mutation, mirroring snook-api's
-# SNOOK_API_ORIGINS. The default is the Vite dev server, because that is where
+# Browser origins allowed to make a mutation, mirroring artio-ingest-api's
+# ARTIO_API_ORIGINS. The default is the Vite dev server, because that is where
 # the editor is served from and it proxies /v1 here.
 #
 # The check this replaces accepted *any* loopback origin, so a page served by
@@ -75,7 +87,7 @@ ADMIN_GROUP_ENV = "SNOOKETL_ADMIN_GROUP"
 # (test_control_plane.CsrfSurface), because adding a do_OPTIONS handler for
 # some unrelated convenience would remove one of them silently. This
 # allowlist is the third, and the only one an attacker can see.
-ORIGINS_ENV = "SNOOKETL_ALLOWED_ORIGINS"
+ORIGINS_ENV = "ARTIO_ETL_ALLOWED_ORIGINS"
 
 
 def allowed_origins():
@@ -148,12 +160,12 @@ def summary(name):
 
 
 def validate(document):
-    """snook-etl's own verdict on the document, as the editor's 422 body."""
+    """artio-etl's own verdict on the document, as the editor's 422 body."""
     with tempfile.NamedTemporaryFile("w", suffix=".pipeline.json", delete=False) as f:
         json.dump(document, f)
         path = f.name
     try:
-        r = subprocess.run([ARGS.snook_etl, "validate", "--file", path], capture_output=True, text=True, timeout=120)
+        r = subprocess.run([ARGS.artio_etl, "validate", "--file", path], capture_output=True, text=True, timeout=120)
     finally:
         os.unlink(path)
     if r.returncode == 0:
@@ -284,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
             raise remotes.RemoteError(400, "Invalid JSON body.") from None
 
     def _settings(self):
-        return remotes.Settings(getattr(ARGS, "git_settings", os.path.expanduser("~/.snooketl/remote.json")))
+        return remotes.Settings(getattr(ARGS, "git_settings", os.path.expanduser("~/.artio-etl/remote.json")))
 
     def _remote_error(self, error):
         self.close_connection = True
@@ -442,8 +454,8 @@ def main():
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--connections")
     ap.add_argument("--manifests")
-    ap.add_argument("--snook-etl", default=os.path.expanduser("~/.snook/bin/snook-etl"))
-    ap.add_argument("--git-settings", default=os.path.expanduser("~/.snooketl/remote.json"))
+    ap.add_argument("--artio-etl", default=os.path.expanduser("~/.artio/bin/artio-etl"))
+    ap.add_argument("--git-settings", default=os.path.expanduser("~/.artio-etl/remote.json"))
     ARGS = ap.parse_args()
     ARGS.pipelines = os.path.abspath(ARGS.pipelines)
     ThreadingHTTPServer(("127.0.0.1", ARGS.port), Handler).serve_forever()

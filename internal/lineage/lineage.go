@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // Edges is one pipeline's inputs and outputs.

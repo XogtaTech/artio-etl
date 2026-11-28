@@ -26,8 +26,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/xogtatech/snook-etl/internal/decimal"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // patternCache holds compiled regexes keyed by the literal pattern. The

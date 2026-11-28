@@ -17,11 +17,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/aggregate"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/joins"
-	"github.com/xogtatech/snook-etl/internal/sources"
-	"github.com/xogtatech/snook-etl/internal/transforms"
+	"github.com/xogtatech/artio-etl/internal/aggregate"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/joins"
+	"github.com/xogtatech/artio-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/transforms"
 )
 
 // supportedLoadModes are the write modes this engine honours end to end on

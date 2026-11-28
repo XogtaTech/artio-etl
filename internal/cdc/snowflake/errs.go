@@ -8,7 +8,7 @@ import (
 
 	sf "github.com/snowflakedb/gosnowflake"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // failure turns a driver error into one that never carries the connection

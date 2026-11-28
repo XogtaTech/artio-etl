@@ -1,7 +1,7 @@
 # pyspark/ — the PySpark engine
 
 The reference engine for the pipeline document: a generic **PySpark** interpreter
-(Spark 4.2) that reads the same JSON document `snook-etl` runs, with no
+(Spark 4.2) that reads the same JSON document `artio-etl` runs, with no
 per-pipeline code. It was a separate repository (`etl-engine`) until
 commit `0203da0`, brought in here as a subtree so that **one repository holds one
 schema and the same document runs on both engines**. The README at the
@@ -9,7 +9,7 @@ repository root has the picture ("Two engines, one document").
 
 ```
  UI (design)  ──save──▶  Bitbucket (JSON, source of truth)  ──fetch──▶  Engine (execute)
-                                                                        snook-etl  |  pyspark/engine
+                                                                        artio-etl  |  pyspark/engine
 ```
 
 ## Repository map
@@ -19,7 +19,7 @@ repository root has the picture ("Two engines, one document").
 | [`engine/`](engine/) | PySpark interpreter: fetch, validate, plan, execute (`src/etl_engine`, `tests`) |
 | [`setup/`](setup/) | Spark 4.2 and Iceberg build scripts, `doctor.py`, installer, Docker (see its README for what is and is not ported) |
 | [`../docs/pyspark/`](../docs/pyspark/) | The engine's design documents: SPEC, IMPLEMENTATION_BLUEPRINT, COST_CONTROLS, ADRs 0001-0008 |
-| [`../schemas/`](../schemas/) | **The** pipeline schema and registries, shared with `snook-etl` and the UI. There is no copy under `pyspark/` |
+| [`../schemas/`](../schemas/) | **The** pipeline schema and registries, shared with `artio-etl` and the UI. There is no copy under `pyspark/` |
 | [`../examples/`](../examples/) | The sample documents and their dry-run fixtures, shared likewise |
 | [`../scripts/engine_diff.py`](../scripts/engine_diff.py) | Runs a document through both engines and compares the tables row for row |
 
@@ -47,7 +47,7 @@ repository's own and were deleted; the history is in git.
 | Version | Feature | Here |
 |---|---|---|
 | 1.6 | scd2 `deletedFlag`, `deletes: none` | implemented: the column is written `false` on every version; cdc `deleteMode: soft` sets `is_deleted` |
-| 1.6 | scd2 `deletes: operation` | implemented: closes the open version at the delete's `effectiveFrom`, sets `deletedFlag`, opens nothing (the differential compares it with snook-etl) |
+| 1.6 | scd2 `deletes: operation` | implemented: closes the open version at the delete's `effectiveFrom`, sets `deletedFlag`, opens nothing (the differential compares it with artio-etl) |
 | 1.6 | scd2 `deletes: absence` | **refused** `SCD2_DELETES_UNSUPPORTED` |
 | 1.6 | `transform.window` (ranking, navigation, ntile, sum/avg/count/min/max OVER) | implemented, Spark's null ordering and default frames |
 | 1.7 | block `generator` (explode, posexplode, inline, `_outer`) | implemented; generated columns last, `as`, `dropInput`, filters on a generated column after the expansion |
@@ -56,7 +56,7 @@ repository's own and were deleted; the history is in git.
 | 1.7 | aggregate `withinGroup` | **refused** `WITHIN_GROUP_UNSUPPORTED` |
 | 1.7 | overwrite `overwriteFilter` | implemented (`DataFrameWriterV2.overwrite`) |
 | 1.8 | target `guarantees` | implemented: `replayable`, `no-delete-files` from the load; `exact-numbers` from the schema, before the first write |
-| 1.9 | `cdc` source | **refused** `CDC_REQUIRES_SERVE`: a cdc block runs under `snook-etl serve`, not on Spark |
+| 1.9 | `cdc` source | **refused** `CDC_REQUIRES_SERVE`: a cdc block runs under `artio-etl serve`, not on Spark |
 | 1.10 | target `maintenance` | **refused** `MAINTENANCE_NEEDS_CDC` (or with its stream, `CDC_REQUIRES_SERVE`); maintain Iceberg tables with Iceberg's procedures |
 | 1.11 | block `preserveOrder` | accepted, no effect: Spark does not keep input order through a window in either setting |
 
@@ -70,7 +70,7 @@ A generator and a window function in one block are refused on both engines
 - Schema discovery is backend-driven: Cobrix for copybooks/EBCDIC, JDBC/ODBC, via an on-demand Spark driver.
 - Targets: Iceberg/Delta; CDC Iceberg-first; Polaris and Unity Catalog; SCD2 merge built in.
 - No secrets in pipeline JSON: connections are named references resolved by the engine.
-- Raaga orchestrates: run parameters arrive as additional metadata (`${name}`).
+- Artio Orchestra orchestrates: run parameters arrive as additional metadata (`${name}`).
 
 Start with [`../docs/pyspark/SPEC.md`](../docs/pyspark/SPEC.md); implement from
 [`../docs/pyspark/IMPLEMENTATION_BLUEPRINT.md`](../docs/pyspark/IMPLEMENTATION_BLUEPRINT.md).
@@ -97,13 +97,13 @@ differential run when the venv and a JDK are present.
 
 ### Governance bindings
 
-`xogtatech-governance-bindings==1.1.0` (the Raaga evidence file, `--raaga-context`)
+`xogtatech-governance-bindings==1.1.0` (the Artio Orchestra evidence file, `--artio-orchestra-context`)
 is a private package that is on no index and was on no machine this was
 integrated on. It is an optional extra (`pip install .[governance]`); without it
 the engine runs everything else, `etl_engine.governance` raises
 `GovernanceUnavailable` naming the package when evidence is asked for, and
 `engine/tests/test_governance.py` skips with that reason. Nothing stands in for
-its types: the evidence file is Raaga's contract, not ours to guess.
+its types: the evidence file is Artio Orchestra's contract, not ours to guess.
 
 ## Differential testing
 
@@ -111,7 +111,7 @@ its types: the evidence file is Raaga's contract, not ours to guess.
 pyspark/.venv/bin/python scripts/engine_diff.py
 ```
 
-runs 19 documents through `snook-etl run` and through this engine and compares
+runs 19 documents through `artio-etl run` and through this engine and compares
 the output tables row for row. See the script's docstring and
 `scripts/engine_diff_known.json` for what is compared and what is listed.
 

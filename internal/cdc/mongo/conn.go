@@ -18,8 +18,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.mongodb.org/mongo-driver/v2/mongo/readconcern"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // snapshotBatchRows is how many documents one snapshot frame holds.
@@ -150,7 +150,7 @@ func (c *conn) connect(ctx context.Context) (*mongo.Client, error) {
 	if c.client != nil {
 		return c.client, nil
 	}
-	opts := options.Client().ApplyURI(c.uri).SetAppName("snook-etl-cdc").SetServerSelectionTimeout(15 * time.Second)
+	opts := options.Client().ApplyURI(c.uri).SetAppName("artio-etl-cdc").SetServerSelectionTimeout(15 * time.Second)
 	if u, err := url.Parse(c.uri); err == nil && (u.User == nil || u.User.Username() == "") {
 		p := c.cfg.Connection.Properties
 		if user := p["user"]; user != "" {

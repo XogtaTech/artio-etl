@@ -3,7 +3,7 @@ internal/runner/gaps_test.go runs through the Go runner, over the same Parquet
 files, written to Parquet the same way.
 
 Reads the data files of the bench.events and bench.customers tables the Go test
-created under SNOOK_GAPS_DIR/lake (the hadoop catalog's layout keeps a table's
+created under ARTIO_GAPS_DIR/lake (the hadoop catalog's layout keeps a table's
 files under <namespace>/<table>/data), runs each shape as one statement with a
 COPY to Parquet, and prints the time of each. Reading Parquet directly rather
 than through an Iceberg catalog gives DuckDB the lighter end of the comparison;
@@ -23,7 +23,7 @@ import time
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dir", required=True, help="SNOOK_GAPS_DIR of the Go run")
+    parser.add_argument("--dir", required=True, help="ARTIO_GAPS_DIR of the Go run")
     parser.add_argument("--threads", type=int, default=0)
     args = parser.parse_args()
 

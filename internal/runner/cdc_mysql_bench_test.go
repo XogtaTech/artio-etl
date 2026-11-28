@@ -14,12 +14,12 @@ import (
 
 // The MySQL throughput and latency measurement: 1M changes in 1,000-row
 // transactions (400 inserts, 400 updates, 200 deletes), the real binary as a
-// subprocess for its resident memory. Off unless SNOOK_CDC_BENCH=1:
+// subprocess for its resident memory. Off unless ARTIO_CDC_BENCH=1:
 //
-//	SNOOK_CDC_BENCH=1 SNOOK_CDC_MYSQL_URL=... go test ./internal/runner -run LiveMySQLBench -v
+//	ARTIO_CDC_BENCH=1 ARTIO_CDC_MYSQL_URL=... go test ./internal/runner -run LiveMySQLBench -v
 func TestLiveMySQLBenchThroughputAndLatency(t *testing.T) {
-	if os.Getenv("SNOOK_CDC_BENCH") != "1" {
-		t.Skip("SNOOK_CDC_BENCH is not 1")
+	if os.Getenv("ARTIO_CDC_BENCH") != "1" {
+		t.Skip("ARTIO_CDC_BENCH is not 1")
 	}
 	for _, phase := range []struct {
 		name  string

@@ -27,13 +27,13 @@ func rssKB(pid int) int {
 
 // 1M changes (40% inserts, 40% updates, 20% deletes) in transactions of 1000,
 // into an Iceberg cdc target, merge-on-read, through the real binary so the
-// resident memory is the process's. Off unless SNOOK_CDC_BENCH=1.
+// resident memory is the process's. Off unless ARTIO_CDC_BENCH=1.
 func TestLiveBenchThroughputAndLatency(t *testing.T) {
-	if os.Getenv("SNOOK_CDC_BENCH") != "1" {
-		t.Skip("SNOOK_CDC_BENCH is not 1")
+	if os.Getenv("ARTIO_CDC_BENCH") != "1" {
+		t.Skip("ARTIO_CDC_BENCH is not 1")
 	}
 	txs := 1000
-	if n, err := strconv.Atoi(os.Getenv("SNOOK_CDC_BENCH_TXS")); err == nil {
+	if n, err := strconv.Atoi(os.Getenv("ARTIO_CDC_BENCH_TXS")); err == nil {
 		txs = n
 	}
 	e := newLive(t, "bench")

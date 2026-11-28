@@ -13,11 +13,11 @@ package targets
 // resume from the table's offset applies each change once.
 //
 // The offset is recorded three ways: as the estate's own source watermark in
-// every snapshot summary (snook-load.watermark-column "cdc:<driver>" and
-// watermark-value the offset's payload), which is how snook-run and snook-load
+// every snapshot summary (artio-load.watermark-column "cdc:<driver>" and
+// watermark-value the offset's payload), which is how artio-run and artio-load
 // see a CDC position the way they see a SQL watermark; as a table property,
 // which survives a commit that makes no snapshot and is what a restart reads;
-// and under snook.cdc.<block>.offset in the summary for a reader of one table
+// and under artio.cdc.<block>.offset in the summary for a reader of one table
 // holding several blocks.
 
 import (
@@ -32,19 +32,19 @@ import (
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // CDCOffsetProperty is the table property (and snapshot-summary key) that
 // holds a block's committed offset.
-func CDCOffsetProperty(block string) string { return "snook.cdc." + block + ".offset" }
+func CDCOffsetProperty(block string) string { return "artio.cdc." + block + ".offset" }
 
 // CDCSnapshotProperty holds "in-progress" while a block's initial snapshot is
 // being copied and "complete" once its offset is committed.
-func CDCSnapshotProperty(block string) string { return "snook.cdc." + block + ".snapshot" }
+func CDCSnapshotProperty(block string) string { return "artio.cdc." + block + ".snapshot" }
 
 // CDCSink merges change batches into one Iceberg table.
 type CDCSink struct {

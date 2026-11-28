@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // OptHeartbeat is the option that sets how often an idle stream commits its

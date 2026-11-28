@@ -10,14 +10,14 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/XogtaTech/snook-secrets"
+	"github.com/XogtaTech/artio-secrets"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/maintain"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/maintain"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
-const maintainUsage = `snook-etl maintain <document | catalog table> --catalogs-file catalogs.json
+const maintainUsage = `artio-etl maintain <document | catalog table> --catalogs-file catalogs.json
                    [--compact] [--expire] [--target-file-size 128MiB] [--retention 7d] [--keep 3]
                    [--min-delete-files 1] [--dry-run] [--json]
 
@@ -31,7 +31,7 @@ const maintainUsage = `snook-etl maintain <document | catalog table> --catalogs-
   A document maintains the iceberg target of every block; "catalog table" names one
   table (lake dim.customers).`
 
-// runMaintain is `snook-etl maintain`. It parses its own arguments because its
+// runMaintain is `artio-etl maintain`. It parses its own arguments because its
 // positionals and flags interleave (`maintain lake dim.t --compact`), which the
 // shared flag set, built for one positional first, does not allow.
 func runMaintain(args []string) {

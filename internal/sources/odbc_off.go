@@ -15,6 +15,6 @@ const odbcCompiled = false
 func odbcDSN(scheme string, _ *url.URL, _, _ string) (string, string, error) {
 	return "", "", fmt.Errorf(
 		"CONNECTION_UNAVAILABLE: %s:// is read through ODBC, which this build does not include; "+
-			"rebuild with `go build -tags %s ./cmd/snook-etl` (CGO, a unixODBC manager and the database's ODBC driver on the host)",
+			"rebuild with `go build -tags %s ./cmd/artio-etl` (CGO, a unixODBC manager and the database's ODBC driver on the host)",
 		scheme, OdbcTag)
 }

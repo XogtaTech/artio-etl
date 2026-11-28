@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // TestContractCodesAreCatalogued: this package cannot import internal/cdc, so

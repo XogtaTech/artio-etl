@@ -3,7 +3,7 @@ package joins
 import (
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // Joins move values rather than reinterpreting them, so a decimal should cross

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // A fake SQL warehouse: a database/sql driver that answers the statements the

@@ -5,11 +5,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/quality"
-	"github.com/xogtatech/snook-etl/internal/sources"
-	"github.com/xogtatech/snook-etl/internal/targets"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/quality"
+	"github.com/xogtatech/artio-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/targets"
 )
 
 // lakeWithSource makes a hadoop catalog "lake" holding bench.src(id, email)

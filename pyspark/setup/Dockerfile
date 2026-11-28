@@ -31,7 +31,7 @@ RUN pip install --quiet --upgrade pip \
       "fastapi>=0.115" "uvicorn>=0.30" "pydantic>=2"
 
 # The build context is the repository root (`docker build -f pyspark/setup/Dockerfile .`):
-# the schemas and examples are the ones snook-etl reads too, and the engine
+# the schemas and examples are the ones artio-etl reads too, and the engine
 # resolves them as <root>/schemas from where it sits at <root>/pyspark/engine/src.
 COPY schemas/ ./schemas/
 COPY examples/ ./examples/

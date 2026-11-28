@@ -24,24 +24,24 @@ import (
 // use. The harness reads it from the process's stderr beside the RSS that
 // /usr/bin/time reports.
 //
-//	SNOOK_MEMPROFILE=/path/heap.prof snook-etl run pipeline.json
-//	SNOOK_MEMPROFILE_GC=1   collect before each profile: the live heap at the peak, timing perturbed
-//	go tool pprof -sample_index=inuse_space -top snook-etl /path/heap.prof
+//	ARTIO_MEMPROFILE=/path/heap.prof artio-etl run pipeline.json
+//	ARTIO_MEMPROFILE_GC=1   collect before each profile: the live heap at the peak, timing perturbed
+//	go tool pprof -sample_index=inuse_space -top artio-etl /path/heap.prof
 func StartPeakProfile(path string) (stop func()) {
 	if path == "" {
 		return func() {}
 	}
-	// SNOOK_MEMPROFILE_GC=1 collects before writing a profile at a new high of
-	// the heap in use; SNOOK_MEMPROFILE_GC=live collects on every sample, at a
+	// ARTIO_MEMPROFILE_GC=1 collects before writing a profile at a new high of
+	// the heap in use; ARTIO_MEMPROFILE_GC=live collects on every sample, at a
 	// tenth of the rate, and profiles the new highs of the live heap instead:
 	// what the run holds, not what it has not yet collected.
-	mode := os.Getenv("SNOOK_MEMPROFILE_GC")
+	mode := os.Getenv("ARTIO_MEMPROFILE_GC")
 	forceGC := mode != ""
 	liveMode := mode == "live"
-	// SNOOK_MEMTRACE: a line per sample, "ms heapAlloc heapInuse nextGC numGC"
+	// ARTIO_MEMTRACE: a line per sample, "ms heapAlloc heapInuse nextGC numGC"
 	// in bytes, for reading the heap's course against the run's phases.
 	var trace *os.File
-	if tp := os.Getenv("SNOOK_MEMTRACE"); tp != "" {
+	if tp := os.Getenv("ARTIO_MEMTRACE"); tp != "" {
 		trace, _ = os.Create(tp)
 	}
 	t0 := time.Now()
@@ -78,7 +78,7 @@ func StartPeakProfile(path string) (stop func()) {
 		if err != nil {
 			return
 		}
-		// With SNOOK_MEMPROFILE_GC set the profile is of the live heap at the
+		// With ARTIO_MEMPROFILE_GC set the profile is of the live heap at the
 		// peak rather than of the last collection's: a forced collection
 		// first, which perturbs the run's timing and is for diagnosis only.
 		if forceGC && !liveMode {
@@ -114,7 +114,7 @@ func StartPeakProfile(path string) (stop func()) {
 			sample()
 			mu.Lock()
 			defer mu.Unlock()
-			fmt.Fprintf(os.Stderr, "snook-etl: peak heap in use %d MB, runtime sys %d MB, profile %s\n",
+			fmt.Fprintf(os.Stderr, "artio-etl: peak heap in use %d MB, runtime sys %d MB, profile %s\n",
 				peakInuse>>20, peakSys>>20, path)
 			if trace != nil {
 				_ = trace.Close()

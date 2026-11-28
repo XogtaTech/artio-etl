@@ -1,6 +1,6 @@
 package predicate
 
-import "github.com/xogtatech/snook-etl/internal/frame"
+import "github.com/xogtatech/artio-etl/internal/frame"
 
 // KeepRows returns the rows of f that satisfy every expression: over whole
 // columns and a gather when the expressions have that shape, which the daily

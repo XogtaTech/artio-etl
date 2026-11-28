@@ -24,17 +24,17 @@ import (
 
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 // mergeHold is how many bytes of incoming rows a streamed first load may hold
 // before it gives them to the spill and takes the partitioned merge instead.
 // An unbounded run holds up to a gibibyte; a bounded one a quarter of its
 // budget, which leaves the rest to the writers and the commit. Zero never
-// holds. SNOOK_MERGE_HOLD_MB overrides it.
+// holds. ARTIO_MERGE_HOLD_MB overrides it.
 var mergeHold = func(b memory.Budget) int64 {
-	if v := os.Getenv("SNOOK_MERGE_HOLD_MB"); v != "" {
+	if v := os.Getenv("ARTIO_MERGE_HOLD_MB"); v != "" {
 		if mb, err := strconv.ParseInt(v, 10, 64); err == nil {
 			return mb << 20
 		}

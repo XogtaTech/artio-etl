@@ -13,7 +13,7 @@ package targets
 import (
 	"fmt"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // Written records one target's output.

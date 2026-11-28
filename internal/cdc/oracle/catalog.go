@@ -10,7 +10,7 @@ import (
 
 	"github.com/sijms/go-ora/v2/network"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // catalogRows is everything the connector asks the database before it starts,
@@ -160,9 +160,9 @@ func checkEnv(c catalogRows, r requirements) error {
 		return cdc.Errorf(cdc.ErrContainer,
 			"the connection is to the pluggable database %s of the container database %s. This connector mines a container database from CDB$ROOT, with a common user "+
 				"that sees every container's redo and open transactions: connect to the CDB's own service (not %s's), name the pluggable database in the document's \"pdb\" field, "+
-				"and use a common user, e.g. as SYSDBA in CDB$ROOT: CREATE USER C##SNOOK IDENTIFIED BY <password> CONTAINER=ALL; "+
-				"GRANT CREATE SESSION, SET CONTAINER, LOGMINING, SELECT_CATALOG_ROLE, EXECUTE_CATALOG_ROLE, SELECT ANY TRANSACTION, FLASHBACK ANY TABLE, SELECT ANY TABLE TO C##SNOOK CONTAINER=ALL; "+
-				"GRANT EXECUTE ON SYS.DBMS_LOGMNR TO C##SNOOK CONTAINER=ALL",
+				"and use a common user, e.g. as SYSDBA in CDB$ROOT: CREATE USER C##ARTIO IDENTIFIED BY <password> CONTAINER=ALL; "+
+				"GRANT CREATE SESSION, SET CONTAINER, LOGMINING, SELECT_CATALOG_ROLE, EXECUTE_CATALOG_ROLE, SELECT ANY TRANSACTION, FLASHBACK ANY TABLE, SELECT ANY TABLE TO C##ARTIO CONTAINER=ALL; "+
+				"GRANT EXECUTE ON SYS.DBMS_LOGMNR TO C##ARTIO CONTAINER=ALL",
 			c.Container, c.DBName, c.Container)
 	}
 	if r.PDB != "" {

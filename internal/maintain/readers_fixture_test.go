@@ -1,9 +1,9 @@
 package maintain
 
 // Writes the tables the cross-reader check (scripts/maintain_readers.py) reads.
-// Skipped unless SNOOK_MAINTAIN_FIXTURE_DIR names a directory:
+// Skipped unless ARTIO_MAINTAIN_FIXTURE_DIR names a directory:
 //
-//	SNOOK_MAINTAIN_FIXTURE_DIR=/tmp/fx go test ./internal/maintain -run TestWriteReaderFixture -v
+//	ARTIO_MAINTAIN_FIXTURE_DIR=/tmp/fx go test ./internal/maintain -run TestWriteReaderFixture -v
 //	.bench-venv/bin/python scripts/maintain_readers.py /tmp/fx/fixture.json
 //
 // Each table is built through the CDC sink as merge-on-read, so it holds
@@ -25,9 +25,9 @@ import (
 	"github.com/apache/iceberg-go"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/sources"
-	"github.com/xogtatech/snook-etl/internal/targets"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/targets"
 )
 
 type fixtureTable struct {
@@ -87,9 +87,9 @@ func timedScan(t *testing.T, tbl *icetable.Table) (*frame.Frame, int64) {
 }
 
 func TestWriteReaderFixture(t *testing.T) {
-	dir := os.Getenv("SNOOK_MAINTAIN_FIXTURE_DIR")
+	dir := os.Getenv("ARTIO_MAINTAIN_FIXTURE_DIR")
 	if dir == "" {
-		t.Skip("SNOOK_MAINTAIN_FIXTURE_DIR is not set")
+		t.Skip("ARTIO_MAINTAIN_FIXTURE_DIR is not set")
 	}
 	ctx := context.Background()
 	wh := filepath.Join(dir, "warehouse")
@@ -118,7 +118,7 @@ func TestWriteReaderFixture(t *testing.T) {
 
 	// The size case: about 200 small data files and 200 delete files over a
 	// table of 200k rows, written the way a stream writes them.
-	if os.Getenv("SNOOK_MAINTAIN_FIXTURE_SKIP_PERF") == "" {
+	if os.Getenv("ARTIO_MAINTAIN_FIXTURE_SKIP_PERF") == "" {
 		table := "fx.perf"
 		s := open(t, cat, replaceTarget(table, "merge-on-read"))
 		const seedRows, batches = 200_000, 200

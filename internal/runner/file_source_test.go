@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 const ebcdicDoc = `{
@@ -65,7 +65,7 @@ func TestCheckAcceptsAnEBCDICFileSourceAndRefusesTheOthers(t *testing.T) {
 func TestAnEBCDICFileSourceRunsThroughTheEngine(t *testing.T) {
 	root := t.TempDir()
 	bin := filepath.Join(root, "ebcdicgen")
-	if out, err := exec.Command("go", "build", "-o", bin, "github.com/xogtatech/snook-etl/cmd/ebcdicgen").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", bin, "github.com/xogtatech/artio-etl/cmd/ebcdicgen").CombinedOutput(); err != nil {
 		t.Skipf("cannot build the generator: %s", out)
 	}
 	land := filepath.Join(root, "landing")

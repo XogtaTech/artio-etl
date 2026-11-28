@@ -3,7 +3,7 @@ package lineage
 import (
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // The spelling is the contract. Two pipelines connect in the graph because one

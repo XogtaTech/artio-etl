@@ -35,7 +35,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // DriverName is the contract's source.driver.

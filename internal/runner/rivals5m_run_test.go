@@ -12,16 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/memory"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // The Go engine's half of the fifth round's measurement
 // (scripts/rivals5m_run.sh, docs/COMPARISON-20261104.md).
 //
 // The documents are the committed JSON files under bench/rivals5m/docs, read
-// the way `snook-etl run` reads them (contract.Parse), not the Go builders the
+// the way `artio-etl run` reads them (contract.Parse), not the Go builders the
 // fourth round ran: the PySpark engine runs the same bytes. One process runs
 // one shape; the first of R5M_REPS runs is the warm-up the report discards.
 // Each rep starts from an empty `out` catalog; a shape with several documents
@@ -44,12 +44,12 @@ func TestRivals5mRun(t *testing.T) {
 	if name == "" {
 		t.Skip("set R5M_NAME, R5M_DOCS, R5M_LAKE, R5M_OUT and R5M_TSV to run a fifth-round shape")
 	}
-	// The collector policy `snook-etl run` applies (internal/memory): the
-	// soft limit, and the SNOOK_GOGC / SNOOK_MEMORY_LIMIT overrides. Without
+	// The collector policy `artio-etl run` applies (internal/memory): the
+	// soft limit, and the ARTIO_GOGC / ARTIO_MEMORY_LIMIT overrides. Without
 	// this the harness measured the runtime's defaults and the overrides
 	// changed nothing, which went unnoticed for a day.
 	memory.ApplyGCPolicy(0)
-	defer memory.StartPeakProfile(os.Getenv("SNOOK_MEMPROFILE"))()
+	defer memory.StartPeakProfile(os.Getenv("ARTIO_MEMPROFILE"))()
 	docs := strings.Split(os.Getenv("R5M_DOCS"), ",")
 	reps, _ := strconv.Atoi(os.Getenv("R5M_REPS"))
 	reps = max(reps, 1)
@@ -122,7 +122,7 @@ func TestRivals5mRun(t *testing.T) {
 				// Options.Ctx is documented as "nil means context.Background", but an
 				// Iceberg-catalog target passes it on to iceberg-go, which panics on
 				// a nil parent ("cannot create context from nil parent", from
-				// table.newRollingDataWriter). `snook-etl run` always sets one.
+				// table.newRollingDataWriter). `artio-etl run` always sets one.
 				Ctx: context.Background(),
 			})
 			took := time.Since(started)

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // The byte strings are Oracle's stored forms, recorded with DUMP() from a

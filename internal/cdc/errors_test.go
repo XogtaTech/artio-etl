@@ -13,7 +13,7 @@ import (
 )
 
 // codeInLiteral finds a CDC_ code in a string, not an environment variable
-// that merely contains one (SNOOK_CDC_PG_URL).
+// that merely contains one (ARTIO_CDC_PG_URL).
 var codeInLiteral = regexp.MustCompile(`(^|[^A-Za-z0-9_])CDC_[A-Z]`)
 
 // TestNoCodeLiteralsOutsideCatalogue keeps errors.go the one place a CDC_ code

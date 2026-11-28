@@ -2,7 +2,7 @@
 """One document, two engines, the same rows.
 
 The repository holds one pipeline schema and two engines that execute it: the Go
-engine (`snook-etl`, the verified subset) and the PySpark engine (`pyspark/`,
+engine (`artio-etl`, the verified subset) and the PySpark engine (`pyspark/`,
 the reference for what Spark means). This runs a document through both over the
 same small generated lake and compares the output tables row for row after
 sorting, canonicalised the way scripts/conform_canonical.py canonicalises a
@@ -29,7 +29,7 @@ What is run
 
 How each side runs
 ------------------
-snook-etl runs the document as written: Iceberg sources from a hadoop catalog,
+artio-etl runs the document as written: Iceberg sources from a hadoop catalog,
 targets written as Iceberg tables into a second hadoop catalog (`out`). The
 PySpark engine runs the same document in-process (parse, structural and semantic
 validation, plan, execute) with two substitutions, both because no Iceberg
@@ -92,13 +92,13 @@ def build_go(work: Path, binary: Optional[str]) -> Tuple[str, str]:
     if binary:
         return binary, str(work / "difflake")
     work.mkdir(parents=True, exist_ok=True)
-    snook = work / "snook-etl"
+    artio = work / "artio-etl"
     lake = work / "difflake"
-    for out, pkg in ((snook, "./cmd/snook-etl"), (lake, "./cmd/difflake")):
+    for out, pkg in ((artio, "./cmd/artio-etl"), (lake, "./cmd/difflake")):
         result = run(["go", "build", "-o", str(out), pkg])
         if result.returncode != 0:
             sys.exit("go build %s failed:\n%s" % (pkg, result.stderr))
-    return str(snook), str(lake)
+    return str(artio), str(lake)
 
 
 def ensure_corpus(work: Path, rows: int, regenerate: bool) -> Dict[str, Any]:
@@ -106,7 +106,7 @@ def ensure_corpus(work: Path, rows: int, regenerate: bool) -> Dict[str, Any]:
     index = corpus / "corpus.json"
     if (regenerate or not index.exists() or not (corpus / "merge" / "corpus.json").exists()
             or json.loads(index.read_text()).get("rows") != rows):
-        env = dict(os.environ, SNOOK_DIFF_DIR=str(corpus), SNOOK_DIFF_ROWS=str(rows))
+        env = dict(os.environ, ARTIO_DIFF_DIR=str(corpus), ARTIO_DIFF_ROWS=str(rows))
         result = subprocess.run(
             ["go", "test", "./internal/runner/", "-run", "TestDumpDiffCorpus", "-count=1"],
             cwd=ROOT, env=env, text=True, capture_output=True,
@@ -243,9 +243,9 @@ def prepare_example(path: Path, work: Path, difflake: str, extra_rows: int) -> O
 
 
 def complete_document(document: Dict[str, Any]) -> Dict[str, Any]:
-    """The target envelope the shared schema requires, which snook-etl documents omit.
+    """The target envelope the shared schema requires, which artio-etl documents omit.
 
-    A dead-letter table takes the same envelope on both engines: snook-etl
+    A dead-letter table takes the same envelope on both engines: artio-etl
     writes a dead letter declared format iceberg as a table in its catalog.
     """
     for target in document["pipeline"]["targets"]:
@@ -261,7 +261,7 @@ def complete_document(document: Dict[str, Any]) -> Dict[str, Any]:
     return document
 
 
-def run_go(snook: str, entry: Dict[str, Any], document: Dict[str, Any], work: Path) -> Dict[str, Any]:
+def run_go(artio: str, entry: Dict[str, Any], document: Dict[str, Any], work: Path) -> Dict[str, Any]:
     shape_dir = work / "go" / entry["name"]
     shutil.rmtree(shape_dir, ignore_errors=True)
     shape_dir.mkdir(parents=True)
@@ -275,7 +275,7 @@ def run_go(snook: str, entry: Dict[str, Any], document: Dict[str, Any], work: Pa
     (shape_dir / "connections.json").write_text('{"connections": {}}')
     doc_path = shape_dir / "document.json"
     doc_path.write_text(json.dumps(document))
-    command = [snook, "run", "--file", str(doc_path), "--connections-file", str(shape_dir / "connections.json"),
+    command = [artio, "run", "--file", str(doc_path), "--connections-file", str(shape_dir / "connections.json"),
                "--catalogs-file", str(shape_dir / "catalogs.json"), "--warehouse", str(shape_dir / "landed"),
                "--format", "parquet"]
     for name, value in (entry.get("params") or {}).items():
@@ -374,7 +374,7 @@ def rename_catalogs(document: Dict[str, Any], names: Dict[str, str]) -> Dict[str
             target["catalog"] = names[target["catalog"]]
         load = target.get("load") or {}
         if load.get("overwriteFilter"):
-            # snook-etl wants the placeholder quoted ("d = '${d}'") and refuses it bare;
+            # artio-etl wants the placeholder quoted ("d = '${d}'") and refuses it bare;
             # the PySpark renderer adds the quoting itself and refuses it quoted. The
             # document the PySpark engine runs is the same filter in its own spelling
             # (scripts/engine_diff_known.json, "findings").
@@ -565,20 +565,20 @@ def compare_rows(
         rcols = [rcols_all[i] for i in rkeep]
     if set(lcols) != set(rcols):
         only_go, only_spark = sorted(set(lcols) - set(rcols)), sorted(set(rcols) - set(lcols))
-        out["divergences"].append("columns differ: only in snook-etl %s; only in pyspark %s" % (only_go, only_spark))
+        out["divergences"].append("columns differ: only in artio-etl %s; only in pyspark %s" % (only_go, only_spark))
     # A volatile column must be present on both sides; its values are not compared.
     cols = [c for c in lcols if c in set(rcols) and c not in volatile]
     if lcols != rcols and not out["divergences"]:
-        out["divergences"].append("column order differs: snook-etl %s; pyspark %s" % (lcols, rcols))
+        out["divergences"].append("column order differs: artio-etl %s; pyspark %s" % (lcols, rcols))
     out["notes"] = []
     for c in cols:
         if normalise_type(ltypes[c]) != normalise_type(rtypes[c]):
             if integer_width_only(ltypes[c], rtypes[c]):
                 # Go has one integer width where Spark has four (docs/CONFORMANCE.md,
                 # "integer-width"): the same exact integers under another name.
-                out["notes"].append("integer width of %s: snook-etl %s, pyspark %s" % (c, ltypes[c], rtypes[c]))
+                out["notes"].append("integer width of %s: artio-etl %s, pyspark %s" % (c, ltypes[c], rtypes[c]))
             else:
-                out["divergences"].append("type of %s: snook-etl %s, pyspark %s" % (c, ltypes[c], rtypes[c]))
+                out["divergences"].append("type of %s: artio-etl %s, pyspark %s" % (c, ltypes[c], rtypes[c]))
 
     def fetch(all_rows, names):
         index = [names.index(c) for c in cols]
@@ -588,7 +588,7 @@ def compare_rows(
     rrows = fetch(rall, rcols) if cols else []
     out["go_rows"], out["pyspark_rows"] = len(lrows), len(rrows)
     if len(lrows) != len(rrows):
-        out["divergences"].append("row count: snook-etl %d, pyspark %d" % (len(lrows), len(rrows)))
+        out["divergences"].append("row count: artio-etl %d, pyspark %d" % (len(lrows), len(rrows)))
 
     def canon(rows):
         return [tuple(canonical(v) for v in row) for row in rows]
@@ -633,7 +633,7 @@ def compare_rows(
             if len(examples) < limit:
                 lead = " ".join("%s=%s" % (cols[i], a[i][:30]) for i in ordering[:len(order)]) if order else "sorted row %d" % index
                 examples.append("%s: " % lead + "; ".join(
-                    "%s snook-etl=%r pyspark=%r" % (cols[i], a[i][:80], b[i][:80]) for i in differing[:4]))
+                    "%s artio-etl=%r pyspark=%r" % (cols[i], a[i][:80], b[i][:80]) for i in differing[:4]))
         if bad:
             out["divergences"].append("%d of %d rows differ, by column %s" % (bad, len(lc), dict(sorted(per_column.items()))))
             out["divergences"].extend(examples)
@@ -703,15 +703,15 @@ def make_spark(work: Path, jar: str = ""):
 
 
 def diff_one(
-    spark, snook: str, entry: Dict[str, Any], work: Path, column_modes: Dict[str, Dict[str, str]],
+    spark, artio: str, entry: Dict[str, Any], work: Path, column_modes: Dict[str, Dict[str, str]],
     iceberg: bool = False,
 ) -> Dict[str, Any]:
     base = json.loads(Path(entry["document"]).read_text())
     result: Dict[str, Any] = {"name": entry["name"], "group": entry["group"], "notes": entry.get("notes", [])}
-    go = run_go(snook, entry, complete_document(json.loads(json.dumps(base))), work)
+    go = run_go(artio, entry, complete_document(json.loads(json.dumps(base))), work)
     inprocess = entry.get("inprocess") or {}
     if not go["ok"] and inprocess.get("ok"):
-        # `snook-etl run` read the document back from JSON, where every number is a
+        # `artio-etl run` read the document back from JSON, where every number is a
         # float64, and failed; the same document run with its literals as Go
         # values (the way the benchmarks run it) succeeded. Compare against that
         # and carry the CLI failure as a finding.
@@ -732,7 +732,7 @@ def diff_one(
         result["rows"] = None
         result["divergences"] = []
         if not go["ok"]:
-            result["divergences"].append("snook-etl refused or failed: " + go["error"])
+            result["divergences"].append("artio-etl refused or failed: " + go["error"])
         if not ps["ok"]:
             result["divergences"].append("pyspark refused or failed: " + ps["error"])
         if not go["ok"] and not ps["ok"]:
@@ -753,12 +753,12 @@ def diff_one(
             # An empty table has no data file to read; the other side must be empty too.
             count = load_table(spark, spark_path).count()
             tables[table] = {"go_rows": 0, "pyspark_rows": count, "match": count == 0, "divergences": [] if count == 0
-                             else ["row count: snook-etl 0, pyspark %d" % count], "notes": []}
+                             else ["row count: artio-etl 0, pyspark %d" % count], "notes": []}
             divergences.extend("%s: %s" % (table, d) for d in tables[table]["divergences"])
             continue
         if go_path is None or spark_path is None:
             divergences.append("table %s: written by %s only" % (
-                table, "snook-etl" if spark_path is None else "pyspark"))
+                table, "artio-etl" if spark_path is None else "pyspark"))
             continue
         compared = compare_tables(
             spark, go_path, spark_path, volatile=VOLATILE_COLUMNS if table in dead_letters else (),
@@ -772,7 +772,7 @@ def diff_one(
         if table not in go["tables"]:
             divergences.append("table %s: written by pyspark only" % table)
     if "go_cli_failure" in result:
-        divergences.insert(0, "snook-etl run fails on the JSON document (%s); its in-process run, "
+        divergences.insert(0, "artio-etl run fails on the JSON document (%s); its in-process run, "
                               "with the same literals as Go values, was compared instead" % result["go_cli_failure"][:200])
     result.update(rows=rows, tables=tables, divergences=divergences, match=not divergences)
     return result
@@ -802,10 +802,10 @@ def py_value(value: Any, type_: str) -> Any:
 
 
 def go_state(difflake: str, warehouse: Path, table: str) -> Dict[str, Any]:
-    """A table snook-etl wrote, read back by snook-etl's own reader (deletes applied)."""
+    """A table artio-etl wrote, read back by artio-etl's own reader (deletes applied)."""
     result = run([difflake, "-dump", "-warehouse", str(warehouse), "-table", table])
     if result.returncode != 0:
-        return {"error": "snook-etl could not read %s back: %s" % (table, result.stderr.strip()[:300])}
+        return {"error": "artio-etl could not read %s back: %s" % (table, result.stderr.strip()[:300])}
     dumped = json.loads(result.stdout)
     names = [c["name"] for c in dumped["columns"]]
     types = {c["name"]: c["type"] for c in dumped["columns"]}
@@ -819,8 +819,8 @@ def spark_state(spark, qualified: str) -> Dict[str, Any]:
     return {"columns": list(frame.columns), "types": dict(frame.dtypes), "rows": [tuple(r) for r in frame.collect()]}
 
 
-def run_go_batch(snook: str, difflake: str, sc: Dict[str, Any], batch: Dict[str, Any], root: Path) -> Dict[str, Any]:
-    """One batch on snook-etl: `snook-etl run`, or for a cdc load the cdc sink (see diffmerge_test.go)."""
+def run_go_batch(artio: str, difflake: str, sc: Dict[str, Any], batch: Dict[str, Any], root: Path) -> Dict[str, Any]:
+    """One batch on artio-etl: `artio-etl run`, or for a cdc load the cdc sink (see diffmerge_test.go)."""
     started = time.time()
     if sc["driver"] == "sink":
         result = run([difflake, "-apply", "-document", batch["document"], "-in-warehouse", sc["lake"],
@@ -834,7 +834,7 @@ def run_go_batch(snook: str, difflake: str, sc: Dict[str, Any], batch: Dict[str,
         "out": {"kind": "hadoop", "warehouse": str(root / "go-out"), "access": "readwrite"},
     }))
     (work / "connections.json").write_text('{"connections": {}}')
-    command = [snook, "run", "--file", batch["document"], "--connections-file", str(work / "connections.json"),
+    command = [artio, "run", "--file", batch["document"], "--connections-file", str(work / "connections.json"),
                "--catalogs-file", str(work / "catalogs.json"), "--warehouse", str(work / "landed"), "--format", "parquet"]
     for name, value in (batch.get("params") or {}).items():
         command += ["--param", "%s=%s" % (name, value)]
@@ -857,7 +857,7 @@ def create_spark_target(spark, qualified_namespace: str, qualified_table: str, c
 
 
 def diff_merge(
-    spark, snook: str, difflake: str, sc: Dict[str, Any], work: Path, merge_known: Dict[str, Any]
+    spark, artio: str, difflake: str, sc: Dict[str, Any], work: Path, merge_known: Dict[str, Any]
 ) -> Dict[str, Any]:
     """Every batch of one scenario through both engines, comparing the full table after each."""
     root = work / "merge" / sc["name"]
@@ -886,14 +886,14 @@ def diff_merge(
     ignore = (merge_known.get("ignore_columns") or {}).get(sc["name"], {})
     for batch in sc["batches"]:
         record: Dict[str, Any] = {"n": batch["n"], "input_rows": batch["rows"]}
-        go = run_go_batch(snook, difflake, sc, batch, root)
+        go = run_go_batch(artio, difflake, sc, batch, root)
         entry = {"name": sc["name"], "lake": sc["lake"], "params": batch.get("params") or {}}
         document = json.loads(Path(batch["document"]).read_text())
         ps = run_pyspark(spark, entry, document, work, runtime)
         record["go_seconds"], record["pyspark_seconds"] = go.get("seconds"), ps.get("seconds")
         problems = []
         if not go["ok"]:
-            problems.append("snook-etl refused or failed: " + go["error"])
+            problems.append("artio-etl refused or failed: " + go["error"])
         if not ps["ok"]:
             problems.append("pyspark refused or failed: " + ps["error"])
         if problems:
@@ -977,7 +977,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="the Iceberg Spark 4.2 runtime (default: ETL_ENGINE_ICEBERG_JAR, then pyspark/.jars/)")
     parser.add_argument("--require-iceberg", action="store_true", help="fail rather than fall back to Parquet stand-ins")
     parser.add_argument("--example-rows", type=int, default=500, help="synthetic rows added per example source")
-    parser.add_argument("--snook-etl", default="", help="a built snook-etl; default builds one")
+    parser.add_argument("--artio-etl", default="", help="a built artio-etl; default builds one")
     parser.add_argument("--regenerate", action="store_true", help="rewrite the corpus even if present")
     parser.add_argument("--json", default="", help="also write the full result here")
     parser.add_argument("--keep", action="store_true", help="keep the outputs (always kept; for symmetry)")
@@ -995,7 +995,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     else:
         print("NO ICEBERG RUNTIME (%s):\n  Iceberg sources are read as their Parquet data files and targets are captured to "
               "Parquet;\n  the multi-batch merge documents (scd2, cdc, append, overwrite) are SKIPPED." % jar_note)
-    snook, difflake = build_go(work / "bin", args.snook_etl or None)
+    artio, difflake = build_go(work / "bin", args.artio_etl or None)
     corpus = ensure_corpus(work, args.rows, args.regenerate)
     entries: List[Dict[str, Any]] = []
     if not args.merge_only:
@@ -1022,7 +1022,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     results = []
     for entry in entries:
         print("== %s/%s" % (entry["group"], entry["name"]), flush=True)
-        result = diff_one(spark, snook, entry, work, known_file.get("column_modes", {}), iceberg=bool(jar))
+        result = diff_one(spark, artio, entry, work, known_file.get("column_modes", {}), iceberg=bool(jar))
         print("   %s" % ("match" if result["match"] else "DIVERGES: " + "; ".join(result["divergences"][:2])), flush=True)
         results.append(result)
 
@@ -1039,7 +1039,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     elif scenarios:
         for sc in scenarios:
             print("== merge/%s (%d batches)" % (sc["name"], len(sc["batches"])), flush=True)
-            result = diff_merge(spark, snook, difflake, sc, work, merge_known)
+            result = diff_merge(spark, artio, difflake, sc, work, merge_known)
             for b in result["batches"]:
                 print("   batch %d: %s rows=%s %s" % (
                     b["n"], "match" if b["match"] else "DIVERGES", b.get("rows", "-"),

@@ -8,7 +8,7 @@
  * Dataset names are the join key: an edge exists because one pipeline's output
  * string equals another's input string. The spelling is decided by the engine
  * (internal/lineage in Go) and mirrored here, with `lineage.golden.json` —
- * emitted by `snook-etl lineage --dir` — pinning the two together. Two
+ * emitted by `artio-etl lineage --dir` — pinning the two together. Two
  * spellings of one table are two nodes, and the graph comes apart into
  * disconnected halves while still looking perfectly reasonable.
  */

@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // logFile is one redo log LogMiner can be given: an archived log, or an

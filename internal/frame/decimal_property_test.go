@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/decimal"
 )
 
 // Property-based cover for the decimal type.

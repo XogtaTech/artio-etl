@@ -17,9 +17,9 @@ import (
 	icetable "github.com/apache/iceberg-go/table"
 	"github.com/google/uuid"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // The Iceberg target's data files are written by the same machinery as the
@@ -47,11 +47,11 @@ import (
 // column optional, an unpartitioned table, Parquet files, no bloom filters or
 // encryption asked for. Anything else (a table whose column is an int where the
 // frame has a long, a reordered column, a partition) goes through iceberg-go
-// exactly as before, which knows how to convert. SNOOK_ICEBERG_FASTWRITE=0
+// exactly as before, which knows how to convert. ARTIO_ICEBERG_FASTWRITE=0
 // turns the path off.
 
 // fastWriteEnabled reports whether the direct write path is allowed.
-func fastWriteEnabled() bool { return os.Getenv("SNOOK_ICEBERG_FASTWRITE") != "0" }
+func fastWriteEnabled() bool { return os.Getenv("ARTIO_ICEBERG_FASTWRITE") != "0" }
 
 // fastPlan is a table's side of the direct write.
 type fastPlan struct {
@@ -186,10 +186,10 @@ func icebergParquetProps(fields []frame.Field, tp iceberg.Properties) (*parquet.
 // stringDictionary says whether string columns are dictionary-encoded. Under
 // zstd a dictionary is built, hashed against and then compressed anyway, and
 // measured not to pay (see docs/RIVALS.md, writer defaults); under the cheaper
-// codecs it shrinks the file and is kept. SNOOK_ICEBERG_STRDICT=1 or 0 forces
+// codecs it shrinks the file and is kept. ARTIO_ICEBERG_STRDICT=1 or 0 forces
 // it either way.
 func stringDictionary(codec compress.Compression) bool {
-	switch os.Getenv("SNOOK_ICEBERG_STRDICT") {
+	switch os.Getenv("ARTIO_ICEBERG_STRDICT") {
 	case "1":
 		return true
 	case "0":

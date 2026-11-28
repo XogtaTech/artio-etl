@@ -3,8 +3,8 @@ package sources
 import (
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // DatabricksDSN is the databricks-sql-go DSN of a databricks:// connection,

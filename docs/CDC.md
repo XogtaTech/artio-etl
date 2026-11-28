@@ -1,6 +1,6 @@
 # Change data capture
 
-`snook-etl serve` reads a database's change log, or a Kafka topic that carries
+`artio-etl serve` reads a database's change log, or a Kafka topic that carries
 one, and keeps an Iceberg table equal to the source: a snapshot of what is
 there, then every change after it, with no gap and no duplicate, and a restart
 at any instant (including `kill -9`) resumes from the table itself.
@@ -67,7 +67,7 @@ alike) on every other driver.
   "pipeline": { "name": "orders_cdc",
     "blocks": [ { "name": "orders",
       "source": { "kind": "cdc", "connection": "pg", "driver": "postgres",
-                  "table": "public.orders", "publication": "snook_pub", "slot": "snook_orders" },
+                  "table": "public.orders", "publication": "artio_pub", "slot": "artio_orders" },
       "columns": [ { "name": "id", "type": "bigint", "keep": true },
                    { "name": "customer", "type": "string", "keep": true,
                      "transform": { "fn": "upper" } },
@@ -95,7 +95,7 @@ One source block per driver:
 
 ```json
 { "kind": "cdc", "connection": "pg",  "driver": "postgres",
-  "table": "public.orders", "publication": "snook_pub", "slot": "snook_orders" }
+  "table": "public.orders", "publication": "artio_pub", "slot": "artio_orders" }
 
 { "kind": "cdc", "connection": "my",  "driver": "mysql",
   "table": "shop.orders", "serverId": 4711 }
@@ -120,7 +120,7 @@ One source block per driver:
 
 { "kind": "cdc", "connection": "rp",  "driver": "kafka",
   "topic": "shop.public.orders", "format": "debezium", "onBadRecord": "fail",
-  "consumerGroup": "snook-orders", "snapshot": "never", "startAt": { "position": "earliest" } }
+  "consumerGroup": "artio-orders", "snapshot": "never", "startAt": { "position": "earliest" } }
 ```
 
 Driver fields and who may carry them:
@@ -169,13 +169,13 @@ The mechanism, in the order things happen:
    the table holds the batch and its offset, or neither. The offset is a
    table property (which survives a commit that makes no snapshot, and is what
    a restart reads) and is also in every snapshot's summary under
-   `snook.cdc.<block>.offset`.
-2. **Watermark properties shared with snook-load.** Every snapshot summary
-   also carries `snook-load.watermark-column = cdc:<driver>` and
-   `snook-load.watermark-value = <the offset's text>`, the properties the rest
-   of the estate already reads as a source watermark (snook-load's
-   `LatestWatermark`: newest snapshot first, value opaque). snook-run and
-   snook-load see a CDC position the way they see a SQL watermark.
+   `artio.cdc.<block>.offset`.
+2. **Watermark properties shared with artio-load.** Every snapshot summary
+   also carries `artio-load.watermark-column = cdc:<driver>` and
+   `artio-load.watermark-value = <the offset's text>`, the properties the rest
+   of the estate already reads as a source watermark (artio-load's
+   `LatestWatermark`: newest snapshot first, value opaque). artio-run and
+   artio-load see a CDC position the way they see a SQL watermark.
 3. **Resume from the table.** On start the runner reads the offset from the
    table, never from a side file or from the source's own bookkeeping. If the
    source can still serve it, the stream resumes there. If the log no longer
@@ -200,7 +200,7 @@ source sends again, because its own position lagged, is dropped when the
 committed offset already covers it.
 
 **The snapshot** is the same idea. It is written as appends while the table
-carries `snook.cdc.<block>.snapshot = in-progress` and no offset; the offset
+carries `artio.cdc.<block>.snapshot = in-progress` and no offset; the offset
 is committed last, with `complete`. A restart in the middle starts the
 snapshot again from an empty table. A table that already holds rows and has no
 offset is refused (`CDC_TARGET_NOT_EMPTY`), since the rows are not this
@@ -269,9 +269,9 @@ keys).
 
 ```sql
 -- postgresql.conf (restart): wal_level = logical, max_replication_slots >= 1, max_wal_senders >= 1
-CREATE ROLE snook LOGIN REPLICATION PASSWORD '...';
-GRANT SELECT ON public.orders TO snook;
-CREATE PUBLICATION snook_pub FOR TABLE public.orders;   -- created for you if the login may
+CREATE ROLE artio LOGIN REPLICATION PASSWORD '...';
+GRANT SELECT ON public.orders TO artio;
+CREATE PUBLICATION artio_pub FOR TABLE public.orders;   -- created for you if the login may
 -- only when the table has no primary key, or the merge key is not it:
 ALTER TABLE public.orders REPLICA IDENTITY FULL;
 ```
@@ -300,7 +300,7 @@ history, with no gap and no overlap.
 
 **Known limits.** pgoutput only; one slot per stream, and an unconsumed slot
 holds WAL on the server, so a stopped stream that is never restarted must have
-its slot dropped (`SELECT pg_drop_replication_slot('snook_orders')`); in-progress
+its slot dropped (`SELECT pg_drop_replication_slot('artio_orders')`); in-progress
 transactions are not streamed; DDL is not replicated by pgoutput, so a
 changed column shows up as a changed relation message (an added column flows,
 a type change is refused).
@@ -313,9 +313,9 @@ logging with full images, GTIDs recommended.
 ```sql
 -- my.cnf: log_bin, server_id (non-zero), binlog_format=ROW, binlog_row_image=FULL,
 --         gtid_mode=ON, enforce_gtid_consistency=ON, binlog_row_metadata=FULL (recommended)
-CREATE USER 'snook'@'%' IDENTIFIED BY '...';
-GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'snook'@'%';
-GRANT SELECT, LOCK TABLES ON shop.* TO 'snook'@'%';
+CREATE USER 'artio'@'%' IDENTIFIED BY '...';
+GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'artio'@'%';
+GRANT SELECT, LOCK TABLES ON shop.* TO 'artio'@'%';
 ```
 
 The connector registers as a replica with `serverId` (default: derived from the
@@ -429,11 +429,11 @@ ALTER DATABASE OPEN;
 ALTER DATABASE ADD SUPPLEMENTAL LOG DATA;       -- CDC_SUPPLEMENTAL_LOGGING (minimal, database level)
 
 -- a container database is mined from CDB$ROOT with a common user (CDC_CONTAINER)
-CREATE USER c##snook IDENTIFIED BY "<password>" CONTAINER = ALL;
-GRANT CREATE SESSION, SET CONTAINER, LOGMINING TO c##snook CONTAINER = ALL;
-GRANT SELECT_CATALOG_ROLE, EXECUTE_CATALOG_ROLE TO c##snook CONTAINER = ALL;   -- the V$ views and DBMS_LOGMNR
-GRANT SELECT ANY TRANSACTION, FLASHBACK ANY TABLE, SELECT ANY TABLE TO c##snook CONTAINER = ALL;  -- or SELECT and FLASHBACK on the table
-ALTER USER c##snook SET CONTAINER_DATA = ALL CONTAINER = CURRENT;  -- else V$PDBS and V$TRANSACTION show root only
+CREATE USER c##artio IDENTIFIED BY "<password>" CONTAINER = ALL;
+GRANT CREATE SESSION, SET CONTAINER, LOGMINING TO c##artio CONTAINER = ALL;
+GRANT SELECT_CATALOG_ROLE, EXECUTE_CATALOG_ROLE TO c##artio CONTAINER = ALL;   -- the V$ views and DBMS_LOGMNR
+GRANT SELECT ANY TRANSACTION, FLASHBACK ANY TABLE, SELECT ANY TABLE TO c##artio CONTAINER = ALL;  -- or SELECT and FLASHBACK on the table
+ALTER USER c##artio SET CONTAINER_DATA = ALL CONTAINER = CURRENT;  -- else V$PDBS and V$TRANSACTION show root only
 
 -- per table, as its owner or a DBA
 ALTER TABLE app.orders ADD SUPPLEMENTAL LOG DATA (ALL) COLUMNS;   -- CDC_SUPPLEMENTAL_LOGGING
@@ -457,7 +457,7 @@ the merge key and is still refused (the message says so). Database-level
  "pdb": "FREEPDB1", "pollInterval": "500ms", "heartbeatInterval": "1m"}
 ```
 
-with a connection `{"url": "oracle://<host>:1521/FREE", "properties": {"user": "c##snook", "password": "..."}}`
+with a connection `{"url": "oracle://<host>:1521/FREE", "properties": {"user": "c##artio", "password": "..."}}`
 (the service of CDB$ROOT; `jdbc:oracle:thin:@//host:1521/FREE` is read too).
 `pdb` names the pluggable database that holds the table; leave it out for a
 non-container database. Names are folded to upper case as Oracle folds them,
@@ -571,7 +571,7 @@ decode, collapse, merge) is what the throughput below includes.
 redo groups, the engine a real subprocess on the host, `pollInterval` and the
 batch interval 100 ms, a 100,000-row table, 1M changes (40% inserts, 40% updates,
 20% deletes, 1,000 per transaction, one session) into a `merge-on-read` target,
-equal to the source at the end (the bench is `SNOOK_CDC_ORACLE_BENCH=1`,
+equal to the source at the end (the bench is `ARTIO_CDC_ORACLE_BENCH=1`,
 `internal/runner/cdc_oracle_bench_test.go`):
 
 | workload | written at | end to end | batches | latency p50 / p99 | peak RSS |
@@ -702,7 +702,7 @@ offset in the target.
 **Proved on Postgres, not on DB2 or Teradata.** There are no arm64 DB2 or
 Teradata images, so neither database has been run. The driver is
 source-agnostic, so the live suite
-(`internal/runner/cdc_changetable_live_test.go`, gated on `SNOOK_CDC_CT_URL`)
+(`internal/runner/cdc_changetable_live_test.go`, gated on `ARTIO_CDC_CT_URL`)
 proves it on Postgres 16 with trigger-maintained change tables in the layouts
 below, including one shaped like a DB2 CD table. What that does not prove: that a
 real ASN Capture writes the columns the `db2-sqlrep` preset expects (the preset
@@ -710,7 +710,7 @@ is written from the SQL Replication documentation), that `ASN.IBMSNAP_REGISTER`
 has the columns the register check reads, or that Teradata's triggers behave like
 the template below. **Connectivity is the `odbcsql` build.** DB2 and Teradata have no pure-Go
 driver worth running, so they are reached through ODBC
-(`github.com/alexbrainman/odbc`, the same library and tag as `snook-extract`).
+(`github.com/alexbrainman/odbc`, the same library and tag as `artio-extract`).
 That is CGO plus a unixODBC (or Windows) driver manager and the database's own
 ODBC driver on the host, so it is a build flavour, not the default; see
 [Build flavours](#build-flavours). In the default build `odbc://`, `db2://` and
@@ -1022,7 +1022,7 @@ driver was written. It has unit tests over a fake `database/sql` driver
 (CHANGES row pairing, offsets, retention, the refusals, type mapping, and the
 exact SQL text of every statement) and a live suite
 (`internal/runner/cdc_snowflake_live_test.go`, gated on
-`SNOOK_CDC_SNOWFLAKE_DSN`) that compiles, skips, and **has never executed**.
+`ARTIO_CDC_SNOWFLAKE_DSN`) that compiles, skips, and **has never executed**.
 Nothing here proves Snowflake accepts the statements the driver sends or
 answers the way the fake does. Treat the driver as unverified until that suite
 has passed once against a trial account; the first run is a test of the driver.
@@ -1173,7 +1173,7 @@ Azure one, behind a vault). It has unit tests over a fake `database/sql` driver
 (pre and post image pairing, version grouping, offsets, retention, the
 refusals, type mapping, and the exact SQL text of every statement) and a live
 suite (`internal/runner/cdc_databricks_live_test.go`, gated on
-`SNOOK_CDC_DATABRICKS_DSN`) that compiles, skips, and **has never executed**. The
+`ARTIO_CDC_DATABRICKS_DSN`) that compiles, skips, and **has never executed**. The
 Delta error-class names the driver classifies (`DELTA_MISSING_CHANGE_DATA`,
 `DELTA_LOG_FILE_NOT_FOUND`, ...) and the shape of `DESCRIBE HISTORY` and
 `SHOW TBLPROPERTIES` output are from the Databricks documentation, not from a
@@ -1374,12 +1374,12 @@ design. `consumerGroup` reporting is best effort and never read back.
 ## Operations
 
 ```sh
-snook-etl validate  --file orders.cdc.json          # shape, drivers, untyped columns
-snook-etl serve     orders.cdc.json --connections-file connections.json --catalogs-file catalogs.json \
+artio-etl validate  --file orders.cdc.json          # shape, drivers, untyped columns
+artio-etl serve     orders.cdc.json --connections-file connections.json --catalogs-file catalogs.json \
                     [--progress-addr 127.0.0.1:8780] [--batch-rows 10000] [--batch-interval 1s] \
                     [--queue 4] [--exit-when-caught-up]      # alias: stream
-snook-etl replay    orders.cdc.json --from 0/16B3748 ...     # an offset, or an RFC 3339 time
-snook-etl cdc status orders.cdc.json --catalogs-file catalogs.json
+artio-etl replay    orders.cdc.json --from 0/16B3748 ...     # an offset, or an RFC 3339 time
+artio-etl cdc status orders.cdc.json --catalogs-file catalogs.json
 ```
 
 **serve** runs every cdc block of the document, one pipeline per block, until
@@ -1404,12 +1404,12 @@ It cannot say lag, which needs the source; `/metrics` does.
 
 ### Build flavours
 
-The default `snook-etl` is pure Go, static and CGO-free. One flavour adds the
+The default `artio-etl` is pure Go, static and CGO-free. One flavour adds the
 ODBC dialect:
 
 ```sh
-go build ./cmd/snook-etl                      # default: no ODBC, CGO-free
-go build -tags odbcsql ./cmd/snook-etl        # adds odbc://, db2://, teradata://
+go build ./cmd/artio-etl                      # default: no ODBC, CGO-free
+go build -tags odbcsql ./cmd/artio-etl        # adds odbc://, db2://, teradata://
 ```
 
 `-tags odbcsql` needs CGO, a C compiler, the unixODBC headers (on macOS with
@@ -1460,7 +1460,7 @@ There are no runtime feature flags for CDC. The controls are these.
   retried; connection loss is, with backoff (250 ms to 30 s), resuming from the
   last handed-over offset.
 - **To retire a stream** stop the process and, on Postgres, drop the slot
-  (`SELECT pg_drop_replication_slot('snook_orders')`): an unconsumed slot makes
+  (`SELECT pg_drop_replication_slot('artio_orders')`): an unconsumed slot makes
   the server hold WAL until it fills the disk. Other sources hold nothing for a
   stopped consumer.
 
@@ -1479,13 +1479,13 @@ set in the throughput runs below was 117 to 329 MB.
 
 Merge-on-read writes, per batch, new data files and an equality delete file, and
 nothing removes either. Every reader pays to apply every delete file, and the
-table's snapshots and manifests grow without bound. `snook-etl maintain` and a
+table's snapshots and manifests grow without bound. `artio-etl maintain` and a
 target's `maintenance` block (contract 1.10) rewrite the files and expire the
 snapshots.
 
 ```sh
-snook-etl maintain orders.cdc.json --catalogs-file catalogs.json            # every iceberg target of the document
-snook-etl maintain lake cdc.orders --catalogs-file catalogs.json --dry-run   # catalog, table
+artio-etl maintain orders.cdc.json --catalogs-file catalogs.json            # every iceberg target of the document
+artio-etl maintain lake cdc.orders --catalogs-file catalogs.json --dry-run   # catalog, table
         [--compact] [--expire]            # neither flag means both
         [--target-file-size 128MiB] [--min-delete-files 1]
         [--retention 7d] [--keep 3] [--max-attempts 5] [--json]
@@ -1519,7 +1519,7 @@ files take the replace snapshot's sequence number, so the deletes that were
 applied while reading cannot be applied again; this is checked on the files in
 `TestRewrittenFilesTakeTheCommitsSequenceNumber`. The stream's offset and
 watermark are copied onto the replace snapshot's summary, because
-snook-load reads the watermark newest-snapshot-first. Files with deletion vectors
+artio-load reads the watermark newest-snapshot-first. Files with deletion vectors
 (format version 3) are left alone.
 
 **Because every file older than a delete file in its partition has that delete
@@ -1577,7 +1577,7 @@ moment a rewrite is wrong if nothing checks. At the end the compacted table equa
 the twin (every row, every version) and, for the replace table, the source. In
 the last run, replace: 334 source operations, 33 cycles, 13 rewrote, 19 gave up,
 86 conflicts caught; historized: 332, 26, 12, 13, 58. **With the check disabled
-(`SNOOK_MAINTAIN_BREAK_VALIDATION=1`) the replace subtest fails: "key 41 is in the
+(`ARTIO_MAINTAIN_BREAK_VALIDATION=1`) the replace subtest fails: "key 41 is in the
 target twice"** (an earlier broken run left the stream wedged until the test's
 timeout). The check was then restored; the same switch fails the in-process
 `TestCompactionRacingTheSinkLosesNothing` and
@@ -1697,7 +1697,7 @@ about 150 ms and read in 23-26 ms before and 2-3 ms after.
 
 ## Error catalogue
 
-Every `CDC_*` code is a constant in `internal/cdc/errors.go`, with its meaning, and a test fails the build if any other string literal in the engine spells one. **This table is generated from that file**: `TestDocCatalogueMatches` in `internal/cdc` fails when the two disagree, and `SNOOK_REGEN_CDC_DOC=1 go test ./internal/cdc -run TestDocCatalogueMatches` rewrites it. A typed error stops the stream and is not retried: each is a fact about the source or the target that waiting will not change. The message of each names the statement that fixes it where there is one.
+Every `CDC_*` code is a constant in `internal/cdc/errors.go`, with its meaning, and a test fails the build if any other string literal in the engine spells one. **This table is generated from that file**: `TestDocCatalogueMatches` in `internal/cdc` fails when the two disagree, and `ARTIO_REGEN_CDC_DOC=1 go test ./internal/cdc -run TestDocCatalogueMatches` rewrites it. A typed error stops the stream and is not retried: each is a fact about the source or the target that waiting will not change. The message of each names the statement that fixes it where there is one.
 
 <!-- cdc-codes:begin (generated from internal/cdc/errors.go; see errors_doc_test.go) -->
 74 codes.
@@ -1792,7 +1792,7 @@ Every `CDC_*` code is a constant in `internal/cdc/errors.go`, with its meaning, 
 | schema: a column added mid-stream flows | live | live | live | not run (n/a: schemaless) | unit | live | unit | unit | live |
 | schema: a type change is refused | live | live | live | live (`CDC_TYPE_MISMATCH`: schemaless) | unit | live | unit | unit | not run (n/a: declared types; an undecodable record stops or is skipped, live) |
 | historized (scd2) target keeps closed and open versions | live | live | live | unit (sink only) | not run (amd64 image, no Rosetta) | live | not run (no account) | not run (no workspace) | unit (sink only) |
-| retention or position unavailable is refused, not skipped | not run (slot loss not tested) | live (purged binlog) | live (archived logs deleted) | not run (needs a 990 MB oplog roll, `SNOOK_CDC_MONGO_ROLL=1`) | not run (amd64 image, no Rosetta) | live (rows pruned) | unit | unit | live (retention trim) |
+| retention or position unavailable is refused, not skipped | not run (slot loss not tested) | live (purged binlog) | live (archived logs deleted) | not run (needs a 990 MB oplog roll, `ARTIO_CDC_MONGO_ROLL=1`) | not run (amd64 image, no Rosetta) | live (rows pruned) | unit | unit | live (retention trim) |
 | `cdc status` and resume from the table's own offset | live | live | live | live | not run (amd64 image, no Rosetta) | live | unit (live test written) | unit | live |
 | throughput (changes/s, [Throughput](#throughput)) | live: 164k-180k | live: 181k | live: 58.8k burst | live: 3.3k-3.7k (capped by MongoDB) | not run (never ran) | live: 316k-339k backlog | not run (no account) | not run (no workspace) | live: 80k-104k |
 
@@ -1810,8 +1810,8 @@ What each driver's own suite covers beyond those nine rows, with the same live /
 - **mongodb.** live: images and `fullDocument` refusals, restart and status, collection dropped (typed stop after what preceded it is committed), updates and deletes. unit: every BSON type, before-image and changed key decode, untyped column refused before anything connects. not run: a changed non-`_id` key without pre-images.
 - **sqlserver.** unit only: the catalog checks with the exact `EXEC`s, `CDC_NO_KEY`, LSN handling, transaction grouping, the decoder's key-change pair, type mapping and value conversion. Its five-test live suite (`internal/runner/cdc_mssql_live_test.go`) compiles, skips and has never executed. The driver is unverified until it has passed once.
 - **changetable** (live on Postgres 16): update as two rows and key-changing updates (generic-rows: 400 updates, 100 key moves, deletes); `onNewColumn ignore`, a projected column dropped, a 2,000-change transaction as one batch; the db2 layout's `CDC_CAPTURE_NOT_RUNNING` (state `I`, and a `SYNCHTIME` two hours old), `CDC_NOT_REGISTERED` and `CDC_COLUMN_NOT_FOUND`; the CD table and before-image prefix resolved from a register table whose columns are **written from the SQL Replication documentation, not read from a DB2**. unit: layout presets, operation mapping, sequence comparators (integer, binary, timestamp), offset round trip, the ODBC connection strings and DB2 and Teradata quoting. not run: DB2 and Teradata themselves, their types, and the trigger templates for them in the driver section (the Postgres one is what the live suite runs).
-- **snowflake** (unit over a fake `database/sql` driver; live test in `internal/runner/cdc_snowflake_live_test.go`, gated on `SNOOK_CDC_SNOWFLAKE_DSN`, never executed): the snapshot reads `AT` t0 and the first poll starts at t0; `CHANGES` row pairing (update, key change, interleaved rows, key swap, key reuse); the refusals (`CDC_NO_WAREHOUSE`, `CDC_CHANGE_TRACKING_OFF` with the exact `ALTER TABLE`, retention 0, not found); the SQL text of every statement; type mapping. Truncate: not applicable, `CHANGES` reports one as deletes.
-- **databricks** (unit over a fake `database/sql` driver; live test in `internal/runner/cdc_databricks_live_test.go`, gated on `SNOOK_CDC_DATABRICKS_DSN` and `SNOOK_CDC_DATABRICKS_SCHEMA`, never executed): describe, then the version, then `VERSION AS OF` that version, with the first range starting at the next; `_commit_version` grouping; images in either order, a lone key change, a swap, several rows per key, delete then insert in one commit; `CDC_CDF_DISABLED`, `CDC_NO_WAREHOUSE`, `CDC_NOT_THREE_PART_NAME`, privilege with the `GRANT`s; retention classification naming `delta.logRetentionDuration` and `VACUUM`. Truncate: expected to appear as deletes plus inserts, unverified. The Delta error-class names it classifies are unverified against a server.
+- **snowflake** (unit over a fake `database/sql` driver; live test in `internal/runner/cdc_snowflake_live_test.go`, gated on `ARTIO_CDC_SNOWFLAKE_DSN`, never executed): the snapshot reads `AT` t0 and the first poll starts at t0; `CHANGES` row pairing (update, key change, interleaved rows, key swap, key reuse); the refusals (`CDC_NO_WAREHOUSE`, `CDC_CHANGE_TRACKING_OFF` with the exact `ALTER TABLE`, retention 0, not found); the SQL text of every statement; type mapping. Truncate: not applicable, `CHANGES` reports one as deletes.
+- **databricks** (unit over a fake `database/sql` driver; live test in `internal/runner/cdc_databricks_live_test.go`, gated on `ARTIO_CDC_DATABRICKS_DSN` and `ARTIO_CDC_DATABRICKS_SCHEMA`, never executed): describe, then the version, then `VERSION AS OF` that version, with the first range starting at the next; `_commit_version` grouping; images in either order, a lone key change, a swap, several rows per key, delete then insert in one commit; `CDC_CDF_DISABLED`, `CDC_NO_WAREHOUSE`, `CDC_NOT_THREE_PART_NAME`, privilege with the `GRANT`s; retention classification naming `delta.logRetentionDuration` and `VACUUM`. Truncate: expected to appear as deletes plus inserts, unverified. The Delta error-class names it classifies are unverified against a server.
 - **kafka.** live (Redpanda): an aborted transaction never reaches the target and an open one holds back what follows (2 tests); a bad record stops or is skipped and counted; a Debezium workload with deletes and re-inserts; 6 crash-and-resume rounds with no gap or duplicate per partition; the contract fields (`topic`, `format`, `onBadRecord`, `onNewColumn`) drive every live test. unit: options and columns refused, logical-type conversions.
 - **Every driver:** the backpressure bound is by construction, with no dedicated test; the startup refusal naming its fix is live for postgres, mysql, oracle and mongodb, and unit for sqlserver, snowflake, databricks and kafka.
 
@@ -1821,15 +1821,15 @@ The first three rows were run in the consolidation that wrote this section, agai
 
 | suite | command | result |
 |---|---|---|
-| postgres | `SNOOK_CDC_PG_URL=postgresql://postgres:pw@127.0.0.1:55433/cdc go test ./internal/runner -run Live` | 8 passed |
-| oracle | `SNOOK_CDC_ORACLE_DSN='oracle://c%23%23snookcdc:...@127.0.0.1:52176/FREE' SNOOK_CDC_ORACLE_CONTAINER=<container> go test ./internal/runner -run LiveOracle -timeout 40m` | 19 passed, 1 skipped (the bench), including the idle-heartbeat test |
-| changetable | `SNOOK_CDC_CT_URL=postgresql://postgres:pw@127.0.0.1:55471/ct go test ./internal/runner -run LiveCT` | 10 passed, 1 skipped (the bench) |
-| mysql | `SNOOK_CDC_MYSQL_URL=mysql://root:pw@127.0.0.1:3307/cdc go test ./internal/runner -run LiveMySQL` | 11 passed (previous pass) |
-| mongodb | `SNOOK_CDC_MONGO_URL='mongodb://127.0.0.1:37017/?directConnection=true' go test ./internal/cdc/mongo -run Live` | 8 passed, 1 skipped (oplog roll) (previous pass) |
-| kafka (Redpanda) | `SNOOK_CDC_KAFKA_BROKERS=127.0.0.1:19092 SNOOK_CDC_KAFKA_RPK=<container> go test ./internal/cdc/kafka -run Live` | 9 passed (previous pass) |
-| sqlserver | `SNOOK_CDC_MSSQL_URL=... go test ./internal/runner -run LiveMSSQL` | **not run** (amd64 image, no Rosetta) |
-| snowflake | `SNOOK_CDC_SNOWFLAKE_DSN=snowflake://... go test ./internal/runner -run LiveSnowflake -timeout 40m` | **not run** (no account) |
-| databricks | `SNOOK_CDC_DATABRICKS_DSN=... go test ./internal/runner -run LiveDatabricks` | **not run** (no workspace access) |
+| postgres | `ARTIO_CDC_PG_URL=postgresql://postgres:pw@127.0.0.1:55433/cdc go test ./internal/runner -run Live` | 8 passed |
+| oracle | `ARTIO_CDC_ORACLE_DSN='oracle://c%23%23artiocdc:...@127.0.0.1:52176/FREE' ARTIO_CDC_ORACLE_CONTAINER=<container> go test ./internal/runner -run LiveOracle -timeout 40m` | 19 passed, 1 skipped (the bench), including the idle-heartbeat test |
+| changetable | `ARTIO_CDC_CT_URL=postgresql://postgres:pw@127.0.0.1:55471/ct go test ./internal/runner -run LiveCT` | 10 passed, 1 skipped (the bench) |
+| mysql | `ARTIO_CDC_MYSQL_URL=mysql://root:pw@127.0.0.1:3307/cdc go test ./internal/runner -run LiveMySQL` | 11 passed (previous pass) |
+| mongodb | `ARTIO_CDC_MONGO_URL='mongodb://127.0.0.1:37017/?directConnection=true' go test ./internal/cdc/mongo -run Live` | 8 passed, 1 skipped (oplog roll) (previous pass) |
+| kafka (Redpanda) | `ARTIO_CDC_KAFKA_BROKERS=127.0.0.1:19092 ARTIO_CDC_KAFKA_RPK=<container> go test ./internal/cdc/kafka -run Live` | 9 passed (previous pass) |
+| sqlserver | `ARTIO_CDC_MSSQL_URL=... go test ./internal/runner -run LiveMSSQL` | **not run** (amd64 image, no Rosetta) |
+| snowflake | `ARTIO_CDC_SNOWFLAKE_DSN=snowflake://... go test ./internal/runner -run LiveSnowflake -timeout 40m` | **not run** (no account) |
+| databricks | `ARTIO_CDC_DATABRICKS_DSN=... go test ./internal/runner -run LiveDatabricks` | **not run** (no workspace access) |
 
 The containers are started as the live-test headers say (Postgres 16 with
 `wal_level=logical`; MySQL 8.4 with `--binlog-format=ROW --binlog-row-image=FULL

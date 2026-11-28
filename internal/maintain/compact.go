@@ -13,8 +13,8 @@ import (
 	icetable "github.com/apache/iceberg-go/table"
 	"github.com/google/uuid"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // Options configures a maintenance pass.
@@ -231,7 +231,7 @@ func compactOnce(ctx context.Context, cat icecatalog.Catalog, ident icetable.Ide
 
 // summaryCarry are the snapshot-summary keys a rewrite copies from the
 // snapshot it sits on. The stream's position is in the summary of its newest
-// snapshot, and readers that look only at the newest one (snook-load takes the
+// snapshot, and readers that look only at the newest one (artio-load takes the
 // watermark newest-snapshot-first) must find it on the rewrite too: the rewrite
 // changes no row, so the position it carries is the one that was already there.
 func summaryCarry(head *icetable.Snapshot) iceberg.Properties {
@@ -240,7 +240,7 @@ func summaryCarry(head *icetable.Snapshot) iceberg.Properties {
 		return out
 	}
 	for k, v := range head.Summary.Properties {
-		if strings.HasPrefix(k, "snook.") || k == cdc.WatermarkColumnProp || k == cdc.WatermarkValueProp {
+		if strings.HasPrefix(k, "artio.") || k == cdc.WatermarkColumnProp || k == cdc.WatermarkValueProp {
 			out[k] = v
 		}
 	}
@@ -293,8 +293,8 @@ func commitRewrite(ctx context.Context, cat icecatalog.Catalog, ident icetable.I
 
 		id := uuid.NewString()
 		props := summaryCarry(head)
-		props["snook.maintenance"] = "compact"
-		props["snook.maintenance.id"] = id
+		props["artio.maintenance"] = "compact"
+		props["artio.maintenance.id"] = id
 		once := icetable.New(tbl.Identifier(), tbl.Metadata(), tbl.MetadataLocation(), tbl.FS, singleShot{cat})
 		txn := once.NewTransaction()
 		rw := txn.NewRewrite(props)
@@ -351,7 +351,7 @@ func isAncestor(tbl *icetable.Table, anc, head int64) bool {
 // from one that did not happen.
 func findMarker(tbl *icetable.Table, stop int64, id string) int64 {
 	for s, hops := tbl.CurrentSnapshot(), 0; s != nil && s.SnapshotID != stop && hops < 10_000; hops++ {
-		if s.Summary != nil && s.Summary.Properties["snook.maintenance.id"] == id {
+		if s.Summary != nil && s.Summary.Properties["artio.maintenance.id"] == id {
 			return s.SnapshotID
 		}
 		if s.ParentSnapshotID == nil {

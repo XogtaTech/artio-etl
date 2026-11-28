@@ -13,16 +13,16 @@ package runner
 //
 // To run it:
 //
-//	SNOOK_CDC_DATABRICKS_DSN='databricks://token:<access token>@<workspace host>:443?httpPath=/sql/1.0/warehouses/<warehouse id>' \
-//	SNOOK_CDC_DATABRICKS_SCHEMA='<catalog>.<schema>' \
+//	ARTIO_CDC_DATABRICKS_DSN='databricks://token:<access token>@<workspace host>:443?httpPath=/sql/1.0/warehouses/<warehouse id>' \
+//	ARTIO_CDC_DATABRICKS_SCHEMA='<catalog>.<schema>' \
 //	    go test ./internal/runner -run LiveDatabricks -v -timeout 60m
 //
-// SNOOK_CDC_DATABRICKS_DSN is the connection URL the engine's databricks
+// ARTIO_CDC_DATABRICKS_DSN is the connection URL the engine's databricks
 // connection takes (a personal access token, or an Entra access token for the
 // Azure Databricks resource, 2ff814a6-3304-4ab8-85cb-cd0e6f879c1d, as the
-// password); SNOOK_CDC_DATABRICKS_SCHEMA is a Unity Catalog catalog.schema the
+// password); ARTIO_CDC_DATABRICKS_SCHEMA is a Unity Catalog catalog.schema the
 // principal can CREATE TABLE in. The platform demo's Azure workspace and its
-// Entra token flow are in /home/artio/Desktop/XogtaTech/snook/deploy/platform-demo/vault/env.sh
+// Entra token flow are in /home/artio/Desktop/XogtaTech/artio/deploy/platform-demo/vault/env.sh
 // (DATABRICKS_HOST, and a token minted from the service principal in the azure
 // secret); source it, mint the token the way that script does, and build the
 // URL above from DATABRICKS_HOST and a warehouse in that workspace.
@@ -33,7 +33,7 @@ package runner
 // the tables are small and the waits long. pollInterval is 1s, the driver's
 // minimum, to keep the waits short.
 //
-//	SNOOK_CDC_DATABRICKS_VACUUM=1  adds the test that VACUUMs the change files
+//	ARTIO_CDC_DATABRICKS_VACUUM=1  adds the test that VACUUMs the change files
 //	                               away (needs a warehouse that lets the session
 //	                               turn the retention check off).
 
@@ -52,10 +52,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 type dbxLive struct {
@@ -71,13 +71,13 @@ type dbxLive struct {
 
 func newDBXLive(t *testing.T, name string) *dbxLive {
 	t.Helper()
-	u := os.Getenv("SNOOK_CDC_DATABRICKS_DSN")
+	u := os.Getenv("ARTIO_CDC_DATABRICKS_DSN")
 	if u == "" {
-		t.Skip("SNOOK_CDC_DATABRICKS_DSN is not set (no Databricks workspace: this suite has never run; see the header)")
+		t.Skip("ARTIO_CDC_DATABRICKS_DSN is not set (no Databricks workspace: this suite has never run; see the header)")
 	}
-	prefix := os.Getenv("SNOOK_CDC_DATABRICKS_SCHEMA")
+	prefix := os.Getenv("ARTIO_CDC_DATABRICKS_SCHEMA")
 	if strings.Count(prefix, ".") != 1 {
-		t.Skip("SNOOK_CDC_DATABRICKS_SCHEMA is not set to catalog.schema")
+		t.Skip("ARTIO_CDC_DATABRICKS_SCHEMA is not set to catalog.schema")
 	}
 	dsn, err := sources.DatabricksDSN(contract.Connection{URL: u})
 	if err != nil {
@@ -438,10 +438,10 @@ func TestLiveDatabricksARecreatedTableIsRefused(t *testing.T) {
 
 // The change files are VACUUMed away while the stream is stopped. Needs a
 // warehouse that lets the session turn off the retention check, so it runs only
-// with SNOOK_CDC_DATABRICKS_VACUUM=1.
+// with ARTIO_CDC_DATABRICKS_VACUUM=1.
 func TestLiveDatabricksVacuumedChangesAreRefused(t *testing.T) {
-	if os.Getenv("SNOOK_CDC_DATABRICKS_VACUUM") == "" {
-		t.Skip("SNOOK_CDC_DATABRICKS_VACUUM is not set")
+	if os.Getenv("ARTIO_CDC_DATABRICKS_VACUUM") == "" {
+		t.Skip("ARTIO_CDC_DATABRICKS_VACUUM is not set")
 	}
 	e := newDBXLive(t, "vac")
 	e.db.SetMaxOpenConns(1) // one session, so the SET reaches the VACUUM

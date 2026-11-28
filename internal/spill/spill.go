@@ -43,7 +43,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // Batch is one written group of rows, held as columns.
@@ -93,7 +93,7 @@ func NewRun(dir, name string, parts int, fields []frame.Field, batch int) (*Run,
 	if batch <= 0 {
 		return nil, fmt.Errorf("SPILL_INVALID: need at least one row per batch")
 	}
-	root, err := os.MkdirTemp(dir, "snook-etl-spill-"+name+"-")
+	root, err := os.MkdirTemp(dir, "artio-etl-spill-"+name+"-")
 	if err != nil {
 		return nil, fmt.Errorf("SPILL_FAILED: %w", err)
 	}

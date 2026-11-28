@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/XogtaTech/snook-secrets"
+	"github.com/XogtaTech/artio-secrets"
 )
 
 func TestConnectionsResolveReferencesInsteadOfHoldingValues(t *testing.T) {

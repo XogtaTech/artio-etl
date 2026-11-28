@@ -181,7 +181,7 @@ func TestLiveReadCommittedHidesAbortedTransactions(t *testing.T) {
 	}
 	e.produce(plain)
 
-	pr := e.newTxnProducer("snook-live-" + e.topic)
+	pr := e.newTxnProducer("artio-live-" + e.topic)
 	// An aborted transaction: new keys and an overwrite of key 1. None may appear.
 	pr.send(0, plainMsg(1, "aborted"), plainMsg(1001, "aborted"), plainMsg(1002, "aborted"))
 	pr.send(0, plainMsg(1003, "aborted"))
@@ -234,7 +234,7 @@ func TestLiveReadCommittedHidesAbortedTransactions(t *testing.T) {
 func TestLiveReadCommittedAcrossPartitionsAndProducers(t *testing.T) {
 	e := newEnv(t, "txn3", 3)
 	want := map[int64]string{}
-	a, b := e.newTxnProducer("snook-a-"+e.topic), e.newTxnProducer("snook-b-"+e.topic)
+	a, b := e.newTxnProducer("artio-a-"+e.topic), e.newTxnProducer("artio-b-"+e.topic)
 	for round := int64(0); round < 5; round++ {
 		base := round * 1000
 		// a and b both have a transaction open on every partition at once.

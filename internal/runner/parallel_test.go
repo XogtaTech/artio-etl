@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 func numbered(batches, rows int) (frame.Stream, [][]int64) {

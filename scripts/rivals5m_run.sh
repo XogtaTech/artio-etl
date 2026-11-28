@@ -6,8 +6,8 @@
 #   scripts/rivals5m_run.sh prep            # inputs, jars, the Postgres container
 #   scripts/rivals5m_run.sh run             # every shape, sequentially
 #   SHAPES="scalar_wide quality_gate" scripts/rivals5m_run.sh run
-#   scripts/rivals5m_run.sh run --snook-extract /path/to/snook-extract   # adds the EBCDIC extract+engine pipeline
-#                                                                       # (or SNOOK_EXTRACT=/path); without it that
+#   scripts/rivals5m_run.sh run --artio-extract /path/to/artio-extract   # adds the EBCDIC extract+engine pipeline
+#                                                                       # (or ARTIO_EXTRACT=/path); without it that
 #                                                                       # stage is skipped with a message
 #   scripts/rivals5m_run.sh profile <shape> # a CPU-profiled Go run (pprof top printed)
 #   scripts/rivals5m_run.sh clean           # remove the container and volume by name
@@ -34,7 +34,7 @@ PGNAME=rivals5m-pg
 PGVOL=rivals5m-pgdata
 export DOCKER_HOST=${DOCKER_HOST:-unix:///home/artio/.colima/default/docker.sock}
 SHAPES=${SHAPES:-scalar_wide scalar_extra filter_heavy window_wide aggregate_wide explode_agg join_window_agg everything quality_gate ebcdic_ingest postgres_ingest postgres_join_agg scd2_merge}
-SNOOK_EXTRACT=${SNOOK_EXTRACT:-}
+ARTIO_EXTRACT=${ARTIO_EXTRACT:-}
 SHUFFLE=${SHUFFLE:-24}
 DRIVER_MEM=${DRIVER_MEM:-12g}
 mkdir -p "$SCRATCH" "$RES" "$ROOT/out"
@@ -49,7 +49,7 @@ jars() {
 }
 
 prep() {
-  go build -o "$SCRATCH/snook-etl" ./cmd/snook-etl
+  go build -o "$SCRATCH/artio-etl" ./cmd/artio-etl
   go build -o "$SCRATCH/ebcdicgen" ./cmd/ebcdicgen
   go test -c -o "$SCRATCH/runner.test" ./internal/runner/
   [ -x "$SCRATCH/mainframeconv" ] || (cd "$MFC_SRC" && go build -o "$SCRATCH/mainframeconv" ./cmd/mainframeconv)
@@ -64,7 +64,7 @@ prep() {
     [ -f "$f" ] || curl -sfL -o "$f" "https://repo1.maven.org/maven2/$u"
   done
   # the events/customers lake of the fourth round, 5M events and 250k customers
-  [ -d "$ROOT/lake" ] || SNOOK_GAPS_ROWS=$ROWS SNOOK_GAPS_DIR=$ROOT SNOOK_GAPS_SHAPES=none \
+  [ -d "$ROOT/lake" ] || ARTIO_GAPS_ROWS=$ROWS ARTIO_GAPS_DIR=$ROOT ARTIO_GAPS_SHAPES=none \
     go test ./internal/runner/ -run TestGapsFunctionShapes -count=1
   [ -d "$ROOT/lake-scd2" ] || R5M_GEN=scd2 R5M_DIR=$ROOT/lake-scd2 R5M_ROWS=$ROWS go test ./internal/runner/ -run TestRivals5mData -count=1
   mkdir -p "$ROOT/ebcdic" "$ROOT/decoded"
@@ -141,20 +141,20 @@ mfconv_run() {
   echo "mainframeconv $label done"
 }
 
-# extract_run <label> <workers>: stage one of the Artio EBCDIC pipeline. snook-extract decodes the
+# extract_run <label> <workers>: stage one of the Artio EBCDIC pipeline. artio-extract decodes the
 # copybook-described file to Parquet (and writes its manifest); one process per rep, like mfconv_run.
 # Fixed-length records, so -decode-workers applies; 0 is the default single-core decode.
 extract_run() {
   label=$1; workers=$2
   for rep in $(seq 0 $((REPS - 1))); do
     rm -rf "$ROOT/extracted/$label"; mkdir -p "$ROOT/extracted/$label"
-    /usr/bin/time -l "$SNOOK_EXTRACT" unload -copybook bench/rivals5m/layouts/txn.cpy -data "$ROOT/ebcdic/txn.dat" \
+    /usr/bin/time -l "$ARTIO_EXTRACT" unload -copybook bench/rivals5m/layouts/txn.cpy -data "$ROOT/ebcdic/txn.dat" \
       -encoding ebcdic -record-format fixed -decode-workers "$workers" -table txn \
       -out "$ROOT/extracted/$label/txn.parquet" -manifest "$ROOT/extracted/$label/txn.manifest.json" > /dev/null 2> "$RES/log-extract-$label.time"
     printf 'ebcdic_ingest\t%s\textract\t%s\t%s\t%s\n' "$label" "$rep" "$ROWS" "$(wall "$RES/log-extract-$label.time")" >> "$RES/go.tsv"
     printf 'ebcdic_ingest\t%s\t%s\n' "$label" "$(rss "$RES/log-extract-$label.time")" >> "$RES/rss.tsv"
   done
-  echo "snook-extract $label done"
+  echo "artio-extract $label done"
 }
 
 # extract_engine <label> <workers>: both stages. The extract's Parquet is registered as the Iceberg table
@@ -187,15 +187,15 @@ run_shape() {
       DEC=$ROOT/decoded/mfconv1/txn.parquet
       duck_run ebcdic_ingest_step2 --decoded "$DEC"
       polars_run ebcdic_ingest_step2 --decoded "$DEC"
-      if [ -n "$SNOOK_EXTRACT" ] && [ -x "$SNOOK_EXTRACT" ]; then
+      if [ -n "$ARTIO_EXTRACT" ] && [ -x "$ARTIO_EXTRACT" ]; then
         extract_engine 1 0
         extract_engine 12 12
         # out/go now holds the engine stage's output (12-way input); it is gated against the reference below
         compare go duckdb ebcdic_ingest
       else
-        echo "skip: ebcdic_ingest extract+engine (no --snook-extract <binary> / SNOOK_EXTRACT)" >&2
+        echo "skip: ebcdic_ingest extract+engine (no --artio-extract <binary> / ARTIO_EXTRACT)" >&2
       fi
-      # single stage: the engine decodes the file in process through snook-decode (source kind file,
+      # single stage: the engine decodes the file in process through artio-decode (source kind file,
       # layout copybook) and writes the target; no intermediate Parquet. The same document Spark runs.
       go_run ebcdic_ingest go-single "$DOCS/ebcdic_ingest.pipeline.json" $lake
       spark_run ebcdic_ingest "$DOCS/ebcdic_ingest.pipeline.json" ""
@@ -243,13 +243,13 @@ case ${1:-} in
   run)
     # Always rebuild the Go side from the working tree: a run after new
     # commits otherwise measures whatever prep built last (it happened once).
-    go build -o "$SCRATCH/snook-etl" ./cmd/snook-etl
+    go build -o "$SCRATCH/artio-etl" ./cmd/artio-etl
     go build -o "$SCRATCH/ebcdicgen" ./cmd/ebcdicgen
     go test -c -o "$SCRATCH/runner.test" ./internal/runner/
     shift
     while [ $# -gt 0 ]; do
       case $1 in
-        --snook-extract) SNOOK_EXTRACT=$2; shift 2 ;;
+        --artio-extract) ARTIO_EXTRACT=$2; shift 2 ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
       esac
     done

@@ -14,9 +14,9 @@ import pytest
 from etl_engine.cli import EXIT_INVALID, EXIT_OK, EXIT_USAGE, main
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-SNOOK_ROOT = Path(__file__).resolve().parents[3]
-EXAMPLE = SNOOK_ROOT / "examples/customer_dim_load.pipeline.json"
-CDC_EXAMPLE = SNOOK_ROOT / "examples/orders_cdc_load.pipeline.json"
+ARTIO_ROOT = Path(__file__).resolve().parents[3]
+EXAMPLE = ARTIO_ROOT / "examples/customer_dim_load.pipeline.json"
+CDC_EXAMPLE = ARTIO_ROOT / "examples/orders_cdc_load.pipeline.json"
 
 
 def run(*argv):
@@ -32,7 +32,7 @@ def write(tmp_path: Path, document, name: str = "pipeline.json") -> Path:
 
 
 def example(name: str = "customer_dim_load"):
-    return json.loads((SNOOK_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
+    return json.loads((ARTIO_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
 
 
 def pricing(tmp_path: Path) -> Path:
@@ -331,18 +331,18 @@ def test_missing_required_argument_is_a_usage_error() -> None:
     assert failure.value.code == EXIT_USAGE
 
 
-def test_evidence_output_requires_raaga_context(tmp_path: Path) -> None:
+def test_evidence_output_requires_artio_orchestra_context(tmp_path: Path) -> None:
     code, _, err = run(
         "run", "--file", str(EXAMPLE), "--evidence-out", str(tmp_path / "evidence.json")
     )
 
     assert code == EXIT_USAGE
-    assert "--evidence-out requires --raaga-context" in err
+    assert "--evidence-out requires --artio-orchestra-context" in err
 
 
 # --- dry-run ----------------------------------------------------------------
 
-FIXTURES = SNOOK_ROOT / "examples/fixtures/customer_dim_load"
+FIXTURES = ARTIO_ROOT / "examples/fixtures/customer_dim_load"
 
 
 def test_dry_run_requires_a_fixtures_directory() -> None:
@@ -535,14 +535,14 @@ def test_connections_resolve_dataset_namespaces(tmp_path: Path) -> None:
     connections = write(tmp_path, {
         "connections": {
             "oracle_crm": {"url": "jdbc:oracle:thin:@crm.example.com:1521/CRM"},
-            "mainframe_landing": {"url": "s3a://raaga-lake/landing"},
+            "mainframe_landing": {"url": "s3a://artio-orchestra-lake/landing"},
         }
     }, "connections.json")
 
     _, out, _ = run("lineage", "--file", str(EXAMPLE), "--connections-file", str(connections))
 
     namespaces = {dataset["namespace"] for dataset in json.loads(out)["inputs"]}
-    assert "s3a://raaga-lake" in namespaces
+    assert "s3a://artio-orchestra-lake" in namespaces
 
 
 def test_without_connections_namespaces_say_so() -> None:

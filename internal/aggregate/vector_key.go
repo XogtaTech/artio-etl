@@ -1,7 +1,7 @@
 package aggregate
 
 import (
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // keyCodec turns the group key columns into the one int64 per row the

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // partitionFrame is n rows of (int key, int order) with duplicate keys and

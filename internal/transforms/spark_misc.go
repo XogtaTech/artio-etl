@@ -5,7 +5,7 @@ package transforms
 import (
 	"fmt"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // sparkTypeName is typeof(): the name Spark gives the value's type.

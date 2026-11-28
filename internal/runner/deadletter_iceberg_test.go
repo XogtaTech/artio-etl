@@ -7,9 +7,9 @@ import (
 
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/quality"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/quality"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 func icebergDeadLetterDoc() *contract.Document {

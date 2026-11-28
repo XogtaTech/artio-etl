@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // refWindow is a deliberately naive window evaluator: group by rendered key,

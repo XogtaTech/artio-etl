@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/targets"
+	"github.com/xogtatech/artio-etl/internal/targets"
 )
 
 // script is a history with every shape that matters to a compaction of a
@@ -181,7 +181,7 @@ func TestRewrittenFilesTakeTheCommitsSequenceNumber(t *testing.T) {
 	if o, ok, err := sink.Offset(); err != nil || !ok || o.Compare(tpos(int64(len(script())))) != 0 {
 		t.Fatalf("offset after compaction = %v %v %v", o, ok, err)
 	}
-	if snap.Summary.Properties["snook-load.watermark-value"] != "8" || snap.Summary.Properties["snook-load.watermark-column"] != "cdc:mtst" {
+	if snap.Summary.Properties["artio-load.watermark-value"] != "8" || snap.Summary.Properties["artio-load.watermark-column"] != "cdc:mtst" {
 		t.Errorf("the replace snapshot lost the watermark: %v", snap.Summary.Properties)
 	}
 }

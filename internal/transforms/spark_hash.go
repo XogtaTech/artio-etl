@@ -27,7 +27,7 @@ import (
 
 	"github.com/cespare/xxhash/v2"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 const sparkHashSeed = 42

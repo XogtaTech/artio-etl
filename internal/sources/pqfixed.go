@@ -32,7 +32,7 @@ import (
 )
 
 // directFixed switches the direct fixed-width decode.
-var directFixed = os.Getenv("SNOOK_PQ_DIRECT_FIXED") != "0"
+var directFixed = os.Getenv("ARTIO_PQ_DIRECT_FIXED") != "0"
 
 // directFixedBatches counts the batches decoded this way, for the test that
 // proves the path is taken.

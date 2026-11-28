@@ -20,8 +20,8 @@ import (
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // pageFixtureRows per file: two files, four row groups of 5,000 rows each.
@@ -218,9 +218,9 @@ func TestPagePruningMatchesTheFullRead(t *testing.T) {
 	} {
 		for _, c := range pageFilters {
 			t.Run(proj.name+"/"+c.name, func(t *testing.T) {
-				t.Setenv("SNOOK_ICEBERG_FASTSCAN", "0")
+				t.Setenv("ARTIO_ICEBERG_FASTSCAN", "0")
 				want := pageRows(t, cats, proj.cols, c.filters)
-				t.Setenv("SNOOK_ICEBERG_FASTSCAN", "")
+				t.Setenv("ARTIO_ICEBERG_FASTSCAN", "")
 				prev := pagePrune
 				defer func() { pagePrune = prev }()
 				pagePrune = false
@@ -260,9 +260,9 @@ func TestPagePruningWithoutAPageIndex(t *testing.T) {
 	cats, _ := pageFixture(t, false)
 	for _, c := range pageFilters {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("SNOOK_ICEBERG_FASTSCAN", "0")
+			t.Setenv("ARTIO_ICEBERG_FASTSCAN", "0")
 			want := pageRows(t, cats, pgCols, c.filters)
-			t.Setenv("SNOOK_ICEBERG_FASTSCAN", "")
+			t.Setenv("ARTIO_ICEBERG_FASTSCAN", "")
 			before := pagesSkipped.Load()
 			got := pageRows(t, cats, pgCols, c.filters)
 			if n := pagesSkipped.Load() - before; n != 0 {
@@ -338,9 +338,9 @@ func TestPagePruningWithPositionalDeletes(t *testing.T) {
 		{"id >= 9000", "id < 29400"},  // both
 		{"id < 9120"},
 	} {
-		t.Setenv("SNOOK_ICEBERG_FASTSCAN", "0")
+		t.Setenv("ARTIO_ICEBERG_FASTSCAN", "0")
 		want := pageRows(t, cats, pgCols, filters)
-		t.Setenv("SNOOK_ICEBERG_FASTSCAN", "")
+		t.Setenv("ARTIO_ICEBERG_FASTSCAN", "")
 		before := pagesSkipped.Load()
 		got := pageRows(t, cats, pgCols, filters)
 		skipped := pagesSkipped.Load() - before

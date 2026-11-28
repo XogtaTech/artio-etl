@@ -102,7 +102,7 @@ export const App = () => {
         <div className="brand">
           <span className="brand-mark"><BrandMark height={40} /></span>
           <div>
-            <div className="brand-name">Snook ETL</div>
+            <div className="brand-name">Artio ETL</div>
             <div className="brand-by">BY XOGTATECH</div>
           </div>
         </div>
@@ -144,7 +144,7 @@ export const App = () => {
       <main className="main" id="main-content" tabIndex={-1}>
         <header className="header">
           <div>
-            <div className="breadcrumb">Workspace <span aria-hidden="true">/</span> <span>Snook ETL</span></div>
+            <div className="breadcrumb">Workspace <span aria-hidden="true">/</span> <span>Artio ETL</span></div>
             <h1>{current.label}</h1>
             <p className="header-description">{current.eyebrow}</p>
           </div>

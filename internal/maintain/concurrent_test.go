@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/targets"
+	"github.com/xogtatech/artio-etl/internal/targets"
 )
 
 // randomScript is a source's history as the sink sees it: per batch, at most
@@ -107,7 +107,7 @@ func TestCompactionRacingTheSinkLosesNothing(t *testing.T) {
 					}
 				}
 			}
-			TestingDisableValidation = os.Getenv("SNOOK_MAINTAIN_BREAK_VALIDATION") != ""
+			TestingDisableValidation = os.Getenv("ARTIO_MAINTAIN_BREAK_VALIDATION") != ""
 			t.Cleanup(func() { beforeCommit = nil; TestingDisableValidation = false })
 
 			var wg sync.WaitGroup

@@ -34,7 +34,7 @@
         },
         "parameters": {
           "type": "array",
-          "description": "Run parameters this pipeline expects; values supplied at launch by Raaga (additional metadata), referenced as ${name}",
+          "description": "Run parameters this pipeline expects; values supplied at launch by Artio Orchestra (additional metadata), referenced as ${name}",
           "items": {
             "$ref": "#/$defs/parameter"
           }
@@ -550,7 +550,7 @@
     },
     "cdcSource": {
       "type": "object",
-      "description": "A table read as a log of changes (contract 1.9): log-based, snapshot then stream with no gap and no duplicate, offsets committed with the sink. The block's columns are the projection of the changed rows, transforms included, and the block feeds a merge into its target and nothing else: a join or an aggregate over it is refused. A document with a cdc block runs under `snook-etl serve`, never `run`. The change's own columns are available to the projection and the target: _cdc_op (I, U, D), _cdc_seq (the log position, ordered) and _cdc_ts (the commit time).",
+      "description": "A table read as a log of changes (contract 1.9): log-based, snapshot then stream with no gap and no duplicate, offsets committed with the sink. The block's columns are the projection of the changed rows, transforms included, and the block feeds a merge into its target and nothing else: a join or an aggregate over it is refused. A document with a cdc block runs under `artio-etl serve`, never `run`. The change's own columns are available to the projection and the target: _cdc_op (I, U, D), _cdc_seq (the log position, ordered) and _cdc_ts (the commit time).",
       "required": [
         "kind",
         "connection",

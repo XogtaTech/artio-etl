@@ -6,13 +6,13 @@ package predicate
 //   - string literals are decoded the way Spark's lexer decodes them and
 //     written back in the one spelling GoSQLX reads (see normaliseStrings);
 //   - `a IS [NOT] DISTINCT FROM b` and `a <=> b` become
-//     __snook_distinct(a, b) / __snook_not_distinct(a, b);
+//     __artio_distinct(a, b) / __artio_not_distinct(a, b);
 //   - `a [NOT] RLIKE b` and `a [NOT] REGEXP b` become
-//     __snook_rlike(a, b) / __snook_not_rlike(a, b);
+//     __artio_rlike(a, b) / __artio_not_rlike(a, b);
 //   - `x LIKE 'p' ESCAPE 'c'` becomes `x LIKE 'p''` where p' is the same
 //     pattern spelled with the default backslash escape, and
-//     `x LIKE <expression> ESCAPE 'c'` becomes __snook_like(x, expression, 'c')
-//     (or __snook_not_like / __snook_ilike / __snook_not_ilike).
+//     `x LIKE <expression> ESCAPE 'c'` becomes __artio_like(x, expression, 'c')
+//     (or __artio_not_like / __artio_ilike / __artio_not_ilike).
 //
 // The marker calls are recognised by compileCond and nowhere else; a marker
 // name written by the user is refused. The scan reads the text as tokens, so
@@ -157,7 +157,7 @@ func tokenize(s string) ([]token, error) {
 	return out, nil
 }
 
-const markerPrefix = "__snook_"
+const markerPrefix = "__artio_"
 
 var (
 	markerDistinct    = markerPrefix + "distinct"

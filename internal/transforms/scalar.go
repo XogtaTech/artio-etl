@@ -25,8 +25,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/decimal"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // nanUnary registers a float function whose domain errors produce NaN or

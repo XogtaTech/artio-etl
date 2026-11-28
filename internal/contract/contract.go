@@ -16,13 +16,13 @@ import (
 
 	"encoding/json"
 	"fmt"
-	"github.com/XogtaTech/snook-secrets"
+	"github.com/XogtaTech/artio-secrets"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/guards"
-	"github.com/xogtatech/snook-etl/internal/quality"
+	"github.com/xogtatech/artio-etl/internal/guards"
+	"github.com/xogtatech/artio-etl/internal/quality"
 )
 
 // Error is a typed failure with a pointer into the document.

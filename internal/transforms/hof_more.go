@@ -23,7 +23,7 @@ package transforms
 import (
 	"fmt"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // predicate calls the named function and insists on a boolean (or null).

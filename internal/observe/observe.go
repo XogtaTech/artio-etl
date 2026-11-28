@@ -1,14 +1,14 @@
 // Package observe turns a run's result into the gauges an operator watches.
 //
-// snook-run reports each run to a Prometheus Pushgateway as a set of
-// last-run gauges, and the platform's Grafana dashboard reads them; snooketl
+// artio-run reports each run to a Prometheus Pushgateway as a set of
+// last-run gauges, and the platform's Grafana dashboard reads them; artio-etl
 // reported nothing, so a day's aggregation was invisible where its ingestion
 // was not. The same shape is used here, with the same conventions — one
 // group per pipeline, every metric a gauge, a PUT that replaces the group —
 // so the two products share one dashboard folder and one set of rules.
 //
 // It is written against the stdlib rather than the obs module the other
-// products share: snooketl is its own module in its own repository, and a
+// products share: artio-etl is its own module in its own repository, and a
 // hundred lines of text exposition is cheaper than a cross-repository
 // dependency for it.
 package observe
@@ -24,12 +24,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/runner"
+	"github.com/xogtatech/artio-etl/internal/runner"
 )
 
-// Job is the Pushgateway job every snooketl push belongs to; the pipeline is
+// Job is the Pushgateway job every artio-etl push belongs to; the pipeline is
 // the grouping label under it.
-const Job = "snook-etl"
+const Job = "artio-etl"
 
 type gauge struct {
 	name, help string
@@ -57,27 +57,27 @@ func Gauges(res *runner.Result) []gauge {
 	}
 	ms, _ := strconv.ParseFloat(res.Duration, 64)
 	out := []gauge{
-		{"snook_etl_info", "The last run of each pipeline: its id and outcome.", with("run_id", res.RunID, "status", res.Status), 1},
-		{"snook_etl_last_started_timestamp_seconds", "When the last run started.", p, started},
-		{"snook_etl_last_duration_seconds", "How long the last run took.", p, ms / 1000},
-		{"snook_etl_last_succeeded", "1 if the last run succeeded, else 0.", p, succeeded},
-		{"snook_etl_last_quality_violations", "Quality violations the last run reported.", p, float64(len(res.Violations))},
+		{"artio_etl_info", "The last run of each pipeline: its id and outcome.", with("run_id", res.RunID, "status", res.Status), 1},
+		{"artio_etl_last_started_timestamp_seconds", "When the last run started.", p, started},
+		{"artio_etl_last_duration_seconds", "How long the last run took.", p, ms / 1000},
+		{"artio_etl_last_succeeded", "1 if the last run succeeded, else 0.", p, succeeded},
+		{"artio_etl_last_quality_violations", "Quality violations the last run reported.", p, float64(len(res.Violations))},
 	}
 	for _, k := range sortedKeys(res.RowsRead) {
-		out = append(out, gauge{"snook_etl_last_rows_read", "Rows each source delivered to the last run.", with("source", k), float64(res.RowsRead[k])})
+		out = append(out, gauge{"artio_etl_last_rows_read", "Rows each source delivered to the last run.", with("source", k), float64(res.RowsRead[k])})
 	}
 	for _, sk := range res.SkippedRecords {
-		out = append(out, gauge{"snook_etl_last_rows_skipped", "Source records the last run dropped because they did not decode.", with("source", sk.Block), float64(sk.Count)})
+		out = append(out, gauge{"artio_etl_last_rows_skipped", "Source records the last run dropped because they did not decode.", with("source", sk.Block), float64(sk.Count)})
 	}
 	for _, k := range sortedKeys64(res.Nodes) {
-		out = append(out, gauge{"snook_etl_last_node_rows", "Rows each node produced in the last run.", with("node", k), float64(res.Nodes[k])})
+		out = append(out, gauge{"artio_etl_last_node_rows", "Rows each node produced in the last run.", with("node", k), float64(res.Nodes[k])})
 	}
 	for _, t := range res.Targets {
-		out = append(out, gauge{"snook_etl_last_rows_written", "Rows the last run wrote to each target.", with("table", t.Table, "mode", t.Mode), float64(t.RowCount)})
+		out = append(out, gauge{"artio_etl_last_rows_written", "Rows the last run wrote to each target.", with("table", t.Table, "mode", t.Mode), float64(t.RowCount)})
 	}
 	for _, m := range res.Merges {
 		for name, n := range map[string]int64{"written": int64(m.RowsWritten), "closed": int64(m.RowsClosed), "deleted": int64(m.RowsDeleted), "unchanged": int64(m.RowsUnchanged)} {
-			out = append(out, gauge{"snook_etl_last_merge_rows", "What a historized merge did in the last run, by outcome.", with("table", m.Table, "outcome", name), float64(n)})
+			out = append(out, gauge{"artio_etl_last_merge_rows", "What a historized merge did in the last run, by outcome.", with("table", m.Table, "outcome", name), float64(n)})
 		}
 	}
 	return out

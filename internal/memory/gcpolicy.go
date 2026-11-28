@@ -43,18 +43,18 @@ import (
 //
 // Overrides, read once at start:
 //
-//	SNOOK_GOGC          an integer percentage, or "off" (only sensible with a limit)
-//	SNOOK_MEMORY_LIMIT  bytes, or a size such as 6g; "off" removes the limit
-//	SNOOK_LIVE_FACTOR   the live-heap multiple the limit follows (livelimit.go)
+//	ARTIO_GOGC          an integer percentage, or "off" (only sensible with a limit)
+//	ARTIO_MEMORY_LIMIT  bytes, or a size such as 6g; "off" removes the limit
+//	ARTIO_LIVE_FACTOR   the live-heap multiple the limit follows (livelimit.go)
 //
 // The standard GOGC and GOMEMLIMIT variables still work and win over the
-// defaults, but not over the SNOOK_ ones. An explicit GOGC also switches the
+// defaults, but not over the ARTIO_ ones. An explicit GOGC also switches the
 // size-based default percentage off.
 
 // ApplyGCPolicy sets the process's GC percentage and soft memory limit.
 // budget is the run's declared memory budget in bytes, or zero.
 func ApplyGCPolicy(budget int64) {
-	if v := strings.TrimSpace(os.Getenv("SNOOK_GOGC")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("ARTIO_GOGC")); v != "" {
 		if strings.EqualFold(v, "off") {
 			debug.SetGCPercent(-1)
 		} else if n, err := strconv.Atoi(v); err == nil {
@@ -65,7 +65,7 @@ func ApplyGCPolicy(budget int64) {
 			debug.SetGCPercent(pct)
 		}
 	}
-	if v := strings.TrimSpace(os.Getenv("SNOOK_MEMORY_LIMIT")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("ARTIO_MEMORY_LIMIT")); v != "" {
 		if strings.EqualFold(v, "off") {
 			debug.SetMemoryLimit(1<<63 - 1)
 			return
@@ -92,7 +92,7 @@ func ApplyGCPolicy(budget int64) {
 	}
 	// Within that ceiling, a limit that follows the live heap (livelimit.go).
 	factor := liveLimitFactor
-	if v := strings.TrimSpace(os.Getenv("SNOOK_LIVE_FACTOR")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("ARTIO_LIVE_FACTOR")); v != "" {
 		if f, err := strconv.ParseFloat(v, 64); err == nil {
 			factor = f
 		}
@@ -100,7 +100,7 @@ func ApplyGCPolicy(budget int64) {
 	startLiveLimit(factor, 1<<30, ceiling)
 }
 
-// DefaultGCPercent is the collector percentage used when neither SNOOK_GOGC
+// DefaultGCPercent is the collector percentage used when neither ARTIO_GOGC
 // nor GOGC is set, for a process that may use avail bytes (0 when unknown).
 func DefaultGCPercent(avail int64) int {
 	const gib = 1 << 30

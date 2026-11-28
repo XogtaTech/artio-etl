@@ -2,7 +2,7 @@
 #
 # The engine reads from and writes to catalogs and object stores; it does not
 # talk to a source database, so that port is absent below. Otherwise this is
-# the same shape as snook/qualification/k8s/network-policy.yaml deliberately —
+# the same shape as artio/qualification/k8s/network-policy.yaml deliberately —
 # two products with one deployment story is easier to review than two.
 #
 #
@@ -23,24 +23,24 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: snooketl-default-deny-egress
-  namespace: snooketl
+  name: artio-etl-default-deny-egress
+  namespace: artio-etl
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/part-of: snooketl
+      app.kubernetes.io/part-of: artio-etl
   policyTypes: [Egress]
   egress: []
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: snooketl-allowed-egress
-  namespace: snooketl
+  name: artio-etl-allowed-egress
+  namespace: artio-etl
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/part-of: snooketl
+      app.kubernetes.io/part-of: artio-etl
   policyTypes: [Egress]
   egress:
     # DNS. Everything else here is by name, so without this nothing resolves

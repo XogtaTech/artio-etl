@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // refLike is the regexp the LIKE matcher replaced, kept as the oracle.

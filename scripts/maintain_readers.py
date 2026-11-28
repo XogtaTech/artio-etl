@@ -3,7 +3,7 @@
 DuckDB's iceberg extension and through Spark with the Iceberg runtime, before
 and after compaction, and compare each with what the engine's own reader returned.
 
-    SNOOK_MAINTAIN_FIXTURE_DIR=/tmp/fx go test ./internal/maintain -run TestWriteReaderFixture -v
+    ARTIO_MAINTAIN_FIXTURE_DIR=/tmp/fx go test ./internal/maintain -run TestWriteReaderFixture -v
     source <spark env>   # JAVA_HOME, PYTHONPATH for pyspark
     .bench-venv/bin/python scripts/maintain_readers.py /tmp/fx/fixture.json \
         --iceberg-jar /path/iceberg-spark-runtime-4.1_2.13-1.12.0.jar

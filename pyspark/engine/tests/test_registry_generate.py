@@ -30,11 +30,11 @@ from etl_engine.registry.generate import (
 # schemas/ (see etl_engine/repository.py).
 CURATED_REGISTRY = Path(__file__).resolve().parent / "golden/curated-registry.json"
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-SNOOK_ROOT = Path(__file__).resolve().parents[3]
-OVERLAY_PATH = SNOOK_ROOT / "schemas/transform-registry.overlay.json"
+ARTIO_ROOT = Path(__file__).resolve().parents[3]
+OVERLAY_PATH = ARTIO_ROOT / "schemas/transform-registry.overlay.json"
 REGISTRY_PATH = CURATED_REGISTRY
-REGISTRY_SCHEMA_PATH = SNOOK_ROOT / "schemas/transform-registry.schema.json"
-SNAPSHOT_PATH = SNOOK_ROOT / "schemas/fixtures/registry/spark-catalog.json"
+REGISTRY_SCHEMA_PATH = ARTIO_ROOT / "schemas/transform-registry.schema.json"
+SNAPSHOT_PATH = ARTIO_ROOT / "schemas/fixtures/registry/spark-catalog.json"
 
 
 def load(path: Path):

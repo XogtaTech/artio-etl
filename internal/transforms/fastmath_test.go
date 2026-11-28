@@ -5,7 +5,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/decimal"
 )
 
 // The fast rounding is held to the exact one over values chosen to break it:

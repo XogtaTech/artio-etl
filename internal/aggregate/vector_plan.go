@@ -3,7 +3,7 @@ package aggregate
 import (
 	"fmt"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // fixedKind is a kind whose cells are one packed int64.

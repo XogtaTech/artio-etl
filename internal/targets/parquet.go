@@ -18,7 +18,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/decimal128"
 	"math"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // arrowType maps a frame Kind onto the arrow type the Parquet writer uses.

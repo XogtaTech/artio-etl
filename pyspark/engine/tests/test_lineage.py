@@ -33,13 +33,13 @@ from etl_engine.models import parse_pipeline
 from etl_engine.sources.connections import Connection
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-SNOOK_ROOT = Path(__file__).resolve().parents[3]
-SPEC_ROOT = SNOOK_ROOT / "schemas/openlineage"
+ARTIO_ROOT = Path(__file__).resolve().parents[3]
+SPEC_ROOT = ARTIO_ROOT / "schemas/openlineage"
 
 
 def load(name: str = "customer_dim_load"):
     return parse_pipeline(
-        json.loads((SNOOK_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
+        json.loads((ARTIO_ROOT / "examples/{}.pipeline.json".format(name)).read_text())
     )
 
 
@@ -174,7 +174,7 @@ def test_join_keys_are_recorded_as_indirect_influence() -> None:
 def test_lineage_composes_through_chained_joins() -> None:
     # An intermediate dataframe is not a dataset anyone can query, so lineage
     # that stopped at one would answer no useful question.
-    document = json.loads((SNOOK_ROOT / "examples/customer_dim_load.pipeline.json").read_text())
+    document = json.loads((ARTIO_ROOT / "examples/customer_dim_load.pipeline.json").read_text())
     document["pipeline"]["joins"].append({
         "name": "df_final", "left": "df_cust_acct", "right": "df_customers",
         "type": "left", "using": ["cust_id"],
@@ -189,7 +189,7 @@ def test_lineage_composes_through_chained_joins() -> None:
 
 
 def test_a_semi_join_contributes_no_columns_from_its_right_side() -> None:
-    document = json.loads((SNOOK_ROOT / "examples/customer_dim_load.pipeline.json").read_text())
+    document = json.loads((ARTIO_ROOT / "examples/customer_dim_load.pipeline.json").read_text())
     document["pipeline"]["joins"][0]["type"] = "semi"
 
     origins, _ = column_origins(parse_pipeline(document))
@@ -210,12 +210,12 @@ def test_without_connections_a_dataset_says_what_it_does_not_know() -> None:
 
 def test_a_resolved_connection_names_the_system() -> None:
     connections = {
-        "mainframe_landing": Connection(name="mainframe_landing", url="s3a://raaga-lake/landing")
+        "mainframe_landing": Connection(name="mainframe_landing", url="s3a://artio-orchestra-lake/landing")
     }
 
     dataset = dataset_for_source(load().blocks[1], connections)
 
-    assert dataset.namespace == "s3a://raaga-lake"
+    assert dataset.namespace == "s3a://artio-orchestra-lake"
     assert dataset.name == "landing/landing/accounts/*.dat"
 
 
@@ -241,7 +241,7 @@ def test_a_target_is_named_by_its_catalog_and_table() -> None:
 
 
 def test_a_quality_dead_letter_table_is_a_lineage_output(validator) -> None:
-    document = json.loads((SNOOK_ROOT / "examples/customer_dim_load.pipeline.json").read_text())
+    document = json.loads((ARTIO_ROOT / "examples/customer_dim_load.pipeline.json").read_text())
     document["pipeline"]["targets"][0]["quality"] = {
         "deadLetter": {
             "format": "iceberg",
@@ -308,9 +308,9 @@ def test_without_a_commit_no_source_location_is_claimed() -> None:
 
 
 def test_the_namespace_is_configurable() -> None:
-    event = job_event(load(), LineageContext(namespace="raaga.production"))
+    event = job_event(load(), LineageContext(namespace="artio-orchestra.production"))
 
-    assert event["job"]["namespace"] == "raaga.production"
+    assert event["job"]["namespace"] == "artio-orchestra.production"
 
 
 # --- from a manifest --------------------------------------------------------

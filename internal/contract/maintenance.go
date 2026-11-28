@@ -144,7 +144,7 @@ func (m *Maintenance) validate(ptr, version string, isCDC bool) error {
 		return errAt("UNDECLARED_FEATURE", ptr, "target maintenance needs version 1.10; this document declares %s", version)
 	}
 	if !isCDC {
-		return errAt("MAINTENANCE_NEEDS_CDC", ptr, "maintenance runs between the batches of a resident cdc stream; this target is not fed by one. Run `snook-etl maintain` for any other table")
+		return errAt("MAINTENANCE_NEEDS_CDC", ptr, "maintenance runs between the batches of a resident cdc stream; this target is not fed by one. Run `artio-etl maintain` for any other table")
 	}
 	if m.CompactEvery == "" && m.ExpireEvery == "" {
 		return errAt("MAINTENANCE_EMPTY", ptr, "maintenance names neither compactEvery nor expireEvery, so it would never run")

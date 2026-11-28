@@ -13,13 +13,13 @@ import type { PipelineDocument } from './pipeline'
 
 /**
  * The engine decides how a dataset is spelled and this file mirrors it. These
- * goldens are emitted by `snook-etl lineage --dir`, so the two cannot drift
+ * goldens are emitted by `artio-etl lineage --dir`, so the two cannot drift
  * apart quietly: a change to either side fails here rather than showing up as
  * a lineage graph that has silently come into two halves.
  *
  * Regenerate with:
- *   go run ./cmd/snook-etl lineage --dir examples > ui/src/state/lineage.examples.golden.json
- *   go run ./cmd/snook-etl lineage --dir testdata/pipelines > ui/src/state/lineage.testdata.golden.json
+ *   go run ./cmd/artio-etl lineage --dir examples > ui/src/state/lineage.examples.golden.json
+ *   go run ./cmd/artio-etl lineage --dir testdata/pipelines > ui/src/state/lineage.testdata.golden.json
  */
 const goldens: Array<{ dir: string; golden: string }> = [
   { dir: '../../../examples', golden: './lineage.examples.golden.json' },
@@ -34,7 +34,7 @@ const documentsIn = (dir: string): PipelineDocument[] =>
 
 describe('dataset names match the engine', () => {
   goldens.forEach(({ dir, golden }) => {
-    it(`agrees with snook-etl lineage for ${dir}`, () => {
+    it(`agrees with artio-etl lineage for ${dir}`, () => {
       const expected: { pipelines: PipelineEdges[] } = JSON.parse(
         readFileSync(join(__dirname, golden), 'utf8'),
       )

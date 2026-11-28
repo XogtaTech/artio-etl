@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // streamBytes feeds rows rows over the given number of groups through a

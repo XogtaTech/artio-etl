@@ -30,21 +30,21 @@ import (
 	"sync"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	_ "github.com/xogtatech/snook-etl/internal/cdc/changetable" // registers the driver
-	_ "github.com/xogtatech/snook-etl/internal/cdc/databricks"  // registers the driver
-	_ "github.com/xogtatech/snook-etl/internal/cdc/kafka"       // registers the driver
-	_ "github.com/xogtatech/snook-etl/internal/cdc/mongo"       // registers the driver
-	_ "github.com/xogtatech/snook-etl/internal/cdc/mysql"       // registers the driver
-	_ "github.com/xogtatech/snook-etl/internal/cdc/oracle"      // registers the driver
-	_ "github.com/xogtatech/snook-etl/internal/cdc/postgres"    // registers the driver
-	_ "github.com/xogtatech/snook-etl/internal/cdc/snowflake"   // registers the driver
-	_ "github.com/xogtatech/snook-etl/internal/cdc/sqlserver"   // registers the driver
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/progress"
-	"github.com/xogtatech/snook-etl/internal/targets"
-	"github.com/xogtatech/snook-etl/internal/transforms"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	_ "github.com/xogtatech/artio-etl/internal/cdc/changetable" // registers the driver
+	_ "github.com/xogtatech/artio-etl/internal/cdc/databricks"  // registers the driver
+	_ "github.com/xogtatech/artio-etl/internal/cdc/kafka"       // registers the driver
+	_ "github.com/xogtatech/artio-etl/internal/cdc/mongo"       // registers the driver
+	_ "github.com/xogtatech/artio-etl/internal/cdc/mysql"       // registers the driver
+	_ "github.com/xogtatech/artio-etl/internal/cdc/oracle"      // registers the driver
+	_ "github.com/xogtatech/artio-etl/internal/cdc/postgres"    // registers the driver
+	_ "github.com/xogtatech/artio-etl/internal/cdc/snowflake"   // registers the driver
+	_ "github.com/xogtatech/artio-etl/internal/cdc/sqlserver"   // registers the driver
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/progress"
+	"github.com/xogtatech/artio-etl/internal/targets"
+	"github.com/xogtatech/artio-etl/internal/transforms"
 )
 
 // The columns a cdc block's source offers beside the table's own, for the
@@ -110,7 +110,7 @@ func Serve(ctx context.Context, doc *contract.Document, o CDCOptions) error {
 		ctx = context.Background()
 	}
 	if !doc.HasCDC() {
-		return cdc.Errorf(cdc.ErrNoCDCBlock, "the document has no cdc block; use `snook-etl run`")
+		return cdc.Errorf(cdc.ErrNoCDCBlock, "the document has no cdc block; use `artio-etl run`")
 	}
 	if err := Check(doc); err != nil {
 		return err

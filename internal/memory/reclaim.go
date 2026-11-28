@@ -17,8 +17,8 @@ import (
 // 48 threads and is skipped while the heap is small, where it would cost
 // more than it saves.
 //
-//	SNOOK_NO_RECLAIM=1        switches it off
-//	SNOOK_RECLAIM_FLOOR=2g    the garbage that makes a collection worth it (default 1g)
+//	ARTIO_NO_RECLAIM=1        switches it off
+//	ARTIO_RECLAIM_FLOOR=2g    the garbage that makes a collection worth it (default 1g)
 //
 // What a collection costs is not the collection. Its goal afterwards is a
 // multiple of what it found live, which at a boundary is the run's smallest
@@ -56,8 +56,8 @@ func Reclaim() {
 }
 
 var (
-	reclaimFloor = envBytes("SNOOK_RECLAIM_FLOOR", 1<<30)
-	noReclaim    = os.Getenv("SNOOK_NO_RECLAIM") == "1"
+	reclaimFloor = envBytes("ARTIO_RECLAIM_FLOOR", 1<<30)
+	noReclaim    = os.Getenv("ARTIO_NO_RECLAIM") == "1"
 )
 
 // envBytes reads a size such as 2g from the environment, or returns def.

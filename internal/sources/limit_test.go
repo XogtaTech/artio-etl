@@ -3,8 +3,8 @@ package sources
 import (
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // Most dialects take a trailing LIMIT; SQL Server has none and takes TOP (n)

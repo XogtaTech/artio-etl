@@ -9,21 +9,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // A scan alone, over a lake the runner's gaps test built. It exists to measure
 // the Parquet read path without an operator or a writer in the way:
 //
-//	SNOOK_PQSCAN_LAKE=/tmp/gaps-pqread/lake SNOOK_PQSCAN_COLS=event_id,region go test ./internal/sources -run PqScan -v -count=1
+//	ARTIO_PQSCAN_LAKE=/tmp/gaps-pqread/lake ARTIO_PQSCAN_COLS=event_id,region go test ./internal/sources -run PqScan -v -count=1
 //
-// SNOOK_PQSCAN_REPS runs per measurement (default 5), SNOOK_PQSCAN_CPUPROFILE
-// and SNOOK_PQSCAN_MEMPROFILE name profile files, SNOOK_PQSCAN_FILTERS is a
+// ARTIO_PQSCAN_REPS runs per measurement (default 5), ARTIO_PQSCAN_CPUPROFILE
+// and ARTIO_PQSCAN_MEMPROFILE name profile files, ARTIO_PQSCAN_FILTERS is a
 // "|"-separated list of declared filters.
 func TestPqScan(t *testing.T) {
-	lake := os.Getenv("SNOOK_PQSCAN_LAKE")
+	lake := os.Getenv("ARTIO_PQSCAN_LAKE")
 	if lake == "" {
-		t.Skip("set SNOOK_PQSCAN_LAKE to a lake built by the runner's gaps test")
+		t.Skip("set ARTIO_PQSCAN_LAKE to a lake built by the runner's gaps test")
 	}
 	types := map[string]string{
 		"event_id": "bigint", "cust_id": "bigint", "amount_cents": "bigint", "updated_at": "timestamp",
@@ -32,25 +32,25 @@ func TestPqScan(t *testing.T) {
 		"ship_date": "string", "note": "string", "flag": "boolean", "code": "string", "sep": "string",
 	}
 	var cols []contract.Column
-	for _, n := range strings.Split(os.Getenv("SNOOK_PQSCAN_COLS"), ",") {
+	for _, n := range strings.Split(os.Getenv("ARTIO_PQSCAN_COLS"), ",") {
 		if n = strings.TrimSpace(n); n != "" {
 			cols = append(cols, contract.Column{Name: n, Type: types[n], Keep: true})
 		}
 	}
 	var filters []string
-	if f := os.Getenv("SNOOK_PQSCAN_FILTERS"); f != "" {
+	if f := os.Getenv("ARTIO_PQSCAN_FILTERS"); f != "" {
 		filters = strings.Split(f, "|")
 	}
 	cats := Catalogs{"lake": {Kind: "hadoop", Warehouse: lake, Access: "read"}}
 	src := contract.Source{Kind: "iceberg", Catalog: "lake", Table: "bench.events"}
 	reps := 5
-	if v := os.Getenv("SNOOK_PQSCAN_REPS"); v != "" {
+	if v := os.Getenv("ARTIO_PQSCAN_REPS"); v != "" {
 		reps = 0
 		for _, c := range v {
 			reps = reps*10 + int(c-'0')
 		}
 	}
-	if p := os.Getenv("SNOOK_PQSCAN_CPUPROFILE"); p != "" {
+	if p := os.Getenv("ARTIO_PQSCAN_CPUPROFILE"); p != "" {
 		f, _ := os.Create(p)
 		pprof.StartCPUProfile(f)
 		defer pprof.StopCPUProfile()
@@ -79,7 +79,7 @@ func TestPqScan(t *testing.T) {
 		t.Logf("rep %d rows=%d %v alloc=%dMB gcs=%d gcpause=%v maxrss=%dMB", i, rows, took.Round(time.Millisecond),
 			(m1.TotalAlloc-m0.TotalAlloc)>>20, m1.NumGC-m0.NumGC, time.Duration(m1.PauseTotalNs-m0.PauseTotalNs).Round(time.Millisecond), ru.Maxrss>>20)
 	}
-	if p := os.Getenv("SNOOK_PQSCAN_MEMPROFILE"); p != "" {
+	if p := os.Getenv("ARTIO_PQSCAN_MEMPROFILE"); p != "" {
 		f, _ := os.Create(p)
 		pprof.Lookup("allocs").WriteTo(f, 0)
 		f.Close()

@@ -1,6 +1,6 @@
 package predicate
 
-import "github.com/xogtatech/snook-etl/internal/frame"
+import "github.com/xogtatech/artio-etl/internal/frame"
 
 // SelectRows is the indexes, in order, of the rows of f that satisfy every
 // expression: the selection KeepRows gathers, for a caller that needs to act

@@ -1,12 +1,12 @@
 package runner
 
 // Live change-data-capture tests for the MySQL driver. They skip unless
-// SNOOK_CDC_MYSQL_URL names a server running with
+// ARTIO_CDC_MYSQL_URL names a server running with
 //
 //	docker run -d -p 3307:3306 -e MYSQL_ROOT_PASSWORD=pw -e MYSQL_DATABASE=cdc mysql:8.4 \
 //	    --binlog-format=ROW --binlog-row-image=FULL --gtid-mode=ON --enforce-gtid-consistency=ON \
 //	    --binlog-row-metadata=FULL --server-id=1
-//	SNOOK_CDC_MYSQL_URL=mysql://root:pw@127.0.0.1:3307/cdc go test ./internal/runner -run LiveMySQL
+//	ARTIO_CDC_MYSQL_URL=mysql://root:pw@127.0.0.1:3307/cdc go test ./internal/runner -run LiveMySQL
 //
 // The user needs ALL on the database (SUPER/SYSTEM_VARIABLES_ADMIN for the
 // tests that flip binlog_row_metadata, and RELOAD/BINLOG_ADMIN for the one that
@@ -30,9 +30,9 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 type mlive struct {
@@ -47,9 +47,9 @@ type mlive struct {
 
 func newMLive(t *testing.T, table string) *mlive {
 	t.Helper()
-	raw := os.Getenv("SNOOK_CDC_MYSQL_URL")
+	raw := os.Getenv("ARTIO_CDC_MYSQL_URL")
 	if raw == "" {
-		t.Skip("SNOOK_CDC_MYSQL_URL is not set")
+		t.Skip("ARTIO_CDC_MYSQL_URL is not set")
 	}
 	db, err := sql.Open("mysql", mysqlDSN(raw))
 	if err != nil {
@@ -57,7 +57,7 @@ func newMLive(t *testing.T, table string) *mlive {
 	}
 	db.SetMaxOpenConns(8)
 	dir := t.TempDir()
-	if d := os.Getenv("SNOOK_CDC_SCRATCH"); d != "" {
+	if d := os.Getenv("ARTIO_CDC_SCRATCH"); d != "" {
 		dir, _ = os.MkdirTemp(d, table)
 	}
 	_ = os.MkdirAll(filepath.Join(dir, "lake"), 0o755)
@@ -70,7 +70,7 @@ func newMLive(t *testing.T, table string) *mlive {
 		_, _ = db.Exec(fmt.Sprintf(`DROP TABLE IF EXISTS %s`, table))
 		_, _ = db.Exec(`SET GLOBAL binlog_row_metadata = 'FULL'`)
 		db.Close()
-		if os.Getenv("SNOOK_CDC_SCRATCH") != "" {
+		if os.Getenv("ARTIO_CDC_SCRATCH") != "" {
 			os.RemoveAll(dir)
 		}
 	})

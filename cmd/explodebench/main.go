@@ -22,9 +22,9 @@ import (
 	icetable "github.com/apache/iceberg-go/table"
 	"golang.org/x/sys/unix"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/runner"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/runner"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 func main() {

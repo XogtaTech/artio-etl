@@ -10,9 +10,9 @@ import (
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 // rgInts is n rows of two integer columns, 16 bytes a row in memory, so a byte
@@ -53,7 +53,7 @@ func sum(v []int64) (n int64) {
 // Many small batches land as a few row groups of about the target, and the
 // last, short one is what is left.
 func TestRowGroupsFollowTheByteTargetNotTheBatch(t *testing.T) {
-	t.Setenv("SNOOK_PQ_ROW_GROUP_BYTES", itoa(2<<20)) // ~131K rows of 16 bytes
+	t.Setenv("ARTIO_PQ_ROW_GROUP_BYTES", itoa(2<<20)) // ~131K rows of 16 bytes
 	const rows = 400_000
 	f := rgInts(t, rows)
 	got, err := WriteStream(frame.Batches(f, 1000), f.Fields, "t.rg", "overwrite",
@@ -77,7 +77,7 @@ func TestRowGroupsFollowTheByteTargetNotTheBatch(t *testing.T) {
 
 // A batch bigger than the target is still one whole group, never split or lost.
 func TestBatchLargerThanTheRowGroupTargetStillWrites(t *testing.T) {
-	t.Setenv("SNOOK_PQ_ROW_GROUP_BYTES", itoa(1<<20))
+	t.Setenv("ARTIO_PQ_ROW_GROUP_BYTES", itoa(1<<20))
 	const rows = 300_000
 	f := rgInts(t, rows)
 	got, err := WriteStream(frame.Batches(f, rows), f.Fields, "t.big", "overwrite",
@@ -98,11 +98,11 @@ func TestRowGroupBytesOverrideAndPrecedence(t *testing.T) {
 	if got := rowGroupTargetBytes(1 << 20); got != 1<<20 {
 		t.Fatalf("table property %d, want 1 MiB", got)
 	}
-	t.Setenv("SNOOK_PQ_ROW_GROUP_BYTES", "4096")
+	t.Setenv("ARTIO_PQ_ROW_GROUP_BYTES", "4096")
 	if got := rowGroupTargetBytes(1 << 20); got != 4096 {
 		t.Fatalf("env %d, want it to win over the table", got)
 	}
-	t.Setenv("SNOOK_PQ_ROW_GROUP_BYTES", "junk")
+	t.Setenv("ARTIO_PQ_ROW_GROUP_BYTES", "junk")
 	if got := rowGroupTargetBytes(0); got != RowGroupBytes {
 		t.Fatalf("unparsable env gave %d, want the default", got)
 	}

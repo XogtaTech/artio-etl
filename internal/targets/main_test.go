@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 // The tests of the streamed merge exercise its partitioned path, so by default

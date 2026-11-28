@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // The aggregates beyond the fused five, on the vector path.

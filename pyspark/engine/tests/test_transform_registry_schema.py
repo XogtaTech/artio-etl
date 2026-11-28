@@ -14,10 +14,10 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-SNOOK_ROOT = Path(__file__).resolve().parents[3]
-SCHEMA_PATH = SNOOK_ROOT / "schemas/transform-registry.schema.json"
-VALID_PATH = SNOOK_ROOT / "schemas/fixtures/registry/valid.json"
-FIXTURES = sorted((SNOOK_ROOT / "schemas/fixtures/registry/invalid").glob("*.json"))
+ARTIO_ROOT = Path(__file__).resolve().parents[3]
+SCHEMA_PATH = ARTIO_ROOT / "schemas/transform-registry.schema.json"
+VALID_PATH = ARTIO_ROOT / "schemas/fixtures/registry/valid.json"
+FIXTURES = sorted((ARTIO_ROOT / "schemas/fixtures/registry/invalid").glob("*.json"))
 
 EXPECTED_ERROR = {
     "version_not_1_0": ("/version", "pattern"),

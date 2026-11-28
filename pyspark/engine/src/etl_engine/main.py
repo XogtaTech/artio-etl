@@ -4,7 +4,7 @@
     etl-engine plan     --file pipelines/customer.json
     etl-engine dry-run  --file pipelines/customer.json --fixtures fixtures/customer
     etl-engine run      --pipeline pipelines/customer.json --ref main \
-                        --parameters-file /run/raaga/parameters.json
+                        --parameters-file /run/artio-orchestra/parameters.json
 
 One generic application runs every pipeline (docs/SPEC.md §6): fetch → validate
 → plan → execute → manifest. No per-pipeline code exists anywhere, which is the

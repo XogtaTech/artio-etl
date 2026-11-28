@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // compareCols is compareToPerCell over a frame of several columns: the owner is

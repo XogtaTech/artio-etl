@@ -1,8 +1,8 @@
-"""Transport-neutral Raaga governance evidence for one engine run.
+"""Transport-neutral Artio Orchestra governance evidence for one engine run.
 
-The engine writes evidence to a local handoff file and never needs a Raaga
+The engine writes evidence to a local handoff file and never needs a Artio Orchestra
 endpoint or credential. A trusted-side collector can register each payload with
-Raaga after the run, including when execution happened in an isolated zone.
+Artio Orchestra after the run, including when execution happened in an isolated zone.
 """
 
 from __future__ import annotations
@@ -27,22 +27,22 @@ try:
 except ImportError:  # pragma: no cover - exercised only where the package is absent
     # xogtatech-governance-bindings is a private package that is not on PyPI and
     # was not on the machine this engine was integrated on. The evidence file is
-    # a Raaga contract, so there is no honest fallback: its shapes are the
+    # a Artio Orchestra contract, so there is no honest fallback: its shapes are the
     # package's to define. Everything else in the engine works without it; only
-    # `--raaga-context` / `--governance-evidence` need it, and they say so.
+    # `--artio-orchestra-context` / `--governance-evidence` need it, and they say so.
     GOVERNANCE_AVAILABLE = False
     Artifact = BUNDLE_SCHEMA_VERSION = Bundle = Context = DatasetVersion = EvidenceEvent = None  # type: ignore
     parse_context = None  # type: ignore
 
 
 class GovernanceUnavailable(ValueError):
-    """Raised when Raaga evidence is requested without the bindings installed."""
+    """Raised when Artio Orchestra evidence is requested without the bindings installed."""
 
 
 def _require_bindings() -> None:
     if not GOVERNANCE_AVAILABLE:
         raise GovernanceUnavailable(
-            "Raaga governance evidence needs the private package "
+            "Artio Orchestra governance evidence needs the private package "
             "xogtatech-governance-bindings==1.1.0 (pip install 'etl-engine[governance]' "
             "from the XogtaTech index); it is not installed."
         )
@@ -52,29 +52,29 @@ from etl_engine.lineage import LineageContext, events_for_manifest
 from etl_engine.lineage_sinks import fingerprint
 from etl_engine.models import PipelineDefinition
 
-RaagaContext = Context  # None when the bindings are absent
+ArtioOrchestraContext = Context  # None when the bindings are absent
 
 
-def load_context(path: Path) -> RaagaContext:
+def load_context(path: Path) -> ArtioOrchestraContext:
     _require_bindings()
     try:
         document = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
-        raise ValueError("cannot read Raaga context {}: {}".format(path, error)) from error
+        raise ValueError("cannot read Artio Orchestra context {}: {}".format(path, error)) from error
     if not isinstance(document, dict):
-        raise ValueError("Raaga context must be a JSON object")
+        raise ValueError("Artio Orchestra context must be a JSON object")
     return parse_context(document)
 
 
 def write_evidence(
     path: Path,
-    context: RaagaContext,
+    context: ArtioOrchestraContext,
     pipeline: PipelineDefinition,
     manifest: Mapping[str, Any],
     lineage_context: Optional[LineageContext] = None,
     manifest_path: Optional[Path] = None,
 ) -> Mapping[str, Any]:
-    """Write API-ready Raaga records and OpenLineage events for a terminal run."""
+    """Write API-ready Artio Orchestra records and OpenLineage events for a terminal run."""
     _require_bindings()
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -87,14 +87,14 @@ def write_evidence(
         )
 
     supplied_lineage = lineage_context or LineageContext()
-    raaga_lineage = LineageContext(
+    artio_orchestra_lineage = LineageContext(
         namespace="urn:xogta:job:{}:{}".format(context.tenant_id, context.project_id),
         repository=supplied_lineage.repository,
         path=supplied_lineage.path,
         commit_sha=supplied_lineage.commit_sha,
         connections=supplied_lineage.connections,
     )
-    events = events_for_manifest(pipeline, manifest, raaga_lineage)
+    events = events_for_manifest(pipeline, manifest, artio_orchestra_lineage)
     schema_fingerprint = fingerprint(events[0])
     artifact = _manifest_artifact(context, manifest, manifest_path, schema_fingerprint)
     dataset_version_id = "{}:dataset".format(manifest["runId"])
@@ -157,7 +157,7 @@ def write_evidence(
 
 
 def _manifest_artifact(
-    context: RaagaContext,
+    context: ArtioOrchestraContext,
     manifest: Mapping[str, Any],
     path: Path,
     schema_fingerprint: str,

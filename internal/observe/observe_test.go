@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/runner"
-	"github.com/xogtatech/snook-etl/internal/targets"
+	"github.com/xogtatech/artio-etl/internal/runner"
+	"github.com/xogtatech/artio-etl/internal/targets"
 )
 
 func TestExpositionIsAllGaugesWithOneTypeLineEach(t *testing.T) {
@@ -17,18 +17,18 @@ func TestExpositionIsAllGaugesWithOneTypeLineEach(t *testing.T) {
 	}
 	text := Exposition(Gauges(res))
 	for _, want := range []string{
-		"# TYPE snook_etl_last_succeeded gauge\n",
-		`snook_etl_last_succeeded{pipeline="customer_dim_scd2"} 1`,
-		`snook_etl_last_duration_seconds{pipeline="customer_dim_scd2"} 121`,
-		`snook_etl_last_rows_written{mode="scd2",pipeline="customer_dim_scd2",table="gold.customer_dim"} 10`,
-		`snook_etl_last_merge_rows{outcome="closed",pipeline="customer_dim_scd2",table="customer_dim"} 4`,
-		`snook_etl_info{pipeline="customer_dim_scd2",run_id="go-1",status="succeeded"} 1`,
+		"# TYPE artio_etl_last_succeeded gauge\n",
+		`artio_etl_last_succeeded{pipeline="customer_dim_scd2"} 1`,
+		`artio_etl_last_duration_seconds{pipeline="customer_dim_scd2"} 121`,
+		`artio_etl_last_rows_written{mode="scd2",pipeline="customer_dim_scd2",table="gold.customer_dim"} 10`,
+		`artio_etl_last_merge_rows{outcome="closed",pipeline="customer_dim_scd2",table="customer_dim"} 4`,
+		`artio_etl_info{pipeline="customer_dim_scd2",run_id="go-1",status="succeeded"} 1`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in\n%s", want, text)
 		}
 	}
-	if strings.Count(text, "# TYPE snook_etl_last_merge_rows gauge") != 1 {
+	if strings.Count(text, "# TYPE artio_etl_last_merge_rows gauge") != 1 {
 		t.Fatalf("one TYPE line per name, got\n%s", text)
 	}
 	if strings.Contains(text, "counter") || strings.Contains(text, "histogram") {
@@ -38,7 +38,7 @@ func TestExpositionIsAllGaugesWithOneTypeLineEach(t *testing.T) {
 
 func TestFailedRunReportsZero(t *testing.T) {
 	text := Exposition(Gauges(&runner.Result{Pipeline: "p", Status: "failed", Duration: "47000"}))
-	if !strings.Contains(text, `snook_etl_last_succeeded{pipeline="p"} 0`) {
+	if !strings.Contains(text, `artio_etl_last_succeeded{pipeline="p"} 0`) {
 		t.Fatalf("got\n%s", text)
 	}
 }
@@ -47,7 +47,7 @@ func TestSkippedRecordsAreAGaugePerBlockAndAbsentWhenNone(t *testing.T) {
 	res := &runner.Result{Pipeline: "p", Status: "succeeded",
 		SkippedRecords: []runner.SkippedRecords{{Block: "df_txn", Count: 2, FirstRecord: 11, Reason: "bad digit"}}}
 	text := Exposition(Gauges(res))
-	if !strings.Contains(text, `snook_etl_last_rows_skipped{pipeline="p",source="df_txn"} 2`) {
+	if !strings.Contains(text, `artio_etl_last_rows_skipped{pipeline="p",source="df_txn"} 2`) {
 		t.Fatalf("missing the skipped gauge in\n%s", text)
 	}
 	if strings.Contains(Exposition(Gauges(&runner.Result{Pipeline: "p"})), "rows_skipped") {

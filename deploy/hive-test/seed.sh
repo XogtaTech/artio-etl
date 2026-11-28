@@ -16,8 +16,8 @@
 #    the container sets IS_RESUME=true to keep it that way.
 set -euo pipefail
 
-PG=snooketl-hive-pg
-DB=metastore_snooketl
+PG=artio-etl-hive-pg
+DB=metastore_artio_etl
 WAREHOUSE="$(cd "$(dirname "$0")" && pwd)/warehouse"
 psql() { docker exec "$PG" psql -U hive "$@"; }
 

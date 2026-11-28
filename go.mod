@@ -1,12 +1,12 @@
-module github.com/xogtatech/snook-etl
+module github.com/xogtatech/artio-etl
 
 go 1.26.8
 
 require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.48.0
-	github.com/XogtaTech/snook-catalog v0.0.0-00010101000000-000000000000
-	github.com/XogtaTech/snook-decode v0.0.0
-	github.com/XogtaTech/snook-secrets v0.0.0
+	github.com/XogtaTech/artio-catalog v0.0.0-00010101000000-000000000000
+	github.com/XogtaTech/artio-decode v0.0.0
+	github.com/XogtaTech/artio-secrets v0.0.0
 	github.com/ajitpratap0/GoSQLX v1.14.0
 	github.com/alexbrainman/odbc v0.0.0-20250601004241-49e6b2bc0cf0
 	github.com/apache/arrow-go/v18 v18.8.0
@@ -224,16 +224,16 @@ require (
 	gotest.tools/gotestsum v1.8.2 // indirect
 )
 
-replace github.com/XogtaTech/snook-secrets => ../snook/snook-secrets
+replace github.com/XogtaTech/artio-secrets => ../artio-ingest/artio-secrets
 
 // The Iceberg client, patched for Databricks Unity Catalog: bounds truncated
 // by rune rather than by byte, and schema.name-mapping.default suppressible
-// (see ../snook/third_party/iceberg-go/SNOOK-PATCHES.md). Unity refuses both,
+// (see ../artio-ingest/third_party/iceberg-go/ARTIO-PATCHES.md). Unity refuses both,
 // so a managed Iceberg table there cannot be written without them.
-replace github.com/apache/iceberg-go => ../snook/third_party/iceberg-go
+replace github.com/apache/iceberg-go => ../artio-ingest/third_party/iceberg-go
 
-replace github.com/XogtaTech/snook-catalog => ../snook/snook-catalog
+replace github.com/XogtaTech/artio-catalog => ../artio-ingest/artio-catalog
 
-replace github.com/XogtaTech/snook-decode => ../snook/snook-decode
+replace github.com/XogtaTech/artio-decode => ../artio-ingest/artio-decode
 
 replace github.com/xogtatech/gomainframe => ../mainframego

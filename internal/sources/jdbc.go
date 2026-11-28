@@ -34,10 +34,10 @@ import (
 	_ "github.com/snowflakedb/gosnowflake"
 	_ "github.com/trinodb/trino-go-client/trino"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/decimal"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/predicate"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/predicate"
 )
 
 // Dataset is the lineage name for what was read, alongside the rows.
@@ -1252,7 +1252,7 @@ func openWithGrace(ctx context.Context, driver, target string, conn contract.Con
 	if err != nil || prevTarget == target {
 		return nil, jdbcFailure("connection", perr)
 	}
-	fmt.Fprintf(os.Stderr, "snook-etl: %s refused the current credential; retrying with the previous version\n", driver)
+	fmt.Fprintf(os.Stderr, "artio-etl: %s refused the current credential; retrying with the previous version\n", driver)
 	db, err = openSQL(driver, prevTarget)
 	if err != nil {
 		return nil, jdbcFailure("previous connection configuration", err)

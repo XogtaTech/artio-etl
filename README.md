@@ -1,6 +1,6 @@
-# Snook ETL Engine
+# Artio ETL Engine
 
-`snook-etl` — a second execution engine for the xogtatech pipeline contract, in
+`artio-etl` — a second execution engine for the xogtatech pipeline contract, in
 pure Go, with no JVM.
 
 It is **not** a replacement for the PySpark engine (which lives in this
@@ -54,12 +54,12 @@ same pipeline documents the PySpark engine runs:
   stripped for documents written against the other engine. The projection is
   pushed into the database; partitioned reads split one table across
   connections on Postgres. An EBCDIC file is a source too: `kind: file` with a
-  copybook `layout` is decoded in process through `snook-decode` (fixed, RDW
+  copybook `layout` is decoded in process through `artio-decode` (fixed, RDW
   and BDW framing; the code page and framing come from `source.options` under
   Cobrix's names), so a mainframe document runs in one stage with no
   intermediate Parquet. A record that does not decode fails the run naming its
   number; the document cannot ask to skip it (`on_record_error` is refused, as
-  the PySpark engine refuses it), but `snook-etl run --skip-bad-records N`
+  the PySpark engine refuses it), but `artio-etl run --skip-bad-records N`
   (and/or `--skip-bad-fraction F`) drops and counts up to that many, as
   `skippedRecords` on the result. The connection is a directory (`file://` URL or path).
 - **Targets**: landed CSV/JSONL files plus a run manifest.
@@ -139,7 +139,7 @@ same pipeline documents the PySpark engine runs:
   a hadoop catalog is local-filesystem only by construction. REST covers
   Polaris, BigLake, Unity Catalog, Nessie and Gravitino, and `polaris`
   and `unity` are accepted as aliases of `rest` (they open exactly as `rest`;
-  which name maps to which protocol is `snook-catalog`'s, shared with the
+  which name maps to which protocol is `artio-catalog`'s, shared with the
   loader rather than copied from it). A Databricks Unity
   Catalog managed table is written as well as read: `unity` opens with the
   client's `schema.name-mapping.default` write turned off, because Unity
@@ -203,13 +203,13 @@ same pipeline documents the PySpark engine runs:
   which costs nothing, because this writer's row groups are about 32 MiB of
   batch data (32K rows of a 52-column row) and already prune at that grain;
   a table sets the size with `write.parquet.row-group-size-bytes`, a run with
-  `SNOOK_PQ_ROW_GROUP_BYTES` (docs/RIVALS.md, "Row groups": 128 MiB is 8%
+  `ARTIO_PQ_ROW_GROUP_BYTES` (docs/RIVALS.md, "Row groups": 128 MiB is 8%
   smaller and faster for DuckDB, slower for this engine's reader and 1.5 GB
   more resident); a table that wants finer pages sets
-  `write.parquet.page-size-bytes`, a run sets `SNOOK_PQ_PAGE_SIZE`, and
-  `SNOOK_PQ_PAGE_INDEX=0` writes no index). The fast Iceberg reader uses the index to read only the
+  `write.parquet.page-size-bytes`, a run sets `ARTIO_PQ_PAGE_SIZE`, and
+  `ARTIO_PQ_PAGE_INDEX=0` writes no index). The fast Iceberg reader uses the index to read only the
   pages an integer filter can reach, seeking by byte range through the
-  offset index (`SNOOK_PQ_PAGE_PRUNE=0` turns it off, `SNOOK_PQ_STATS=1`
+  offset index (`ARTIO_PQ_PAGE_PRUNE=0` turns it off, `ARTIO_PQ_STATS=1`
   prints row groups and pages skipped and bytes read per scan).
 - **Nested types end to end**: lists, structs and maps stored child-column
   style, read from Iceberg/Parquet container columns, navigated by ~20
@@ -227,9 +227,9 @@ same pipeline documents the PySpark engine runs:
   what the editor authors outside production.
 - **Metrics**: each run pushes last-run gauges (outcome, duration, rows read
   and written, rows skipped, what a merge did) to a Prometheus Pushgateway
-  (`--metrics-push`, default `$SNOOK_PUSHGATEWAY`), the same shape snook-run
+  (`--metrics-push`, default `$ARTIO_PUSHGATEWAY`), the same shape artio-run
   uses, so ingestion and aggregation share one dashboard folder;
-  `snook-etl metrics --manifest <file>` replays a manifest for a gateway that
+  `artio-etl metrics --manifest <file>` replays a manifest for a gateway that
   was away.
 - **Exact decimals**: a `decimal(p,s)` or `numeric(p,s)` column is carried as
   an unscaled `int64` at the column's scale — the representation Parquet,
@@ -313,7 +313,7 @@ The two that do not are `customer_scd2` and `orders_cdc`.
 
 ## Change data capture
 
-`snook-etl serve` keeps an Iceberg table equal to a source by reading its
+`artio-etl serve` keeps an Iceberg table equal to a source by reading its
 change log. Nine drivers: Postgres (logical replication), MySQL (the binary
 log), Oracle (LogMiner) and MongoDB (change streams) read the database's own
 log; SQL Server (built-in CDC tables), a change table (DB2 SQL Replication, a
@@ -324,9 +324,9 @@ with no gap and no duplicate; the offset is committed in the same Iceberg
 commit as the rows, so a restart, including `kill -9`, resumes from the table.
 
 ```bash
-./snook-etl serve    orders.cdc.json --connections-file c.json --catalogs-file k.json
-./snook-etl replay   orders.cdc.json --from 0/16B3748 ...
-./snook-etl cdc status orders.cdc.json --catalogs-file k.json   # offset, driver, lagUnit
+./artio-etl serve    orders.cdc.json --connections-file c.json --catalogs-file k.json
+./artio-etl replay   orders.cdc.json --from 0/16B3748 ...
+./artio-etl cdc status orders.cdc.json --catalogs-file k.json   # offset, driver, lagUnit
 ```
 
 Postgres, MySQL, Oracle, MongoDB and Kafka have been run against live servers,
@@ -338,7 +338,7 @@ verified and what was not. That page also holds the exactly-once mechanism and
 its caveats, the setup commands per driver, operations and the error catalogue.
 
 DB2 and Teradata connections (`db2://`, `teradata://`, `odbc://`) need the ODBC
-build flavour, `go build -tags odbcsql ./cmd/snook-etl` (CGO, unixODBC and the
+build flavour, `go build -tags odbcsql ./cmd/artio-etl` (CGO, unixODBC and the
 database's ODBC driver); the default build stays pure Go and CGO-free and
 refuses those schemes by name.
 
@@ -480,20 +480,20 @@ anyway because splitting gives up the order rows arrive in.
 ## Usage
 
 ```bash
-go build ./cmd/snook-etl
+go build ./cmd/artio-etl
 
 W=~/Desktop/xogtatech-e2e/live/work
-./snook-etl validate --file $W/join_inner.pipeline.json
-./snook-etl plan     --file $W/join_inner.pipeline.json
-./snook-etl lineage  --file $W/join_inner.pipeline.json
-./snook-etl lineage  --dir  $W          # every document, as one graph
-./snook-etl run      --file $W/join_inner.pipeline.json \
+./artio-etl validate --file $W/join_inner.pipeline.json
+./artio-etl plan     --file $W/join_inner.pipeline.json
+./artio-etl lineage  --file $W/join_inner.pipeline.json
+./artio-etl lineage  --dir  $W          # every document, as one graph
+./artio-etl run      --file $W/join_inner.pipeline.json \
                      --connections-file $W/connections.json \
                      --warehouse ./warehouse --format jsonl
 
 # An Iceberg source needs its catalogs file; a `parameter` guard needs its
 # parameters, which are supplied per run rather than written into the document.
-./snook-etl run      --file $W/guarded_load.pipeline.json \
+./artio-etl run      --file $W/guarded_load.pipeline.json \
                      --connections-file $W/connections.json \
                      --catalogs-file $W/catalogs.json \
                      --param load_mode=full --param min_balance=100 \
@@ -501,17 +501,17 @@ W=~/Desktop/xogtatech-e2e/live/work
 
 # A run may be given a ceiling it must not exceed. It spills rather than
 # breaking it, and says so in the result.
-./snook-etl run --memory 4GiB --spill-dir /var/tmp/snook-etl \
+./artio-etl run --memory 4GiB --spill-dir /var/tmp/artio-etl \
                 --file $W/join_inner.pipeline.json \
                 --connections-file $W/connections.json --warehouse ./warehouse
 
 # Iceberg writes (append, overwrite with a filter, scd2) go through the
 # catalog; a spilled history merge streams both sides partitioned by key.
-./snook-etl run --memory 4GiB --file scd2.pipeline.json \
+./artio-etl run --memory 4GiB --file scd2.pipeline.json \
                 --catalogs-file catalogs.json --warehouse ./warehouse
 
 # Replay a finished run's gauges to a Pushgateway that was away.
-./snook-etl metrics --manifest runs/last.json --metrics-push http://pushgateway:9091
+./artio-etl metrics --manifest runs/last.json --metrics-push http://pushgateway:9091
 ```
 
 `run` prints a JSON result carrying per-node row counts, what was written, and a
@@ -530,7 +530,7 @@ what it holds; after each collection the runtime returns the freed pages, and
 the next phase faults them back in, which with 4 KB pages costs the second and
 later runs in a process 1.5 to 2x on the window shapes at 50M rows (docs/RIVALS.md,
 sixteenth round). With huge pages the same build runs every rep at the first
-rep's time. A process that runs one pipeline, as `snook-etl run` does, is not
+rep's time. A process that runs one pipeline, as `artio-etl run` does, is not
 affected either way.
 
 ## Against DuckDB and Polars
@@ -589,7 +589,7 @@ pyspark/.venv/bin/python scripts/engine_diff.py
 writes the five daily shapes and the eight function-heavy shapes of
 `internal/runner/gaps_*_test.go` (plus two for generators and aggregates over a
 window) as documents over a 100,000-row generated lake, adds the shared
-`examples/`, runs each through `snook-etl run` and through the PySpark engine,
+`examples/`, runs each through `artio-etl run` and through the PySpark engine,
 and compares the output tables row for row after sorting, floats to 1e-9. A
 document either matches or is listed, with its exact divergence, in
 `scripts/engine_diff_known.json`; the run fails on one that is not listed and on
@@ -668,7 +668,7 @@ individual driver properties) rather than `url`: a credential reference —
 `env:NAME`, `file:/path`, `vault:<mount>/data/<path>#<key>`,
 `awssm:<name>#<key>`, `azkv:<vault>/<secret>` — that the engine resolves at
 run time against the backends the environment configures. See
-`snook/snook-secrets/README.md`.
+`artio/artio-secrets/README.md`.
 
 ## Licence
 

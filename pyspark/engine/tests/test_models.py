@@ -30,8 +30,8 @@ from etl_engine.models import (
 )
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-SNOOK_ROOT = Path(__file__).resolve().parents[3]
-EXAMPLES = sorted((SNOOK_ROOT / "examples").glob("*.pipeline.json"))
+ARTIO_ROOT = Path(__file__).resolve().parents[3]
+EXAMPLES = sorted((ARTIO_ROOT / "examples").glob("*.pipeline.json"))
 
 
 def load(path: Path):
@@ -54,7 +54,7 @@ def test_parsing_is_idempotent(path: Path) -> None:
 
 
 def test_design_metadata_is_preserved(path=None) -> None:
-    document = load(SNOOK_ROOT / "examples/orders_cdc_load.pipeline.json")
+    document = load(ARTIO_ROOT / "examples/orders_cdc_load.pipeline.json")
     pipeline = parse_pipeline(document)
 
     # Planning ignores design, but the UI must read back what it wrote.
@@ -65,7 +65,7 @@ def test_design_metadata_is_preserved(path=None) -> None:
 
 
 def test_design_is_deeply_immutable() -> None:
-    pipeline = parse_pipeline(load(SNOOK_ROOT / "examples/orders_cdc_load.pipeline.json"))
+    pipeline = parse_pipeline(load(ARTIO_ROOT / "examples/orders_cdc_load.pipeline.json"))
 
     with pytest.raises(TypeError):
         pipeline.design["nodes"] = {}  # type: ignore[index]
@@ -161,7 +161,7 @@ def test_empty_argument_list_normalises_to_absent() -> None:
 
 
 def test_load_variants_keep_only_their_own_fields() -> None:
-    document = load(SNOOK_ROOT / "examples/orders_cdc_load.pipeline.json")
+    document = load(ARTIO_ROOT / "examples/orders_cdc_load.pipeline.json")
     pipeline = parse_pipeline(document)
     cdc, overwrite = pipeline.targets[0].load, pipeline.targets[1].load
 
@@ -177,7 +177,7 @@ def test_load_variants_keep_only_their_own_fields() -> None:
 
 
 def test_scd2_fields_are_parsed() -> None:
-    pipeline = parse_pipeline(load(SNOOK_ROOT / "examples/customer_dim_load.pipeline.json"))
+    pipeline = parse_pipeline(load(ARTIO_ROOT / "examples/customer_dim_load.pipeline.json"))
     load_spec = pipeline.targets[0].load
 
     assert load_spec.mode is LoadMode.SCD2
@@ -187,7 +187,7 @@ def test_scd2_fields_are_parsed() -> None:
 
 
 def test_join_and_target_enums() -> None:
-    pipeline = parse_pipeline(load(SNOOK_ROOT / "examples/customer_dim_load.pipeline.json"))
+    pipeline = parse_pipeline(load(ARTIO_ROOT / "examples/customer_dim_load.pipeline.json"))
 
     assert pipeline.joins[0].type is JoinType.LEFT
     assert pipeline.joins[0].using == ("cust_id",)
@@ -195,13 +195,13 @@ def test_join_and_target_enums() -> None:
 
 
 def test_dataframe_names_lists_blocks_then_joins() -> None:
-    pipeline = parse_pipeline(load(SNOOK_ROOT / "examples/customer_dim_load.pipeline.json"))
+    pipeline = parse_pipeline(load(ARTIO_ROOT / "examples/customer_dim_load.pipeline.json"))
 
     assert pipeline.dataframe_names() == ("df_customers", "df_accounts", "df_cust_acct")
 
 
 def test_reader_options_are_preserved_and_frozen() -> None:
-    pipeline = parse_pipeline(load(SNOOK_ROOT / "examples/orders_cdc_load.pipeline.json"))
+    pipeline = parse_pipeline(load(ARTIO_ROOT / "examples/orders_cdc_load.pipeline.json"))
     source = pipeline.blocks[0].source
 
     assert source.options["fetchsize"] == 5000

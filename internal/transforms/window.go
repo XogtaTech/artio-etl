@@ -35,8 +35,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 // Window is this package's own shape for an OVER clause, deliberately
@@ -56,7 +56,7 @@ type WindowOrder struct {
 
 // windowDirect makes the fused pass write each answer into its own column
 // (see fusedPass).
-var windowDirect = os.Getenv("SNOOK_WINDOW_DIRECT") == "1"
+var windowDirect = os.Getenv("ARTIO_WINDOW_DIRECT") == "1"
 
 // windowNames are the registered window functions.
 //
@@ -435,7 +435,7 @@ func (pl *winPlan) fusedPass(ts []*winTask, workers int, chunkRows int) {
 	// 50M rows on 48 threads (fourteenth round) the direct form was 7%
 	// slower on window_wide and no smaller at the peak, since the answers
 	// are held to the end either way; interleaved stays the default and
-	// SNOOK_WINDOW_DIRECT=1 is the other. A plan whose perm is the identity
+	// ARTIO_WINDOW_DIRECT=1 is the other. A plan whose perm is the identity
 	// writes in row order as it is, and always takes the direct form.
 	direct := windowDirect || pl.seq
 	var rbuf *chunkedI64

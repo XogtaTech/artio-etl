@@ -14,17 +14,17 @@ import (
 
 // The throughput and latency measurement behind the Oracle numbers in
 // docs/CDC.md. It runs the real binary as a subprocess, so its resident memory
-// is the process's, and is off unless SNOOK_CDC_ORACLE_BENCH=1:
+// is the process's, and is off unless ARTIO_CDC_ORACLE_BENCH=1:
 //
-//	SNOOK_CDC_ORACLE_BENCH=1 SNOOK_CDC_ORACLE_DSN=... go test ./internal/runner -run LiveOracleBench -v -timeout 60m
+//	ARTIO_CDC_ORACLE_BENCH=1 ARTIO_CDC_ORACLE_DSN=... go test ./internal/runner -run LiveOracleBench -v -timeout 60m
 //
 // Redo logs of 512 MB (ALTER DATABASE ADD LOGFILE GROUP 3 ('.../redo03.log')
 // SIZE 512M, three groups, the 10 MB ones dropped) are what the published
 // numbers used; the image's default is 10 MB, which the cycle-cost
 // measurement also reports.
 func TestLiveOracleBenchThroughputAndLatency(t *testing.T) {
-	if os.Getenv("SNOOK_CDC_ORACLE_BENCH") != "1" {
-		t.Skip("SNOOK_CDC_ORACLE_BENCH is not 1")
+	if os.Getenv("ARTIO_CDC_ORACLE_BENCH") != "1" {
+		t.Skip("ARTIO_CDC_ORACLE_BENCH is not 1")
 	}
 	for _, phase := range []struct {
 		name  string

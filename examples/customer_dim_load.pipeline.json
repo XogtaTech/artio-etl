@@ -4,7 +4,7 @@
     "name": "customer_dim_load",
     "description": "Customer SCD2 dimension load — JDBC CRM joined with mainframe accounts",
     "parameters": [
-      { "name": "watermark", "type": "timestamp", "description": "Supplied by Raaga job additional metadata" }
+      { "name": "watermark", "type": "timestamp", "description": "Supplied by Artio Orchestra job additional metadata" }
     ],
     "blocks": [
       {

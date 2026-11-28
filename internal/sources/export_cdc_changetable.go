@@ -1,8 +1,8 @@
 package sources
 
 import (
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
 // SQLTarget is the database/sql driver name and DSN for a connection, built the

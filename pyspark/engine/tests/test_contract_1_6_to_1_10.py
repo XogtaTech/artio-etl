@@ -6,7 +6,7 @@ and filters, window functions, aggregate arguments and DISTINCT, overwrite
 filters, target guarantees) or refused with the typed code the Go engine uses for
 the same document (a cdc source, target maintenance, scd2 deletes that need an
 engine this one is not). The differential run (scripts/engine_diff.py) is where
-the native ones are held against snook-etl; these tests pin the behaviour and the
+the native ones are held against artio-etl; these tests pin the behaviour and the
 refusals.
 """
 
@@ -92,7 +92,7 @@ def test_the_schema_rejects_what_is_not_a_version(version) -> None:
 
 def test_the_engine_resolves_the_repository_schema_not_a_copy() -> None:
     path = pipeline_schema_path()
-    assert path.parent.name == "schemas" and path.parent.parent.name == "snooketl"
+    assert path.parent.name == "schemas" and path.parent.parent.name == "artio-etl"
     assert json.loads(path.read_text())["properties"]["version"]["pattern"] == r"^1\.([0-9]|1[01])$"
 
 
@@ -121,7 +121,7 @@ def test_a_cdc_block_is_refused_naming_serve() -> None:
     document = doc("1.9", blocks=[block(source=CDC)])
     errors = validate_semantics(parse_pipeline(document), registry=REGISTRY).errors
     refusal = next(e for e in errors if e.code is ErrorCode.CDC_REQUIRES_SERVE)
-    assert "snook-etl serve" in refusal.message and refusal.path == "/pipeline/blocks/0/source"
+    assert "artio-etl serve" in refusal.message and refusal.path == "/pipeline/blocks/0/source"
 
 
 def test_a_cdc_block_below_1_9_is_also_an_undeclared_feature() -> None:

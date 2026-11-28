@@ -823,13 +823,13 @@ match):
   `0`): a silent wrong answer.
   The same documents run in-process with Go integers, as the benchmarks run them,
   and match Spark exactly, which is why the benchmark suite never saw it.
-- **G2. `snook-etl validate` rejects `examples/customer_dim_load.pipeline.json`.**
+- **G2. `artio-etl validate` rejects `examples/customer_dim_load.pipeline.json`.**
   `Source.Layout` is a string (the changetable cdc driver's `layout`, added with
   the cdc work), and a file source's `layout` is an object (`{"kind": "copybook",
   "ref": ...}`) in the shared schema, so every document with an EBCDIC source
   fails to parse: `cannot unmarshal object into Go struct field
   Source.pipeline.blocks.source.layout of type string`. It also stops
-  `snook-etl lineage --dir examples`, which regenerates the UI's golden; the two
+  `artio-etl lineage --dir examples`, which regenerates the UI's golden; the two
   entries this change added to `ui/src/state/lineage.examples.golden.json` were
   taken from a run over just the two new examples. The differential run reads the
   example through an Iceberg stand-in for that source, so it is not affected.
@@ -847,8 +847,8 @@ on an example that needs the PySpark engine now answers the routing refusal, not
 a decoding error. Regression tests: `TestLiteralTyping`,
 `TestFileLayoutDecodesAndValidates` (contract),
 `TestCLIBoundaryKeepsIntegerLiteralsIntegers` (runner),
-`TestExamplesValidateAndLineageRuns` (cmd/snook-etl). The UI golden was
-regenerated with `snook-etl lineage --dir examples` and came out byte-identical
+`TestExamplesValidateAndLineageRuns` (cmd/artio-etl). The UI golden was
+regenerated with `artio-etl lineage --dir examples` and came out byte-identical
 to the hand-spliced one.
 
 ### The differential with a real Iceberg runtime, 2026-11-04
@@ -867,11 +867,11 @@ Smoke: a v2 table created, written, row-deleted (merge-on-read) and `MERGE`d on
 Spark 4.2.0 gives the expected rows.
 
 **The 19 documents, Iceberg sources read as Iceberg tables: 19 of 19 match**,
-the same as with the stand-ins (Spark reads snook-etl's hadoop-catalog tables).
+the same as with the stand-ins (Spark reads artio-etl's hadoop-catalog tables).
 
-**Merge scenarios** (`internal/runner/diffmerge_test.go`; one `snook-etl run`
+**Merge scenarios** (`internal/runner/diffmerge_test.go`; one `artio-etl run`
 and one PySpark run per batch, separate warehouses; the whole table compared
-after every batch, snook-etl's table read back by snook-etl, Spark's by Spark):
+after every batch, artio-etl's table read back by artio-etl, Spark's by Spark):
 
 | scenario | batches | rows after last | versions | match | divergence |
 |---|---:|---:|---:|---|---|
@@ -882,7 +882,7 @@ after every batch, snook-etl's table read back by snook-etl, Spark's by Spark):
 | overwrite_table | 5 | 14 | - | yes | none |
 | overwrite_filter (`business_date`, a day replaced twice) | 5 | 34 | - | yes | none (quoting, below) |
 
-Fixed in the PySpark engine, because snook-etl's model is the one compaction
+Fixed in the PySpark engine, because artio-etl's model is the one compaction
 relies on:
 
 - **scd2 deletes by operation were refused** (ADR 0003 left them for a later
@@ -896,15 +896,15 @@ relies on:
 
 Differences left, written down and not fixed:
 
-- **`_cdc_seq`.** snook-etl keeps the sequence column in a cdc table, the PySpark
+- **`_cdc_seq`.** artio-etl keeps the sequence column in a cdc table, the PySpark
   writer drops it (its tests assert that, and changing it would break tables
   that already exist). The column is ignored in the comparison.
-- **`overwriteFilter` quoting.** snook-etl needs `d = '${d}'` and rejects the
+- **`overwriteFilter` quoting.** artio-etl needs `d = '${d}'` and rejects the
   bare placeholder; PySpark rejects the quoted form. No document runs on both;
   the harness removes the quotes for the PySpark run. A contract decision.
 - **cdc strictness.** PySpark fails an insert for an existing key and an update
-  for a missing one; snook-etl upserts. The corpus feeds only valid streams.
-- **`snook-etl run` refuses a cdc load** (`CDC_REQUIRES_SERVE`), so the cdc
+  for a missing one; artio-etl upserts. The corpus feeds only valid streams.
+- **`artio-etl run` refuses a cdc load** (`CDC_REQUIRES_SERVE`), so the cdc
   scenarios hand each batch to the cdc sink `serve` uses (`difflake -apply`),
   not to `run`.
 - The PySpark scd2 and cdc writers need the target table to exist; the harness

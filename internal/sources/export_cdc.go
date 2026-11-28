@@ -1,12 +1,12 @@
 package sources
 
 import (
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 
 	"github.com/apache/arrow-go/v18/arrow"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // FieldsFromArrowSchema reads an Arrow schema as the frame fields a scan of it

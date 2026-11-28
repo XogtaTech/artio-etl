@@ -3,7 +3,7 @@ package changetable
 import (
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 )
 
 // meta is the change table as the connector reads it at one moment: which of

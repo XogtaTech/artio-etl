@@ -1,14 +1,14 @@
 package runner
 
-// Live Oracle change-data-capture tests. They skip unless SNOOK_CDC_ORACLE_DSN
+// Live Oracle change-data-capture tests. They skip unless ARTIO_CDC_ORACLE_DSN
 // names the service of a container database's CDB$ROOT and a common user, and
 // were written against gvenzl/oracle-free:23-slim (a CDB with the pluggable
 // database FREEPDB1). The database setup, once, from the host:
 //
-//	docker run -d --name snook-cdc-oracle -p 52176:1521 -e ORACLE_PASSWORD=SnookCdc_2026 \
-//	    -v snook-cdc-oracle-data:/opt/oracle/oradata gvenzl/oracle-free:23-slim
+//	docker run -d --name artio-cdc-oracle -p 52176:1521 -e ORACLE_PASSWORD=ArtioCdc_2026 \
+//	    -v artio-cdc-oracle-data:/opt/oracle/oradata gvenzl/oracle-free:23-slim
 //	# wait for "DATABASE IS READY TO USE!" in `docker logs`, then, as SYSDBA inside the
-//	# container (docker exec -i snook-cdc-oracle sqlplus -s / as sysdba):
+//	# container (docker exec -i artio-cdc-oracle sqlplus -s / as sysdba):
 //	ALTER SYSTEM SET db_recovery_file_dest_size = 30G SCOPE = BOTH;
 //	SHUTDOWN IMMEDIATE
 //	STARTUP MOUNT
@@ -17,24 +17,24 @@ package runner
 //	ALTER PLUGGABLE DATABASE ALL OPEN;
 //	ALTER PLUGGABLE DATABASE ALL SAVE STATE;
 //	ALTER DATABASE ADD SUPPLEMENTAL LOG DATA;
-//	CREATE USER c##snookcdc IDENTIFIED BY "Snook_Cdc_2026" CONTAINER = ALL;
+//	CREATE USER c##artiocdc IDENTIFIED BY "Artio_Cdc_2026" CONTAINER = ALL;
 //	GRANT CREATE SESSION, SET CONTAINER, LOGMINING, SELECT ANY TRANSACTION, FLASHBACK ANY TABLE,
 //	      SELECT ANY TABLE, CREATE TABLE, UNLIMITED TABLESPACE, SELECT_CATALOG_ROLE,
-//	      EXECUTE_CATALOG_ROLE TO c##snookcdc CONTAINER = ALL;
-//	GRANT EXECUTE ON DBMS_LOGMNR TO c##snookcdc CONTAINER = ALL;
+//	      EXECUTE_CATALOG_ROLE TO c##artiocdc CONTAINER = ALL;
+//	GRANT EXECUTE ON DBMS_LOGMNR TO c##artiocdc CONTAINER = ALL;
 //
 // then
 //
-//	SNOOK_CDC_ORACLE_DSN='oracle://c%23%23snookcdc:Snook_Cdc_2026@127.0.0.1:52176/FREE' \
-//	    SNOOK_CDC_ORACLE_CONTAINER=snook-cdc-oracle \
+//	ARTIO_CDC_ORACLE_DSN='oracle://c%23%23artiocdc:Artio_Cdc_2026@127.0.0.1:52176/FREE' \
+//	    ARTIO_CDC_ORACLE_CONTAINER=artio-cdc-oracle \
 //	    go test ./internal/runner -run LiveOracle -v -timeout 40m
 //
 // The user is common, so it mines from CDB$ROOT and, with ALTER SESSION SET
-// CONTAINER, also owns the test tables in FREEPDB1 (schema C##SNOOKCDC); the
+// CONTAINER, also owns the test tables in FREEPDB1 (schema C##ARTIOCDC); the
 // document names the pluggable database in its pdb field. Each test makes its
-// own table and drops it. SNOOK_CDC_ORACLE_CONTAINER (the container's name,
+// own table and drops it. ARTIO_CDC_ORACLE_CONTAINER (the container's name,
 // DOCKER_HOST honoured) enables the tests that run RMAN and switch logs; the
-// bench is SNOOK_CDC_ORACLE_BENCH=1 (cdc_oracle_bench_test.go). The Iceberg
+// bench is ARTIO_CDC_ORACLE_BENCH=1 (cdc_oracle_bench_test.go). The Iceberg
 // catalog is written under t.TempDir().
 
 import (
@@ -55,13 +55,13 @@ import (
 
 	_ "github.com/sijms/go-ora/v2"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	"github.com/xogtatech/snook-etl/internal/cdc/oracle"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc/oracle"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
-const oraOwner = "C##SNOOKCDC"
+const oraOwner = "C##ARTIOCDC"
 
 type oraLive struct {
 	t     *testing.T
@@ -76,11 +76,11 @@ type oraLive struct {
 
 func oraEnv(t *testing.T) (dsn, pdbDSN, pdb string) {
 	t.Helper()
-	dsn = os.Getenv("SNOOK_CDC_ORACLE_DSN")
+	dsn = os.Getenv("ARTIO_CDC_ORACLE_DSN")
 	if dsn == "" {
-		t.Skip("SNOOK_CDC_ORACLE_DSN is not set")
+		t.Skip("ARTIO_CDC_ORACLE_DSN is not set")
 	}
-	pdb = os.Getenv("SNOOK_CDC_ORACLE_PDB")
+	pdb = os.Getenv("ARTIO_CDC_ORACLE_PDB")
 	if pdb == "" {
 		pdb = "FREEPDB1"
 	}
@@ -107,7 +107,7 @@ func newOraLive(t *testing.T, table string) *oraLive {
 		conns: &contract.Connections{Connections: map[string]contract.Connection{"ora": {URL: dsn, Driver: "oracle"}}}}
 	e.cleanup()
 	t.Cleanup(func() {
-		if os.Getenv("SNOOK_CDC_ORACLE_KEEP") == "" { // kept, a table can still be mined by name
+		if os.Getenv("ARTIO_CDC_ORACLE_KEEP") == "" { // kept, a table can still be mined by name
 			e.cleanup()
 		}
 		db.Close()
@@ -570,9 +570,9 @@ func TestLiveOracleSupplementalLoggingIsCheckedAtStartup(t *testing.T) {
 // (ARCHIVELOG needs a restart); a login without privileges and a connection to
 // the wrong container can.
 func TestLiveOracleMissingPrivilegesAndWrongContainerAreRefused(t *testing.T) {
-	container := os.Getenv("SNOOK_CDC_ORACLE_CONTAINER")
+	container := os.Getenv("ARTIO_CDC_ORACLE_CONTAINER")
 	if container == "" {
-		t.Skip("SNOOK_CDC_ORACLE_CONTAINER is not set")
+		t.Skip("ARTIO_CDC_ORACLE_CONTAINER is not set")
 	}
 	e := newOraLive(t, "cdc_priv")
 	e.create(5)
@@ -583,21 +583,21 @@ func TestLiveOracleMissingPrivilegesAndWrongContainerAreRefused(t *testing.T) {
 			t.Fatalf("sqlplus: %v\n%s", err, out)
 		}
 	}
-	sqlplus(`DROP USER c##snooknopriv CASCADE;
-CREATE USER c##snooknopriv IDENTIFIED BY "Snook_Nopriv_2026" CONTAINER = ALL;
-GRANT CREATE SESSION TO c##snooknopriv CONTAINER = ALL;`)
-	defer sqlplus(`DROP USER c##snooknopriv CASCADE;`)
+	sqlplus(`DROP USER c##artionopriv CASCADE;
+CREATE USER c##artionopriv IDENTIFIED BY "Artio_Nopriv_2026" CONTAINER = ALL;
+GRANT CREATE SESSION TO c##artionopriv CONTAINER = ALL;`)
+	defer sqlplus(`DROP USER c##artionopriv CASCADE;`)
 
 	dsn, _, _ := oraEnv(t)
 	u, _ := url.Parse(dsn)
-	u.User = url.UserPassword("c##snooknopriv", "Snook_Nopriv_2026")
+	u.User = url.UserPassword("c##artionopriv", "Artio_Nopriv_2026")
 	conns := &contract.Connections{Connections: map[string]contract.Connection{"ora": {URL: u.String(), Driver: "oracle"}}}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	doc := e.doc(replaceLoad(""))
 	_ = doc.Validate()
 	err := Serve(ctx, doc, CDCOptions{Options: Options{Connections: conns, Catalogs: e.cats}})
-	if cdc.CodeOf(err) != cdc.ErrPrivilege || !strings.Contains(err.Error(), "GRANT LOGMINING TO C##SNOOKNOPRIV") || !strings.Contains(err.Error(), "GRANT EXECUTE ON SYS.DBMS_LOGMNR") {
+	if cdc.CodeOf(err) != cdc.ErrPrivilege || !strings.Contains(err.Error(), "GRANT LOGMINING TO C##ARTIONOPRIV") || !strings.Contains(err.Error(), "GRANT EXECUTE ON SYS.DBMS_LOGMNR") {
 		t.Fatalf("no privileges: %v", err)
 	}
 	t.Logf("refused: %v", err)
@@ -631,9 +631,9 @@ func TestLiveOracleUnavailablePositionIsRefused(t *testing.T) {
 	}
 	t.Logf("refused: %v", err)
 
-	container := os.Getenv("SNOOK_CDC_ORACLE_CONTAINER")
+	container := os.Getenv("ARTIO_CDC_ORACLE_CONTAINER")
 	if container == "" {
-		t.Log("SNOOK_CDC_ORACLE_CONTAINER is not set; the RMAN purge is skipped")
+		t.Log("ARTIO_CDC_ORACLE_CONTAINER is not set; the RMAN purge is skipped")
 		return
 	}
 	s := e.serve(e.doc(replaceLoad("")), nil)
@@ -735,7 +735,7 @@ func (e *oraLive) writeFiles(t *testing.T, doc *contract.Document) files {
 	return f
 }
 
-// subprocess runs `snook-etl serve` and reads its metrics.
+// subprocess runs `artio-etl serve` and reads its metrics.
 type oraProc struct {
 	t    *testing.T
 	bin  string
@@ -1106,9 +1106,9 @@ func TestLiveOracleJDBCDialectReadsATable(t *testing.T) {
 // The least-privileged login docs/CDC.md names (no SELECT_CATALOG_ROLE, no
 // SELECT ANY anything) streams a table.
 func TestLiveOracleTheDocumentedLeastPrivilegeUserStreams(t *testing.T) {
-	container := os.Getenv("SNOOK_CDC_ORACLE_CONTAINER")
+	container := os.Getenv("ARTIO_CDC_ORACLE_CONTAINER")
 	if container == "" {
-		t.Skip("SNOOK_CDC_ORACLE_CONTAINER is not set")
+		t.Skip("ARTIO_CDC_ORACLE_CONTAINER is not set")
 	}
 	e := newOraLive(t, "cdc_least")
 	e.create(50)
@@ -1121,28 +1121,28 @@ func TestLiveOracleTheDocumentedLeastPrivilegeUserStreams(t *testing.T) {
 		}
 		return string(out)
 	}
-	sqlplus(`DROP USER c##snookmin CASCADE;`)
-	out := sqlplus(`CREATE USER c##snookmin IDENTIFIED BY "Snook_Min_2026" CONTAINER = ALL;
-GRANT CREATE SESSION, SET CONTAINER, LOGMINING TO c##snookmin CONTAINER = ALL;
-GRANT EXECUTE ON SYS.DBMS_LOGMNR TO c##snookmin CONTAINER = ALL;
-GRANT SELECT ON SYS.V_$DATABASE TO c##snookmin CONTAINER = ALL;
-GRANT SELECT ON SYS.V_$LOG TO c##snookmin CONTAINER = ALL;
-GRANT SELECT ON SYS.V_$LOGFILE TO c##snookmin CONTAINER = ALL;
-GRANT SELECT ON SYS.V_$ARCHIVED_LOG TO c##snookmin CONTAINER = ALL;
-GRANT SELECT ON SYS.V_$TRANSACTION TO c##snookmin CONTAINER = ALL;
-GRANT SELECT ON SYS.V_$LOCKED_OBJECT TO c##snookmin CONTAINER = ALL;
-GRANT SELECT ON SYS.V_$LOGMNR_CONTENTS TO c##snookmin CONTAINER = ALL;
-GRANT SELECT ON SYS.V_$PDBS TO c##snookmin CONTAINER = ALL;
-GRANT SELECT ON SYS.V_$THREAD TO c##snookmin CONTAINER = ALL;
-ALTER USER c##snookmin SET CONTAINER_DATA = ALL CONTAINER = CURRENT;
+	sqlplus(`DROP USER c##artiomin CASCADE;`)
+	out := sqlplus(`CREATE USER c##artiomin IDENTIFIED BY "Artio_Min_2026" CONTAINER = ALL;
+GRANT CREATE SESSION, SET CONTAINER, LOGMINING TO c##artiomin CONTAINER = ALL;
+GRANT EXECUTE ON SYS.DBMS_LOGMNR TO c##artiomin CONTAINER = ALL;
+GRANT SELECT ON SYS.V_$DATABASE TO c##artiomin CONTAINER = ALL;
+GRANT SELECT ON SYS.V_$LOG TO c##artiomin CONTAINER = ALL;
+GRANT SELECT ON SYS.V_$LOGFILE TO c##artiomin CONTAINER = ALL;
+GRANT SELECT ON SYS.V_$ARCHIVED_LOG TO c##artiomin CONTAINER = ALL;
+GRANT SELECT ON SYS.V_$TRANSACTION TO c##artiomin CONTAINER = ALL;
+GRANT SELECT ON SYS.V_$LOCKED_OBJECT TO c##artiomin CONTAINER = ALL;
+GRANT SELECT ON SYS.V_$LOGMNR_CONTENTS TO c##artiomin CONTAINER = ALL;
+GRANT SELECT ON SYS.V_$PDBS TO c##artiomin CONTAINER = ALL;
+GRANT SELECT ON SYS.V_$THREAD TO c##artiomin CONTAINER = ALL;
+ALTER USER c##artiomin SET CONTAINER_DATA = ALL CONTAINER = CURRENT;
 ALTER SESSION SET CONTAINER = ` + e.pdb + `;
-GRANT SELECT, FLASHBACK ON "` + oraOwner + `"."` + e.table + `" TO c##snookmin;`)
+GRANT SELECT, FLASHBACK ON "` + oraOwner + `"."` + e.table + `" TO c##artiomin;`)
 	t.Logf("grants: %s", strings.TrimSpace(out))
-	defer sqlplus(`DROP USER c##snookmin CASCADE;`)
+	defer sqlplus(`DROP USER c##artiomin CASCADE;`)
 
 	dsn, _, _ := oraEnv(t)
 	u, _ := url.Parse(dsn)
-	u.User = url.UserPassword("c##snookmin", "Snook_Min_2026")
+	u.User = url.UserPassword("c##artiomin", "Artio_Min_2026")
 	e.conns = &contract.Connections{Connections: map[string]contract.Connection{"ora": {URL: u.String(), Driver: "oracle"}}}
 	s := e.serve(e.doc(replaceLoad("")), nil)
 	e.exec(`UPDATE ` + e.qt() + ` SET amount = amount + 1 WHERE id <= 10`)

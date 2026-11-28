@@ -12,10 +12,10 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-SNOOK_ROOT = Path(__file__).resolve().parents[3]
-SCHEMA_PATH = SNOOK_ROOT / "schemas/pipeline.schema.json"
-EXAMPLES = sorted((SNOOK_ROOT / "examples").glob("*.pipeline.json"))
-FIXTURES = sorted((SNOOK_ROOT / "schemas/fixtures/invalid").glob("*.json"))
+ARTIO_ROOT = Path(__file__).resolve().parents[3]
+SCHEMA_PATH = ARTIO_ROOT / "schemas/pipeline.schema.json"
+EXAMPLES = sorted((ARTIO_ROOT / "examples").glob("*.pipeline.json"))
+FIXTURES = sorted((ARTIO_ROOT / "schemas/fixtures/invalid").glob("*.json"))
 
 # fixture stem -> (JSON Pointer the error must be reported at, rejecting keyword).
 #

@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/runner"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/runner"
 )
 
 // Version is the only manifestVersion this engine writes.

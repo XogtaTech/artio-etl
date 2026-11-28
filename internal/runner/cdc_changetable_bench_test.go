@@ -16,9 +16,9 @@ import (
 
 // Throughput of the changetable driver into a merge-on-read target, measured
 // with the real binary as a subprocess so the resident memory is its own. Off
-// unless SNOOK_CDC_CT_BENCH=1 (and SNOOK_CDC_CT_URL is set):
+// unless ARTIO_CDC_CT_BENCH=1 (and ARTIO_CDC_CT_URL is set):
 //
-//	SNOOK_CDC_CT_BENCH=1 SNOOK_CDC_CT_URL=... go test ./internal/runner -run LiveCTBench -v
+//	ARTIO_CDC_CT_BENCH=1 ARTIO_CDC_CT_URL=... go test ./internal/runner -run LiveCTBench -v
 //
 // Two phases per layout. "backlog" writes 1M change rows (the journal's, made
 // by the trigger as the base table is changed) while the engine is stopped,
@@ -26,8 +26,8 @@ import (
 // reading a million rows and the merge behind it. "paced" streams 5k changes/s
 // for 20 s with the engine running: the latency a person sees.
 func TestLiveCTBench(t *testing.T) {
-	if os.Getenv("SNOOK_CDC_CT_BENCH") != "1" {
-		t.Skip("SNOOK_CDC_CT_BENCH is not 1")
+	if os.Getenv("ARTIO_CDC_CT_BENCH") != "1" {
+		t.Skip("ARTIO_CDC_CT_BENCH is not 1")
 	}
 	for _, v := range []ctVariant{ctGeneric, ctDB2} {
 		for _, phase := range []string{"backlog", "paced"} {

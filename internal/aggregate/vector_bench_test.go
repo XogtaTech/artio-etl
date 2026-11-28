@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // The two shapes docs/RIVALS.md's fourth round measured, as frames built the

@@ -465,9 +465,9 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     from etl_engine.targets import build_target_writer
     from etl_engine.targets.cdc import FileWatermarkStore
 
-    raaga_context = _load_raaga_context(arguments, err)
-    if getattr(arguments, "evidence_out", None) and raaga_context is None:
-        print("--evidence-out requires --raaga-context", file=err)
+    artio_orchestra_context = _load_artio_orchestra_context(arguments, err)
+    if getattr(arguments, "evidence_out", None) and artio_orchestra_context is None:
+        print("--evidence-out requires --artio-orchestra-context", file=err)
         return EXIT_USAGE
 
     document, commit_sha = _load_document(arguments, err)
@@ -567,8 +567,8 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     except PipelineValidationError as failure:
         manifest = recorder.failed(failure, _partial(pipeline, progress))
         _run_lineage(arguments, pipeline, manifest, err, resolved_connections)
-        _write_raaga_evidence(
-            arguments, raaga_context, pipeline, manifest, resolved_connections, err
+        _write_artio_orchestra_evidence(
+            arguments, artio_orchestra_context, pipeline, manifest, resolved_connections, err
         )
         _report(failure.errors, arguments.as_json, err, "run errors")
         _print_run_id(manifest, arguments.as_json, err)
@@ -576,8 +576,8 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     except Exception as failure:  # noqa: BLE001 - recorded, then reported as exit 1
         manifest = recorder.failed(failure, _partial(pipeline, progress))
         _run_lineage(arguments, pipeline, manifest, err, resolved_connections)
-        _write_raaga_evidence(
-            arguments, raaga_context, pipeline, manifest, resolved_connections, err
+        _write_artio_orchestra_evidence(
+            arguments, artio_orchestra_context, pipeline, manifest, resolved_connections, err
         )
         print("run failed: {}".format(manifest["error"]["message"]), file=err)
         _print_run_id(manifest, arguments.as_json, err)
@@ -587,8 +587,8 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
 
     manifest = recorder.succeeded(execution)
     _run_lineage(arguments, pipeline, manifest, err, resolved_connections)
-    if not _write_raaga_evidence(
-        arguments, raaga_context, pipeline, manifest, resolved_connections, err
+    if not _write_artio_orchestra_evidence(
+        arguments, artio_orchestra_context, pipeline, manifest, resolved_connections, err
     ):
         return EXIT_INVALID
     if arguments.as_json:
@@ -641,8 +641,8 @@ def _run_lineage(
         print("lineage not published ({})".format(result.reason), file=err)
 
 
-def _load_raaga_context(arguments, err: TextIO):
-    path = getattr(arguments, "raaga_context", None)
+def _load_artio_orchestra_context(arguments, err: TextIO):
+    path = getattr(arguments, "artio_orchestra_context", None)
     if not path:
         return None
 
@@ -655,7 +655,7 @@ def _load_raaga_context(arguments, err: TextIO):
         raise SystemExit(EXIT_USAGE)
 
 
-def _write_raaga_evidence(
+def _write_artio_orchestra_evidence(
     arguments,
     context,
     pipeline,
@@ -674,7 +674,7 @@ def _write_raaga_evidence(
         evidence_path = Path(output)
     else:
         directory = Path(arguments.manifest_dir) if arguments.manifest_dir else Path.cwd()
-        evidence_path = directory / "{}.raaga-evidence.json".format(manifest["runId"])
+        evidence_path = directory / "{}.artio-orchestra-evidence.json".format(manifest["runId"])
 
     manifest_path = (
         Path(arguments.manifest_dir) / "{}.json".format(manifest["runId"])
@@ -693,7 +693,7 @@ def _write_raaga_evidence(
             manifest_path=manifest_path,
         )
     except (OSError, ValueError) as failure:
-        print("Raaga evidence not written: {}".format(failure), file=err)
+        print("Artio Orchestra evidence not written: {}".format(failure), file=err)
         return False
     return True
 
@@ -940,10 +940,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--connections-file", help="connection definitions; mount as a secret")
     run.add_argument("--catalogs-file", help="catalog definitions wired into the session")
     run.add_argument("--manifest-dir", help="directory to write run manifests to")
-    run.add_argument("--raaga-context", help="non-secret Raaga execution context JSON")
+    run.add_argument("--artio-orchestra-context", help="non-secret Artio Orchestra execution context JSON")
     run.add_argument(
         "--evidence-out",
-        help="Raaga evidence bundle path (default: <runId>.raaga-evidence.json)",
+        help="Artio Orchestra evidence bundle path (default: <runId>.artio-orchestra-evidence.json)",
     )
     run.add_argument("--lineage-dir", help="directory to write OpenLineage events to")
     run.add_argument(

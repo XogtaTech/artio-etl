@@ -14,8 +14,8 @@ import (
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // fastFixture is lake.fast.t: three files of 5,000 rows, a row group of 1,000
@@ -174,9 +174,9 @@ func TestTheFastScanMatchesIcebergGoAndPrunesRowGroups(t *testing.T) {
 			if c.name == "projection only" {
 				use = []contract.Column{cols[2], cols[0]}
 			}
-			t.Setenv("SNOOK_ICEBERG_FASTSCAN", "0")
+			t.Setenv("ARTIO_ICEBERG_FASTSCAN", "0")
 			want := fastRows(t, cats, use, c.filters)
-			t.Setenv("SNOOK_ICEBERG_FASTSCAN", "")
+			t.Setenv("ARTIO_ICEBERG_FASTSCAN", "")
 			before := rowGroupsSkipped.Load()
 			got := fastRows(t, cats, use, c.filters)
 			skipped := rowGroupsSkipped.Load() - before
@@ -251,9 +251,9 @@ func TestTheFastScanStopsWhenTheConsumerDoes(t *testing.T) {
 func TestTheFastScanHonoursDeclaredTypes(t *testing.T) {
 	cats := fastFixture(t)
 	cols := []contract.Column{{Name: "id", Type: "string", Keep: true}, {Name: "n32", Type: "double", Keep: true}}
-	t.Setenv("SNOOK_ICEBERG_FASTSCAN", "0")
+	t.Setenv("ARTIO_ICEBERG_FASTSCAN", "0")
 	want := fastRows(t, cats, cols, nil)
-	t.Setenv("SNOOK_ICEBERG_FASTSCAN", "")
+	t.Setenv("ARTIO_ICEBERG_FASTSCAN", "")
 	got := fastRows(t, cats, cols, nil)
 	sort.Strings(want)
 	sort.Strings(got)
@@ -269,9 +269,9 @@ func TestTheFastScanHonoursDeclaredTypes(t *testing.T) {
 func TestAListColumnDeclaredAsTextIsTextUnderATextField(t *testing.T) {
 	cats := fastFixture(t)
 	cols := []contract.Column{{Name: "id", Keep: true}, {Name: "tags", Keep: true}, {Name: "n32", Keep: true}}
-	t.Setenv("SNOOK_ICEBERG_FASTSCAN", "0")
+	t.Setenv("ARTIO_ICEBERG_FASTSCAN", "0")
 	want := fastRows(t, cats, cols, nil)
-	t.Setenv("SNOOK_ICEBERG_FASTSCAN", "")
+	t.Setenv("ARTIO_ICEBERG_FASTSCAN", "")
 	got := fastRows(t, cats, cols, nil)
 	sort.Strings(want)
 	sort.Strings(got)

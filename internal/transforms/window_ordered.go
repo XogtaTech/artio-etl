@@ -1,8 +1,8 @@
 package transforms
 
 import (
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 // WindowOrdered is a block's window answers handed out in the plan's order

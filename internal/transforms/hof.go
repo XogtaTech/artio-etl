@@ -3,7 +3,7 @@ package transforms
 import (
 	"fmt"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // Higher-order array functions, phase B of the extensibility plan in

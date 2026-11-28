@@ -2,14 +2,14 @@ package mongo_test
 
 // Live change-data-capture tests against a real MongoDB. They need a replica
 // set (change streams require one; a single node is enough) and skip unless
-// SNOOK_CDC_MONGO_URL names it:
+// ARTIO_CDC_MONGO_URL names it:
 //
 //	docker run -d --name cdc-mongo -p 127.0.0.1:37017:27017 mongo:7 mongod --replSet rs0 --bind_ip_all --oplogSize 990
 //	docker exec cdc-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
-//	SNOOK_CDC_MONGO_URL='mongodb://127.0.0.1:37017/?directConnection=true' go test ./internal/cdc/mongo -run Live -v
+//	ARTIO_CDC_MONGO_URL='mongodb://127.0.0.1:37017/?directConnection=true' go test ./internal/cdc/mongo -run Live -v
 //
-// SNOOK_CDC_MONGO_ROLL=1 adds the oplog-window test, which writes about a
-// gigabyte to roll a 990 MB oplog over; SNOOK_CDC_BENCH=1 adds the throughput
+// ARTIO_CDC_MONGO_ROLL=1 adds the oplog-window test, which writes about a
+// gigabyte to roll a 990 MB oplog over; ARTIO_CDC_BENCH=1 adds the throughput
 // run. Each test uses its own database and drops it.
 //
 // They drive the engine the way an operator does: Serve over a cdc document,
@@ -36,11 +36,11 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
-	"github.com/xogtatech/snook-etl/internal/cdc"
-	mgo "github.com/xogtatech/snook-etl/internal/cdc/mongo"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/runner"
-	"github.com/xogtatech/snook-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/cdc"
+	mgo "github.com/xogtatech/artio-etl/internal/cdc/mongo"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/runner"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 type live struct {
@@ -58,20 +58,20 @@ type live struct {
 
 func newLive(t *testing.T, coll string) *live {
 	t.Helper()
-	url := os.Getenv("SNOOK_CDC_MONGO_URL")
+	url := os.Getenv("ARTIO_CDC_MONGO_URL")
 	if url == "" {
-		t.Skip("SNOOK_CDC_MONGO_URL is not set")
+		t.Skip("ARTIO_CDC_MONGO_URL is not set")
 	}
 	cl, err := mongo.Connect(options.Client().ApplyURI(url))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if d := os.Getenv("SNOOK_CDC_SCRATCH"); d != "" {
+	if d := os.Getenv("ARTIO_CDC_SCRATCH"); d != "" {
 		dir, _ = os.MkdirTemp(d, coll)
 	}
 	_ = os.MkdirAll(filepath.Join(dir, "lake"), 0o755)
-	e := &live{t: t, url: url, cl: cl, db: "snook_cdc_" + coll, coll: coll, dir: dir,
+	e := &live{t: t, url: url, cl: cl, db: "artio_cdc_" + coll, coll: coll, dir: dir,
 		cats: sources.Catalogs{"lake": {Kind: "hadoop", Warehouse: filepath.Join(dir, "lake"), Access: "readwrite"}}}
 	e.col = cl.Database(e.db).Collection(coll)
 	e.setConns(nil)
@@ -79,7 +79,7 @@ func newLive(t *testing.T, coll string) *live {
 	t.Cleanup(func() {
 		_ = cl.Database(e.db).Drop(context.Background())
 		_ = cl.Disconnect(context.Background())
-		if os.Getenv("SNOOK_CDC_SCRATCH") != "" {
+		if os.Getenv("ARTIO_CDC_SCRATCH") != "" {
 			os.RemoveAll(dir)
 		}
 	})
@@ -632,8 +632,8 @@ func TestLiveRestartResumesAndStatusReportsTheOffset(t *testing.T) {
 // It needs the oplog rolled over, which on a 990 MB oplog means writing about
 // a gigabyte (and deleting it again), so it runs only when asked for.
 func TestLiveAPositionOlderThanTheOplogIsRefused(t *testing.T) {
-	if os.Getenv("SNOOK_CDC_MONGO_ROLL") != "1" {
-		t.Skip("SNOOK_CDC_MONGO_ROLL is not 1")
+	if os.Getenv("ARTIO_CDC_MONGO_ROLL") != "1" {
+		t.Skip("ARTIO_CDC_MONGO_ROLL is not 1")
 	}
 	e := newLive(t, "oplog")
 	e.insert(100)
@@ -717,11 +717,11 @@ var (
 func buildBinary(t *testing.T) string {
 	t.Helper()
 	buildOnce.Do(func() {
-		out := filepath.Join(os.TempDir(), fmt.Sprintf("snook-etl-mongo-test-%d", os.Getpid()))
-		if d := os.Getenv("SNOOK_CDC_SCRATCH"); d != "" {
-			out = filepath.Join(d, "snook-etl-mongo-test")
+		out := filepath.Join(os.TempDir(), fmt.Sprintf("artio-etl-mongo-test-%d", os.Getpid()))
+		if d := os.Getenv("ARTIO_CDC_SCRATCH"); d != "" {
+			out = filepath.Join(d, "artio-etl-mongo-test")
 		}
-		cmd := exec.Command("go", "build", "-o", out, "github.com/xogtatech/snook-etl/cmd/snook-etl")
+		cmd := exec.Command("go", "build", "-o", out, "github.com/xogtatech/artio-etl/cmd/artio-etl")
 		if b, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("build: %v\n%s", err, b)
 		}

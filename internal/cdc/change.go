@@ -24,7 +24,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // Op is what a change did to a row.

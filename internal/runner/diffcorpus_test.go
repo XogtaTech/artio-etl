@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/sources"
-	"github.com/xogtatech/snook-etl/internal/targets"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/targets"
 )
 
 // The corpus scripts/engine_diff.py runs through both engines.
@@ -22,14 +22,14 @@ import (
 // (gaps_functions_test.go) are the documents this repository has already
 // measured against DuckDB and Polars. This writes the same documents, and the
 // small generated lakes they read, into a directory, so the PySpark engine can
-// be given exactly what snook-etl is: the generators are reused rather than
+// be given exactly what artio-etl is: the generators are reused rather than
 // re-implemented, which is the whole point. A second set of generators would be
 // a second set of data, and a differential run over different data proves
 // nothing.
 //
-//	SNOOK_DIFF_DIR=/tmp/engine-diff SNOOK_DIFF_ROWS=100000 go test ./internal/runner/ -run DumpDiffCorpus -count=1 -v
+//	ARTIO_DIFF_DIR=/tmp/engine-diff ARTIO_DIFF_ROWS=100000 go test ./internal/runner/ -run DumpDiffCorpus -count=1 -v
 //
-// It writes, under SNOOK_DIFF_DIR:
+// It writes, under ARTIO_DIFF_DIR:
 //
 //	corpus.json                       the index scripts/engine_diff.py reads
 //	<group>/catalogs.json             the hadoop catalog the documents name ("lake")
@@ -37,20 +37,20 @@ import (
 //	<group>/docs/<shape>.pipeline.json
 //	merge/...                         the multi-batch merge scenarios (diffmerge_test.go)
 //
-// The documents are written as snook-etl runs them: a target with a table and a
+// The documents are written as artio-etl runs them: a target with a table and a
 // load mode, no catalog or format, which land as files. scripts/engine_diff.py
 // adds the target envelope the shared schema requires for the PySpark side;
 // blocks, joins and transforms are not touched.
 func TestDumpDiffCorpus(t *testing.T) {
-	dir := os.Getenv("SNOOK_DIFF_DIR")
+	dir := os.Getenv("ARTIO_DIFF_DIR")
 	if dir == "" {
-		t.Skip("set SNOOK_DIFF_DIR to write the differential corpus")
+		t.Skip("set ARTIO_DIFF_DIR to write the differential corpus")
 	}
 	n := 100000
-	if v := os.Getenv("SNOOK_DIFF_ROWS"); v != "" {
+	if v := os.Getenv("ARTIO_DIFF_ROWS"); v != "" {
 		var err error
 		if n, err = strconv.Atoi(v); err != nil || n < 1 {
-			t.Fatalf("SNOOK_DIFF_ROWS=%q is not a row count", v)
+			t.Fatalf("ARTIO_DIFF_ROWS=%q is not a row count", v)
 		}
 	}
 	dir, err := filepath.Abs(dir)
@@ -85,7 +85,7 @@ func TestDumpDiffCorpus(t *testing.T) {
 		Tables   map[string][]string `json:"tables"`
 		// InProcess is the same document run through Run with its literals as
 		// Go values, as the benchmarks run it. A document read back through the
-		// loader (as `snook-etl run` reads it) must give the same answer; the
+		// loader (as `artio-etl run` reads it) must give the same answer; the
 		// two once differed because the loader read an integer as a double
 		// (docs/PARITY.md section 17, G1).
 		InProcess inProcess `json:"inProcess"`

@@ -471,7 +471,7 @@ const JsonView = ({ document }: { document: PipelineDocument }) => (
  * Attach the canvas to a running engine.
  *
  * The address is asked for rather than discovered because there is no control
- * plane to ask: `snook-etl run --progress-addr` prints the URL it is serving,
+ * plane to ask: `artio-etl run --progress-addr` prints the URL it is serving,
  * and this is where it goes. A run watched this way needs nothing between the
  * browser and the process doing the work.
  */

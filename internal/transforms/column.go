@@ -3,7 +3,7 @@ package transforms
 import (
 	"strings"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // ApplyColumn evaluates a call over a whole column at once, for the functions

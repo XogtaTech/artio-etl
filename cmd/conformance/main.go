@@ -17,10 +17,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/conform"
-	"github.com/xogtatech/snook-etl/internal/decimal"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/transforms"
+	"github.com/xogtatech/artio-etl/internal/conform"
+	"github.com/xogtatech/artio-etl/internal/decimal"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/transforms"
 )
 
 // Case is one function applied to one set of literal arguments. The owning

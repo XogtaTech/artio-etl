@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // A morsel is a run of consecutive batches handed to one worker. At the batch

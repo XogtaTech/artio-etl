@@ -19,22 +19,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/xogtatech/snook-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdc"
 	"strings"
 	"time"
 
-	"github.com/xogtatech/snook-etl/internal/aggregate"
-	"github.com/xogtatech/snook-etl/internal/contract"
-	"github.com/xogtatech/snook-etl/internal/frame"
-	"github.com/xogtatech/snook-etl/internal/guards"
-	"github.com/xogtatech/snook-etl/internal/joins"
-	"github.com/xogtatech/snook-etl/internal/memory"
-	"github.com/xogtatech/snook-etl/internal/predicate"
-	"github.com/xogtatech/snook-etl/internal/progress"
-	"github.com/xogtatech/snook-etl/internal/quality"
-	"github.com/xogtatech/snook-etl/internal/sources"
-	"github.com/xogtatech/snook-etl/internal/targets"
-	"github.com/xogtatech/snook-etl/internal/transforms"
+	"github.com/xogtatech/artio-etl/internal/aggregate"
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/guards"
+	"github.com/xogtatech/artio-etl/internal/joins"
+	"github.com/xogtatech/artio-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/predicate"
+	"github.com/xogtatech/artio-etl/internal/progress"
+	"github.com/xogtatech/artio-etl/internal/quality"
+	"github.com/xogtatech/artio-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/targets"
+	"github.com/xogtatech/artio-etl/internal/transforms"
 )
 
 // Result is everything a run produced.
@@ -191,8 +191,8 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		for _, b := range doc.Pipeline.Blocks {
 			if b.IsCDC() {
 				return fail(res, started, cdc.ErrRequiresServe, "", fmt.Errorf(
-					"block %q reads a change log, which runs until it is stopped; run this document with `snook-etl serve --file <document>` "+
-						"(or `snook-etl replay` to re-stream from a position), not `run`", b.Name))
+					"block %q reads a change log, which runs until it is stopped; run this document with `artio-etl serve --file <document>` "+
+						"(or `artio-etl replay` to re-stream from a position), not `run`", b.Name))
 			}
 		}
 	}

@@ -27,7 +27,7 @@ package sources
 // GOMAXPROCS divided by the unit's column count (at least 2), so a wide table's
 // columns do not each claim every core and a single column may.
 //
-// SNOOK_PQ_PAGE_PARALLEL=0 turns it off.
+// ARTIO_PQ_PAGE_PARALLEL=0 turns it off.
 
 import (
 	"context"
@@ -41,7 +41,7 @@ import (
 	"github.com/apache/arrow-go/v18/parquet/file"
 )
 
-var pagePar = os.Getenv("SNOOK_PQ_PAGE_PARALLEL") != "0"
+var pagePar = os.Getenv("ARTIO_PQ_PAGE_PARALLEL") != "0"
 
 // Thresholds, variables so a test can force the path on a small file.
 var (

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/xogtatech/snook-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // The readings of a backslash in a string literal, each taken from Spark 4.2
@@ -81,22 +81,22 @@ func TestStringLiteralsThroughCompile(t *testing.T) {
 
 func TestRewriteGrouping(t *testing.T) {
 	for in, want := range map[string]string{
-		"i = a IS DISTINCT FROM b":                         "__snook_distinct(i = a, b)",
-		"i = a IS NOT DISTINCT FROM b":                     "__snook_not_distinct(i = a, b)",
-		"b IS DISTINCT FROM i = a":                         "__snook_distinct(b, i = a)",
-		"NOT i = a IS DISTINCT FROM b":                     "NOT __snook_distinct(i = a, b)",
-		"a + 1 < c IS DISTINCT FROM b":                     "__snook_distinct(a + 1 < c, b)",
-		"x BETWEEN 1 AND 2 AND a IS DISTINCT FROM c":       "x BETWEEN 1 AND 2 AND __snook_distinct(a, c)",
-		"a IS DISTINCT FROM c AND x BETWEEN 1 AND 2":       "__snook_distinct(a, c) AND x BETWEEN 1 AND 2",
-		"p OR i = a IS DISTINCT FROM b OR q":               "p OR __snook_distinct(i = a, b) OR q",
-		"i = a <=> b":                                      "__snook_not_distinct(i = a, b)",
-		"a <=> c <=> b":                                    "__snook_not_distinct(__snook_not_distinct(a, c), b)",
-		"a <=> c IS NOT DISTINCT FROM b":                   "__snook_not_distinct(__snook_not_distinct(a, c), b)",
-		"CASE WHEN i = a IS DISTINCT FROM b THEN 1 END":    "CASE WHEN __snook_distinct(i = a, b) THEN 1 END",
-		"coalesce(i = a IS DISTINCT FROM b, true)":         "coalesce(__snook_distinct(i = a, b), true)",
-		"s3 LIKE s ESCAPE '!'":                             "__snook_like(s3, s, '!')",
-		"x = 1 AND s3 NOT ILIKE concat(s, '%') ESCAPE '#'": "x = 1 AND __snook_not_ilike(s3, concat(s, '%'), '#')",
-		"s RLIKE 'a' = true":                               "__snook_rlike(s, 'a' = true)",
+		"i = a IS DISTINCT FROM b":                         "__artio_distinct(i = a, b)",
+		"i = a IS NOT DISTINCT FROM b":                     "__artio_not_distinct(i = a, b)",
+		"b IS DISTINCT FROM i = a":                         "__artio_distinct(b, i = a)",
+		"NOT i = a IS DISTINCT FROM b":                     "NOT __artio_distinct(i = a, b)",
+		"a + 1 < c IS DISTINCT FROM b":                     "__artio_distinct(a + 1 < c, b)",
+		"x BETWEEN 1 AND 2 AND a IS DISTINCT FROM c":       "x BETWEEN 1 AND 2 AND __artio_distinct(a, c)",
+		"a IS DISTINCT FROM c AND x BETWEEN 1 AND 2":       "__artio_distinct(a, c) AND x BETWEEN 1 AND 2",
+		"p OR i = a IS DISTINCT FROM b OR q":               "p OR __artio_distinct(i = a, b) OR q",
+		"i = a <=> b":                                      "__artio_not_distinct(i = a, b)",
+		"a <=> c <=> b":                                    "__artio_not_distinct(__artio_not_distinct(a, c), b)",
+		"a <=> c IS NOT DISTINCT FROM b":                   "__artio_not_distinct(__artio_not_distinct(a, c), b)",
+		"CASE WHEN i = a IS DISTINCT FROM b THEN 1 END":    "CASE WHEN __artio_distinct(i = a, b) THEN 1 END",
+		"coalesce(i = a IS DISTINCT FROM b, true)":         "coalesce(__artio_distinct(i = a, b), true)",
+		"s3 LIKE s ESCAPE '!'":                             "__artio_like(s3, s, '!')",
+		"x = 1 AND s3 NOT ILIKE concat(s, '%') ESCAPE '#'": "x = 1 AND __artio_not_ilike(s3, concat(s, '%'), '#')",
+		"s RLIKE 'a' = true":                               "__artio_rlike(s, 'a' = true)",
 	} {
 		got, err := rewriteSQL(in)
 		if err != nil || got != want {
