@@ -1,5 +1,7 @@
 # The Go engine against DuckDB and Polars on Linux, 50 million rows, 13 November 2026, second box
 
+*Measured before the 25 November 2026 rename, when the tools were called snook-etl, snook-extract and snook-decode; the names below are today's, and the code and the numbers are unchanged.*
+
 The sixteenth round's measurement (`docs/RIVALS.md`, "Sixteenth round: the joins"): every
 shape of the fifth-round harness on one leased Linux server, Go engine at `826b35a` against
 DuckDB 2.0.0 and Polars 2.1.0, with the correctness gate before any time counts. The box is
@@ -38,7 +40,7 @@ rows below are from that pass, same setting, 49,998,173 rows read.
 | scd2_merge, initial / merge | 13,896 / 24,410 | – | – |
 | ebcdic_ingest, single stage | 5,974 | step 2: 8,262 | step 2: **2,699** |
 
-ebcdic_ingest in stages: mainframeconv 211,600 ms on one core and 28,860 on twelve; snook-extract 28,420 and 5,210; the engine over the extract's shards 23,482 (one shard) and 21,195 (twelve). 26 gated comparisons, 26 matches, and 4 of 4 in
+ebcdic_ingest in stages: mainframeconv 211,600 ms on one core and 28,860 on twelve; artio-extract 28,420 and 5,210; the engine over the extract's shards 23,482 (one shard) and 21,195 (twelve). 26 gated comparisons, 26 matches, and 4 of 4 in
 the Postgres pass.
 
 The Go reps on the window shapes, warm-up first: window_wide 805, 1,501, 867, 793;
@@ -88,7 +90,7 @@ Postgres table reloaded at 50M rows (50,000,696) before the round.
 | scd2_merge, initial / merge | 13,243 / 22,800 | – | – |
 | ebcdic_ingest, single stage | 5,942 | step 2: 5,500 | step 2: **2,674** |
 
-ebcdic_ingest in stages: mainframeconv 211,100 ms on one core and 27,840 on twelve; snook-extract 28,010 and 5,290; the engine over the extract's shards 23,320 (one shard) and 20,957 (twelve). 26 gated comparisons, 26 matches.
+ebcdic_ingest in stages: mainframeconv 211,100 ms on one core and 27,840 on twelve; artio-extract 28,010 and 5,290; the engine over the extract's shards 23,320 (one shard) and 20,957 (twelve). 26 gated comparisons, 26 matches.
 
 The Go reps: window_wide 776, 816, 844, 861; join_window_agg
 591, 602, 567, 583; everything 2,338, 2,394, 2,297, 2,372;
@@ -136,7 +138,7 @@ quality gate, which takes two thirds longer.
 | scd2_merge, initial / merge | 315 / 2,572 | – | – |
 | ebcdic_ingest, single stage | 639 | step 2: 952 | step 2: **216** |
 
-ebcdic_ingest in stages: mainframeconv 24,910 ms on one core and 3,140 on twelve; snook-extract 2,960 and 580; the engine over the extract's shards 2,371 (one shard) and 653 (twelve). 28 gated comparisons, 28 matches. The Postgres
+ebcdic_ingest in stages: mainframeconv 24,910 ms on one core and 3,140 on twelve; artio-extract 2,960 and 580; the engine over the extract's shards 2,371 (one shard) and 653 (twelve). 28 gated comparisons, 28 matches. The Postgres
 table held 4,999,585 rows for this round.
 
 ## Peak resident memory at 5,000,000 rows, GB
@@ -179,9 +181,9 @@ The 5M round again with `transparent_hugepage/enabled` at `always`, the Postgres
 | postgres_join_agg, 24 readers | 83 | 60 | 170 |
 | scd2_merge, initial / merge | 310 / 2,366 | – | – |
 | ebcdic_ingest, single stage | 630 | step 2: 591 | step 2: 217 |
-  stages: mainframeconv 24,460 / 2,970; snook-extract 2,910 / 540; engine over shards 2,393 / 633
+  stages: mainframeconv 24,460 / 2,970; artio-extract 2,910 / 540; engine over shards 2,393 / 633
 
-ebcdic_ingest in stages: mainframeconv 24,460 / 2,970; snook-extract 2,910 / 540; engine over shards 2,393 / 633. 26 gated comparisons, 26 matches.
+ebcdic_ingest in stages: mainframeconv 24,460 / 2,970; artio-extract 2,910 / 540; engine over shards 2,393 / 633. 26 gated comparisons, 26 matches.
 
 | shape | Go | DuckDB | Polars |
 |---|---:|---:|---:|

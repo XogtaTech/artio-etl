@@ -1,6 +1,8 @@
 # Four engines at five million rows, November 2026
 
-This document compares four engines running the same work at 5 million rows on one machine: the Go engine `snook-etl`, the PySpark engine on Spark 4.2, DuckDB and Polars. It covers thirteen shapes, measured on 2026-11-05 with every Go binary built from HEAD, and every output comparison against the Go engine matched.
+*Measured before the 25 November 2026 rename, when the tools were called snook-etl, snook-extract and snook-decode; the names below are today's, and the code and the numbers are unchanged.*
+
+This document compares four engines running the same work at 5 million rows on one machine: the Go engine `artio-etl`, the PySpark engine on Spark 4.2, DuckDB and Polars. It covers thirteen shapes, measured on 2026-11-05 with every Go binary built from HEAD, and every output comparison against the Go engine matched.
 
 ## 1. What was run, and why these shapes
 
@@ -28,13 +30,13 @@ equivalents (`scripts/rivals5m_duckdb.py`, `scripts/rivals5m_polars.py`,
 ## 2. Environment
 
 - Apple M4 Pro, 12 cores, 24 GiB, macOS 26.7 (Darwin 25.6). Colima VM for Docker: 4 vCPU, 7.7 GiB.
-- Go engine: Go 1.26.8, `snook-etl` at HEAD of this repository, commit `bfd9ae4`. Go runs in-process through `runner.Run` (`internal/runner/rivals5m_run_test.go`). The default writer count for Iceberg targets is half the cores capped at eight (six on this machine); other targets keep one file.
+- Go engine: Go 1.26.8, `artio-etl` at HEAD of this repository, commit `bfd9ae4`. Go runs in-process through `runner.Run` (`internal/runner/rivals5m_run_test.go`). The default writer count for Iceberg targets is half the cores capped at eight (six on this machine); other targets keep one file.
 - PySpark engine: `pyspark/` of this repository, PySpark 4.2.0 on OpenJDK 17.0.20, `local[12]`, driver memory 12g, `spark.sql.shuffle.partitions` 24 (twice the cores; adaptive execution is on, the Spark 4 default), UI off.
 - Iceberg for Spark: `iceberg-spark-runtime-4.2_2.13-ea73769.jar`, built from apache/iceberg main at commit `ea73769d120d` (the Spark 4.2 module merged 2026-09-04, no release carries it yet; `pyspark/setup/build-iceberg-spark42.sh`), sha256 `e09136cc...3e5fbc`. Catalogs are Iceberg hadoop catalogs (`lake` for inputs, `out` for outputs) on local disk.
 - Cobrix `spark-cobol_2.13` 2.11.2 (EBCDIC), PostgreSQL JDBC 42.7.14, fetched from Maven Central by `scripts/rivals5m_run.sh prep` into `pyspark/.jars/r5m/`.
 - DuckDB 2.0.0 (postgres and iceberg extensions as installed by `INSTALL`), Polars 2.1.0, connectorx 0.4.6 (Polars' `read_database_uri`, partitioned), pyarrow 26.0.1, Python 3.14, all in `.bench-venv`. Threads 12 for both.
 - Postgres 16.15 in a container, `shared_buffers` 1 GB, reached through Colima's port forward on localhost. Table `bench.events`, 5M rows, primary key and an index on `updated_at`, `VACUUM ANALYZE`d, 729 MB with indexes.
-- EBCDIC decode in the Go column: `snook-extract unload` (the Artio ingestion front end, `../snook/snook-extract`, built from HEAD with the default build, no `odbc` tag; decoding by the rewritten `snook-decode` converter). Its Parquet is the input of the engine stage. The reference decode used only to gate correctness is `mainframeconv` (sibling repository, commit `858619b`, on `gomainframe`), also built from source.
+- EBCDIC decode in the Go column: `artio-extract unload` (the Artio ingestion front end, `../artio-ingest/artio-extract`, built from HEAD with the default build, no `odbc` tag; decoding by the rewritten `artio-decode` converter). Its Parquet is the input of the engine stage. The reference decode used only to gate correctness is `mainframeconv` (sibling repository, commit `858619b`, on `gomainframe`), also built from source.
 - What the measured Go build contains, as a description of the build:
   - Every conjunct of a block filter that cannot be rendered as source text is compiled and handed to the fast Iceberg reader, which evaluates the whole filter in its selection pass in cost order on the columns it references, so late materialisation decodes the other columns only for the rows that survive. Routing is refused for a block with a gate, limit, window, alias or computed column. A raising conjunct raises the same typed error; a cheaper conjunct ahead of it may spare rows, as Spark allows. Selection loops are specialised per operator with pooled masks.
   - `list<string>` decodes straight into offsets and the shared text buffer, the generator expands as a window over the element column with no per-element copy, and int64, double and timestamp columns decode into the frame's storage one goroutine per column, so the Arrow record reader is not needed when every column decodes direct.
@@ -48,9 +50,9 @@ equivalents (`scripts/rivals5m_duckdb.py`, `scripts/rivals5m_polars.py`,
 **What was run.** The whole round on the same hardware with every shape, document and engine version above: one process per shape and engine, `REPS=4` (the
 first run is the warm-up), the median of the last three timed runs, all four engines in
 the same session, on an idle machine, with every Go binary (the engine and
-`snook-extract`) built from HEAD. An earlier pass of this round used stale binaries and
+`artio-extract`) built from HEAD. An earlier pass of this round used stale binaries and
 was discarded; `scripts/rivals5m_run.sh run` now rebuilds the binaries on every run. The EBCDIC shape was re-run on its
-own after the `snook-extract` binary had to be rebuilt, so its figures come from a second
+own after the `artio-extract` binary had to be rebuilt, so its figures come from a second
 result directory. Raw results: `/tmp/rivals5m/results` (13 shapes: `go.tsv`, `spark.tsv`,
 `duckdb.tsv`, `polars.tsv`, `rss.tsv`, `match.tsv`, `compare.log`, per-run logs) and
 `/tmp/rivals5m/results-ebcdic7` (the EBCDIC shape). The EBCDIC lines of the first directory
@@ -103,10 +105,10 @@ on). Polars: `read_database_uri` through connectorx with `partition_on=event_id`
 into the query by hand. Not verified by plan inspection for Spark.
 
 **EBCDIC.** In Artio, decoding a copybook-described mainframe file is the job of
-the extract stage (`snook-extract`), which writes Parquet and a chain-of-custody
-manifest; the engine (`snook-etl`) consumes that Parquet and owns the
+the extract stage (`artio-extract`), which writes Parquet and a chain-of-custody
+manifest; the engine (`artio-etl`) consumes that Parquet and owns the
 transformation. The Go column of ebcdic_ingest is therefore that designed
-two-stage pipeline, measured as two stages: `snook-extract unload -copybook`, then
+two-stage pipeline, measured as two stages: `artio-extract unload -copybook`, then
 the engine reading the extract's output (section 5, "ebcdic_ingest" rows). Spark runs
 the same business document in one stage, with Cobrix as the source. DuckDB and
 Polars have no EBCDIC reader; their cells are the labelled stand-ins of section 5
@@ -114,7 +116,7 @@ Polars have no EBCDIC reader; their cells are the labelled stand-ins of section 
 
 **The hand-off is files today, designed as a stream.** In Artio the extract hands
 rows to the engine as a stream. The code today hands off through Parquet files:
-there is no pipe or Arrow IPC between `snook-extract` and `snook-etl`, and the
+there is no pipe or Arrow IPC between `artio-extract` and `artio-etl`, and the
 measurement here runs the two stages one after the other. The two stage times are
 therefore reported side by side and their sum is labelled "sequential today". A
 streamed pipeline's wall time would be bounded by the slower stage rather than the
@@ -132,9 +134,9 @@ times Spark's default 5% relative standard deviation) and the observed error is
 reported. Polars has no md5/sha2, so those two columns of scalar_wide are excluded
 from its comparison; it has no counterpart for scalar_extra and everything. For
 ebcdic_ingest the reference is DuckDB's second step over mainframeconv's decode
-(a decoder independent of both Cobrix and snook-extract). Spark's output, the Go
-engine's output over snook-extract's Parquet and DuckDB's reference are each compared
-with it, and snook-extract's decoded rows are also compared with mainframeconv's
+(a decoder independent of both Cobrix and artio-extract). Spark's output, the Go
+engine's output over artio-extract's Parquet and DuckDB's reference are each compared
+with it, and artio-extract's decoded rows are also compared with mainframeconv's
 directly (5,000,000 rows, all 21 columns, set difference empty both ways). For scd2 the
 whole table is compared, every version: 5,350,000 rows.
 
@@ -161,7 +163,7 @@ is against the fastest of the four.
 | postgres_join_agg | 197 | 1.25x | 1.25x | 656 (4.2x) | **157 (1.0x)** | 237 (1.5x) |
 | scd2_initial | **333** | n/a | 1.00x | 5,442 (16.3x) | n/a | n/a |
 
-For ebcdic_ingest the Go cell is the two-stage pipeline (snook-extract, then the engine;
+For ebcdic_ingest the Go cell is the two-stage pipeline (artio-extract, then the engine;
 the hand-off is Parquet files, so the stages add): **extract 670 ms + engine 3,399 ms =
 4,069 ms sequential with the 12-way decode**, and extract
 2,020 ms + engine 3,163 ms = 5,183 ms with the default decode. Spark's one Cobrix stage
@@ -236,8 +238,8 @@ it is not in the headline.
 | postgres_join_agg (r8 readers) | 197 | 183-203 | 25,380,711 | 279 | reference |
 | scd2_initial | 333 | 331-335 | 15,015,015 | 2,310 | reference |
 | scd2_merge | 2,391 | 2,355-2,395 | 209,118 | 2,310 | reference |
-| ebcdic_ingest, extract stage, default decode (snook-extract) | 2,020 | 2,010-2,020 | 2,475,248 | 130 | not gated alone |
-| ebcdic_ingest, extract stage, 12-way decode (snook-extract) | 670 | 670-680 | 7,462,687 | 1,079 | not gated alone |
+| ebcdic_ingest, extract stage, default decode (artio-extract) | 2,020 | 2,010-2,020 | 2,475,248 | 130 | not gated alone |
+| ebcdic_ingest, extract stage, 12-way decode (artio-extract) | 670 | 670-680 | 7,462,687 | 1,079 | not gated alone |
 | ebcdic_ingest, engine stage, 1 input file | 3,163 | 3,153-3,179 | 1,580,778 | 3,014 | MATCH |
 | ebcdic_ingest, engine stage, 12 input files | 3,399 | 3,367-3,445 | 1,471,021 | 2,794 | MATCH |
 | ebcdic_ingest, extract + engine, default decode (sequential today) | 5,183 | extract 2020 + engine 3163 | 964,692 | 3,014 | MATCH |
@@ -418,12 +420,12 @@ the fastest engine on the function, window, join and Postgres shapes; on the
 None silently worked around.
 
 1. **EBCDIC decoding lives in the extract stage, not in the engine (a product
-   layout fact, not a bug).** `snook-etl run` on the single-stage
+   layout fact, not a bug).** `artio-etl run` on the single-stage
    `ebcdic_ingest.pipeline.json` answers `UNSUPPORTED_FEATURE ... source kind "file"`
    (`supportedSourceKinds` in `internal/runner/capability.go` is `jdbc`, `odbc`,
-   `iceberg`, `cdc`) because in Artio `snook-extract` decodes the copybook-described
+   `iceberg`, `cdc`) because in Artio `artio-extract` decodes the copybook-described
    file and the engine consumes its Parquet. The round measures that pipeline
-   (`ebcdic_ingest_engine.pipeline.json` after `snook-extract unload`). Two
+   (`ebcdic_ingest_engine.pipeline.json` after `artio-extract unload`). Two
    consequences to know: the engine reads Parquet only through an Iceberg catalog, so
    the extract's output is registered as a table first; and the extract-to-engine
    hand-off is Parquet files today, not the stream Artio is designed around, so the
@@ -431,13 +433,13 @@ None silently worked around.
    mainframe files (670 ms on 12 cores, 2.0 s on one); the engine's Iceberg write path
    is (3.2 to 3.4 s for 5M rows by 18 columns).
    *Since this measurement:* the engine runs the single-stage document itself
-   (`kind: file`, copybook layout, decoded in process through snook-decode; commits
+   (`kind: file`, copybook layout, decoded in process through artio-decode; commits
    `02b66bb`, `82b88ed`), so the two stages no longer add; the harness runs it as
    `go-single` and its figures are recorded in `docs/RIVALS.md`.
 2. **`runner.Options.Ctx` nil panics for an Iceberg target.** The field is
    documented "nil means context.Background", but `Run` hands it to iceberg-go
    (`table.newRollingDataWriter`), which panics `cannot create context from nil
-   parent`. `snook-etl run` always sets it; a library caller does not. The
+   parent`. `artio-etl run` always sets it; a library caller does not. The
    harness sets `context.Background()`. *Fixed since this measurement* (commit
    `b049834`): `Run`, `Serve` and `CDCStatus` default a nil context.
 3. **Partitioned Postgres reads (`SourceReaders` > 1) failed on every
@@ -477,7 +479,7 @@ None silently worked around.
 - The scd2 comparison for Spark requires its target table to exist; it was created
   before the timed run. Go creates its own.
 - The Go EBCDIC figure is two stages run back to back, each timed in its own process
-  (stage one by `/usr/bin/time -l` around `snook-extract`, stage two by the in-process
+  (stage one by `/usr/bin/time -l` around `artio-extract`, stage two by the in-process
   runner), with the table registration between them untimed. Each is one warm-up and
   three timed runs, median reported, all engines in one session. The streamed hand-off
   Artio is designed around is not built, so no streamed wall time was measured. The
@@ -518,7 +520,7 @@ also remain open.
 
     scripts/rivals5m_run.sh prep     # lake, scd2 inputs, EBCDIC file, jars, Postgres container
     scripts/rivals5m_run.sh run      # rebuilds the Go binaries, then all shapes; SHAPES="..." for some
-    scripts/rivals5m_run.sh run --snook-extract /path/to/snook-extract   # adds the EBCDIC extract+engine pipeline (or SNOOK_EXTRACT=...; skipped with a message when absent)
+    scripts/rivals5m_run.sh run --artio-extract /path/to/artio-extract   # adds the EBCDIC extract+engine pipeline (or ARTIO_EXTRACT=...; skipped with a message when absent)
     scripts/rivals5m_run.sh profile quality_gate
     .bench-venv/bin/python scripts/rivals5m_report.py --results /tmp/rivals5m/results --out docs/rivals-5m-20261104.tsv
     scripts/rivals5m_run.sh clean    # removes the container and volume by name
@@ -537,7 +539,7 @@ Documents: [scalar_wide](../bench/rivals5m/docs/scalar_wide.pipeline.json),
 [everything](../bench/rivals5m/docs/everything.pipeline.json),
 [quality_gate](../bench/rivals5m/docs/quality_gate.pipeline.json),
 [ebcdic_ingest](../bench/rivals5m/docs/ebcdic_ingest.pipeline.json) (Spark, one stage through Cobrix),
-[ebcdic_ingest_engine](../bench/rivals5m/docs/ebcdic_ingest_engine.pipeline.json) (the Go engine stage over snook-extract's Parquet),
+[ebcdic_ingest_engine](../bench/rivals5m/docs/ebcdic_ingest_engine.pipeline.json) (the Go engine stage over artio-extract's Parquet),
 [postgres_ingest](../bench/rivals5m/docs/postgres_ingest.pipeline.json),
 [postgres_join_agg](../bench/rivals5m/docs/postgres_join_agg.pipeline.json),
 [scd2_initial](../bench/rivals5m/docs/scd2_initial.pipeline.json),

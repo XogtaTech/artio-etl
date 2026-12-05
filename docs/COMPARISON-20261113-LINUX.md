@@ -1,5 +1,7 @@
 # The Go engine against DuckDB and Polars on Linux, 50 million rows, 13 November 2026
 
+*Measured before the 25 November 2026 rename, when the tools were called snook-etl, snook-extract and snook-decode; the names below are today's, and the code and the numbers are unchanged.*
+
 The fifteenth round's measurement (`docs/RIVALS.md`, "Fifteenth round: a window block's
 row order becomes a choice"): every shape of the fifth-round harness on one leased Linux
 server, Go engine at `7320140` against DuckDB 2.0.0 and Polars 2.1.0, with the correctness
@@ -32,12 +34,12 @@ that run's harness pinned four writers.
 | ebcdic_ingest, single stage | 5,450 | step 2: 8,447 | step 2: **2,660** |
 
 ebcdic_ingest in stages: mainframeconv 212 s on one core and 28.9 s on twelve;
-snook-extract 28.2 s and 5.1 s; the engine over the extract's shards 23.5 s (one shard) and
+artio-extract 28.2 s and 5.1 s; the engine over the extract's shards 23.5 s (one shard) and
 21.1 s (twelve). 26 gated comparisons, 26 matches.
 
 join_window_agg is not steady on the Go side: the best timed rep of five four-run
 processes was 1,151 (the harness run above), 650, 741, 685 and 952 ms, single reps from
-650 to 1,400. Four writers and `SNOOK_WINDOW_ORDERED=never` show the same spread. DuckDB
+650 to 1,400. Four writers and `ARTIO_WINDOW_ORDERED=never` show the same spread. DuckDB
 (454 and 445 ms in two processes) and Polars (306 and 309) are steady. Not yet explained.
 
 ## Peak resident memory at 50,000,000 rows, GB
