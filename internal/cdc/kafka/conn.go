@@ -48,8 +48,10 @@ package kafka
 import (
 	"context"
 	"crypto/tls"
+
 	"errors"
 	"fmt"
+	"github.com/xogtatech/artio-etl/internal/tlsmin"
 	"iter"
 	"log/slog"
 	"net"
@@ -182,13 +184,13 @@ func open(cfg cdc.Config) (cdc.Connector, error) {
 	newTr := func() *kg.Transport {
 		tr := &kg.Transport{SASL: mech, DialTimeout: 10 * time.Second, ClientID: "artio-etl"}
 		if useTLS {
-			tr.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
+			tr.TLS = &tls.Config{MinVersion: tlsmin.Version()}
 		}
 		return tr
 	}
 	tr := newTr()
 	if useTLS {
-		d.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
+		d.TLS = &tls.Config{MinVersion: tlsmin.Version()}
 	}
 	c := &conn{
 		cfg: cfg, opt: opt, log: log, brokers: brokers, dialer: d, dec: dec, closed: make(chan struct{}), newTr: newTr,

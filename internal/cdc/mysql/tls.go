@@ -2,6 +2,8 @@ package mysql
 
 import (
 	"crypto/tls"
+
+	"github.com/xogtatech/artio-etl/internal/tlsmin"
 	"strings"
 )
 
@@ -12,7 +14,7 @@ import (
 func tlsConfig(host, mode string) *tls.Config {
 	switch strings.ToLower(mode) {
 	case "true", "required", "verify_ca", "verify_identity":
-		return &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+		return &tls.Config{ServerName: host, MinVersion: tlsmin.Version()}
 	}
-	return &tls.Config{ServerName: host, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} //nolint:gosec // the operator asked for skip-verify
+	return &tls.Config{ServerName: host, InsecureSkipVerify: true, MinVersion: tlsmin.Version()} //nolint:gosec // the operator asked for skip-verify
 }
