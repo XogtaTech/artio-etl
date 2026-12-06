@@ -89,10 +89,11 @@ jobs:
       - name: UI dependencies
         run: npm ci --prefix ui
 
-      # Two test packages at a time, not one per CPU: under -race several of
-      # the engine's packages at once starved the runner of memory, and it was
-      # lost mid-test twice ("the hosted runner lost communication").
+      # One test package at a time. Under -race internal/joins peaks at 8.4 GB
+      # and internal/aggregate at 5.7 GB (measured), and the runner has 16:
+      # any two of the heavy packages together starved it, and it was lost
+      # mid-test three times ("the hosted runner lost communication").
       - name: ci/check.sh
         env:
-          GOFLAGS: -p=2
+          GOFLAGS: -p=1
         run: sh ci/check.sh
