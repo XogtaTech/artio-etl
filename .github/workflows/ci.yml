@@ -1,0 +1,93 @@
+# Runs on GitHub (XogtaTech/artio-etl) on every push and pull request.
+# ci/check.sh is the gate; this workflow gives it what it needs and runs it.
+#
+# Sibling: artio-ingest, checked out beside this repository, because go.mod
+# builds against four of its modules by path:
+#   replace github.com/XogtaTech/artio-secrets => ../artio-ingest/artio-secrets
+#   replace github.com/apache/iceberg-go => ../artio-ingest/third_party/iceberg-go
+#   replace github.com/XogtaTech/artio-catalog => ../artio-ingest/artio-catalog
+#   replace github.com/XogtaTech/artio-decode => ../artio-ingest/artio-decode
+# None of those four reaches artio-keyring, so artio-ingest alone is enough.
+# github.com/xogtatech/gomainframe is a tagged release (v1.1.0) of a public
+# repository and comes from the module proxy, pinned by go.sum.
+#
+# artio-ingest is private, so the clone uses ARTIO_INGEST_DEPLOY_KEY: the
+# private half of a read-only deploy key on artio-ingest, used by CI and
+# nothing else. Without it the job fails; nothing is skipped.
+#
+# The rest is what check.sh would otherwise print as SKIPPED: unixODBC headers
+# for the odbcsql vet, a JDK and a pyspark venv for the PySpark tests and the
+# engine differential, and ui/node_modules for the UI tests and build.
+
+name: ci
+
+on:
+  push:
+    branches: [main, "**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ci/check.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sibling repositories
+        env:
+          KEY: ${{ secrets.ARTIO_INGEST_DEPLOY_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::artio-etl needs XogtaTech/artio-ingest checked out beside this repository (go.mod replaces ../artio-ingest/artio-secrets, artio-catalog, artio-decode and third_party/iceberg-go), and the ARTIO_INGEST_DEPLOY_KEY secret is not set. Add a read-only deploy key to XogtaTech/artio-ingest and its private half to this repository as ARTIO_INGEST_DEPLOY_KEY."
+            exit 1
+          fi
+          mkdir -p ~/.ssh && printf '%s\n' "$KEY" > ~/.ssh/artio_ingest && chmod 600 ~/.ssh/artio_ingest
+          GIT_SSH_COMMAND="ssh -i $HOME/.ssh/artio_ingest -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+            git clone --depth 1 --branch main git@github.com:XogtaTech/artio-ingest.git ../artio-ingest
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Spark 4.x runs on 17; setup-java exports JAVA_HOME, which both
+      # ci/environment.sh and etl_engine.spark_env read.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: unixODBC headers (odbcsql vet)
+        run: sudo apt-get update -q && sudo apt-get install -y -q unixodbc-dev
+
+      # pyspark/README.md, Local development: a venv at pyspark/.venv with
+      # Spark importable. pyspark==4.2.* is what pyspark/engine/pyproject.toml
+      # declares.
+      - name: PySpark venv
+        run: |
+          python -m venv pyspark/.venv
+          pyspark/.venv/bin/pip install --quiet "pyspark==4.2.*" pytest jsonschema requests
+
+      - name: UI dependencies
+        run: npm ci --prefix ui
+
+      - name: ci/check.sh
+        run: sh ci/check.sh
