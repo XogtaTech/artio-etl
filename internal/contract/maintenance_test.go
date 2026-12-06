@@ -147,8 +147,9 @@ func TestTheSchemaDescribesMaintenance(t *testing.T) {
 		t.Fatal("the schema's target has no maintenance")
 	}
 	sch, _ := json.Marshal(json.RawMessage(m))
+	every := `{"compactEvery":"10m","expireEvery":"1d","retention":"7d","keep":3,"targetFileSize":"128MiB"}`
 	for inst, ok := range map[string]bool{
-		`{"compactEvery":"10m","expireEvery":"1d","retention":"7d","keep":3,"targetFileSize":"128MiB"}`: true,
+		every:                                  true,
 		`{"compactEvery":"10m","vacuum":true}`: false,
 		`{"keep":"three"}`:                     false,
 	} {
