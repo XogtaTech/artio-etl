@@ -89,5 +89,10 @@ jobs:
       - name: UI dependencies
         run: npm ci --prefix ui
 
+      # Two test packages at a time, not one per CPU: under -race several of
+      # the engine's packages at once starved the runner of memory, and it was
+      # lost mid-test twice ("the hosted runner lost communication").
       - name: ci/check.sh
+        env:
+          GOFLAGS: -p=2
         run: sh ci/check.sh
