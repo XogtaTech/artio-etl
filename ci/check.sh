@@ -27,6 +27,7 @@ unformatted=$(gofmt -l . | grep -vE 'vendor/|third_party/' || true)
 if [ -n "$unformatted" ]; then
 	echo "gofmt would rewrite:" >&2
 	echo "$unformatted" >&2
+	for f in $unformatted; do gofmt -d "$f" >&2; done
 	exit 1
 fi
 
