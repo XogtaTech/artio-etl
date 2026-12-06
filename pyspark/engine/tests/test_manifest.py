@@ -231,6 +231,18 @@ def test_generated_ids_sort_by_creation_order() -> None:
     assert len(set(ids)) == 50
 
 
+def test_the_fallback_v7_sorts_within_one_millisecond(monkeypatch) -> None:
+    """Python before 3.14 has no uuid.uuid7, and builds one by hand."""
+    import uuid as uuid_module
+
+    monkeypatch.delattr(uuid_module, "uuid7", raising=False)
+    ids = [new_run_id() for _ in range(5000)]  # far more than one a millisecond
+
+    assert ids == sorted(ids)
+    assert len(set(ids)) == 5000
+    assert all(uuid_module.UUID(i).version == 7 for i in ids)
+
+
 def test_a_generated_id_satisfies_the_schema() -> None:
     manifest = build_manifest(
         context(), pipeline(), execution(), started_at=START, finished_at=END

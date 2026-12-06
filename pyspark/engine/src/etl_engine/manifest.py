@@ -20,6 +20,7 @@ Emission goes through a sink port; the engine never talks to the API directly.
 from __future__ import annotations
 
 import json
+import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -58,13 +59,34 @@ def new_run_id() -> str:
     if generator is not None:
         return str(generator())
     # Python < 3.14: build a v7 by hand rather than fall back to v4, which
-    # would silently lose the ordering the API pages on.
-    milliseconds = int(datetime.now(timezone.utc).timestamp() * 1000)
+    # would silently lose the ordering the API pages on. Within one
+    # millisecond the order comes from a counter in the 12 bits after the
+    # version (RFC 9562, method 1), as the stdlib's does: random bits there
+    # put two ids made in the same millisecond in either order.
+    global _last_ms, _counter
+    with _v7_lock:
+        milliseconds = int(datetime.now(timezone.utc).timestamp() * 1000)
+        if milliseconds <= _last_ms:
+            milliseconds = _last_ms
+            _counter += 1
+            if _counter > 0xFFF:  # 4,096 in one millisecond: borrow the next
+                milliseconds += 1
+                _counter = 0
+        else:
+            _counter = 0
+        _last_ms = milliseconds
+        counter = _counter
     raw = bytearray(uuid.uuid4().bytes)
     raw[0:6] = milliseconds.to_bytes(6, "big")
-    raw[6] = 0x70 | (raw[6] & 0x0F)
+    raw[6] = 0x70 | (counter >> 8)
+    raw[7] = counter & 0xFF
     raw[8] = 0x80 | (raw[8] & 0x3F)
     return str(uuid.UUID(bytes=bytes(raw)))
+
+
+_v7_lock = threading.Lock()
+_last_ms = -1
+_counter = 0
 
 
 def utc_now() -> datetime:
