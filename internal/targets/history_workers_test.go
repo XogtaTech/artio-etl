@@ -22,6 +22,9 @@ import (
 // Enough keys to fill every partition, so the parallel path is doing real work
 // rather than finding thirty-one empty partitions and one full one.
 func TestTheShardedAndSerialMergesLandTheSameTable(t *testing.T) {
+	// The merge uses at most GOMAXPROCS workers; eight for the length of the
+	// test, so the sharded path is the same on a four-CPU runner as here.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(8))
 	rows := make([]histRow, 0, 300)
 	for i := 1; i <= 300; i++ {
 		city := "Lyon"

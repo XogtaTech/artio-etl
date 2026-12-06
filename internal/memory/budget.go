@@ -159,6 +159,13 @@ func ResolveWithPolicy(size, dir string, policy Policy) (Budget, error) {
 		return Budget{Dir: dir, Policy: policy}, nil
 	}
 	if avail := Available(); avail > 0 && allocated > avail {
+		// What this host has is reported rounded (7.75GiB), so asking for
+		// exactly that can be a few MiB over the true figure. Refusing it
+		// produced "7.75GiB exceeds the 7.75GiB this host has": an operator
+		// who asked for what they were told was there means all of it.
+		if FormatSize(allocated) == FormatSize(avail) {
+			return Budget{Allocated: avail, Dir: dir, Policy: policy}, nil
+		}
 		return Budget{}, fmt.Errorf(
 			"MEMORY_OVER_AVAILABLE: --memory %s exceeds the %s this host has; "+
 				"allocate at most what is available",
