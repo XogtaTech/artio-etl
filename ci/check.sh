@@ -72,7 +72,16 @@ go run ./cmd/supported -o - | diff -u docs/SUPPORTED.md - || {
 }
 
 echo "== test"
-go test ./... -race -count=1 -timeout=900s
+# ARTIO_CHECK_SHORT=1 adds -short, which skips the scale tests that ask for
+# it. CI sets it: one of them, a million groups of extended aggregates in
+# internal/aggregate, peaks at 15 GB even without -race and 14 GB with it, and
+# a hosted runner has 16 in all. Unset, as on a workstation, everything runs.
+short=""
+if [ "${ARTIO_CHECK_SHORT:-0}" = 1 ]; then
+	short="-short"
+	echo "(-short: the scale tests that skip under it are not run here)"
+fi
+go test ./... -race -count=1 -timeout=900s $short
 
 echo "== performance floors"
 # Run verbosely and without -race, for two different reasons. Verbosely because
@@ -160,6 +169,10 @@ cat <<'GAPS'
     what it already found; new inputs need `go test -run xxx -fuzz Fuzz...`
     and time.
   - Throughput. Nothing here fails when the engine gets slower.
+  - With ARTIO_CHECK_SHORT=1 (CI does), the scale tests that skip under
+    -short: a million groups of extended aggregates, the join linearity
+    tests under -race (the floors above still run them without it). They
+    need more memory than a hosted runner has; run the gate without it.
   - The UI end to end. vitest covers the components; the Playwright pass over
     a real run is manual.
 GAPS

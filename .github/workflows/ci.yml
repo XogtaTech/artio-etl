@@ -89,11 +89,14 @@ jobs:
       - name: UI dependencies
         run: npm ci --prefix ui
 
-      # One test package at a time. Under -race internal/joins peaks at 8.4 GB
-      # and internal/aggregate at 5.7 GB (measured), and the runner has 16:
-      # any two of the heavy packages together starved it, and it was lost
-      # mid-test three times ("the hosted runner lost communication").
+      # The runner has 16 GB and was lost mid-test four times. Measured: one
+      # test (a million groups of extended aggregates) peaks at 14 GB under
+      # -race and 15 without, so it cannot run here at all, and the next
+      # heaviest packages need 8 GB each under -race. So -short, which skips
+      # that scale test (check.sh lists it as not covered), and one test
+      # package at a time.
       - name: ci/check.sh
         env:
           GOFLAGS: -p=1
+          ARTIO_CHECK_SHORT: "1"
         run: sh ci/check.sh
