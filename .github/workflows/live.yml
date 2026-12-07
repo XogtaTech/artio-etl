@@ -140,7 +140,14 @@ jobs:
         # matched: it is not reproducible from the pinning machine to here.
         env:
           ICEBERG_RUNTIME_CHECKSUM: record
-        run: bash pyspark/setup/build-iceberg-spark42.sh "$PWD/pyspark/.jars"
+        # Retried: Maven Central answers a hosted runner with 429 at times.
+        run: |
+          for attempt in 1 2 3; do
+            bash pyspark/setup/build-iceberg-spark42.sh "$PWD/pyspark/.jars" && exit 0
+            echo "build attempt $attempt failed; retrying in 60s"
+            sleep 60
+          done
+          exit 1
 
       - name: PySpark tests
         run: |
