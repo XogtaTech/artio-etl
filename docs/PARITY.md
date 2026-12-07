@@ -8,9 +8,9 @@ number.
 Spark.** Up from 35, then 140. The Go registry holds **312** scalar functions —
 the 282 plus 30 that Spark 4.2's catalog does not list under those names
 (`mod`, `now`, `sha256`, `shiftleft`, `uuid` and their kin). Window functions
-are counted separately: nine are implemented, in the window engine rather than
-here, for the reason §1 gives. Aggregates are a separate family again — 25 of
-them, swept in §8.
+are counted separately: 16 are implemented (`transforms.WindowNames()`), in the
+window engine rather than here, for the reason §1 gives. Aggregates are a
+separate family again — 41 of them (`aggregate.Supported`), swept in §8.
 
 Regenerate every number on this page with `python3 scripts/coverage_transforms.py`.
 It asks the engine what it has registered rather than reading a list, which is
@@ -173,9 +173,10 @@ The harness compares scalar results for literal inputs. It does not yet cover:
   the README.
 - **The 41 aggregates** — covered by `internal/aggregate` and swept separately
   in §8, not by this harness.
-- **Window functions** — nine of them, verified by `internal/transforms`'
-  own tests against declared partition/order clauses rather than differentially,
-  because a window result depends on the frame around it and not on one row.
+- **Window functions** — 16 of them, not by this harness, because a window
+  result depends on the frame around it and not on one row. They are checked
+  against Spark separately, by `TestWindowMatchesSparkOracle` replaying
+  `internal/transforms/testdata/window_spark_oracle.json` (§9).
 
 ## 6. Conformance sweep, 2026-08-24 (Spark 4.2.0, local)
 

@@ -1,11 +1,21 @@
 # 0002 — A merge's encoding is chosen by the target, and reported
 
-- **Status**: Accepted
+- **Status**: Superseded in part (2026-09-07) — see the note below
 - **Date**: 2026-08-28
 - **Depends on**: [ADR 0001](0001-iceberg-writes-without-spark.md), which
   enabled both encodings and deferred this choice; upstream `etl-engine`
   ADR 0004, whose `merge`/`rewrite` axis this does not touch
 - **Affects**: `internal/targets/merge.go`, `internal/targets/iceberg.go`
+
+> **Superseded: the default is copy-on-write at every format version.** Since
+> 2026-09-07 `SelectEncoding` in `internal/targets/merge.go` resolves `auto`
+> (and an empty request) to copy-on-write whatever the table's format version,
+> because a catalog that will not accept delete files below format version 3
+> (Unity Catalog is one) refuses the whole table, not just the snapshot that
+> carries them. Merge-on-read runs only when a document names it, and is still
+> refused, not downgraded, on a table below v2. The decision below, that `auto`
+> picks merge-on-read on v2 or later, is kept as it was written; the code is the
+> authority.
 
 ## Context
 

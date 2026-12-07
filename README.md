@@ -41,15 +41,20 @@ same pipeline documents the PySpark engine runs:
 - **SQL null semantics**: a null key never matches, which is why an inner join
   drops the null-customer order and an anti join keeps it. Outer joins pad with
   typed nulls.
-- **Transforms**: **~255 functions** (251 scalar + window functions), each
-  verified against Spark by a differential harness rather than against a
-  reading of the docs — string, math, datetime, hash (bit-exact keyed
-  hashing), bitwise, conditional, JSON extraction and rendering (`to_json`
-  over structs, arrays and maps) and Avro codecs, with null
+- **Transforms**: **328 functions** (312 scalar, `transforms.Names()`, and 16
+  window functions, `transforms.WindowNames()`) — string, math, datetime,
+  hash (bit-exact keyed hashing), bitwise, conditional, JSON extraction and
+  rendering (`to_json` over structs, arrays and maps) and Avro codecs. 270 of
+  them are checked against Spark by a differential harness rather than
+  against a reading of the docs: 254 scalar functions in
+  `testdata/conformance/cases.json`, and the 16 window functions against
+  `internal/transforms/testdata/window_spark_oracle.json`. The other 58 —
+  the array, map and higher-order forms, the Avro and JSON codecs, the clock
+  and UUID functions and a few aliases — are covered by unit tests only. With null
   propagation, tagged literal/column arguments, and function calls usable
   inside filter expressions. See `docs/PARITY.md`.
 - **Sources**: native connections to Postgres, MySQL, ClickHouse, Trino/Presto,
-  SQL Server / Azure Synapse / Fabric, Snowflake and Databricks — each dialect's
+  SQL Server / Azure Synapse / Fabric, Oracle, Snowflake and Databricks — each dialect's
   own URL scheme (`clickhouse://`, `snowflake://`, …), with a leading `jdbc:`
   stripped for documents written against the other engine. The projection is
   pushed into the database; partitioned reads split one table across
@@ -137,7 +142,7 @@ same pipeline documents the PySpark engine runs:
 - **Iceberg catalogs**: `hadoop`, `rest`, `glue`, `biglake` and `hive`, each carrying its own
   properties, so a warehouse on `s3://`, `gs://` or `abfss://` is reachable —
   a hadoop catalog is local-filesystem only by construction. REST covers
-  Polaris, BigLake, Unity Catalog, Nessie and Gravitino, and `polaris`
+  Polaris, BigLake, Unity Catalog and any other Iceberg REST catalog, and `polaris`
   and `unity` are accepted as aliases of `rest` (they open exactly as `rest`;
   which name maps to which protocol is `artio-catalog`'s, shared with the
   loader rather than copied from it). A Databricks Unity
@@ -306,10 +311,13 @@ same pipeline documents the PySpark engine runs:
   of them lists in the order the runs happened.
 - **CLI**: `validate`, `plan`, `lineage` (one document, or `--dir` for the
   whole estate as one graph), `run`, `metrics` — the same verbs as
-  the PySpark engine, plus the metrics replay.
+  the PySpark engine, plus the metrics replay — and, for change data capture,
+  `serve`, `stream`, `replay` and `cdc status` (below), and `maintain` (compaction and
+  snapshot expiry on an Iceberg table).
 
-Against the 25 real pipeline documents in the e2e suite: **25 validate, 23 run**.
-The two that do not are `customer_scd2` and `orders_cdc`.
+As of August 2026, against the 25 real pipeline documents in the e2e suite:
+**25 validated, 23 ran**; the two that did not were `customer_scd2` and
+`orders_cdc`.
 
 ## Change data capture
 

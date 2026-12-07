@@ -2,12 +2,12 @@
 
 ## v1.0 — current
 
-The engine computes real pipelines end to end: eight join types, ~250 scalar
-functions plus window functions verified against Spark 4.2, nested types
+The engine computes real pipelines end to end: eight join types, 312 scalar
+functions (254 of them verified against Spark 4.2) plus 16 window functions, nested types
 (list/struct/map) through storage, reads, writes and declarations, container-
 capable filters via GoSQLX-parsed expressions, block-level quality gates,
 guards, memory budgets with honest spilling, staged overwrites, native
-connections to seven database dialects, a generated-catalog designer UI, and
+connections to eight database dialects, a generated-catalog designer UI, and
 a differential conformance harness against real Spark.
 
 ## v1.1 — extensibility: generic UDF support instead of lambda syntax
