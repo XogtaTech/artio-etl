@@ -120,6 +120,19 @@ type conn struct {
 	head      headCell
 	streaming atomic.Bool
 	closeOnce sync.Once
+
+	hooks testHooks
+}
+
+// testHooks let the live tests stand in for states of the database that are
+// too brief to arrange: nil in production.
+type testHooks struct {
+	// redoCap caps what probe reports as on disk: redo that is committed
+	// but not yet written by LGWR.
+	redoCap func() uint64
+	// hideOpen, when it returns true, makes probe list no open transaction
+	// and call its listing complete: a listing that missed one.
+	hideOpen func() bool
 }
 
 // identOf reads an identifier of the document: upper-cased, as Oracle folds
@@ -306,15 +319,21 @@ func (c *conn) Schema(ctx context.Context, table string) (*cdc.Schema, error) {
 }
 
 // headInfo is one look at the database: its SCN now, the SCN a mining cycle
-// that starts from this look must start at (the floor), and the offset of the
-// database's clock from UTC.
+// that starts from this look must start at (the floor), the SCN up to which
+// the redo is on disk, and the offset of the database's clock from UTC.
 type headInfo struct {
 	scn   uint64
 	floor uint64
+	// durable is the SCN up to which every redo record is on disk, so
+	// LogMiner can read it (see probe). It can be below scn.
+	durable uint64
 	// oldest is the start SCN of the oldest transaction open on the table, 0
 	// for none.
 	oldest uint64
-	offset time.Duration
+	// complete says the listing accounted for every lock on the table; when
+	// it did not, floor says nothing (see probe).
+	complete bool
+	offset   time.Duration
 }
 
 // probe reads the SCN, then the open transactions on the table, then the SCN
@@ -328,6 +347,27 @@ type headInfo struct {
 // window, one round trip wide, in which a transaction that commits and is
 // cleaned up is neither listed nor before the end SCN, and its early
 // statements fall before the next cycle's start.
+//
+// "Open" has to include a transaction that is committing. A transaction can
+// leave V$TRANSACTION before its commit SCN is taken: the burst test caught
+// one, at a log switch, that the listing did not show although its last
+// statements and its commit were logged at SCNs after the listing, so it was
+// neither listed nor below the end SCN, and its first statements fell below
+// the floor. Its lock on the table (V$LOCKED_OBJECT) is released only at the
+// end of the commit, so the listing starts from the locks: a lock whose
+// transaction V$TRANSACTION does not show makes the listing incomplete, and
+// the cycle keeps the floor it had (the two views are not read at one
+// instant, so a transaction starting or ending during the read does that
+// too; it costs a cycle a wider range, no more). Should a listing miss one
+// all the same, cycle's START_SCN check catches it.
+//
+// Last it reads the on-disk SCN (V$THREAD.LAST_REDO_CHANGE#: every redo
+// record at or below it is in the log files; 23ai refreshes it about every
+// 3 s, not on every LGWR write, so it lags while redo is written). A commit is complete in memory, gone from V$TRANSACTION and visible
+// to other sessions, before LGWR has written its redo: the committing
+// session waits for that afterwards ("log file sync"). So CURRENT_SCN can be
+// past commits whose redo LogMiner cannot read yet, and a cycle that mined up
+// to it would miss them for good (session explains how the cycle uses it).
 func (c *conn) probe(ctx context.Context, q querier) (headInfo, error) {
 	var h headInfo
 	var first uint64
@@ -337,18 +377,32 @@ func (c *conn) probe(ctx context.Context, q querier) (headInfo, error) {
 	c.mu.Lock()
 	objID, conID := c.cat.Table.ObjectID, c.cat.tableConID()
 	c.mu.Unlock()
-	var oldest uint64
-	if err := q.QueryRowContext(ctx, `SELECT NVL(MIN(t.START_SCN), 0) FROM V$TRANSACTION t WHERE EXISTS (
-		SELECT 1 FROM V$LOCKED_OBJECT l WHERE l.XIDUSN = t.XIDUSN AND l.XIDSLOT = t.XIDSLOT AND l.XIDSQN = t.XIDSQN AND l.OBJECT_ID = :1 AND l.CON_ID = :2)`,
-		objID, conID).Scan(&oldest); err != nil {
+	oldest, complete, err := openOnTable(ctx, q, objID, int64(conID))
+	if err != nil {
 		return h, err
+	}
+	if c.hooks.hideOpen != nil && c.hooks.hideOpen() {
+		oldest, complete = 0, true
 	}
 	var off float64
 	if err := q.QueryRowContext(ctx, `SELECT CURRENT_SCN, ROUND((CAST(SYSTIMESTAMP AS DATE) - CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE)) * 86400) FROM V$DATABASE`).Scan(&h.scn, &off); err != nil {
 		return h, err
 	}
+	// The lowest of the open threads': a RAC database writes one log per
+	// instance, and a commit is readable only once its own thread has it.
+	var durable sql.NullInt64
+	if err := q.QueryRowContext(ctx, `SELECT MIN(LAST_REDO_CHANGE#) FROM V$THREAD WHERE STATUS = 'OPEN'`).Scan(&durable); err != nil {
+		return h, err
+	}
+	if !durable.Valid || durable.Int64 <= 0 {
+		return h, errors.New("V$THREAD has no open redo thread")
+	}
+	h.durable = uint64(durable.Int64)
+	if c.hooks.redoCap != nil {
+		h.durable = min(h.durable, c.hooks.redoCap())
+	}
 	h.offset = time.Duration(off) * time.Second
-	h.oldest = oldest
+	h.oldest, h.complete = oldest, complete
 	h.floor = first
 	if oldest != 0 && oldest-1 < h.floor {
 		h.floor = oldest - 1
@@ -357,9 +411,61 @@ func (c *conn) probe(ctx context.Context, q querier) (headInfo, error) {
 	return h, nil
 }
 
-// Head implements cdc.Connector. While a stream runs it is the SCN the last
-// cycle saw (at most one cycle old): the database's SCN moves on its own, so
-// the live value would never equal where a caught-up stream stands.
+// openOnTable lists the locks on the table with the transactions that hold
+// them: the oldest start SCN among them (0 for none), and whether every lock
+// had its transaction. A lock with no transaction number (XID 0.0.0) belongs
+// to a transaction that has changed nothing yet, whose changes are all to
+// come, and is left out.
+func openOnTable(ctx context.Context, q querier, objID, conID int64) (oldest uint64, complete bool, err error) {
+	rows, err := q.QueryContext(ctx, `SELECT l.XIDUSN, l.XIDSLOT, l.XIDSQN, t.START_SCN FROM V$LOCKED_OBJECT l
+		LEFT JOIN V$TRANSACTION t ON t.XIDUSN = l.XIDUSN AND t.XIDSLOT = l.XIDSLOT AND t.XIDSQN = l.XIDSQN
+		WHERE l.OBJECT_ID = :1 AND l.CON_ID = :2`, objID, conID)
+	if err != nil {
+		return 0, false, err
+	}
+	defer rows.Close()
+	complete = true
+	for rows.Next() {
+		var usn, slot, sqn int64
+		var start sql.NullInt64
+		if err := rows.Scan(&usn, &slot, &sqn, &start); err != nil {
+			return 0, false, err
+		}
+		switch {
+		case usn == 0 && slot == 0 && sqn == 0:
+		case !start.Valid || start.Int64 <= 0:
+			complete = false
+		case oldest == 0 || uint64(start.Int64) < oldest:
+			oldest = uint64(start.Int64)
+		}
+	}
+	return oldest, complete, rows.Err()
+}
+
+// probeComplete probes until the listing is complete, for the places that
+// start from one probe and have no earlier floor to keep: a snapshot and a
+// stream that starts at the end of the log.
+func (c *conn) probeComplete(ctx context.Context, q querier) (headInfo, error) {
+	for tries := 0; ; tries++ {
+		h, err := c.probe(ctx, q)
+		if err != nil || h.complete {
+			return h, err
+		}
+		if tries == 200 {
+			return h, errors.New("the transactions open on the table could not be listed completely (a lock on it stayed without its transaction)")
+		}
+		select {
+		case <-ctx.Done():
+			return h, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// Head implements cdc.Connector. While a stream runs it is the SCN of the
+// latest probe the cycles have read past (session): the database's SCN moves
+// on its own, so the live value would never equal where a caught-up stream
+// stands.
 func (c *conn) Head(ctx context.Context) (cdc.Offset, error) {
 	c.head.mu.Lock()
 	scn, when := c.head.scn, c.head.when
@@ -476,7 +582,7 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 	// present (ORA-01466: the SCN has to be later than the DDL's time at the
 	// resolution the SCN-to-time map has); a moment later it can.
 	for tries := 0; ; tries++ {
-		h, err := c.probe(ctx, c.mine)
+		h, err := c.probeComplete(ctx, c.mine)
 		if err != nil {
 			dc.Close()
 			return nil, nil, failure("reading the current SCN", err)
@@ -661,7 +767,7 @@ func (c *conn) session(ctx context.Context, start SCN, fromGiven bool, yield fun
 		return progressed, e
 	}
 
-	h, err := c.probe(ctx, mc)
+	h, err := c.probeComplete(ctx, mc)
 	if err != nil {
 		return false, err
 	}
@@ -678,6 +784,21 @@ func (c *conn) session(ctx context.Context, start SCN, fromGiven bool, yield fun
 			scanFrom = min(scanFrom, n)
 		}
 	}
+	// Where the next cycle may start. A probe's floor covers every
+	// transaction that commits after the probe's SCN, but a cycle only mines
+	// to the on-disk SCN (end, below), which can be below it: a transaction
+	// that committed between end and the probe's SCN is neither listed nor
+	// read yet, and its statements may be below the probe's floor. The floor
+	// that covers it is that of the latest probe whose SCN is at or below
+	// end (the anchor: the transaction committed after that probe's SCN, so
+	// it was listed by it or began after it). Probes not yet covered by the
+	// on-disk SCN wait in pending.
+	anchor := probeMark{scn: start.Commit, floor: start.From()}
+	if !fromGiven {
+		anchor = probeMark{scn: h.scn, floor: scanFrom}
+	}
+	var pending []probeMark
+	var mined uint64 // the end of the last cycle that mined
 	idle := 0
 	for {
 		cycleStart := time.Now()
@@ -688,15 +809,38 @@ func (c *conn) session(ctx context.Context, start SCN, fromGiven bool, yield fun
 			}
 			return progressed, err
 		}
-		c.head.mu.Lock()
-		c.head.scn, c.head.when = h.scn, time.Now()
-		c.head.mu.Unlock()
-		end := h.scn
-		next := max(min(h.floor, end), scanFrom)
+		// Mine only to the on-disk SCN: a commit at or below it is in the
+		// redo LogMiner reads, so a cycle never passes over one it could not
+		// see. (The offset filter below, COMMIT_SCN > delivered, would
+		// otherwise drop it for good once a later commit is delivered, and
+		// the next cycle's floor is above its statements anyway.)
+		end := min(h.scn, h.durable)
+		floor := h.floor
+		if !h.complete {
+			floor = min(floor, scanFrom) // keep the floor in force (see probe)
+		}
+		pending = addProbe(pending, probeMark{scn: h.scn, floor: floor})
+		// The head a caught-up stream is measured against is the SCN of the
+		// latest probe the cycles have read past: everything that committed
+		// by then is read. (The probe's own SCN would stay ahead of what the
+		// cycles can read while the on-disk SCN lags, and an exit when caught
+		// up would leave before reading a commit made just before it.)
+		for _, p := range pending {
+			if p.scn <= end {
+				c.head.mu.Lock()
+				c.head.scn, c.head.when = p.scn, time.Now()
+				c.head.mu.Unlock()
+			}
+		}
+		anchor, pending = promote(anchor, pending, end)
+		next := max(min(anchor.floor, end), scanFrom)
 
 		got := 0
-		c.log.Debug("mining cycle", "from", scanFrom, "end", end, "next", next, "yielded", c.yielded.get().Commit, "fed", c.fed)
-		if end > scanFrom {
+		c.log.Debug("mining cycle", "from", scanFrom, "end", end, "scn", h.scn, "next", next, "yielded", c.yielded.get().Commit, "fed", c.fed)
+		// A cycle whose end has not moved has nothing new to read: no redo
+		// was written since the last one.
+		if end > scanFrom && end > mined {
+			mined = end
 			n, merr := c.cycle(ctx, mc, scanFrom, next, end, h.offset, batcher, deliver, stop)
 			if merr != nil {
 				if ctx.Err() != nil {
@@ -769,6 +913,41 @@ func (c *conn) session(ctx context.Context, start SCN, fromGiven bool, yield fun
 	}
 }
 
+// probeMark is a probe's SCN and floor: every transaction that commits after
+// scn has its statements at or after floor.
+type probeMark struct{ scn, floor uint64 }
+
+// maxPending bounds the probes kept while the on-disk SCN lags (an idle
+// database writes no redo, so it can lag for as long as it stays idle).
+const maxPending = 64
+
+// addProbe appends a probe, replacing the newest one when the list is full:
+// dropping a probe only makes a later promote pick an older anchor, whose
+// floor is lower, which reads more but misses nothing.
+func addProbe(ps []probeMark, p probeMark) []probeMark {
+	if len(ps) > 0 && ps[len(ps)-1].scn >= p.scn {
+		return ps
+	}
+	if len(ps) >= maxPending {
+		ps[len(ps)-1] = p
+		return ps
+	}
+	return append(ps, p)
+}
+
+// promote makes the latest pending probe whose SCN is at or below end the
+// anchor and drops it and those before it.
+func promote(anchor probeMark, ps []probeMark, end uint64) (probeMark, []probeMark) {
+	i := 0
+	for i < len(ps) && ps[i].scn <= end {
+		if ps[i].scn >= anchor.scn {
+			anchor = ps[i]
+		}
+		i++
+	}
+	return anchor, append(ps[:0], ps[i:]...)
+}
+
 // stopError carries a typed error out of a cycle after the pending batch has
 // been flushed.
 type stopError struct {
@@ -795,37 +974,70 @@ func (c *conn) scnAt(ctx context.Context, q querier, t time.Time, offset time.Du
 // reads the table's statements and closes the session. It returns the number
 // of changes read. next is the floor the following cycle starts at, which is
 // also what the offsets of the last transaction carry.
+//
+// A transaction of the table that committed in the range but began before
+// from comes back without its early statements, and LogMiner says so: its
+// rows carry START_SCN 0 (the start was not read). The floor exists so that
+// never happens; when it does anyway the cycle is mined again from further
+// back (each time twice as far) until the transaction is whole, rather than
+// handing over half of it.
 func (c *conn) cycle(ctx context.Context, mc *sql.Conn, from, next, end uint64, offset time.Duration,
 	batcher *cdc.Batcher, deliver func(cdc.ChangeBatch) bool, stop func(error) (bool, error)) (int, error) {
 
-	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
+	total, gone, step := 0, 0, max(end-from, 1024)
+	for {
 		logs, err := listLogs(ctx, mc)
 		if err != nil {
-			return 0, err
+			return total, err
 		}
 		plan, err := planLogs(logs, from, end)
 		if err != nil {
-			return 0, err
+			return total, err
 		}
 		if len(plan) == 0 {
-			return 0, nil
+			return total, nil
 		}
 		if _, err := mc.ExecContext(ctx, addLogsBlock(plan)); err != nil {
-			lastErr = err
-			if isLogGone(err) {
+			if isLogGone(err) && gone < 2 {
+				gone++
 				continue // a log switch or a purge raced the listing; list again
 			}
-			return 0, c.minerError("naming the redo logs", err, from)
+			return total, c.minerError("naming the redo logs", err, from)
 		}
 		n, err := c.mineRange(ctx, mc, from, next, end, offset, batcher, deliver, stop)
-		if err != nil && isLogGone(err) && attempt < 2 {
-			lastErr = err
+		total += n
+		var part *partialError
+		switch {
+		case err != nil && isLogGone(err) && gone < 2:
+			gone++
+			continue
+		case errors.As(err, &part):
+			oldest, _ := oldestAvailable(logs)
+			if from <= oldest {
+				return total, cdc.Errorf(cdc.ErrPositionUnavailable,
+					"transaction %s on %s committed at SCN %d began before the oldest redo log still available (SCN %d), so its first statements cannot be read", part.xid, c.cfg.Table, part.commit, oldest)
+			}
+			lower := oldest
+			if from-oldest > step {
+				lower = from - step
+			}
+			c.log.Warn("a transaction began before the mined range; mining it again from further back",
+				"xid", part.xid, "commit", part.commit, "from", from, "again", lower)
+			from, step = lower, step*2
 			continue
 		}
-		return n, err
+		return total, err
 	}
-	return 0, c.minerError("naming the redo logs", lastErr, from)
+}
+
+// partialError is a transaction LogMiner returned without its start.
+type partialError struct {
+	xid    string
+	commit uint64
+}
+
+func (e *partialError) Error() string {
+	return fmt.Sprintf("transaction %s (commit SCN %d) began before the mined range", e.xid, e.commit)
 }
 
 func isLogGone(err error) bool {
@@ -873,7 +1085,7 @@ func (c *conn) mineRange(ctx context.Context, mc *sql.Conn, from, next, end uint
 	// the new name, and only the DDL keeps the old; DATA_OBJ# is the table's
 	// number through a rename and a truncate (a partitioned table's rows carry
 	// their partitions' numbers, which the name still finds).
-	rows, err := mc.QueryContext(ctx, `SELECT COMMIT_SCN, XID, OPERATION_CODE, CSF, COMMIT_TIMESTAMP, SQL_REDO FROM V$LOGMNR_CONTENTS
+	rows, err := mc.QueryContext(ctx, `SELECT COMMIT_SCN, XID, OPERATION_CODE, CSF, COMMIT_TIMESTAMP, SQL_REDO, START_SCN FROM V$LOGMNR_CONTENTS
 		WHERE ((SEG_OWNER = :1 AND TABLE_NAME = :2) OR DATA_OBJ# = :3) AND SRC_CON_ID = :4 AND OPERATION_CODE IN (1, 2, 3, 5) AND COMMIT_SCN > :5 AND COMMIT_SCN <= :6`,
 		c.owner, c.table, objID, conID, int64(delivered), int64(end))
 	if err != nil {
@@ -911,9 +1123,17 @@ func (c *conn) mineRange(ctx context.Context, mc *sql.Conn, from, next, end uint
 	var op, csf int
 	var ct sql.NullTime
 	var redo sql.NullString
+	var began sql.NullInt64
 	for rows.Next() {
-		if err := rows.Scan(&commit, &xid, &op, &csf, &ct, &redo); err != nil {
+		if err := rows.Scan(&commit, &xid, &op, &csf, &ct, &redo, &began); err != nil {
 			return count, failure("reading V$LOGMNR_CONTENTS", err)
+		}
+		// COMMITTED_DATA_ONLY gives a transaction's start SCN only when its
+		// start is in the range: a change without one is of a transaction
+		// that began before from (see cycle). The group it belongs to has
+		// not been emitted yet, so nothing of it is handed over.
+		if op != 5 && (!began.Valid || began.Int64 <= 0 || uint64(began.Int64) < from) {
+			return count, &partialError{xid: fmt.Sprintf("%x", xid), commit: uint64(commit.Int64)}
 		}
 		var when time.Time
 		if ct.Valid {

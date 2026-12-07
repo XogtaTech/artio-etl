@@ -197,3 +197,41 @@ func TestRowFeedPassesAParseErrorOn(t *testing.T) {
 
 var _ = sql.NullTime{}
 var _ = frame.Int
+
+// The anchor is the latest probe the on-disk SCN has reached; probes past it
+// wait, and a full list drops its newest, which only lowers a later floor.
+func TestPromoteKeepsTheFloorOfTheLatestProbeOnDisk(t *testing.T) {
+	anchor := probeMark{scn: 100, floor: 90}
+	var ps []probeMark
+	for _, p := range []probeMark{{200, 150}, {300, 280}, {400, 390}} {
+		ps = addProbe(ps, p)
+	}
+	ps = addProbe(ps, probeMark{400, 395}) // not newer: ignored
+	if len(ps) != 3 {
+		t.Fatalf("pending = %v", ps)
+	}
+	anchor, ps = promote(anchor, ps, 150) // on disk below every probe
+	if anchor != (probeMark{100, 90}) || len(ps) != 3 {
+		t.Errorf("anchor %v pending %v", anchor, ps)
+	}
+	anchor, ps = promote(anchor, ps, 320)
+	if anchor != (probeMark{300, 280}) || len(ps) != 1 || ps[0].scn != 400 {
+		t.Errorf("anchor %v pending %v", anchor, ps)
+	}
+	anchor, ps = promote(anchor, ps, 1000)
+	if anchor != (probeMark{400, 390}) || len(ps) != 0 {
+		t.Errorf("anchor %v pending %v", anchor, ps)
+	}
+	// An anchor ahead of the probes (a resumed offset) stays.
+	anchor, _ = promote(probeMark{500, 450}, []probeMark{{480, 470}}, 490)
+	if anchor != (probeMark{500, 450}) {
+		t.Errorf("anchor %v", anchor)
+	}
+	ps = nil
+	for i := uint64(1); i <= maxPending+10; i++ {
+		ps = addProbe(ps, probeMark{i * 10, i*10 - 5})
+	}
+	if len(ps) != maxPending || ps[0].scn != 10 || ps[len(ps)-1].scn != (maxPending+10)*10 {
+		t.Errorf("a full list: %d probes, first %v, last %v", len(ps), ps[0], ps[len(ps)-1])
+	}
+}

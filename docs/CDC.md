@@ -402,6 +402,50 @@ resumed stream starts mining at the floor and drops what is at or below the
 commit SCN. A very long transaction is re-mined every cycle until it commits,
 which costs the database; it is not buffered in the engine.
 
+**What a cycle may treat as final.** Three things make `CURRENT_SCN` and the
+open-transaction list an unsafe place to stop. The burst test lost transactions to
+the second (in about one run in two on a Mac, and in a nightly CI run); the first
+was shown by stopping LGWR, and the tests `TestLiveOracleACommitNotYetOnDiskIsNotSkipped`
+and `TestLiveOracleATransactionTheListingMissedArrivesWhole` (`internal/cdc/oracle`)
+reproduce both every time through test hooks:
+
+- *Commits whose redo is not written yet.* A commit is complete in memory (out of
+  `V$TRANSACTION`, visible to every session, below `CURRENT_SCN`) before LGWR has
+  written its redo; the committing session waits for that afterwards (`log file
+  sync`). LogMiner reads only what is written, so a cycle that mined to
+  `CURRENT_SCN` passed over such a commit, and once a later one was delivered
+  `COMMIT_SCN > offset` dropped it for good. A cycle therefore mines only to the
+  **on-disk SCN** (`V$THREAD.LAST_REDO_CHANGE#`, the lowest of the open threads),
+  below which every redo record is in the log files.
+- *Transactions the list misses.* A transaction can be out of `V$TRANSACTION`
+  before its commit SCN is taken: the burst test caught one, at a log switch, that
+  the list did not show although its last statements and its commit were logged at
+  SCNs after the list was read, so it was neither listed nor below the end and its
+  first statements were below the floor. Its lock on the table is released only at
+  the end of the commit, so the list starts from the table's locks (`V$LOCKED_OBJECT`
+  left-joined to `V$TRANSACTION`): a lock whose transaction is not shown makes the
+  list incomplete and the cycle keeps the floor it had. (The two views are not read
+  at one instant, so a transaction starting or ending during the read does the
+  same; it costs that cycle a wider range.) A snapshot and a stream starting at the
+  end of the log probe until the list is complete.
+- *The floor of a cycle that stops short of its probe.* A transaction that committed
+  between the on-disk SCN and the probe's SCN is in neither, so the next cycle starts
+  at the floor of the latest probe whose SCN the on-disk SCN has reached.
+
+And a check that does not depend on any of that (should a list miss a transaction
+all the same): `COMMITTED_DATA_ONLY` gives a row
+its transaction's `START_SCN` only when the start is in the mined range, so a
+transaction of the table that comes back without one began before the cycle's
+start. The cycle then mines again from further back (twice as far each time, warning
+in the log) before anything of that transaction is handed over, and refuses with
+`CDC_POSITION_UNAVAILABLE` if the start is older than the oldest redo still on disk.
+The cost: `LAST_REDO_CHANGE#` moves about every 3 s on 23ai (it is the checkpoint
+progress record, not every LGWR write), so a change can wait up to that long after
+its commit before a cycle reads it, and under a steady load the ranges cycles mine
+overlap by about that much. The head that lag and "caught up" are measured against is the SCN of the
+latest probe the cycles have read past, so `replay --exit-when-caught-up` still
+reads a commit made just before it started.
+
 **The idle heartbeat.** The offset above moves only when a transaction on the
 table commits, and a restart mines from it, so a table nobody writes would leave
 the offset at its last commit while the database keeps archiving redo; once the
