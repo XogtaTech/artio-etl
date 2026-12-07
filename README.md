@@ -639,6 +639,37 @@ things it does not cover — the live databases, the cloud accounts, the
 fuzzers beyond their seed corpus. A gate that quietly covers less than the
 reader assumes is how a guarantee turns back into a habit.
 
+### What CI runs
+
+- Every push and pull request (`.github/workflows/ci.yml`): `ci/check.sh`
+  with `ARTIO_CHECK_SHORT=1` — gofmt, vet (the `odbcsql` flavour too), build,
+  `go test -race -short`, the performance floors, the PySpark engine's tests
+  and the engine differential on Spark 4.2 (without the Iceberg Spark 4.2
+  runtime, so the real-Iceberg cases and the six merge scenarios skip), and
+  the UI's tests and build. No database is reached.
+- Nightly and on demand (`.github/workflows/live.yml`, one job each), every
+  `TestLive*` in the named files, under `-race`, against a container
+  `ci/live.sh` starts; a test that skips fails the job:
+
+  | job | server | suites |
+  |---|---|---|
+  | postgres | PostgreSQL 16, `wal_level=logical` | `cdc_live_test.go`, `cdc_changetable_live_test.go`, `cdc_maintenance_live_test.go` |
+  | mysql | MySQL 8.4, ROW / FULL / GTID | `cdc_mysql_live_test.go` |
+  | mongodb | MongoDB 7, one-member replica set | `internal/cdc/mongo/live_test.go`, the oplog roll-over included |
+  | kafka | Redpanda v26.2.8 | `internal/cdc/kafka/live_test.go` |
+  | sqlserver | SQL Server 2022 with the Agent | `cdc_mssql_live_test.go`, `cdc_mssql_more_live_test.go` |
+  | oracle | Oracle Database 23ai Free (`gvenzl/oracle-free:23-slim`), archive and supplemental logging | `cdc_oracle_live_test.go`, `internal/cdc/oracle/live_test.go` |
+  | clickhouse | ClickHouse 26.9 | `batch_clickhouse_live_test.go` |
+  | trino | Trino 484, plain and https with a password file | `batch_trino_live_test.go`, in UTC and Asia/Kolkata |
+  | pyspark | Spark 4.2 with the Iceberg Spark 4.2 runtime built from the pinned commit | `pyspark/` tests and `scripts/engine_diff.py --require-iceberg` |
+
+  `sh ci/live.sh <job>` runs one on an amd64 machine with Docker.
+
+Not run in CI: the throughput benches (`*_BENCH`), the scale tests `-short`
+skips, Snowflake and Databricks CDC (no accounts), the Glue, BigLake and
+Unity catalogs, the Hive Metastore suites (`ARTIO_HIVE_TEST_URI`), DB2 and
+Teradata (no images to run), Kubernetes, and the UI end to end in a browser.
+
 ## Testing
 
 ```bash
