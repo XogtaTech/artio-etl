@@ -23,8 +23,12 @@ type instanceInfo struct {
 	Name     string
 	ObjectID int64 // of the change table
 	Created  time.Time
-	MinLSN   LSN // sys.fn_cdc_get_min_lsn: the lowest position its change table still holds
-	Columns  []capturedCol
+	// MinLSN is the lowest position its change table still holds:
+	// sys.fn_cdc_get_min_lsn, which is NULL until the capture job has scanned
+	// past the instance's start, and then cdc.change_tables.start_lsn, which is
+	// set when the instance is made (and moved up by the cleanup job).
+	MinLSN  LSN
+	Columns []capturedCol
 }
 
 func (i *instanceInfo) has(name string) (capturedCol, bool) {
@@ -445,7 +449,7 @@ func readCatalog(ctx context.Context, db *sql.DB, schema, table string) (catalog
 	if err := db.QueryRowContext(ctx, `SELECT sys.fn_cdc_get_max_lsn()`).Scan(&maxRaw); err == nil {
 		c.MaxLSN, _ = fromBytes(maxRaw)
 	}
-	irows, err := db.QueryContext(ctx, `SELECT ct.capture_instance, ct.object_id, ct.create_date, sys.fn_cdc_get_min_lsn(ct.capture_instance)
+	irows, err := db.QueryContext(ctx, `SELECT ct.capture_instance, ct.object_id, ct.create_date, COALESCE(sys.fn_cdc_get_min_lsn(ct.capture_instance), ct.start_lsn)
 		FROM cdc.change_tables ct WHERE ct.source_object_id = @p1 ORDER BY ct.create_date, ct.object_id`, c.ObjectID)
 	if err != nil {
 		return c, failure("reading the capture instances", err)

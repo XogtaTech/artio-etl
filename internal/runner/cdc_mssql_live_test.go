@@ -341,17 +341,18 @@ func TestLiveMSSQLSchemaChanges(t *testing.T) {
 	e.waitEqual(60 * time.Second)
 	_ = s.stop()
 
+	// A type change is refused: the catalog check at startup sees it before
+	// the stream is ready, so Serve returns the code without becoming ready.
 	e.exec(fmt.Sprintf(`ALTER TABLE dbo.%s ALTER COLUMN amount nvarchar(30)`, e.table))
-	s = e.serve(e.doc(replaceLoad("")), nil)
-	_ = s
-	select {
-	case err := <-s.done:
-		if cdc.CodeOf(err) != cdc.ErrTypeChanged {
-			t.Fatalf("%v", err)
-		}
-	case <-time.After(2 * time.Minute):
-		t.Fatal("a type change did not stop the stream")
+	doc = e.doc(replaceLoad(""))
+	_ = doc.Validate()
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel2()
+	err := Serve(ctx2, doc, CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}})
+	if cdc.CodeOf(err) != cdc.ErrTypeChanged {
+		t.Fatalf("a type change: %v, want the typed code", err)
 	}
+	t.Logf("refused: %v", err)
 }
 
 // kill -9 of the serve subprocess mid-stream with writes continuing.
@@ -435,12 +436,22 @@ func TestLiveMSSQLRetentionExpiredOffsetIsRefused(t *testing.T) {
 	if err := s.stop(); err != nil {
 		t.Fatal(err)
 	}
-	// Writes the stopped stream will never see, then a cleanup that deletes
-	// everything older than a minute-long retention after waiting past it.
+	// Writes the stopped stream will never see, then a cleanup past them. The
+	// cleanup is run by hand with an explicit low-water mark: the cleanup job
+	// that @retention governs runs once a day, and sp_cdc_cleanup_change_table
+	// with @low_water_mark = NULL keeps the instance's current low-water mark
+	// (it deletes nothing new), as SQL Server documents it.
+	var before []byte
+	if err := e.db.QueryRow(`SELECT sys.fn_cdc_get_max_lsn()`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
 	e.exec(fmt.Sprintf(`UPDATE dbo.%s SET amount = amount + 1`, e.table))
-	e.exec(`EXEC sys.sp_cdc_change_job @job_type = N'cleanup', @retention = 1`)
-	time.Sleep(70 * time.Second)
-	e.exec(`EXEC sys.sp_cdc_cleanup_change_table @capture_instance = @p1, @low_water_mark = NULL, @threshold = 5000`, "dbo_"+e.table)
+	var mark []byte
+	eventually(t, 60*time.Second, "the capture job to pass the update", func() bool {
+		_ = e.db.QueryRow(`SELECT sys.fn_cdc_get_max_lsn()`).Scan(&mark)
+		return string(mark) > string(before)
+	})
+	e.exec(`EXEC sys.sp_cdc_cleanup_change_table @capture_instance = @p1, @low_water_mark = @p2, @threshold = 5000`, "dbo_"+e.table, mark)
 	doc := e.doc(replaceLoad(""))
 	_ = doc.Validate()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

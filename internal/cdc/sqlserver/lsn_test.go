@@ -65,6 +65,9 @@ func TestLSNIncrementDecrementCarry(t *testing.T) {
 	if got := z.Increment().Decrement(); got != z {
 		t.Error("zero")
 	}
+	if got := z.Decrement(); got != z {
+		t.Errorf("the zero LSN decrements to %s, not to itself", got.Payload())
+	}
 	max := mustLSN(t, "0xFFFFFFFFFFFFFFFFFFFF")
 	if !max.Increment().IsZero() {
 		t.Error("wraps to zero, as fn_cdc_increment_lsn would overflow; it is never reached")

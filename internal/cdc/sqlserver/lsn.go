@@ -109,8 +109,14 @@ func (l LSN) Increment() LSN {
 	return l
 }
 
-// Decrement is the LSN before this one, or the zero LSN.
+// Decrement is the LSN before this one, or the zero LSN. The zero LSN stays
+// zero: it is what an unknown position reads as (sys.fn_cdc_get_min_lsn is NULL
+// until the capture job reaches a new instance), and wrapping it to the
+// highest LSN would start a stream after every change it will ever see.
 func (l LSN) Decrement() LSN {
+	if l.IsZero() {
+		return l
+	}
 	for i := len(l) - 1; i >= 0; i-- {
 		l[i]--
 		if l[i] != 0xff {
