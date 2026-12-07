@@ -28,6 +28,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/XogtaTech/artio-catalog"
 	"github.com/apache/iceberg-go"
@@ -256,9 +257,26 @@ func openCatalog(ctx context.Context, name string, def CatalogDef) (icecatalog.C
 // that wants one. Every open passes through here, and a target's catalog is
 // opened at the point the target is written, so the value in force at a
 // commit is the one that commit's catalog asked for.
+//
+// It is written only when it changes. Every open used to write it, and a CDC
+// stream reads it at each commit while the readers of its target open the
+// same catalog: the race detector reported that write racing the read in
+// Transaction.AddFiles on every live CDC suite. A process whose catalogs
+// agree on the mapping now never writes it after the first open, so nothing
+// races. One that opens Unity and another kind concurrently still flips a
+// variable the other's commits read; the client offers nothing per table.
 func suppressNameMapping(kind string) {
-	icetable.SuppressDefaultNameMapping = !catalog.Of(kind, catalog.AcceptsNameMapping).Available
+	want := !catalog.Of(kind, catalog.AcceptsNameMapping).Available
+	nameMappingMu.Lock()
+	defer nameMappingMu.Unlock()
+	if icetable.SuppressDefaultNameMapping != want {
+		icetable.SuppressDefaultNameMapping = want
+	}
 }
+
+// nameMappingMu orders this package's reads and writes of
+// icetable.SuppressDefaultNameMapping among themselves.
+var nameMappingMu sync.Mutex
 
 // awsEnvFrom puts a catalog's region and credentials where the AWS SDK's
 // default chain looks for them, when nothing is there already.

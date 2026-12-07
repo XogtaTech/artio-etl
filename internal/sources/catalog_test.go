@@ -69,6 +69,40 @@ func TestOnlyUnitySuppressesTheDefaultNameMapping(t *testing.T) {
 	}
 }
 
+// Opening a catalog must not write the client's name-mapping switch when it
+// already says what this catalog wants: a CDC stream reads it at every commit
+// while the target's readers open the same catalog, and every live CDC suite
+// failed under -race on that write. Run with -race; the reader below stands
+// in for a commit.
+func TestReopeningACatalogDoesNotWriteTheNameMappingSwitch(t *testing.T) {
+	was := icetable.SuppressDefaultNameMapping
+	t.Cleanup(func() { icetable.SuppressDefaultNameMapping = was })
+	suppressNameMapping("hadoop")
+
+	stop := make(chan struct{})
+	done := make(chan bool)
+	go func() {
+		seen := false
+		for {
+			select {
+			case <-stop:
+				done <- seen
+				return
+			default:
+				seen = seen || icetable.SuppressDefaultNameMapping
+			}
+		}
+	}()
+	for i := 0; i < 1000; i++ {
+		suppressNameMapping("hadoop")
+		suppressNameMapping("glue")
+	}
+	close(stop)
+	if <-done {
+		t.Fatal("a hadoop or glue open suppressed the name mapping")
+	}
+}
+
 // sql is in the dependency but not wired here, so it must be refused rather
 // than reaching a constructor nothing has exercised. (hive was in the same
 // position until deploy/hive-test made it testable.)
