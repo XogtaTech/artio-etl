@@ -66,8 +66,8 @@ ETL_ENGINE_ICEBERG_JAR=/opt/etl-engine/jars/iceberg-spark-runtime-4.2_2.13-ea737
 
 The generated `engine.env` retains the JAR path and the runtime session loads it
 before catalogs are configured. Do not also set `ETL_ENGINE_ICEBERG_VERSION` or
-put an Iceberg runtime in `ETL_ENGINE_PACKAGES`. This artifact is commit-pinned,
-checksummed, and validated locally, but remains unreleased; replace it with the
+put an Iceberg runtime in `ETL_ENGINE_PACKAGES`. This artifact is commit-pinned and
+validated locally, but remains unreleased; replace it with the
 Maven release when upstream ships Spark 4.2 support.
 
 `doctor.py` separates required checks (Python, JDK, pyspark, the contracts, the

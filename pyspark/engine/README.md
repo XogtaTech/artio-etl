@@ -45,9 +45,9 @@ ETL_ENGINE_ICEBERG_JAR=/tmp/iceberg-runtime/iceberg-spark-runtime-4.2_2.13-fd0d0
   .venv/bin/python -m pytest engine/tests/test_targets_append.py engine/tests/test_targets_registry.py
 ```
 
-The script pins commit `fd0d03b72b263471935f9acd45ed9bafb5f052b3`, refuses a
-moved PR head, verifies the reproducible JAR checksum, and writes provenance
-beside the artifact. The JAR is an unreleased internal build, not an Apache
+The script pins apache/iceberg commit `ea73769d120dc3819d8cfa2253b6dba4bb394886`,
+refuses anything else, and writes provenance (commit and the built JAR's
+sha256) beside the artifact. The JAR is an unreleased internal build, not an Apache
 release. Use `ETL_ENGINE_ICEBERG_PACKAGE` instead once a compatible release is
 available; package and local-JAR modes are mutually exclusive.
 

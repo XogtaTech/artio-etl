@@ -120,7 +120,7 @@ the output tables row for row. See the script's docstring and
 
 No Iceberg release carries a Spark 4.2 module yet. `setup/build-iceberg-spark42.sh DIR`
 builds it from the pinned apache/iceberg main commit (JDK 17 or 21; about 15 minutes) and
-checks its sha256. Put or build the jar in `pyspark/.jars/` (git-ignored), or point
+records the commit and the jar's sha256 beside it. Put or build the jar in `pyspark/.jars/` (git-ignored), or point
 `ETL_ENGINE_ICEBERG_JAR` at it: the session then loads it with the Iceberg SQL extensions
 and the catalogs file's hadoop catalogs. `scripts/engine_diff.py` and the pyspark step of
 `ci/check.sh` use it from either place; without it the differential falls back to

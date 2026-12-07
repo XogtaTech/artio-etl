@@ -125,8 +125,8 @@ jobs:
           python -m venv pyspark/.venv
           pyspark/.venv/bin/pip install --quiet "pyspark==4.2.*" pytest jsonschema requests
 
-      # Keyed on the build script, which pins the Iceberg commit and the
-      # jar's checksum: a new pin builds a new jar.
+      # Keyed on the build script, which pins the Iceberg commit: a new pin
+      # builds a new jar.
       - name: Iceberg Spark 4.2 runtime (cache)
         id: jar
         uses: actions/cache@v4
@@ -136,10 +136,6 @@ jobs:
 
       - name: Iceberg Spark 4.2 runtime (build, about 15 minutes)
         if: steps.jar.outputs.cache-hit != 'true'
-        # The pinned commit is verified; the jar's checksum is recorded, not
-        # matched: it is not reproducible from the pinning machine to here.
-        env:
-          ICEBERG_RUNTIME_CHECKSUM: record
         # Retried: Maven Central answers a hosted runner with 429 at times.
         run: |
           for attempt in 1 2 3; do

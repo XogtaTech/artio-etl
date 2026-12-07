@@ -4,9 +4,12 @@ set -euo pipefail
 
 REPOSITORY="https://github.com/apache/iceberg.git"
 # apache/iceberg main, which has carried the Spark 4.2 module since 2026-09-04;
-# no release does yet. The commit is fetched by hash, not a moving ref.
+# no release does yet. The commit is fetched by hash, not a moving ref, and is
+# the pin: what gets built is decided by it. The built jar's checksum is not
+# compared with anything, because a Gradle build is not byte-for-byte the same
+# across machines and JDKs (a Linux runner and a Mac built this commit to
+# different checksums); it is recorded in the provenance file beside the jar.
 COMMIT="ea73769d120dc3819d8cfa2253b6dba4bb394886"
-EXPECTED_SHA256="e09136ccaae285dc44520864315f945ae9cd2e23b765fec5be713302a03e5fbc"
 ARTIFACT="iceberg-spark-runtime-4.2_2.13-ea73769.jar"
 
 if [[ $# -ne 1 ]]; then
@@ -43,20 +46,6 @@ if [[ "$source_jar_count" -ne 1 ]]; then
 fi
 source_jar="$(find "$work_directory" -type f -name "$ARTIFACT" -print)"
 actual_sha256="$(shasum -a 256 "$source_jar" | awk '{print $1}')"
-# The checksum holds for the machine it was recorded on. The jar is not
-# byte-for-byte reproducible elsewhere: a hosted Linux runner with Temurin 17
-# built the same commit to a different checksum (2026-12-07). The commit is
-# what is pinned and is checked above whatever this says;
-# ICEBERG_RUNTIME_CHECKSUM=record accepts the jar that commit built here and
-# records its checksum in the provenance file instead of failing.
-if [[ "$actual_sha256" != "$EXPECTED_SHA256" ]]; then
-  if [[ "${ICEBERG_RUNTIME_CHECKSUM:-}" == "record" ]]; then
-    echo "note: built checksum $actual_sha256 differs from the one recorded on the pinning machine ($EXPECTED_SHA256); recorded, not enforced" >&2
-  else
-    echo "Iceberg runtime checksum mismatch: expected $EXPECTED_SHA256, found $actual_sha256 (ICEBERG_RUNTIME_CHECKSUM=record accepts a build of the pinned commit on another machine)" >&2
-    exit 1
-  fi
-fi
 
 mkdir -p "$output_directory"
 destination="$output_directory/$ARTIFACT"
