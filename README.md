@@ -648,7 +648,8 @@ reader assumes is how a guarantee turns back into a habit.
   runtime, so the real-Iceberg cases and the six merge scenarios skip), and
   the UI's tests and build. No database is reached.
 - Nightly and on demand (`.github/workflows/live.yml`, one job each), every
-  `TestLive*` in the named files, under `-race`, against a container
+  `TestLive*` in the named files, under `-race` (bar the compaction-race
+  test, which is timed and runs without it), against a container
   `ci/live.sh` starts; a test that skips fails the job:
 
   | job | server | suites |
