@@ -143,7 +143,8 @@ sqlserver)
 	;;
 oracle)
 	# cdc_oracle_live_test.go's header, step for step: archive logging,
-	# supplemental logging, and a common user that can mine from CDB$ROOT.
+	# supplemental logging, and a common user that can mine from CDB$ROOT and
+	# see the pluggable databases' V$ rows (CONTAINER_DATA, docs/CDC.md).
 	docker run -d --name "$name" -p 127.0.0.1:52176:1521 \
 		-e ORACLE_PASSWORD=$pw gvenzl/oracle-free:23-slim >/dev/null
 	wait_for oracle 900 sh -c "docker logs $name 2>&1 | grep -q 'DATABASE IS READY TO USE!'"
@@ -162,6 +163,7 @@ oracle)
 		      SELECT ANY TABLE, CREATE TABLE, UNLIMITED TABLESPACE, SELECT_CATALOG_ROLE,
 		      EXECUTE_CATALOG_ROLE TO c##artiocdc CONTAINER = ALL;
 		GRANT EXECUTE ON DBMS_LOGMNR TO c##artiocdc CONTAINER = ALL;
+		ALTER USER c##artiocdc SET CONTAINER_DATA = ALL CONTAINER = CURRENT;
 		EXIT
 	SQL
 	export ARTIO_CDC_ORACLE_DSN="oracle://c%23%23artiocdc:$pw@127.0.0.1:52176/FREE"
