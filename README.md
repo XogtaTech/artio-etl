@@ -648,7 +648,7 @@ engine reads, so the designer cannot emit a document the engine would reject.
 | `internal/predicate` | the small closed grammar a passthrough filter is written in |
 | `internal/sources` | JDBC reads with the projection pushed down, Iceberg catalogs (hadoop, rest — also as polaris and unity — glue, biglake, hive) and their access declaration |
 | `internal/targets` | landed files, and the Iceberg writer: append, overwrite (optionally filtered), and the scd2 history merge — close-and-insert, soft deletes, both encodings, streaming |
-| `internal/aggregate` | grouping and the 28 registered aggregates |
+| `internal/aggregate` | grouping and the 41 registered aggregates |
 | `internal/guards` | `when` conditions, and why an unresolvable one errors |
 | `internal/quality` | rules, tolerance, and the dead-letter's evidence columns |
 | `internal/runner` | eager execution, and the capability check that refuses what it cannot honour |
