@@ -50,9 +50,9 @@ same pipeline documents the PySpark engine runs:
   `testdata/conformance/cases.json`, and the 16 window functions against
   `internal/transforms/testdata/window_spark_oracle.json`. The other 58 —
   the array, map and higher-order forms, the Avro and JSON codecs, the clock
-  and UUID functions and a few aliases — are covered by unit tests only. With null
-  propagation, tagged literal/column arguments, and function calls usable
-  inside filter expressions. See `docs/PARITY.md`.
+  and UUID functions and a few aliases — are covered by unit tests only.
+  Nulls propagate, arguments are tagged literal or column, and function calls
+  are usable inside filter expressions. See `docs/PARITY.md`.
 - **Sources**: native connections to Postgres, MySQL, ClickHouse, Trino/Presto,
   SQL Server / Azure Synapse / Fabric, Oracle, Snowflake and Databricks — each dialect's
   own URL scheme (`clickhouse://`, `snowflake://`, …), with a leading `jdbc:`
