@@ -33,6 +33,10 @@ on:
       database:
         description: "One job (postgres, mysql, mongodb, kafka, sqlserver, oracle, clickhouse, trino, pyspark), or all"
         default: all
+      race:
+        description: "Run the Go suites under -race"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -78,6 +82,8 @@ jobs:
           df -h /
 
       - name: ci/live.sh ${{ matrix.database }}
+        env:
+          ARTIO_LIVE_RACE: ${{ (github.event_name == 'workflow_dispatch' && !inputs.race) && '0' || '1' }}
         run: sh ci/live.sh ${{ matrix.database }}
 
       - name: Database logs on failure

@@ -25,6 +25,11 @@ cd "$root"
 name=artio-live-$db
 work=$(mktemp -d)
 pw=Live_ci_2026x
+# -race unless ARTIO_LIVE_RACE=0: the race detector found a real race on its
+# first nightly run, and it slows the timing-sensitive tests several times
+# over, so a run without it tells the two kinds of failure apart.
+race=-race
+[ "${ARTIO_LIVE_RACE:-1}" = 0 ] && race=""
 
 # wait_for <what> <seconds> <command...>: until the command succeeds.
 wait_for() {
@@ -64,7 +69,7 @@ run() {
 	log="$work/$(echo "$pkg" | tr / _).log"
 	echo "== go test $pkg: $(echo "$want" | wc -l | tr -d ' ') tests"
 	set +e
-	go test "$pkg" -run "$pattern" -count=1 -race -v -timeout "$timeout" >"$log" 2>&1
+	go test "$pkg" -run "$pattern" -count=1 $race -v -timeout "$timeout" >"$log" 2>&1
 	status=$?
 	set -e
 	cat "$log"
