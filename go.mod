@@ -20,7 +20,7 @@ require (
 	github.com/trinodb/trino-go-client v0.333.0
 	github.com/xeipuuv/gojsonschema v1.2.0
 	github.com/xogtatech/artio-ingest/artio-catalog v0.0.0-20261207135843-f4800a2f7082
-	github.com/xogtatech/artio-ingest/artio-decode v0.0.0-20261207135843-f4800a2f7082
+	github.com/xogtatech/artio-ingest/artio-decode v0.0.0-20261207151813-27dfc6526067
 	github.com/xogtatech/artio-ingest/artio-secrets v0.0.0-20261207135843-f4800a2f7082
 	// The Iceberg client is artio-ingest's patched fork of apache/iceberg-go
 	// (see artio-ingest/third_party/iceberg-go/ARTIO-PATCHES.md): Unity
