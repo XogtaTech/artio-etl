@@ -59,7 +59,7 @@ same pipeline documents the PySpark engine runs:
   stripped for documents written against the other engine. The projection is
   pushed into the database; partitioned reads split one table across
   connections on Postgres. An EBCDIC file is a source too: `kind: file` with a
-  copybook `layout` is decoded in process through `artio-decode` (fixed, RDW
+  copybook `layout` is decoded in process through mainframeconv (fixed, RDW
   and BDW framing; the code page and framing come from `source.options` under
   Cobrix's names), so a mainframe document runs in one stage with no
   intermediate Parquet. A record that does not decode fails the run naming its

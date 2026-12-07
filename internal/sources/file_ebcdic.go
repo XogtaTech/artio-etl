@@ -6,7 +6,8 @@ package sources
 //	 "path": "txn.dat", "layout": {"kind": "copybook", "ref": "layouts/txn.cpy"}}
 //
 // The PySpark engine reads this through Cobrix; this reads it through
-// artio-decode, the converter the estate's extract tool already runs, and
+// mainframeconv, the converter the estate's extract tool already runs (it
+// absorbed artio-decode's packages), and
 // hands its columns straight to the frame without a Parquet file in between.
 //
 // What the contract fixes, and where this follows the PySpark engine
@@ -77,11 +78,14 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/parquet/compress"
-	"github.com/xogtatech/artio-ingest/artio-decode/config"
-	"github.com/xogtatech/artio-ingest/artio-decode/parquetw"
+	"github.com/xogtatech/mainframeconv/config"
+	"github.com/xogtatech/mainframeconv/parquetw"
+	// The fast Snappy encoder artio-decode's writer always registered, so
+	// every Parquet file this binary writes keeps the bytes it had.
 	"github.com/xogtatech/gomainframe/copybook"
 	"github.com/xogtatech/gomainframe/encoding"
 	"github.com/xogtatech/gomainframe/reader"
+	_ "github.com/xogtatech/mainframeconv/parquetw/fastsnappy"
 
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/decimal"

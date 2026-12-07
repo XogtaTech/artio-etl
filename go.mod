@@ -20,7 +20,6 @@ require (
 	github.com/trinodb/trino-go-client v0.333.0
 	github.com/xeipuuv/gojsonschema v1.2.0
 	github.com/xogtatech/artio-ingest/artio-catalog v0.0.0-20261207135843-f4800a2f7082
-	github.com/xogtatech/artio-ingest/artio-decode v0.0.0-20261207151813-27dfc6526067
 	github.com/xogtatech/artio-ingest/artio-secrets v0.0.0-20261207135843-f4800a2f7082
 	// The Iceberg client is artio-ingest's patched fork of apache/iceberg-go
 	// (see artio-ingest/third_party/iceberg-go/ARTIO-PATCHES.md): Unity
@@ -28,6 +27,7 @@ require (
 	// is required like any module rather than replaced.
 	github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.0.0-20261207135843-f4800a2f7082
 	github.com/xogtatech/gomainframe v1.1.0
+	github.com/xogtatech/mainframeconv v0.0.0-20261207200009-c6c662740deb
 	go.mongodb.org/mongo-driver/v2 v2.9.3
 	golang.org/x/oauth2 v0.36.0
 	golang.org/x/sys v0.49.0
@@ -82,7 +82,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.1 // indirect
 	github.com/aws/aws-sdk-go-v2/credentials v1.20.1 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.19.1 // indirect
-	github.com/aws/aws-sdk-go-v2/feature/s3/manager v1.20.12 // indirect
+	github.com/aws/aws-sdk-go-v2/feature/s3/manager v1.22.42 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.1 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.1 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.1 // indirect

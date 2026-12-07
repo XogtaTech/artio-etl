@@ -2,9 +2,9 @@
 # ci/check.sh is the gate; this workflow gives it what it needs and runs it.
 #
 # Siblings: none. go.mod has no replace directive: artio-ingest's libraries
-# (artio-secrets, artio-catalog, artio-decode) and its iceberg-go fork are
-# required at pseudo-versions of pushed commits, and
-# github.com/xogtatech/gomainframe at a tagged release, all from the module
+# (artio-secrets, artio-catalog) and its iceberg-go fork are required at
+# pseudo-versions of pushed commits, github.com/xogtatech/mainframeconv at a
+# pseudo-version, and github.com/xogtatech/gomainframe at a tagged release, all from the module
 # proxy and pinned by go.sum.
 #
 # The rest is what check.sh would otherwise print as SKIPPED: unixODBC headers
