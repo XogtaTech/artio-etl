@@ -41,8 +41,10 @@ on:
 permissions:
   contents: read
 
+# One run per job selection at a time; a manual run of one database neither
+# waits for nor displaces a run of another.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.database || 'all' }}
   cancel-in-progress: false
 
 jobs:
