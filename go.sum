@@ -479,8 +479,8 @@ github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.0.0-20261207135843-f
 github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.0.0-20261207135843-f4800a2f7082/go.mod h1:+iqba4C14PgTCQp55rqD+sB4/XGO7XgCqEDNZnruUWs=
 github.com/xogtatech/gomainframe v1.1.0 h1:BQBqS24colmRLIsV6tLtkG41fOydcVgr9MPSclLEApk=
 github.com/xogtatech/gomainframe v1.1.0/go.mod h1:xjNrB396tMF+PtSITKpdwrh/HtgPE2l5IRWqNbTwQ4s=
-github.com/xogtatech/mainframeconv v0.0.0-20261207214605-c6c15484a373 h1:mRtKVst/Mb6J08woYXhvKPzXrhr1m/OFKmgXr2+f3Os=
-github.com/xogtatech/mainframeconv v0.0.0-20261207214605-c6c15484a373/go.mod h1:jdqfbDegkhqdfeMPQPR1uzm9HahKGDIJkxJjcuMl+As=
+github.com/xogtatech/mainframeconv v0.0.0-20261207223624-bea98b70015f h1:DEzbDYKbVFSwFE9AL18V/sWYStvKZU2kMQ36pIrppR8=
+github.com/xogtatech/mainframeconv v0.0.0-20261207223624-bea98b70015f/go.mod h1:jdqfbDegkhqdfeMPQPR1uzm9HahKGDIJkxJjcuMl+As=
 github.com/xyproto/randomstring v1.0.5 h1:YtlWPoRdgMu3NZtP45drfy1GKoojuR7hmRcnhZqKjWU=
 github.com/xyproto/randomstring v1.0.5/go.mod h1:rgmS5DeNXLivK7YprL0pY+lTuhNQW3iGxZ18UQApw/E=
 github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 h1:ilQV1hzziu+LLM3zUTJ0trRztfwgjqKnBWNtSRkbmwM=

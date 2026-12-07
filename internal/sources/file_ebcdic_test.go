@@ -166,8 +166,11 @@ func TestEBCDICFileSourceRefusesWhatItCannotHonour(t *testing.T) {
 		opts map[string]any
 		want string
 	}{
-		"skip":      {"txn.dat", map[string]any{"on_record_error": "skip"}, `option "on_record_error"`},
-		"unknown":   {"txn.dat", map[string]any{"pedantic": true}, `option "pedantic"`},
+		"skip":    {"txn.dat", map[string]any{"on_record_error": "skip"}, `option "on_record_error"`},
+		"unknown": {"txn.dat", map[string]any{"pedantic": true}, `option "pedantic"`},
+		// Not in either engine's ebcdic option set: refused, never accepted
+		// and then decoded leniently.
+		"strict":    {"txn.dat", map[string]any{"strict_sign_overpunch": true}, `option "strict_sign_overpunch"`},
 		"codepage":  {"txn.dat", map[string]any{"ebcdic_code_page": "cp9999"}, "UNSUPPORTED_READER_OPTION"},
 		"rdw/fixed": {"txn.dat", map[string]any{"is_rdw_big_endian": false}, "record descriptor word"},
 		"absolute":  {"/etc/hosts", nil, "UNSUPPORTED_SOURCE_COMBINATION"},
