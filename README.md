@@ -428,7 +428,7 @@ other engine:
     "mysql_ops":   {"url": "mysql://db.internal:3306/ops"},
     "ch_olap":     {"url": "clickhouse://ch.internal:9000/analytics",
                     "properties": {"user": "etl", "password": "..."}},
-    "trino_lake":  {"url": "trino://q.internal:8080/iceberg/analytics"},
+    "trino_lake":  {"url": "trino://etl@q.internal:8080/iceberg/analytics"},
     "synapse":     {"url": "sqlserver://wh.internal?database=synapse",
                     "properties": {"user": "etl", "password": "..."}},
     "snowflake":   {"url": "snowflake://acct.snowflakecomputing.com/finance/public?warehouse=ETL",
@@ -438,6 +438,16 @@ other engine:
   }
 }
 ```
+
+A Trino connection names its user (in the URL or `properties.user`; Trino
+refuses a statement without one) and its catalog and schema in the path or
+as `?catalog=`/`?schema=`; a password is sent only over https
+(`properties.ssl: "true"`, or port 443), and one given over http is refused
+rather than dropped. Other properties pass to the Trino driver as its own
+parameters (`source`, `SSLCertPath`, `session_properties`, …). Columns are
+read as the scalar types the document declares; an array, map or row
+declared `string` lands as JSON text, and declared as an array or map it is
+refused. ClickHouse and Trino reads have run live (docs/ROADMAP.md).
 
 ## Catalogs
 

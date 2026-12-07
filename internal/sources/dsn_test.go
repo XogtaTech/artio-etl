@@ -45,15 +45,15 @@ func TestNativeURLsMapToDriverDSNs(t *testing.T) {
 		},
 		{
 			name:   "trino carries catalog and schema",
-			conn:   contract.Connection{URL: "trino://q.internal:8080/iceberg/analytics"},
+			conn:   contract.Connection{URL: "trino://etl@q.internal:8080/iceberg/analytics"},
 			driver: "trino",
-			want:   "http://q.internal:8080?catalog=iceberg&schema=analytics",
+			want:   "http://etl@q.internal:8080?catalog=iceberg&schema=analytics",
 		},
 		{
 			name:   "trino over 443 speaks https",
-			conn:   contract.Connection{URL: "trino://q.internal:443/iceberg/analytics"},
+			conn:   contract.Connection{URL: "trino://etl@q.internal:443/iceberg/analytics"},
 			driver: "trino",
-			want:   "https://q.internal:443?catalog=iceberg&schema=analytics",
+			want:   "https://etl@q.internal:443?catalog=iceberg&schema=analytics",
 		},
 		{
 			name: "sqlserver native query parameters",
@@ -252,5 +252,54 @@ func TestOracleDSNRoundTripsTheCommonUser(t *testing.T) {
 	}
 	if _, err := OracleDSN(contract.Connection{URL: "postgres://u:p@h/db"}); err == nil {
 		t.Error("a postgres URL is not an oracle connection")
+	}
+}
+
+// The Trino driver reads its user and password from the URL's userinfo and
+// nowhere else. The DSN this engine built put the user in ?user=, which the
+// driver ignores, so every statement was refused with 401 — and the prefix
+// comparison above passed it, because "http://host" is a prefix of anything.
+// These are pinned exactly.
+func TestTrinoDSNsAreExact(t *testing.T) {
+	cases := []struct {
+		name string
+		conn contract.Connection
+		want string
+	}{
+		{"user in the URL, catalog and schema in the path",
+			contract.Connection{URL: "trino://etl@q:8080/tpch/sf1"},
+			"http://etl@q:8080?catalog=tpch&schema=sf1"},
+		{"user in the properties, jdbc prefix",
+			contract.Connection{URL: "jdbc:trino://q:8080/memory/default", Properties: map[string]string{"user": "etl"}},
+			"http://etl@q:8080?catalog=memory&schema=default"},
+		{"the JDBC driver's query parameters",
+			contract.Connection{URL: "jdbc:trino://q:8443/memory?user=etl&password=p%40ss&SSL=true"},
+			"https://etl:p%40ss@q:8443?catalog=memory"},
+		{"a query parameter overrides the path",
+			contract.Connection{URL: "trino://etl@q:8080/a/b?schema=c"},
+			"http://etl@q:8080?catalog=a&schema=c"},
+		{"a password over https, other properties as driver parameters",
+			contract.Connection{URL: "trino://q:8443/hive", Properties: map[string]string{
+				"user": "etl", "password": "pw", "ssl": "true", "source": "artio"}},
+			"https://etl:pw@q:8443?catalog=hive&source=artio"},
+	}
+	for _, c := range cases {
+		driver, got, err := dsn(c.conn)
+		if err != nil || driver != "trino" || got != c.want {
+			t.Errorf("%s: %s %q %v, want %q", c.name, driver, got, err, c.want)
+		}
+	}
+	for _, refused := range []struct {
+		conn contract.Connection
+		want string
+	}{
+		{contract.Connection{URL: "trino://q:8080/tpch"}, "needs a user"},
+		{contract.Connection{URL: "trino://etl:pw@q:8080/tpch"}, "only over https"},
+	} {
+		if _, _, err := dsn(refused.conn); err == nil || !strings.Contains(err.Error(), refused.want) {
+			t.Errorf("%s: %v, want a refusal saying %q", refused.conn.URL, err, refused.want)
+		} else if strings.Contains(err.Error(), "pw") {
+			t.Errorf("the refusal carries the password: %v", err)
+		}
 	}
 }

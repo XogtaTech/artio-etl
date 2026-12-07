@@ -105,10 +105,43 @@ What is actually missing is catalog access and a merge strategy. See
 
 - Live verification of the remaining connection dialects. Run live so far:
   Postgres, MySQL, Oracle, MongoDB, SQL Server (2022) and Kafka (the
-  change-feed suites, see the verification matrix in docs/CDC.md), and SQL
-  Server batch reads (the platform demo's 18 SQL Server pipelines, a42bce0).
-  Not yet run against a real endpoint: ClickHouse and Trino batch reads,
-  Snowflake and Databricks (no account or workspace).
+  change-feed suites, see the verification matrix in docs/CDC.md), SQL
+  Server batch reads (the platform demo's 18 SQL Server pipelines, a42bce0),
+  and ClickHouse and Trino batch reads (2026-12-07, below). Not yet run
+  against a real endpoint: Snowflake and Databricks (no account or
+  workspace).
+- ClickHouse and Trino batch reads, run live on an Apple M4 Pro (12 cores,
+  Go 1.26, the servers in Colima's arm64 VM, 4 CPUs, 16 GiB):
+  ClickHouse 26.11.12.3 (clickhouse/clickhouse-server) and Trino 484
+  (trinodb/trino, tpch and memory catalogs, file password authenticator
+  over https). The suites are `internal/runner/batch_clickhouse_live_test.go`
+  and `batch_trino_live_test.go`, each a document run as `artio-etl run` runs
+  it into an Iceberg table, compared cell by cell with the server's own
+  rendering. Verified: every scalar type in the contract (ClickHouse: Int8
+  to Int64, UInt8 to UInt64, Int128 as text, Decimal(10,2), (18,4) and
+  (38,10) as text, Float32/64, String, FixedString, LowCardinality, Enum8,
+  Date, Date32, DateTime and DateTime64 in named zones, Bool, UUID,
+  Nullable; Trino: tinyint to bigint, decimal, real, double, varchar, char,
+  date, timestamp(0) to (9) with and without a zone, boolean, uuid, time,
+  json); the filters and the limit as the servers' query logs recorded them
+  (system.query_log; system.runtime.queries); the jdbc:, userinfo and
+  properties URL forms; a Trino password over https; and the errors for a
+  refused credential, a missing table and a missing column, with the Trino
+  suite run under TZ=Asia/Kolkata, America/New_York and UTC. Throughput into
+  a local Iceberg table, one connection: ClickHouse 5,000,000 rows of six
+  columns (Int64, String, Decimal(18,2), Float64, DateTime64, Date) in 2.3 s,
+  2.2M rows/s, peak RSS 763 MiB; Trino tpch.sf1.orders, 1,500,000 rows in
+  4.7 s, 320k rows/s, peak RSS 886 MiB, and tpch.sf1.lineitem, 6,001,215 rows
+  in 21.7 s, 277k rows/s, peak RSS 1,132 MiB (Trino's JSON protocol and the
+  tpch generator are in that figure), each checked by count, key sum, CRC32
+  of a text column and date sum against the server.
+  The first run found the Trino reader had never worked (the user rode in a
+  `?user=` parameter the driver ignores, so every statement was refused
+  with 401; the password was dropped; the catalog and schema in the path
+  were ignored) and that ClickHouse integers narrower or wider than int64
+  landed as 0, LowCardinality(Nullable) as a pointer's address, and arrays
+  and maps as Go's rendering of them; Trino zone-less dates and timestamps
+  depended on the process's time zone. All fixed in the same change.
 - A Spark INT column hashes as 4 bytes where this engine's integers are
   always 64-bit; documents written against INT keys must be read as BIGINT.
   Documented divergence, revisited only if INT-key hashing becomes a real

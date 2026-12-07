@@ -128,6 +128,32 @@ func Boundaries() []Boundary {
 		},
 		{
 			Dimension: DimOperations,
+			Name:      "batch reads (jdbc source)",
+			Inside: "eight dialects by their own URL schemes, postgres, mysql, clickhouse, trino (or presto), sqlserver, oracle, " +
+				"snowflake and databricks (odbc, db2 and teradata with -tags odbcsql), a leading jdbc: stripped. The declared " +
+				"columns are what is selected; the declared filters a database answers exactly as the engine does are pushed into " +
+				"its WHERE clause and the rest applied to the rows it returns; a block limit is pushed as the dialect's LIMIT, TOP " +
+				"or FETCH FIRST. Columns are scalar: integers, double and float, decimal(p,s) to 18 digits, boolean, date, timestamp " +
+				"and string. A value its declared type cannot hold is a null, never a wrapped or rounded value (an unsigned or " +
+				"128-bit integer past the int64 range, a decimal with more digits than its column); an array, map or row declared " +
+				"string lands as JSON text. The ClickHouse and Trino readers have run live (docs/ROADMAP.md): ClickHouse 26.11 " +
+				"(every integer width, unsigned included, Int128 as text, Decimal, Float32 and Float64, String, FixedString as its " +
+				"zero-padded bytes, LowCardinality, Enum8, Date, Date32, DateTime and DateTime64 in named zones, Bool, UUID, " +
+				"Nullable) and Trino 484 (tinyint to bigint, decimal, real, double, varchar, char as its padded value, date, " +
+				"timestamp(0) to timestamp(9) with and without a zone, nanoseconds truncated to microseconds, boolean, and uuid, " +
+				"time and json as text); for both, the pushed filters and limit as the server's own query log recorded them, the " +
+				"jdbc:, userinfo and properties spellings (presto:// against a Trino server only; PrestoDB itself has not run), a password (Trino over https), and the errors for a refused credential, " +
+				"a missing table and a missing column. A zone-less Trino date or timestamp is read as a UTC wall clock whatever " +
+				"the process's zone, and a REAL as the float32 Trino holds",
+			Outside: "an array, map or struct column declared as one (UNSUPPORTED_SOURCE naming the column; declared string " +
+				"it lands as JSON text); a decimal wider than 18 digits (refused at the type; declared string it lands as its " +
+				"exact text); a scheme outside the list (CONNECTION_UNAVAILABLE naming the ones there are); a trino connection " +
+				"with no user, or with a password over http, which the driver would drop (refused before a statement is sent); " +
+				"a read split across connections on anything but Postgres (it stays on one)",
+			How: Refused,
+		},
+		{
+			Dimension: DimOperations,
 			Name:      "change data capture (cdc source, contract 1.9)",
 			Inside: "nine drivers, postgres, mysql, oracle, mongodb, sqlserver, changetable, snowflake, databricks and kafka (docs/CDC.md), each reading its source as a log of changes; " +
 				"the SQL Server driver has passed its live suite against SQL Server 2022 (CU27-GDR, on an x86-64 host), the Snowflake and Databricks drivers are covered by unit tests only and have never been run against a live service (no account, no workspace), and the changetable driver has been run on Postgres only. " +

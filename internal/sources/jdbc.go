@@ -13,12 +13,16 @@ package sources
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"net/url"
 	"os"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -322,34 +326,67 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 		}).String(), nil
 
 	case "trino", "presto":
+		// trino-go-client reads the user, and the password, from the URL's
+		// userinfo and nothing else: a ?user= parameter is ignored and every
+		// statement is refused with 401. It sends a password only over
+		// https and drops it silently over http, so a password with http is
+		// refused here rather than becoming an anonymous connection.
+		q := u.Query()
+		if user == "" {
+			user = q.Get("user") // the JDBC driver's ?user= spelling
+		}
+		if pass == "" {
+			pass = q.Get("password")
+		}
+		if user == "" {
+			return "", "", fmt.Errorf(
+				"CONNECTION_UNAVAILABLE: a trino connection needs a user, as trino://user@host:8080/catalog/schema or properties.user; Trino refuses a statement without one")
+		}
 		scheme := "http"
-		if u.Port() == "443" || strings.EqualFold(c.Properties["ssl"], "true") {
+		if u.Port() == "443" || strings.EqualFold(c.Properties["ssl"], "true") || strings.EqualFold(q.Get("SSL"), "true") {
 			scheme = "https"
 		}
-		target := scheme + "://" + u.Host
-		if user != "" {
-			target += "?user=" + url.QueryEscape(user)
+		if pass != "" && scheme != "https" {
+			return "", "", fmt.Errorf(
+				"CONNECTION_UNAVAILABLE: a trino password is sent only over https (Trino accepts one only over TLS, and the driver drops it over http); set properties.ssl to true")
 		}
-		q := u.Query()
-		for _, k := range []string{"catalog", "schema"} {
-			if v := q.Get(k); v != "" {
-				target += "&" + k + "=" + url.QueryEscape(v)
-			}
-		}
-		// Everything else in the properties rides along as client tags or
-		// custom headers the driver documents.
-		keys := make([]string, 0, len(c.Properties))
-		for k := range c.Properties {
-			if k == "user" || k == "password" || k == "ssl" {
+		// The JDBC form names the catalog and schema in the path,
+		// trino://host:8080/catalog/schema; a query parameter overrides it.
+		catalog, schema, _ := strings.Cut(db, "/")
+		out := url.Values{}
+		for k, vs := range q {
+			switch k {
+			case "user", "password", "SSL", "catalog", "schema":
 				continue
 			}
-			keys = append(keys, k)
+			out[k] = vs
 		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			target += "&" + url.QueryEscape(k) + "=" + url.QueryEscape(c.Properties[k])
+		if v := q.Get("catalog"); v != "" {
+			catalog = v
 		}
-		return "trino", target, nil
+		if v := q.Get("schema"); v != "" {
+			schema = v
+		}
+		if catalog != "" {
+			out.Set("catalog", catalog)
+		}
+		if schema != "" {
+			out.Set("schema", schema)
+		}
+		// Everything else in the properties rides along as one of the
+		// driver's own DSN parameters (source, session_properties, ...).
+		for k, v := range c.Properties {
+			switch k {
+			case "user", "password", "ssl":
+				continue
+			}
+			out.Set(k, v)
+		}
+		auth := url.User(user)
+		if pass != "" {
+			auth = url.UserPassword(user, pass)
+		}
+		return "trino", (&url.URL{Scheme: scheme, User: auth, Host: u.Host, RawQuery: out.Encode()}).String(), nil
 
 	case "sqlserver", "mssql":
 		q := u.Query()
@@ -485,6 +522,16 @@ func openJDBC(
 	src contract.Source, cols []contract.Column, conns *contract.Connections,
 	opt ReadOptions,
 ) (*Streamed, error) {
+	for _, c := range cols {
+		if k := frame.FieldFromContract(c.Name, c.Type).Kind; k == frame.KindList || k == frame.KindMap || k == frame.KindStruct {
+			// The type mapping below would call this text, and the column
+			// would land as a string column holding a rendering of the value
+			// under a declaration that promised an array or a map.
+			return nil, fmt.Errorf(
+				"UNSUPPORTED_SOURCE: column %q is declared %s, and a %s source reads scalar columns only; "+
+					"declare it string to land the value as JSON text", c.Name, c.Type, src.Kind)
+		}
+	}
 	conn, ok := conns.Connections[src.Connection]
 	if !ok {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: no connection named %q", src.Connection)
@@ -536,7 +583,7 @@ func openJDBC(
 	rows, err := db.QueryContext(opt.Ctx, describe)
 	if err != nil {
 		db.Close()
-		return nil, jdbcFailure("READ_FAILED", err)
+		return nil, readFailure(src, err)
 	}
 
 	names, err := rows.Columns()
@@ -548,6 +595,7 @@ func openJDBC(
 	if driver == "oracle" || driver == "odbc" {
 		names = declaredCase(names, cols)
 	}
+	adjust := cellAdjusters(driver, rows)
 
 	// The declared type wins over whatever the driver guesses, so the two
 	// engines agree on a column's type even when the database is vague.
@@ -594,7 +642,7 @@ func openJDBC(
 	if parts == nil {
 		batches := func(yield func(*frame.Frame, error) bool) {
 			defer db.Close()
-			scanRows(rows, fields, kinds, batchRows, yield)
+			scanRows(rows, fields, kinds, adjust, batchRows, yield)
 		}
 		return &Streamed{Fields: fields, Dataset: ds, Batches: batches, Residual: residual}, nil
 	}
@@ -602,6 +650,72 @@ func openJDBC(
 	rows.Close()
 	batches := readParts(opt.Ctx, db, query, whereOrAnd(hasWhere), parts, fields, kinds, batchRows)
 	return &Streamed{Fields: fields, Dataset: ds, Batches: batches, Residual: residual}, nil
+}
+
+// cellAdjusters returns the per-column fixes a driver's values need before
+// they mean what the database meant, or nil when none does.
+//
+// trino-go-client parses a zone-less DATE, TIME or TIMESTAMP in the process's
+// local zone (time.Local), so the same row read on a machine in New York and
+// one in Kolkata landed as different instants, and a DATE east of UTC landed
+// as the day before. A zone-less value is a wall clock, which this engine
+// reads as UTC (as a Postgres session here is pinned to UTC): it is rebuilt in
+// UTC from the fields the driver parsed. A TIME has no date and the contract
+// no time type, so it becomes its own text at its precision, 15:04:05.fff. And a REAL travels
+// as JSON text, which the driver parses as a float64 — not the float32 the
+// column holds (REAL 0.1 arrived as 0.1, not 0.10000000149011612); it is
+// narrowed back, which is the value Trino holds and the one Spark's JDBC
+// read widens to a double.
+func cellAdjusters(driver string, rows *sql.Rows) []func(any) any {
+	if driver != "trino" {
+		return nil
+	}
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return nil
+	}
+	var out []func(any) any
+	set := func(i int, f func(any) any) {
+		if out == nil {
+			out = make([]func(any) any, len(types))
+		}
+		out[i] = f
+	}
+	for i, ct := range types {
+		switch strings.ToUpper(ct.DatabaseTypeName()) {
+		case "DATE", "TIMESTAMP":
+			set(i, func(v any) any {
+				if t, ok := v.(time.Time); ok {
+					return wallClockUTC(t)
+				}
+				return v
+			})
+		case "TIME":
+			layout := "15:04:05"
+			if p, _, ok := ct.DecimalSize(); ok && p > 0 && p <= 9 {
+				layout += "." + strings.Repeat("0", int(p)) // TIME(3) is 12:34:56.789, as Trino prints it
+			}
+			set(i, func(v any) any {
+				if t, ok := v.(time.Time); ok {
+					return t.Format(layout)
+				}
+				return v
+			})
+		case "REAL":
+			set(i, func(v any) any {
+				if f, ok := v.(float64); ok {
+					return float32(f)
+				}
+				return v
+			})
+		}
+	}
+	return out
+}
+
+// wallClockUTC is the same wall clock read in UTC.
+func wallClockUTC(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
 }
 
 // declaredCase gives each column the spelling the document declared it with.
@@ -625,8 +739,11 @@ func declaredCase(names []string, cols []contract.Column) []string {
 // scanRows drains a result set into batches and hands each to emit. It is the
 // only place a JDBC row becomes a frame, so the single-connection and
 // partitioned reads cannot disagree about a coercion or a null.
+//
+// adjust, when not nil, holds a per-column fix applied to the driver's value
+// before it is converted (see cellAdjusters); a nil entry leaves it alone.
 func scanRows(
-	rows *sql.Rows, fields []frame.Field, kinds []frame.Kind, batchRows int,
+	rows *sql.Rows, fields []frame.Field, kinds []frame.Kind, adjust []func(any) any, batchRows int,
 	emit func(*frame.Frame, error) bool,
 ) {
 	defer rows.Close()
@@ -647,7 +764,11 @@ func scanRows(
 			return
 		}
 		for i, h := range holders {
-			st.put(i, convert(*(h.(*any)), kinds[i], fields[i].Scale()))
+			v := *(h.(*any))
+			if adjust != nil && adjust[i] != nil {
+				v = adjust[i](v)
+			}
+			st.put(i, convert(v, kinds[i], fields[i].Scale()))
 		}
 		st.n++
 		if st.n >= batchRows {
@@ -873,7 +994,7 @@ func readParts(
 					}
 					return
 				}
-				scanRows(rows, fields, kinds, batchRows, send)
+				scanRows(rows, fields, kinds, nil, batchRows, send)
 			}(where)
 		}
 		go func() {
@@ -1071,9 +1192,42 @@ func safeTable(name string) (string, error) {
 }
 
 // convert coerces a driver value into a typed frame value.
+//
+// The drivers hand back what their wire protocol carries, not a database/sql
+// standard type: ClickHouse's gives each integer width its own Go type
+// (int8, uint16, uint64...), a big.Int for the 128- and 256-bit ones, and a
+// *string for LowCardinality(Nullable(String)). Before those were handled
+// here they fell through to the text default, and a text value staged into
+// an integer column landed as 0 — an Int8 of -128 read as 0 with no error.
+// An integer the declared type cannot hold (a UInt64 past 2^63-1) is a null,
+// as an over-precise decimal is: never a wrapped number.
 func convert(v any, k frame.Kind, scale int32) frame.Value {
+	v = derefDriverValue(v)
 	if v == nil {
 		return frame.NullOf(k)
+	}
+	if i, isInt, fits := integerOf(v); isInt {
+		switch k {
+		case frame.KindInt, frame.KindFloat, frame.KindDecimal, frame.KindBool:
+			if !fits {
+				return frame.NullOf(k)
+			}
+			switch k {
+			case frame.KindInt:
+				return frame.Int(i)
+			case frame.KindFloat:
+				return frame.Float(float64(i))
+			case frame.KindBool:
+				return frame.Bool(i != 0)
+			}
+			if unscaled, err := decimal.Rescale(i, 0, scale); err == nil {
+				return frame.Decimal(unscaled, scale)
+			}
+			return frame.NullOf(k)
+		}
+	}
+	if b, ok := v.(big.Int); ok {
+		v = b.String() // a value whose String is on the pointer prints as a struct
 	}
 	switch k {
 	case frame.KindDecimal:
@@ -1151,7 +1305,161 @@ func convert(v any, k frame.Kind, scale int32) frame.Value {
 	case time.Time:
 		return frame.Str(t.UTC().Format(time.RFC3339))
 	default:
+		if _, ok := t.(fmt.Stringer); !ok {
+			if text, ok := nestedText(t); ok {
+				return frame.Str(text)
+			}
+		}
 		return frame.Str(fmt.Sprint(t))
+	}
+}
+
+// derefDriverValue unwraps a pointer a driver returned for a nullable cell —
+// nil is a null — and leaves alone a pointer whose String is the value.
+func derefDriverValue(v any) any {
+	if v == nil {
+		return nil
+	}
+	if b, ok := v.(*big.Int); ok {
+		if b == nil {
+			return nil
+		}
+		return *b
+	}
+	if _, ok := v.(fmt.Stringer); ok {
+		return v
+	}
+	rv := reflect.ValueOf(v)
+	for rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return nil
+		}
+		rv = rv.Elem()
+	}
+	return rv.Interface()
+}
+
+// integerOf reads any Go integer a driver may return, and a big.Int, as an
+// int64: isInt says the value was an integer, fits that it is within int64.
+func integerOf(v any) (i int64, isInt, fits bool) {
+	switch t := v.(type) {
+	case int64:
+		return t, true, true
+	case int32:
+		return int64(t), true, true
+	case int16:
+		return int64(t), true, true
+	case int8:
+		return int64(t), true, true
+	case int:
+		return int64(t), true, true
+	case uint8:
+		return int64(t), true, true
+	case uint16:
+		return int64(t), true, true
+	case uint32:
+		return int64(t), true, true
+	case uint64:
+		return int64(t), true, t <= math.MaxInt64
+	case uint:
+		return int64(t), true, uint64(t) <= math.MaxInt64
+	case big.Int:
+		return t.Int64(), true, t.IsInt64()
+	}
+	return 0, false, false
+}
+
+// nestedText renders an array, map or tuple a driver returned, for a column
+// declared string, as JSON text with map keys sorted — the database's value,
+// not Go's %v of it ("[1 2]", "map[k:1]"). It reports false for anything
+// that is not a container.
+func nestedText(v any) (string, bool) {
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Slice, reflect.Array, reflect.Map:
+	default:
+		return "", false
+	}
+	var b strings.Builder
+	writeNested(&b, rv)
+	return b.String(), true
+}
+
+func writeNested(b *strings.Builder, rv reflect.Value) {
+	for rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface {
+		if rv.IsNil() {
+			b.WriteString("null")
+			return
+		}
+		rv = rv.Elem()
+	}
+	if rv.CanInterface() {
+		switch t := rv.Interface().(type) {
+		case time.Time:
+			b.WriteString(strconv.Quote(t.UTC().Format(time.RFC3339Nano)))
+			return
+		case big.Int:
+			b.WriteString(t.String())
+			return
+		case json.Number: // trino-go-client's number inside an array, map or row
+			b.WriteString(t.String())
+			return
+		case fmt.Stringer:
+			b.WriteString(strconv.Quote(t.String()))
+			return
+		}
+	}
+	switch rv.Kind() {
+	case reflect.Slice, reflect.Array:
+		b.WriteByte('[')
+		for i := 0; i < rv.Len(); i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			writeNested(b, rv.Index(i))
+		}
+		b.WriteByte(']')
+	case reflect.Map:
+		keys := rv.MapKeys()
+		text := make([]string, len(keys))
+		for i, k := range keys {
+			var kb strings.Builder
+			writeNested(&kb, k)
+			text[i] = kb.String()
+		}
+		order := make([]int, len(keys))
+		for i := range order {
+			order[i] = i
+		}
+		sort.Slice(order, func(a, c int) bool { return text[order[a]] < text[order[c]] })
+		b.WriteByte('{')
+		for n, i := range order {
+			if n > 0 {
+				b.WriteByte(',')
+			}
+			if keys[i].Kind() == reflect.String {
+				b.WriteString(text[i])
+			} else {
+				b.WriteString(strconv.Quote(text[i]))
+			}
+			b.WriteByte(':')
+			writeNested(b, rv.MapIndex(keys[i]))
+		}
+		b.WriteByte('}')
+	case reflect.String:
+		b.WriteString(strconv.Quote(rv.String()))
+	case reflect.Bool:
+		b.WriteString(strconv.FormatBool(rv.Bool()))
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		b.WriteString(strconv.FormatInt(rv.Int(), 10))
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		b.WriteString(strconv.FormatUint(rv.Uint(), 10))
+	case reflect.Float32:
+		b.WriteString(strconv.FormatFloat(rv.Float(), 'g', -1, 32))
+	case reflect.Float64:
+		b.WriteString(strconv.FormatFloat(rv.Float(), 'g', -1, 64))
+	default:
+		b.WriteString(strconv.Quote(fmt.Sprint(rv.Interface())))
 	}
 }
 
@@ -1280,6 +1588,65 @@ func jdbcFailure(operation string, err error) error {
 	return fmt.Errorf("%s: database operation failed (driver details withheld)", operation)
 }
 
+// readFailure is jdbcFailure for the statement that opens a read, which can
+// say what was missing without quoting the driver: the table and the columns
+// are the document's own, so naming them leaks nothing the document did not
+// already hold.
+func readFailure(src contract.Source, err error) error {
+	what := fmt.Sprintf("table %q", src.Table)
+	if src.Mode == "sql" {
+		what = "a table the query names"
+	}
+	switch missingObject(err) {
+	case "table":
+		return fmt.Errorf("READ_FAILED: %s does not exist, or this connection's user cannot see it", what)
+	case "column":
+		return fmt.Errorf("READ_FAILED: a declared column is not a column of %s, or this connection's user cannot see it", what)
+	}
+	return jdbcFailure("READ_FAILED", err)
+}
+
+// missingObject recognises the drivers' ways of saying a table or a column is
+// not there: "table", "column" or "".
+func missingObject(err error) string {
+	msg := strings.ToLower(err.Error())
+	for _, m := range []string{
+		"42703",               // postgres undefined_column
+		"unknown column",      // mysql 1054
+		"invalid column name", // sql server 207
+		"ora-00904",           // oracle invalid identifier
+		"code: 47,",           // clickhouse UNKNOWN_IDENTIFIER
+		"column_not_found",    // trino
+		"cannot be resolved",  // trino: Column 'x' cannot be resolved
+	} {
+		if strings.Contains(msg, m) {
+			return "column"
+		}
+	}
+	for _, m := range []string{
+		"42p01",               // postgres undefined_table
+		"error 1146",          // mysql: Table 'db.t' doesn't exist
+		"invalid object name", // sql server 208
+		"ora-00942",           // oracle
+		"code: 60,",           // clickhouse UNKNOWN_TABLE
+		"code: 81,",           // clickhouse UNKNOWN_DATABASE
+		"table_not_found",     // trino's error names
+		"schema_not_found",
+		"catalog_not_found",
+	} {
+		if strings.Contains(msg, m) {
+			return "table"
+		}
+	}
+	// Trino's messages: Table 'c.s.t' does not exist, Schema 's' does not
+	// exist, Catalog 'c' not found.
+	if (strings.Contains(msg, "table '") || strings.Contains(msg, "schema '")) && strings.Contains(msg, "' does not exist") ||
+		strings.Contains(msg, "catalog '") && strings.Contains(msg, "' not found") {
+		return "table"
+	}
+	return ""
+}
+
 // isAuthError recognises the drivers' ways of saying the credential was
 // refused.
 func isAuthError(err error) bool {
@@ -1289,6 +1656,7 @@ func isAuthError(err error) bool {
 		"access denied for user", "login failed for user", "ora-01017",
 		"invalid authorization specification", "authentication failed",
 		"invalid username", "invalid password",
+		"401 unauthorized", "invalid credentials", // trino over https
 	} {
 		if strings.Contains(msg, m) {
 			return true

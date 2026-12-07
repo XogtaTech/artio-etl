@@ -62,7 +62,7 @@ func TestScanPgxMatchesScanRows(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			scanRows(rows, fields, kinds, 3, emit) // 3: batches split mid-table
+			scanRows(rows, fields, kinds, nil, 3, emit) // 3: batches split mid-table
 			return true
 		})
 		var handled bool
