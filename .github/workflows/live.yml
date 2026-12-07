@@ -12,6 +12,12 @@
 #   clickhouse  batch reads
 #   trino       batch reads, plain and over https with a password, in two zones
 #
+# and a pyspark job: the PySpark engine's tests and the engine differential on
+# Spark 4.2 WITH the Iceberg Spark 4.2 runtime, which no release carries yet
+# and pyspark/setup/build-iceberg-spark42.sh builds from a pinned apache/iceberg
+# commit (cached between runs). The per-push gate runs the same tests without
+# it, so the real-Iceberg cases and the six merge scenarios skip there.
+#
 # Not on every push: together they start eight servers and take longer than
 # the per-push gate, and Oracle alone needs several minutes to come up.
 # Snowflake, Databricks, the cloud catalogs, DB2 and Teradata are not here:
@@ -25,7 +31,7 @@ on:
   workflow_dispatch:
     inputs:
       database:
-        description: "One database (postgres, mysql, mongodb, kafka, sqlserver, oracle, clickhouse, trino), or all"
+        description: "One job (postgres, mysql, mongodb, kafka, sqlserver, oracle, clickhouse, trino, pyspark), or all"
         default: all
 
 permissions:
@@ -40,6 +46,7 @@ jobs:
     name: live ${{ matrix.database }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    if: github.event_name != 'workflow_dispatch' || inputs.database != 'pyspark'
     strategy:
       fail-fast: false
       matrix:
@@ -76,3 +83,61 @@ jobs:
       - name: Database logs on failure
         if: failure()
         run: docker logs --tail 200 artio-live-${{ matrix.database }} || true
+
+  pyspark:
+    name: live pyspark (Spark 4.2 with the Iceberg runtime)
+    if: github.event_name != 'workflow_dispatch' || inputs.database == 'all' || inputs.database == 'pyspark'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sibling repositories (only while go.mod needs them)
+        run: |
+          if grep -q '=> \.\./artio-ingest' go.mod; then
+            git clone --depth 1 --branch main https://github.com/XogtaTech/artio-ingest.git ../artio-ingest
+          fi
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: PySpark venv
+        run: |
+          python -m venv pyspark/.venv
+          pyspark/.venv/bin/pip install --quiet "pyspark==4.2.*" pytest jsonschema requests
+
+      # Keyed on the build script, which pins the Iceberg commit and the
+      # jar's checksum: a new pin builds a new jar.
+      - name: Iceberg Spark 4.2 runtime (cache)
+        id: jar
+        uses: actions/cache@v4
+        with:
+          path: pyspark/.jars
+          key: iceberg-spark42-${{ hashFiles('pyspark/setup/build-iceberg-spark42.sh') }}
+
+      - name: Iceberg Spark 4.2 runtime (build, about 15 minutes)
+        if: steps.jar.outputs.cache-hit != 'true'
+        run: bash pyspark/setup/build-iceberg-spark42.sh "$PWD/pyspark/.jars"
+
+      - name: PySpark tests
+        run: |
+          ETL_ENGINE_ICEBERG_JAR=$(ls "$PWD"/pyspark/.jars/iceberg-spark-runtime-4.2_2.13-*.jar)
+          export ETL_ENGINE_ICEBERG_JAR
+          cd pyspark && .venv/bin/python -m pytest -rs
+
+      - name: Engine differential, merge scenarios included
+        run: |
+          ETL_ENGINE_ICEBERG_JAR=$(ls "$PWD"/pyspark/.jars/iceberg-spark-runtime-4.2_2.13-*.jar)
+          export ETL_ENGINE_ICEBERG_JAR
+          pyspark/.venv/bin/python scripts/engine_diff.py --work "$(mktemp -d)" --rows 100000 --require-iceberg
