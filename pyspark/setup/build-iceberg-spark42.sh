@@ -43,9 +43,19 @@ if [[ "$source_jar_count" -ne 1 ]]; then
 fi
 source_jar="$(find "$work_directory" -type f -name "$ARTIFACT" -print)"
 actual_sha256="$(shasum -a 256 "$source_jar" | awk '{print $1}')"
+# The checksum holds for the machine it was recorded on. The jar is not
+# byte-for-byte reproducible elsewhere: a hosted Linux runner with Temurin 17
+# built the same commit to a different checksum (2026-12-07). The commit is
+# what is pinned and is checked above whatever this says;
+# ICEBERG_RUNTIME_CHECKSUM=record accepts the jar that commit built here and
+# records its checksum in the provenance file instead of failing.
 if [[ "$actual_sha256" != "$EXPECTED_SHA256" ]]; then
-  echo "Iceberg runtime checksum mismatch: expected $EXPECTED_SHA256, found $actual_sha256" >&2
-  exit 1
+  if [[ "${ICEBERG_RUNTIME_CHECKSUM:-}" == "record" ]]; then
+    echo "note: built checksum $actual_sha256 differs from the one recorded on the pinning machine ($EXPECTED_SHA256); recorded, not enforced" >&2
+  else
+    echo "Iceberg runtime checksum mismatch: expected $EXPECTED_SHA256, found $actual_sha256 (ICEBERG_RUNTIME_CHECKSUM=record accepts a build of the pinned commit on another machine)" >&2
+    exit 1
+  fi
 fi
 
 mkdir -p "$output_directory"

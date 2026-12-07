@@ -136,6 +136,10 @@ jobs:
 
       - name: Iceberg Spark 4.2 runtime (build, about 15 minutes)
         if: steps.jar.outputs.cache-hit != 'true'
+        # The pinned commit is verified; the jar's checksum is recorded, not
+        # matched: it is not reproducible from the pinning machine to here.
+        env:
+          ICEBERG_RUNTIME_CHECKSUM: record
         run: bash pyspark/setup/build-iceberg-spark42.sh "$PWD/pyspark/.jars"
 
       - name: PySpark tests
