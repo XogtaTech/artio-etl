@@ -10,8 +10,8 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/apache/arrow-go/v18/parquet/file"
 	"github.com/apache/arrow-go/v18/parquet/pqarrow"
-	"github.com/apache/iceberg-go"
-	icetable "github.com/apache/iceberg-go/table"
+	"github.com/xogtatech/artio-ingest/third_party/iceberg-go"
+	icetable "github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 
 	"github.com/xogtatech/artio-etl/internal/sources"
 )

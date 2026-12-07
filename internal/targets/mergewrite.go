@@ -32,9 +32,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/apache/iceberg-go"
-	icetable "github.com/apache/iceberg-go/table"
 	"github.com/google/uuid"
+	"github.com/xogtatech/artio-ingest/third_party/iceberg-go"
+	icetable "github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 
 	"context"
 

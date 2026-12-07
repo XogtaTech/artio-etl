@@ -5,23 +5,19 @@
 # and lineage, exit. No shell, no package manager, no runtime; the image is
 # the binary and the certificate bundle it needs to reach a catalog over TLS.
 #
-# The build context is the directory above this repository, because go.mod
-# replaces the secrets module with its sibling checkout (../artio-ingest/artio-secrets):
+# The build context is this repository. go.mod requires artio-ingest's
+# libraries and its iceberg-go fork by version, so nothing beside it is needed:
 #
-#   cd .. && docker build -f artio-etl/Dockerfile -t artio-etl:local .
+#   docker build -t artio-etl:local .
 #   docker run --rm artio-etl:local validate --file /pipelines/x.pipeline.json
 
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
 ARG TARGETARCH
 WORKDIR /src
 RUN apk add --no-cache ca-certificates git
-COPY artio-ingest/artio-secrets /src/artio-ingest/artio-secrets
-# The patched iceberg-go go.mod replaces the upstream with: without it the
-# module cannot resolve and the image cannot be built at all.
-COPY artio-ingest/third_party/iceberg-go /src/artio-ingest/third_party/iceberg-go
-COPY artio-etl /src/artio-etl
-WORKDIR /src/artio-etl
+COPY go.mod go.sum ./
 RUN go mod download
+COPY . .
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH:-amd64} go build -trimpath -ldflags="-s -w" -o /out/artio-etl ./cmd/artio-etl
 
 FROM scratch

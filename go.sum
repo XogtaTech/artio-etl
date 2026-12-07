@@ -471,6 +471,14 @@ github.com/xeipuuv/gojsonreference v0.0.0-20180127040603-bd5ef7bd5415 h1:EzJWgHo
 github.com/xeipuuv/gojsonreference v0.0.0-20180127040603-bd5ef7bd5415/go.mod h1:GwrjFmJcFw6At/Gs6z4yjiIwzuJ1/+UwLxMQDVQXShQ=
 github.com/xeipuuv/gojsonschema v1.2.0 h1:LhYJRs+L4fBtjZUfuSZIKGeVu0QRy8e5Xi7D17UxZ74=
 github.com/xeipuuv/gojsonschema v1.2.0/go.mod h1:anYRn/JVcOK2ZgGU+IjEV4nwlhoK5sQluxsYJ78Id3Y=
+github.com/xogtatech/artio-ingest/artio-catalog v0.0.0-20261207135843-f4800a2f7082 h1:ikDM+w+wuNJHf4+QEAb+QQj5gPruvzhCBT8io1nOyWk=
+github.com/xogtatech/artio-ingest/artio-catalog v0.0.0-20261207135843-f4800a2f7082/go.mod h1:VceIxh82uXWIWTJHjAP1ZvWK/BBZ3NMYSOPqhI0labo=
+github.com/xogtatech/artio-ingest/artio-decode v0.0.0-20261207135843-f4800a2f7082 h1:lD+HPf5vSYCnkE+5Yv2uBiwSMjO27nkXKZZdktthWkY=
+github.com/xogtatech/artio-ingest/artio-decode v0.0.0-20261207135843-f4800a2f7082/go.mod h1:X3Bbh+T753vqgFWHMqyJt/k2ZnN518vV/Vws53MX/Qs=
+github.com/xogtatech/artio-ingest/artio-secrets v0.0.0-20261207135843-f4800a2f7082 h1:GBX1AfWWCMTEkQx37tdslBLX+7E0JLLLhLgtIfoZSnY=
+github.com/xogtatech/artio-ingest/artio-secrets v0.0.0-20261207135843-f4800a2f7082/go.mod h1:7YGcCAekOjIIo4kh1He0ee5Z9VXgAIMtwnuWxPc5Nic=
+github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.0.0-20261207135843-f4800a2f7082 h1:jd54BenCvwuydrBM670w9vx331dTWd5CsTqrNU/Hu5k=
+github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.0.0-20261207135843-f4800a2f7082/go.mod h1:+iqba4C14PgTCQp55rqD+sB4/XGO7XgCqEDNZnruUWs=
 github.com/xogtatech/gomainframe v1.1.0 h1:BQBqS24colmRLIsV6tLtkG41fOydcVgr9MPSclLEApk=
 github.com/xogtatech/gomainframe v1.1.0/go.mod h1:xjNrB396tMF+PtSITKpdwrh/HtgPE2l5IRWqNbTwQ4s=
 github.com/xyproto/randomstring v1.0.5 h1:YtlWPoRdgMu3NZtP45drfy1GKoojuR7hmRcnhZqKjWU=

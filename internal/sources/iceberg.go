@@ -24,8 +24,8 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
-	"github.com/apache/iceberg-go"
-	icetable "github.com/apache/iceberg-go/table"
+	"github.com/xogtatech/artio-ingest/third_party/iceberg-go"
+	icetable "github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/decimal"

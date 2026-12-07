@@ -2,11 +2,11 @@ package sources
 
 import (
 	"context"
-	"github.com/XogtaTech/artio-secrets"
+	"github.com/xogtatech/artio-ingest/artio-secrets"
 	"strings"
 	"testing"
 
-	icetable "github.com/apache/iceberg-go/table"
+	icetable "github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 )
 
 // A catalogs file written before `access` existed must keep reading and must

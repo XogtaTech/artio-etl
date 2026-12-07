@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/apache/iceberg-go"
-	icecatalog "github.com/apache/iceberg-go/catalog"
-	"github.com/apache/iceberg-go/table"
+	"github.com/xogtatech/artio-ingest/third_party/iceberg-go"
+	icecatalog "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog"
+	"github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 )
 
 // The metastore a bank already has — the test that will prove it when the

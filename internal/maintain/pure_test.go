@@ -6,7 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/apache/iceberg-go"
+	"github.com/xogtatech/artio-ingest/third_party/iceberg-go"
 )
 
 func data(path string, size int64, seq int64, part map[int]any) *fileRef {

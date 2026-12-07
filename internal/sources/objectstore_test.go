@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	icebergio "github.com/apache/iceberg-go/io"
+	icebergio "github.com/xogtatech/artio-ingest/third_party/iceberg-go/io"
 )
 
 // Every scheme a warehouse may be written with has to be registered by an

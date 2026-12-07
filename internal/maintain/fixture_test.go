@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/apache/iceberg-go"
-	icecatalog "github.com/apache/iceberg-go/catalog"
-	_ "github.com/apache/iceberg-go/catalog/hadoop"
-	icetable "github.com/apache/iceberg-go/table"
+	"github.com/xogtatech/artio-ingest/third_party/iceberg-go"
+	icecatalog "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog"
+	_ "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog/hadoop"
+	icetable "github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
 	"github.com/xogtatech/artio-etl/internal/contract"

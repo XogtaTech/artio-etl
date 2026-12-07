@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/XogtaTech/artio-secrets"
+	"github.com/xogtatech/artio-ingest/artio-secrets"
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
 	"github.com/xogtatech/artio-etl/internal/contract"

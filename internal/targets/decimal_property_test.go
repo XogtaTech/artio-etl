@@ -6,8 +6,8 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/apache/iceberg-go"
-	icecatalog "github.com/apache/iceberg-go/catalog"
+	"github.com/xogtatech/artio-ingest/third_party/iceberg-go"
+	icecatalog "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog"
 
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/decimal"

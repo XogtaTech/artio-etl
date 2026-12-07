@@ -16,7 +16,7 @@ import (
 
 	"encoding/json"
 	"fmt"
-	"github.com/XogtaTech/artio-secrets"
+	"github.com/xogtatech/artio-ingest/artio-secrets"
 	"os"
 	"path/filepath"
 	"strings"

@@ -23,10 +23,10 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/XogtaTech/artio-catalog"
 	"github.com/xogtatech/artio-etl/internal/aggregate"
 	"github.com/xogtatech/artio-etl/internal/decimal"
 	"github.com/xogtatech/artio-etl/internal/transforms"
+	"github.com/xogtatech/artio-ingest/artio-catalog"
 )
 
 // Enforcement is how a boundary is held.

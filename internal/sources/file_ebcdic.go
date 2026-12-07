@@ -74,11 +74,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/XogtaTech/artio-decode/config"
-	"github.com/XogtaTech/artio-decode/parquetw"
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/parquet/compress"
+	"github.com/xogtatech/artio-ingest/artio-decode/config"
+	"github.com/xogtatech/artio-ingest/artio-decode/parquetw"
 	"github.com/xogtatech/gomainframe/copybook"
 	"github.com/xogtatech/gomainframe/encoding"
 	"github.com/xogtatech/gomainframe/reader"

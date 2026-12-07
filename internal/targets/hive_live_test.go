@@ -24,11 +24,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/apache/iceberg-go"
-	icecatalog "github.com/apache/iceberg-go/catalog"
-	icetable "github.com/apache/iceberg-go/table"
+	"github.com/xogtatech/artio-ingest/third_party/iceberg-go"
+	icecatalog "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog"
+	icetable "github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 
-	_ "github.com/apache/iceberg-go/catalog/hive"
+	_ "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog/hive"
 
 	"github.com/xogtatech/artio-etl/internal/contract"
 )

@@ -3,3 +3,8 @@ ui/node_modules
 ui/dist
 **/*_test.go
 docs
+snook-etl
+.bench-venv
+.engine-diff
+pyspark/.venv
+spark-warehouse

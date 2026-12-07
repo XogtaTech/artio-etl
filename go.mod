@@ -4,13 +4,9 @@ go 1.26.11
 
 require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.48.0
-	github.com/XogtaTech/artio-catalog v0.0.0-00010101000000-000000000000
-	github.com/XogtaTech/artio-decode v0.0.0
-	github.com/XogtaTech/artio-secrets v0.0.0
 	github.com/ajitpratap0/GoSQLX v1.14.0
 	github.com/alexbrainman/odbc v0.0.0-20250601004241-49e6b2bc0cf0
 	github.com/apache/arrow-go/v18 v18.8.0
-	github.com/apache/iceberg-go v0.6.0
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/databricks/databricks-sql-go v1.14.0
 	github.com/dlclark/regexp2 v1.12.0
@@ -23,6 +19,14 @@ require (
 	github.com/snowflakedb/gosnowflake v1.19.1
 	github.com/trinodb/trino-go-client v0.333.0
 	github.com/xeipuuv/gojsonschema v1.2.0
+	github.com/xogtatech/artio-ingest/artio-catalog v0.0.0-20261207135843-f4800a2f7082
+	github.com/xogtatech/artio-ingest/artio-decode v0.0.0-20261207135843-f4800a2f7082
+	github.com/xogtatech/artio-ingest/artio-secrets v0.0.0-20261207135843-f4800a2f7082
+	// The Iceberg client is artio-ingest's patched fork of apache/iceberg-go
+	// (see artio-ingest/third_party/iceberg-go/ARTIO-PATCHES.md): Unity
+	// Catalog refuses what upstream writes. It has its own module path, so it
+	// is required like any module rather than replaced.
+	github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.0.0-20261207135843-f4800a2f7082
 	github.com/xogtatech/gomainframe v1.1.0
 	go.mongodb.org/mongo-driver/v2 v2.9.3
 	golang.org/x/oauth2 v0.36.0
@@ -211,15 +215,3 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	gotest.tools/gotestsum v1.8.2 // indirect
 )
-
-replace github.com/XogtaTech/artio-secrets => ../artio-ingest/artio-secrets
-
-// The Iceberg client, patched for Databricks Unity Catalog: bounds truncated
-// by rune rather than by byte, and schema.name-mapping.default suppressible
-// (see ../artio-ingest/third_party/iceberg-go/ARTIO-PATCHES.md). Unity refuses both,
-// so a managed Iceberg table there cannot be written without them.
-replace github.com/apache/iceberg-go => ../artio-ingest/third_party/iceberg-go
-
-replace github.com/XogtaTech/artio-catalog => ../artio-ingest/artio-catalog
-
-replace github.com/XogtaTech/artio-decode => ../artio-ingest/artio-decode

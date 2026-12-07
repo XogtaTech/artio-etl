@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	icetable "github.com/apache/iceberg-go/table"
+	icetable "github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 )
 
 // Defaults for a rewrite.

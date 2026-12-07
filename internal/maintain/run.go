@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	icecatalog "github.com/apache/iceberg-go/catalog"
-	icetable "github.com/apache/iceberg-go/table"
+	icecatalog "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog"
+	icetable "github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 )
 
 // Report is the outcome of one maintenance pass over one table.

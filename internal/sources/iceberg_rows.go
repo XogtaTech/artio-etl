@@ -21,8 +21,8 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/apache/iceberg-go"
-	icetable "github.com/apache/iceberg-go/table"
+	"github.com/xogtatech/artio-ingest/third_party/iceberg-go"
+	icetable "github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 
 	"github.com/xogtatech/artio-etl/internal/frame"
 )

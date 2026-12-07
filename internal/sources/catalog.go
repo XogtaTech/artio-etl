@@ -30,18 +30,18 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/XogtaTech/artio-catalog"
-	"github.com/apache/iceberg-go"
-	icecatalog "github.com/apache/iceberg-go/catalog"
-	icetable "github.com/apache/iceberg-go/table"
+	"github.com/xogtatech/artio-ingest/artio-catalog"
+	"github.com/xogtatech/artio-ingest/third_party/iceberg-go"
+	icecatalog "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog"
+	icetable "github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 
 	// Registered for their init side effects: each catalog kind adds itself to
 	// the registry that catalog.Load dispatches through.
-	"github.com/XogtaTech/artio-secrets"
-	_ "github.com/apache/iceberg-go/catalog/glue"
-	_ "github.com/apache/iceberg-go/catalog/hadoop"
-	_ "github.com/apache/iceberg-go/catalog/hive"
-	icerest "github.com/apache/iceberg-go/catalog/rest"
+	"github.com/xogtatech/artio-ingest/artio-secrets"
+	_ "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog/glue"
+	_ "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog/hadoop"
+	_ "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog/hive"
+	icerest "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog/rest"
 )
 
 // Access levels a catalog entry may declare.

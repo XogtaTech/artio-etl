@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	icetable "github.com/apache/iceberg-go/table"
+	icetable "github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"

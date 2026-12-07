@@ -22,9 +22,9 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/apache/iceberg-go"
-	iceio "github.com/apache/iceberg-go/io"
-	icetable "github.com/apache/iceberg-go/table"
+	"github.com/xogtatech/artio-ingest/third_party/iceberg-go"
+	iceio "github.com/xogtatech/artio-ingest/third_party/iceberg-go/io"
+	icetable "github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 )
 
 // fileRef is what planning, validation and expiry need to know about one data
