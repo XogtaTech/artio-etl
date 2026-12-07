@@ -130,7 +130,7 @@ func Boundaries() []Boundary {
 			Dimension: DimOperations,
 			Name:      "change data capture (cdc source, contract 1.9)",
 			Inside: "nine drivers, postgres, mysql, oracle, mongodb, sqlserver, changetable, snowflake, databricks and kafka (docs/CDC.md), each reading its source as a log of changes; " +
-				"the SQL Server, Snowflake and Databricks drivers are covered by unit tests only and have never been run against a live server (no arm64 image, no account, no workspace), and the changetable driver has been run on Postgres only. " +
+				"the SQL Server driver has passed its live suite against SQL Server 2022 (CU27-GDR, on an x86-64 host), the Snowflake and Databricks drivers are covered by unit tests only and have never been run against a live service (no account, no workspace), and the changetable driver has been run on Postgres only. " +
 				"A Postgres table is read by logical replication (pgoutput): an initial snapshot " +
 				"taken inside the replication slot's exported snapshot and then the stream from the slot's consistent " +
 				"point, so there is no gap and no duplicate; the block's columns and transforms run over every change " +

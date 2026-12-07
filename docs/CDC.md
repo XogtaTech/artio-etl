@@ -13,18 +13,19 @@ else wrote). This page says what each guarantees, how to set each up, and, in
 the [verification matrix](#verification-matrix), which claims have been run
 against a real server and which have not.
 
-**Four drivers have never been run against a live system of their own kind.**
-`sqlserver`: the only SQL Server image is `linux/amd64`, the Macs this was built
-on are arm64 and Rosetta is not installed, so its live suite has never
-executed. `snowflake`: there was no account. `databricks`: there was no
+**Three drivers have never been run against a live system of their own kind.**
+`snowflake`: there was no account. `databricks`: there was no
 workspace access. `changetable`: it is proved on Postgres 16, with triggers
 filling the change tables in the layouts it reads, but DB2 and Teradata
 themselves were not run (no arm64 images), so the `db2-sqlrep` preset is
-checked against a hand-written fixture and not against ASN Capture. For the
-first three, "unit" in the matrix is all the evidence there is, and for
-snowflake and databricks it is tests over a fake `database/sql` driver, which
-prove what the driver does with an answer and the SQL text it sends, not that
-the server sends that answer.
+checked against a hand-written fixture and not against ASN Capture. For
+snowflake and databricks "unit" in the matrix is all the evidence there is:
+tests over a fake `database/sql` driver, which prove what the driver does with
+an answer and the SQL text it sends, not that the server sends that answer.
+`sqlserver` has run: its live suite passed against SQL Server 2022 (CU27-GDR,
+16.0.4315.2, Developer Edition on Linux) on an x86-64 host, after the first run
+found and fixed a defect that made a stream started right after
+`sp_cdc_enable_table` never deliver a change (see the SQL Server section).
 
 Contents: [What CDC is here](#what-cdc-is-here) ·
 [Declaring it](#declaring-it) · [Exactly-once](#exactly-once) ·
@@ -644,12 +645,20 @@ measurement below, not by the engine.
 
 ### SQL Server
 
-**Never run against a live server.** The driver has unit tests (LSN handling,
-transaction grouping, the catalog checks and their messages, type mapping and
-value conversion) and a five-test live suite
-(`internal/runner/cdc_mssql_live_test.go`) that has never executed: the only
-SQL Server image is `linux/amd64` and the Macs this was built on are arm64.
-Treat the driver as unverified until that suite has passed once.
+**Run live on SQL Server 2022** (`mcr.microsoft.com/mssql/server:2022-latest`,
+2022 CU27-GDR, 16.0.4315.2, Developer Edition, Agent enabled), in Docker under
+WSL2 on a Lenovo ThinkCentre m75q (AMD Ryzen 5 PRO 8500GE, 12 threads, 11 GB
+to WSL); the Macs this was built on are arm64 and the image is `linux/amd64`
+only. The live suite (`internal/runner/cdc_mssql_live_test.go` and
+`cdc_mssql_more_live_test.go`, gated on `ARTIO_CDC_MSSQL_URL`) passes: 7 tests
+plus the bench. Its first run found that a stream started before the capture
+job had scanned a new capture instance never delivered a change:
+`sys.fn_cdc_get_min_lsn` is NULL until then, the driver read that as the zero
+LSN, and the LSN before zero wrapped to `0xFFFFFFFFFFFFFFFFFFFF`, which became
+the snapshot's starting position. The low-water mark now falls back to
+`cdc.change_tables.start_lsn`, and the zero LSN no longer wraps. Beyond the
+suite there are unit tests (LSN handling, transaction grouping, the catalog
+checks and their messages, type mapping and value conversion).
 
 **Prerequisites.** SQL Server with built-in CDC (the live suite targets 2022; Azure SQL has CDC too and no Agent), the Agent
 running, CDC enabled on the database and the table, snapshot isolation on.
@@ -1782,19 +1791,19 @@ Every `CDC_*` code is a constant in `internal/cdc/errors.go`, with its meaning, 
 
 ## Verification matrix
 
-**live** means the scenario ran against a real server of that kind (container names and commands in the headers of the live test files and in the table of the last full pass below); **unit** means only tests without that server cover it (decoders, collapse, the sink, the catalog checks, a fake `database/sql` driver for snowflake and databricks); **not run (reason)** means no test of it has executed, and a bare "not run" is not used. `sqlserver`, `snowflake` and `databricks` have no live cell at all, for the reasons in the cells and in the introduction; `changetable` is live on Postgres 16 only.
+**live** means the scenario ran against a real server of that kind (container names and commands in the headers of the live test files and in the table of the last full pass below); **unit** means only tests without that server cover it (decoders, collapse, the sink, the catalog checks, a fake `database/sql` driver for snowflake and databricks); **not run (reason)** means no test of it has executed, and a bare "not run" is not used. `snowflake` and `databricks` have no live cell at all, for the reasons in the cells and in the introduction; `sqlserver` is live on SQL Server 2022 (x86-64, WSL2); `changetable` is live on Postgres 16 only.
 
 | scenario | postgres | mysql | oracle | mongodb | sqlserver | changetable | snowflake | databricks | kafka |
 |---|---|---|---|---|---|---|---|---|---|
-| snapshot, then stream; target equals source; no gap, no duplicate | live | live | live | live | not run (amd64 image, no Rosetta) | live (Postgres 16 triggers) | not run (no account) | not run (no workspace) | live (no snapshot phase: from earliest) |
-| a multi-statement transaction lands whole in one batch | live | live | live | live | not run (amd64 image, no Rosetta) | live | not run (no account; and by design: a batch is a poll) | unit (a Delta commit is one transaction); live not run (no workspace) | not run (n/a: a batch ends on a record boundary) |
-| `kill -9` mid-stream, restart, exactly once | live | live | live | live | not run (amd64 image, no Rosetta) | live | not run (no account) | not run (no workspace) | live |
-| schema: a column added mid-stream flows | live | live | live | not run (n/a: schemaless) | unit | live | unit | unit | live |
-| schema: a type change is refused | live | live | live | live (`CDC_TYPE_MISMATCH`: schemaless) | unit | live | unit | unit | not run (n/a: declared types; an undecodable record stops or is skipped, live) |
-| historized (scd2) target keeps closed and open versions | live | live | live | unit (sink only) | not run (amd64 image, no Rosetta) | live | not run (no account) | not run (no workspace) | unit (sink only) |
-| retention or position unavailable is refused, not skipped | not run (slot loss not tested) | live (purged binlog) | live (archived logs deleted) | not run (needs a 990 MB oplog roll, `ARTIO_CDC_MONGO_ROLL=1`) | not run (amd64 image, no Rosetta) | live (rows pruned) | unit | unit | live (retention trim) |
-| `cdc status` and resume from the table's own offset | live | live | live | live | not run (amd64 image, no Rosetta) | live | unit (live test written) | unit | live |
-| throughput (changes/s, [Throughput](#throughput)) | live: 164k-180k | live: 181k | live: 58.8k burst | live: 3.3k-3.7k (capped by MongoDB) | not run (never ran) | live: 316k-339k backlog | not run (no account) | not run (no workspace) | live: 80k-104k |
+| snapshot, then stream; target equals source; no gap, no duplicate | live | live | live | live | live | live (Postgres 16 triggers) | not run (no account) | not run (no workspace) | live (no snapshot phase: from earliest) |
+| a multi-statement transaction lands whole in one batch | live | live | live | live | live | live | not run (no account; and by design: a batch is a poll) | unit (a Delta commit is one transaction); live not run (no workspace) | not run (n/a: a batch ends on a record boundary) |
+| `kill -9` mid-stream, restart, exactly once | live | live | live | live | live | live | not run (no account) | not run (no workspace) | live |
+| schema: a column added mid-stream flows | live | live | live | not run (n/a: schemaless) | live (`CDC_CAPTURE_STALE`, then flows through a second capture instance) | live | unit | unit | live |
+| schema: a type change is refused | live | live | live | live (`CDC_TYPE_MISMATCH`: schemaless) | live (at startup) | live | unit | unit | not run (n/a: declared types; an undecodable record stops or is skipped, live) |
+| historized (scd2) target keeps closed and open versions | live | live | live | unit (sink only) | live | live | not run (no account) | not run (no workspace) | unit (sink only) |
+| retention or position unavailable is refused, not skipped | not run (slot loss not tested) | live (purged binlog) | live (archived logs deleted) | not run (needs a 990 MB oplog roll, `ARTIO_CDC_MONGO_ROLL=1`) | live (change table cleaned past the offset) | live (rows pruned) | unit | unit | live (retention trim) |
+| `cdc status` and resume from the table's own offset | live | live | live | live | live | live | unit (live test written) | unit | live |
+| throughput (changes/s, [Throughput](#throughput)) | live: 164k-180k | live: 181k | live: 58.8k burst | live: 3.3k-3.7k (capped by MongoDB) | live: 150k backlog | live: 316k-339k backlog | not run (no account) | not run (no workspace) | live: 80k-104k |
 
 Reading the matrix:
 
@@ -1808,12 +1817,12 @@ What each driver's own suite covers beyond those nine rows, with the same live /
 - **mysql.** live: row-image refusal, `startAt` GTID, a table without a primary key on the declared key, snapshot and stream agreeing on every type, key-changing updates. unit: truncate, collapse.
 - **oracle.** live (`gvenzl/oracle-free:23-slim`, ARCHIVELOG, a CDB with `FREEPDB1`, connected to CDB$ROOT as a common user; `internal/runner/cdc_oracle_live_test.go`): 200,000 rows copied while two writers insert, update and delete; a burst of 1,600 small transactions from four sessions loses none (which found and fixed the probe-order race under Offsets); a 2,000-change transaction is one batch; `ROLLBACK TO SAVEPOINT` and rolled-back transactions never appear; `ADD COLUMN` with a row written just before it, type change, dropped key, dropped projected column, rename, drop and truncate each with its code or effect; 15 columns across the Oracle types the same through the snapshot and through redo; the startup refusals (not logging every column, primary-key logging only, missing privileges with the `GRANT`s, connected to the PDB); a transaction open across the kill; the documented least-privilege user; **the idle heartbeat** (an idle stream's committed offset advances with no write to the table, and an open transaction keeps its floor in it). unit: ARCHIVELOG off and minimal supplemental logging off (they need a restart of the database), redo parser fixtures, offsets, the heartbeat decision, key-changing update decode, a table without a primary key.
 - **mongodb.** live: images and `fullDocument` refusals, restart and status, collection dropped (typed stop after what preceded it is committed), updates and deletes. unit: every BSON type, before-image and changed key decode, untyped column refused before anything connects. not run: a changed non-`_id` key without pre-images.
-- **sqlserver.** unit only: the catalog checks with the exact `EXEC`s, `CDC_NO_KEY`, LSN handling, transaction grouping, the decoder's key-change pair, type mapping and value conversion. Its five-test live suite (`internal/runner/cdc_mssql_live_test.go`) compiles, skips and has never executed. The driver is unverified until it has passed once.
+- **sqlserver.** live (SQL Server 2022 CU27-GDR, Developer Edition, `mcr.microsoft.com/mssql/server:2022-latest` with `MSSQL_AGENT_ENABLED=true`, on x86-64 under WSL2; `internal/runner/cdc_mssql_live_test.go` and `cdc_mssql_more_live_test.go`): 200,000 rows snapshotted while two writers insert, update and delete; a 2,000-change transaction as one batch; an added column is `CDC_CAPTURE_STALE`, a restart without a second capture instance is refused again, and with one the stream resumes through both; a type change is `CDC_TYPE_CHANGED` at startup; `kill -9` of the `serve` subprocess with a writer running, then resume from the table's offset; scd2 versions; `cdc status` (offset `sqlserver:0x…`, unit `lsn`) and a restart that reads only what was written while stopped; an offset `sp_cdc_cleanup_change_table` removed is `CDC_POSITION_UNAVAILABLE`. unit: the startup refusals with the exact `EXEC`s (CDC off, table not enabled, Agent stopped, capture job missing or disabled, privilege), `CDC_NO_KEY`, LSN handling, transaction grouping, the decoder's key-change pair, type mapping and value conversion. not run: the type matrix through snapshot and change table against a server, Azure SQL, and the cleanup job on its own schedule (the suite runs the cleanup procedure by hand).
 - **changetable** (live on Postgres 16): update as two rows and key-changing updates (generic-rows: 400 updates, 100 key moves, deletes); `onNewColumn ignore`, a projected column dropped, a 2,000-change transaction as one batch; the db2 layout's `CDC_CAPTURE_NOT_RUNNING` (state `I`, and a `SYNCHTIME` two hours old), `CDC_NOT_REGISTERED` and `CDC_COLUMN_NOT_FOUND`; the CD table and before-image prefix resolved from a register table whose columns are **written from the SQL Replication documentation, not read from a DB2**. unit: layout presets, operation mapping, sequence comparators (integer, binary, timestamp), offset round trip, the ODBC connection strings and DB2 and Teradata quoting. not run: DB2 and Teradata themselves, their types, and the trigger templates for them in the driver section (the Postgres one is what the live suite runs).
 - **snowflake** (unit over a fake `database/sql` driver; live test in `internal/runner/cdc_snowflake_live_test.go`, gated on `ARTIO_CDC_SNOWFLAKE_DSN`, never executed): the snapshot reads `AT` t0 and the first poll starts at t0; `CHANGES` row pairing (update, key change, interleaved rows, key swap, key reuse); the refusals (`CDC_NO_WAREHOUSE`, `CDC_CHANGE_TRACKING_OFF` with the exact `ALTER TABLE`, retention 0, not found); the SQL text of every statement; type mapping. Truncate: not applicable, `CHANGES` reports one as deletes.
 - **databricks** (unit over a fake `database/sql` driver; live test in `internal/runner/cdc_databricks_live_test.go`, gated on `ARTIO_CDC_DATABRICKS_DSN` and `ARTIO_CDC_DATABRICKS_SCHEMA`, never executed): describe, then the version, then `VERSION AS OF` that version, with the first range starting at the next; `_commit_version` grouping; images in either order, a lone key change, a swap, several rows per key, delete then insert in one commit; `CDC_CDF_DISABLED`, `CDC_NO_WAREHOUSE`, `CDC_NOT_THREE_PART_NAME`, privilege with the `GRANT`s; retention classification naming `delta.logRetentionDuration` and `VACUUM`. Truncate: expected to appear as deletes plus inserts, unverified. The Delta error-class names it classifies are unverified against a server.
 - **kafka.** live (Redpanda): an aborted transaction never reaches the target and an open one holds back what follows (2 tests); a bad record stops or is skipped and counted; a Debezium workload with deletes and re-inserts; 6 crash-and-resume rounds with no gap or duplicate per partition; the contract fields (`topic`, `format`, `onBadRecord`, `onNewColumn`) drive every live test. unit: options and columns refused, logical-type conversions.
-- **Every driver:** the backpressure bound is by construction, with no dedicated test; the startup refusal naming its fix is live for postgres, mysql, oracle and mongodb, and unit for sqlserver, snowflake, databricks and kafka.
+- **Every driver:** the backpressure bound is by construction, with no dedicated test; the startup refusal naming its fix is live for postgres, mysql, oracle and mongodb (and for sqlserver's `CDC_CAPTURE_STALE` and `CDC_TYPE_CHANGED`), and unit for sqlserver's prerequisite refusals, snowflake, databricks and kafka.
 
 ### What the last full pass ran
 
@@ -1827,7 +1836,7 @@ The first three rows were run in the consolidation that wrote this section, agai
 | mysql | `ARTIO_CDC_MYSQL_URL=mysql://root:pw@127.0.0.1:3307/cdc go test ./internal/runner -run LiveMySQL` | 11 passed (previous pass) |
 | mongodb | `ARTIO_CDC_MONGO_URL='mongodb://127.0.0.1:37017/?directConnection=true' go test ./internal/cdc/mongo -run Live` | 8 passed, 1 skipped (oplog roll) (previous pass) |
 | kafka (Redpanda) | `ARTIO_CDC_KAFKA_BROKERS=127.0.0.1:19092 ARTIO_CDC_KAFKA_RPK=<container> go test ./internal/cdc/kafka -run Live` | 9 passed (previous pass) |
-| sqlserver | `ARTIO_CDC_MSSQL_URL=... go test ./internal/runner -run LiveMSSQL` | **not run** (amd64 image, no Rosetta) |
+| sqlserver | `ARTIO_CDC_MSSQL_URL='sqlserver://sa:...@127.0.0.1:51433?database=cdcdb&encrypt=disable' go test ./internal/runner -run LiveMSSQL` | 7 passed, 1 skipped (the bench; run separately with `ARTIO_CDC_MSSQL_BENCH=1`, passed); SQL Server 2022 CU27-GDR on a Lenovo m75q (x86-64, WSL2), 2026-12-07 |
 | snowflake | `ARTIO_CDC_SNOWFLAKE_DSN=snowflake://... go test ./internal/runner -run LiveSnowflake -timeout 40m` | **not run** (no account) |
 | databricks | `ARTIO_CDC_DATABRICKS_DSN=... go test ./internal/runner -run LiveDatabricks` | **not run** (no workspace access) |
 
@@ -1836,7 +1845,9 @@ The containers are started as the live-test headers say (Postgres 16 with
 --gtid-mode=ON --enforce-gtid-consistency=ON --binlog-row-metadata=FULL`;
 MongoDB 7 `--replSet rs0` then `rs.initiate`; Redpanda in `dev-container` mode;
 `gvenzl/oracle-free:23-slim` set up as the header of
-`cdc_oracle_live_test.go` says; plain `postgres:16` for the changetable suite).
+`cdc_oracle_live_test.go` says; plain `postgres:16` for the changetable suite;
+`mcr.microsoft.com/mssql/server:2022-latest` with `MSSQL_AGENT_ENABLED=true` and
+`CREATE DATABASE cdcdb` for sqlserver).
 
 ## Throughput
 
@@ -1859,7 +1870,8 @@ another.
 | oracle | burst, 999,400 changes, 100,000-row table, three 512 MB redo groups | 58.8k changes/s (118k/s written; 17.0 s after the first write) | not re-measured | 750 ms / 3.4 s | 144 MB |
 | oracle | paced, 99,400 changes in 24 s | 3.9k/s (4.1k/s written) | not re-measured | 596 ms / 2.9 s | 135 MB |
 | mongodb | 1M changes in transactions of 1000 | 3.3k changes/s, capped by MongoDB's own transactional write rate | 3.7k/s (4m32s for 1M) | 1.34 s / 1.37 s | 125 MB |
-| sqlserver | | not measured: never run | | | |
+| sqlserver | backlog: 999,400 changes written while the engine was stopped (9.7 s), then drained; 100,000-row table | 150k changes/s (6.7 s) | not re-measured | 7.0 s / 10.4 s | 256 MB |
+| sqlserver | paced 5k/s for 20 s | 4.1k/s | not re-measured | 3.4 s / 5.4 s | 226 MB |
 | changetable (generic) | backlog: 999,400 rows written while the engine was stopped, then drained | 316k changes/s (3.2 s) | not re-measured | 102 ms / 1.0 s | 200 MB |
 | changetable (db2 layout) | the same | 339k changes/s (2.9 s) | not re-measured | 3.8 s / 5.8 s | 198 MB |
 | changetable (generic) | paced 5k/s for 20 s | 4.9k/s | not re-measured | 1.02 s / 1.04 s | 135 MB |
@@ -1910,7 +1922,16 @@ Caveats, all of which matter:
   (`IBMSNAP_LOGMARKER`), so its latency includes how long the row sat in the
   backlog (about 5 s); the generic journal here has none, so its latency counts
   from the poll that read the row.
-- **sqlserver, snowflake and databricks have no number** because they have
+- **sqlserver was measured on another machine**: a Lenovo ThinkCentre m75q
+  (AMD Ryzen 5 PRO 8500GE, 12 threads, 11 GB to WSL2), SQL Server 2022
+  CU27-GDR in Docker inside WSL2 Ubuntu 24.04 and the engine as a subprocess in
+  the same WSL2 instance, one run (`TestLiveMSSQLBench`). The capture job keeps
+  its defaults (5 s polling interval) and was running while the backlog was
+  written, so the drain is the driver's reads, what the capture job still had
+  to scan, and the merge; latency counts from the source commit, so the
+  backlog's includes the time the rows waited, and the paced figure is
+  dominated by the capture job's own polling interval, not the engine.
+- **snowflake and databricks have no number** because they have
   never run (reasons in the introduction). Snowflake's and Databricks's would
   anyway be dominated by the warehouse and the poll interval, not the engine.
 
