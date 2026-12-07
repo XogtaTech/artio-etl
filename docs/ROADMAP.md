@@ -103,8 +103,12 @@ What is actually missing is catalog access and a merge strategy. See
 
 ## Final-phase items (scheduled, not started)
 
-- Live verification of the five non-Postgres connection dialects against real
-  endpoints (env-var-gated integration tests).
+- Live verification of the remaining connection dialects. Run live so far:
+  Postgres, MySQL, Oracle, MongoDB and Kafka (the change-feed suites, see the
+  verification matrix in docs/CDC.md), and SQL Server batch reads (the
+  platform demo's 18 SQL Server pipelines, a42bce0). Not yet run against a
+  real endpoint: ClickHouse and Trino batch reads, SQL Server change data
+  capture, Snowflake and Databricks (no account or workspace).
 - A Spark INT column hashes as 4 bytes where this engine's integers are
   always 64-bit; documents written against INT keys must be read as BIGINT.
   Documented divergence, revisited only if INT-key hashing becomes a real
