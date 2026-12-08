@@ -26,8 +26,8 @@ require (
 	// Catalog refuses what upstream writes. It has its own module path, so it
 	// is required like any module rather than replaced.
 	github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.0.0-20261207135843-f4800a2f7082
-	github.com/xogtatech/gomainframe v1.1.1-0.20261207235503-44aa820a860b
-	github.com/xogtatech/mainframeconv v0.0.0-20261207235822-d0991e8c6d10
+	github.com/xogtatech/gomainframe v1.1.1-0.20261208015649-8ac6860615e9
+	github.com/xogtatech/mainframeconv v0.0.0-20261208020250-e55f58994019
 	go.mongodb.org/mongo-driver/v2 v2.9.3
 	golang.org/x/oauth2 v0.36.0
 	golang.org/x/sys v0.49.0

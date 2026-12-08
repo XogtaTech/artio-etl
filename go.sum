@@ -477,10 +477,10 @@ github.com/xogtatech/artio-ingest/artio-secrets v0.0.0-20261207135843-f4800a2f70
 github.com/xogtatech/artio-ingest/artio-secrets v0.0.0-20261207135843-f4800a2f7082/go.mod h1:7YGcCAekOjIIo4kh1He0ee5Z9VXgAIMtwnuWxPc5Nic=
 github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.0.0-20261207135843-f4800a2f7082 h1:jd54BenCvwuydrBM670w9vx331dTWd5CsTqrNU/Hu5k=
 github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.0.0-20261207135843-f4800a2f7082/go.mod h1:+iqba4C14PgTCQp55rqD+sB4/XGO7XgCqEDNZnruUWs=
-github.com/xogtatech/gomainframe v1.1.1-0.20261207235503-44aa820a860b h1:LxGqZJ7QnoLLQB2rYlxZ7idpjwAa/npZ0tEx6Dicgck=
-github.com/xogtatech/gomainframe v1.1.1-0.20261207235503-44aa820a860b/go.mod h1:xjNrB396tMF+PtSITKpdwrh/HtgPE2l5IRWqNbTwQ4s=
-github.com/xogtatech/mainframeconv v0.0.0-20261207235822-d0991e8c6d10 h1:b2ycbD6Skn49WwW4F0kAT6vak6/RG7EfORvUc+fKgx0=
-github.com/xogtatech/mainframeconv v0.0.0-20261207235822-d0991e8c6d10/go.mod h1:DsKzgfC7IeapZ2mRIazVOZ/kGB2Wf6VLMAdoztUSbWo=
+github.com/xogtatech/gomainframe v1.1.1-0.20261208015649-8ac6860615e9 h1:JSzMX7vyIPc0evF/xinSF4VgTw+tbzKKsbCi0uSdo2o=
+github.com/xogtatech/gomainframe v1.1.1-0.20261208015649-8ac6860615e9/go.mod h1:xjNrB396tMF+PtSITKpdwrh/HtgPE2l5IRWqNbTwQ4s=
+github.com/xogtatech/mainframeconv v0.0.0-20261208020250-e55f58994019 h1:SRKUdnqJ+84m1HfDzwZ+V9UfQS2zlNWsPjtQBak0OSc=
+github.com/xogtatech/mainframeconv v0.0.0-20261208020250-e55f58994019/go.mod h1:TOazYGOLUFMWkKRuAcfFR0Q41AC1uMk8/STnWQZ/nr0=
 github.com/xyproto/randomstring v1.0.5 h1:YtlWPoRdgMu3NZtP45drfy1GKoojuR7hmRcnhZqKjWU=
 github.com/xyproto/randomstring v1.0.5/go.mod h1:rgmS5DeNXLivK7YprL0pY+lTuhNQW3iGxZ18UQApw/E=
 github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 h1:ilQV1hzziu+LLM3zUTJ0trRztfwgjqKnBWNtSRkbmwM=
