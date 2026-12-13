@@ -234,7 +234,10 @@ func shapeDiff(f frame.Field, c *frame.Column) string {
 	if c.Kind() != f.Kind {
 		return fmt.Sprintf("declared %v, column is %v", f.Kind, c.Kind())
 	}
-	if !c.Uniform() {
+	// A decimal column holding values past an int64 keeps their high words
+	// beside the low ones and so is not Uniform; that is its storage, not a
+	// cell of another kind.
+	if !c.Uniform() && !(f.Kind == frame.KindDecimal && c.Wide()) {
 		return fmt.Sprintf("declared %v, but the cells carry another kind", f.Kind)
 	}
 	switch f.Kind {
