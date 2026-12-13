@@ -62,6 +62,45 @@ type, not value, except `hash` over an `INT` column. They are described in
 [`docs/SPARK-DIFFERENCES.md`](docs/SPARK-DIFFERENCES.md), which lists every
 known difference from Spark. `docs/PARITY.md` has the per-function detail.
 
+## What it does not do
+
+The main exclusions are below. The full boundary, generated from the code that
+enforces it, is [`docs/SUPPORTED.md`](docs/SUPPORTED.md); every known
+difference from Spark is in
+[`docs/SPARK-DIFFERENCES.md`](docs/SPARK-DIFFERENCES.md).
+
+- **One machine.** A run is one process. It uses every core and spills joins
+  and merges to disk under `--memory`. There is no cluster mode.
+- **Decimals wider than 18 digits are refused, never rounded.** Exact decimals
+  are held as an unscaled int64, which is what keeps them fast; Spark and
+  Iceberg allow 38 digits. A wider declared type, Iceberg column or result is
+  refused. Declare such a column `string` to carry it through
+  untouched.
+- **Differences from Spark.** One integer width, no binary type and
+  `_cdc_seq` in a cdc table, among others; each is listed in
+  [`docs/SPARK-DIFFERENCES.md`](docs/SPARK-DIFFERENCES.md).
+- **Not every Spark function.** 282 of Spark's 410 scalar functions are
+  implemented. A function this engine does not have is refused at plan time
+  by name.
+- **CDC runs only under `serve`.** `artio-etl run` refuses a cdc source
+  (`CDC_REQUIRES_SERVE`).
+- **Snowflake and Databricks CDC have never run against a live service.**
+  Both are covered by unit tests over a fake driver only (no account, no
+  workspace); their live suites exist but are not in CI.
+- **The memory budget does not cover CDC sources under `serve`.** The
+  oversized-row check is not applied to a cdc source, and a batch never splits
+  a source transaction, so one very large transaction is held in memory whole
+  until it is merged ([`docs/CDC.md`](docs/CDC.md)).
+- **Partitioned reads are Postgres-only.** Every other dialect streams over
+  one connection.
+- **Writes need a catalog you own.** A catalog is read-only unless declared
+  `readwrite`, and some platforms (Databricks UniForm, Snowflake-managed
+  tables, Fabric) must stay read-only ([Catalogs](#catalogs)).
+- **Not built.** Lambda syntax, direct writes into a warehouse's own engine,
+  Kerberos for Hive/HDFS, a window frame other than Spark's default; the
+  reasons are in
+  [What is deliberately not here](#what-is-deliberately-not-here).
+
 ## Install
 
 ```bash
@@ -79,34 +118,6 @@ docker build -t artio-etl .                    # the engine as a job image (amd6
 
 The PySpark engine has its own setup: `pyspark/setup/install.sh`, described in
 [`pyspark/README.md`](pyspark/README.md).
-
-## Limits
-
-The main ones are below. The full boundary, generated from the code that
-enforces it, is [`docs/SUPPORTED.md`](docs/SUPPORTED.md).
-
-- **One machine.** A run is one process. It uses every core and spills joins
-  and merges to disk under `--memory`. There is no cluster mode.
-- **Decimals carry 18 significant digits.** A wider declared type, Iceberg
-  column or result is refused, never rounded. Declare such a column `string`
-  to carry it through untouched.
-- **Differences from Spark.** These are listed in
-  [`docs/SPARK-DIFFERENCES.md`](docs/SPARK-DIFFERENCES.md): one integer width,
-  no binary type and `_cdc_seq` in a cdc table.
-- **Not every Spark function.** 282 of Spark's 410 scalar functions are
-  implemented. A function this engine does not have is refused at plan time
-  by name.
-- **CDC runs under `serve`.** `artio-etl run` refuses a cdc source
-  (`CDC_REQUIRES_SERVE`). Snowflake and Databricks CDC have never run against
-  a live service.
-- **Partitioned reads are Postgres-only.** Every other dialect streams over
-  one connection.
-- **Writes need a catalog you own.** A catalog is read-only unless declared
-  `readwrite`, and some platforms (Databricks UniForm, Snowflake-managed
-  tables, Fabric) must stay read-only ([Catalogs](#catalogs)).
-- **Not built.** Lambda syntax, direct writes into a warehouse's own engine,
-  Kerberos for Hive/HDFS, a window frame other than Spark's default
-  ([What is deliberately not here](#what-is-deliberately-not-here)).
 
 ## Change data capture
 
