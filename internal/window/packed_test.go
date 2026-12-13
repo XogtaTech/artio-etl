@@ -1,4 +1,4 @@
-package transforms
+package window
 
 import (
 	"fmt"
@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/transforms"
+
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
@@ -17,7 +19,7 @@ import (
 // function from its definition with Spark's default frame (RANGE BETWEEN
 // UNBOUNDED PRECEDING AND CURRENT ROW when ordered, the whole partition when
 // not). The vectorised plan must agree with it cell for cell.
-func refWindow(call Call, w Window, owner int, in *frame.Frame, index map[string]int) []frame.Value {
+func refWindow(call transforms.Call, w Spec, owner int, in *frame.Frame, index map[string]int) []frame.Value {
 	n := in.NumRows()
 	groups := map[string][]int{}
 	var keys []string
@@ -117,8 +119,8 @@ func refWindow(call Call, w Window, owner int, in *frame.Frame, index map[string
 				switch {
 				case j >= 0 && j < m:
 					out[r] = ownerCol.At(rows[j])
-				case len(call.Args) >= 2 && call.Args[1].Kind == ArgLiteral && call.Args[1].Value != nil:
-					out[r] = resolved{raw: call.Args[1].Value, lit: true}.asValue()
+				case len(call.Args) >= 2 && call.Args[1].Kind == transforms.ArgLiteral && call.Args[1].Value != nil:
+					out[r] = transforms.LiteralValue(call.Args[1].Value)
 				default:
 					out[r] = frame.NullOf(kind)
 				}
@@ -163,8 +165,8 @@ func refWindow(call Call, w Window, owner int, in *frame.Frame, index map[string
 						sf += f
 						si += int64(f)
 					}
-					if !have || (call.Fn == "min" && compareValues(v, best) < 0) ||
-						(call.Fn == "max" && compareValues(v, best) > 0) {
+					if !have || (call.Fn == "min" && transforms.CompareValues(v, best) < 0) ||
+						(call.Fn == "max" && transforms.CompareValues(v, best) > 0) {
 						best, have = v, true
 					}
 				}
@@ -174,7 +176,7 @@ func refWindow(call Call, w Window, owner int, in *frame.Frame, index map[string
 				case "sum":
 					switch {
 					case cnt == 0:
-						out[r] = frame.NullOf(WindowResultKind("sum", kind))
+						out[r] = frame.NullOf(transforms.WindowResultKind("sum", kind))
 					case kind == frame.KindInt:
 						out[r] = frame.Int(si)
 					default:
@@ -275,45 +277,45 @@ func sameValues(t *testing.T, label string, got, want []frame.Value) {
 // int, timestamp, bool and string partition keys and int, float, timestamp and
 // string order columns, ascending and descending, one column and several.
 func TestVectorisedWindowMatchesReference(t *testing.T) {
-	arg := func(v any) Arg { return Arg{Kind: ArgLiteral, Value: v} }
+	arg := func(v any) transforms.Arg { return transforms.Arg{Kind: transforms.ArgLiteral, Value: v} }
 	type fc struct {
-		call  Call
+		call  transforms.Call
 		owner string
 	}
 	all := []fc{
-		{Call{Fn: "row_number"}, "v"}, {Call{Fn: "rank"}, "v"}, {Call{Fn: "dense_rank"}, "v"},
-		{Call{Fn: "percent_rank"}, "v"}, {Call{Fn: "cume_dist"}, "v"},
-		{Call{Fn: "ntile", Args: []Arg{arg(4)}}, "v"},
-		{Call{Fn: "lag"}, "v"}, {Call{Fn: "lead"}, "vs"},
-		{Call{Fn: "lag", Args: []Arg{arg(3), arg(7)}}, "v"},
-		{Call{Fn: "lead", Args: []Arg{arg(2), arg("zz")}}, "vs"},
-		{Call{Fn: "first_value"}, "v"}, {Call{Fn: "last_value"}, "v"}, {Call{Fn: "last_value"}, "vs"},
-		{Call{Fn: "nth_value", Args: []Arg{arg(2)}}, "vf"},
-		{Call{Fn: "first_value", Args: []Arg{arg(true)}}, "v"},
-		{Call{Fn: "last_value", Args: []Arg{arg(true)}}, "v"},
-		{Call{Fn: "nth_value", Args: []Arg{arg(3), arg(true)}}, "v"},
-		{Call{Fn: "sum"}, "v"}, {Call{Fn: "sum"}, "vf"}, {Call{Fn: "avg"}, "v"}, {Call{Fn: "count"}, "v"},
-		{Call{Fn: "count"}, "vs"}, {Call{Fn: "min"}, "vs"}, {Call{Fn: "max"}, "vf"}, {Call{Fn: "min"}, "v"},
+		{transforms.Call{Fn: "row_number"}, "v"}, {transforms.Call{Fn: "rank"}, "v"}, {transforms.Call{Fn: "dense_rank"}, "v"},
+		{transforms.Call{Fn: "percent_rank"}, "v"}, {transforms.Call{Fn: "cume_dist"}, "v"},
+		{transforms.Call{Fn: "ntile", Args: []transforms.Arg{arg(4)}}, "v"},
+		{transforms.Call{Fn: "lag"}, "v"}, {transforms.Call{Fn: "lead"}, "vs"},
+		{transforms.Call{Fn: "lag", Args: []transforms.Arg{arg(3), arg(7)}}, "v"},
+		{transforms.Call{Fn: "lead", Args: []transforms.Arg{arg(2), arg("zz")}}, "vs"},
+		{transforms.Call{Fn: "first_value"}, "v"}, {transforms.Call{Fn: "last_value"}, "v"}, {transforms.Call{Fn: "last_value"}, "vs"},
+		{transforms.Call{Fn: "nth_value", Args: []transforms.Arg{arg(2)}}, "vf"},
+		{transforms.Call{Fn: "first_value", Args: []transforms.Arg{arg(true)}}, "v"},
+		{transforms.Call{Fn: "last_value", Args: []transforms.Arg{arg(true)}}, "v"},
+		{transforms.Call{Fn: "nth_value", Args: []transforms.Arg{arg(3), arg(true)}}, "v"},
+		{transforms.Call{Fn: "sum"}, "v"}, {transforms.Call{Fn: "sum"}, "vf"}, {transforms.Call{Fn: "avg"}, "v"}, {transforms.Call{Fn: "count"}, "v"},
+		{transforms.Call{Fn: "count"}, "vs"}, {transforms.Call{Fn: "min"}, "vs"}, {transforms.Call{Fn: "max"}, "vf"}, {transforms.Call{Fn: "min"}, "v"},
 	}
 	cheap := []fc{ // no per-row frame scan in the reference
-		{Call{Fn: "row_number"}, "v"}, {Call{Fn: "rank"}, "v"}, {Call{Fn: "lag"}, "v"},
-		{Call{Fn: "ntile", Args: []Arg{arg(3)}}, "v"}, {Call{Fn: "percent_rank"}, "v"},
+		{transforms.Call{Fn: "row_number"}, "v"}, {transforms.Call{Fn: "rank"}, "v"}, {transforms.Call{Fn: "lag"}, "v"},
+		{transforms.Call{Fn: "ntile", Args: []transforms.Arg{arg(3)}}, "v"}, {transforms.Call{Fn: "percent_rank"}, "v"},
 	}
-	run := func(f *frame.Frame, index map[string]int, parts []string, orders []WindowOrder, fns []fc) {
-		w := Window{PartitionBy: parts, OrderBy: orders}
+	run := func(f *frame.Frame, index map[string]int, parts []string, orders []Order, fns []fc) {
+		w := Spec{PartitionBy: parts, OrderBy: orders}
 		for _, c := range fns {
-			if orders == nil && !windowAggregate(c.call.Fn) {
+			if orders == nil && !transforms.WindowAggregate(c.call.Fn) {
 				continue
 			}
 			label := fmt.Sprintf("n=%d %s(%s) part=%v order=%v", f.NumRows(), c.call.Fn, c.owner, parts, orders)
-			got, err := ComputeWindow(c.call, w, index[c.owner], f, index)
+			got, err := Compute(c.call, w, index[c.owner], f, index)
 			if err != nil {
 				t.Fatalf("%s: %v", label, err)
 			}
 			sameValues(t, label, got, refWindow(c.call, w, index[c.owner], f, index))
 		}
 	}
-	orderSets := [][]WindowOrder{
+	orderSets := [][]Order{
 		{{Column: "oi", Desc: true}},
 		{{Column: "of"}},
 		{{Column: "ot", Desc: true}, {Column: "oi"}},
@@ -333,7 +335,7 @@ func TestVectorisedWindowMatchesReference(t *testing.T) {
 	// Large enough for the radix sort (groups of 2048+), the multi-range
 	// scatter (32768+ rows) and the parallel chunks.
 	f, index = randomWindowFrame(40000, 2)
-	for _, orders := range []([]WindowOrder){orderSets[0], orderSets[2], orderSets[3]} {
+	for _, orders := range []([]Order){orderSets[0], orderSets[2], orderSets[3]} {
 		run(f, index, []string{"ks"}, orders, []fc{all[0], all[11], all[17]})
 		run(f, index, nil, orders, cheap[:3])
 	}

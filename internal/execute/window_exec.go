@@ -9,6 +9,7 @@ import (
 	"github.com/xogtatech/artio-etl/internal/frame"
 	"github.com/xogtatech/artio-etl/internal/predicate"
 	"github.com/xogtatech/artio-etl/internal/transforms"
+	"github.com/xogtatech/artio-etl/internal/window"
 )
 
 // windowColumns computes the block's window columns over the whole frame and
@@ -58,12 +59,12 @@ func (p *Projection) WindowBatches(in *frame.Frame, chunkRows int) (frame.Stream
 // returns the extended schema (the frame's fields then one per window
 // column), the kept position to extended position map, and the answers in
 // chunks of chunkRows rows (nil when the block has no window column).
-func (p *Projection) windowChunks(in *frame.Frame, chunkRows int) ([]frame.Field, map[int]int, *transforms.WindowChunks, error) {
+func (p *Projection) windowChunks(in *frame.Frame, chunkRows int) ([]frame.Field, map[int]int, *window.Chunks, error) {
 	fields, at, calls := p.windowCalls(in.Fields)
 	if len(calls) == 0 {
 		return fields, at, nil, nil
 	}
-	wc, err := transforms.ComputeWindowColumnsChunked(calls, in, p.Index, chunkRows)
+	wc, err := window.ComputeColumnsChunked(calls, in, p.Index, chunkRows)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -80,7 +81,7 @@ func (p *Projection) windowChunks(in *frame.Frame, chunkRows int) ([]frame.Field
 // order, where the partitions' evaluation is spread over the cores.
 //
 // A block free of its input order is not thereby bound to the other one: it
-// takes whichever form moves less (transforms.OrderedMovesLess), which for a
+// takes whichever form moves less (window.OrderedMovesLess), which for a
 // block with a ranking or two is the input-ordered form it would have taken
 // anyway. WindowOrderedWhen is that choice; ARTIO_WINDOW_ORDERED=always or
 // never takes it away, for a measurement or a test of one form.
@@ -95,7 +96,7 @@ var (
 // partitions, in the window's order, with their window answers, built when
 // asked for and by whoever asks (so the pieces are built concurrently). ok is
 // false when the block cannot be answered that way (see
-// transforms.ComputeWindowOrdered) or is cheaper answered the other way, and
+// window.ComputeOrdered) or is cheaper answered the other way, and
 // the caller keeps windowBatches.
 func (p *Projection) WindowOrdered(in *frame.Frame, pieceRows int) (
 	piece func(c int) (*frame.Frame, error), pieces int, at map[int]int, ok bool, err error,
@@ -109,11 +110,11 @@ func (p *Projection) WindowOrdered(in *frame.Frame, pieceRows int) (
 	case "never":
 		return nil, 0, nil, false, nil
 	default:
-		if !transforms.OrderedMovesLess(calls, in) {
+		if !window.OrderedMovesLess(calls, in) {
 			return nil, 0, nil, false, nil
 		}
 	}
-	wo, ok, err := transforms.ComputeWindowOrdered(calls, in, p.Index, pieceRows, windowOrderedMaxPart)
+	wo, ok, err := window.ComputeOrdered(calls, in, p.Index, pieceRows, windowOrderedMaxPart)
 	if err != nil || !ok {
 		return nil, 0, nil, false, err
 	}
@@ -143,7 +144,7 @@ var WindowTopBlocks atomic.Int64
 // reader's filter: "recency <= 3"). Piece c is the kept rows among rows
 // c*chunkRows.. of the frame, in the frame's order, with their numbers: the
 // rows past the bound are never numbered, gathered or projected (see
-// transforms.WindowTop). The conjuncts are still the caller's to apply; only
+// window.Top). The conjuncts are still the caller's to apply; only
 // rows the bound alone discards are missing. ok is false when the block is
 // not of that shape, and the caller computes the windows in full.
 func (p *Projection) WindowTop(in *frame.Frame, conjuncts []*predicate.Expr, chunkRows int) (
@@ -157,7 +158,7 @@ func (p *Projection) WindowTop(in *frame.Frame, conjuncts []*predicate.Expr, chu
 	if len(calls) == 0 || k == 0 {
 		return nil, 0, nil, false, nil
 	}
-	wt, ok, err := transforms.ComputeWindowTop(calls, in, p.Index, k)
+	wt, ok, err := window.ComputeTop(calls, in, p.Index, k)
 	if err != nil || !ok {
 		return nil, 0, nil, false, err
 	}
@@ -228,7 +229,7 @@ func (p *Projection) RowNumberBound(conjuncts []*predicate.Expr, winAt map[int]i
 // given fields: the extended schema (the frame's fields then one per window
 // column), the kept position to extended position map, and the calls in that
 // order (none when the block has no window column).
-func (p *Projection) windowCalls(in []frame.Field) ([]frame.Field, map[int]int, []transforms.WindowCall) {
+func (p *Projection) windowCalls(in []frame.Field) ([]frame.Field, map[int]int, []window.Call) {
 	fields := append([]frame.Field{}, in...)
 	at := map[int]int{}
 	var windows []int
@@ -250,10 +251,10 @@ func (p *Projection) windowCalls(in []frame.Field) ([]frame.Field, map[int]int, 
 	// thread cost. ComputeWindowColumns runs the block's functions that share
 	// a plan in one pass over the partitions. window_wide (5M rows, 12 window
 	// columns): see the commit that introduced it for the measurement.
-	calls := make([]transforms.WindowCall, len(windows))
+	calls := make([]window.Call, len(windows))
 	for k, i := range windows {
 		c := p.Kept[i]
-		calls[k] = transforms.WindowCall{
+		calls[k] = window.Call{
 			Call: transforms.Call{
 				Fn:   c.Transform.Fn,
 				Args: literalArgs(c.Transform.Args),

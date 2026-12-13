@@ -12,6 +12,7 @@ import (
 	"github.com/xogtatech/artio-etl/internal/predicate"
 	"github.com/xogtatech/artio-etl/internal/sources"
 	"github.com/xogtatech/artio-etl/internal/transforms"
+	"github.com/xogtatech/artio-etl/internal/window"
 )
 
 // TwoPassBlocks counts the window blocks read twice, for the tests that need
@@ -246,7 +247,7 @@ func TwoPassWindow(
 
 	winFields := []frame.Field{}
 	winAt := map[int]int{} // kept position -> index among the window columns
-	var calls []transforms.WindowCall
+	var calls []window.Call
 	for i, c := range p.Kept {
 		if c.Transform == nil || c.Transform.Window == nil {
 			continue
@@ -259,7 +260,7 @@ func TwoPassWindow(
 		f := p.Fields[i]
 		f.Name = fmt.Sprintf("\x00window:%d", i)
 		winFields = append(winFields, f)
-		calls = append(calls, transforms.WindowCall{
+		calls = append(calls, window.Call{
 			Call: transforms.Call{
 				Fn:   c.Transform.Fn,
 				Args: literalArgs(c.Transform.Args),
@@ -277,7 +278,7 @@ func TwoPassWindow(
 	var top []int32
 	topped := false
 	if k := p.RowNumberBound(early, winAt); k > 0 && WindowTopWhen != "never" {
-		wt, ok, err := transforms.ComputeWindowTop(calls, nf, callIndex, k)
+		wt, ok, err := window.ComputeTop(calls, nf, callIndex, k)
 		if err != nil {
 			return nil, false, err
 		}
@@ -289,7 +290,7 @@ func TwoPassWindow(
 	}
 	if !topped {
 		for _, wc := range calls {
-			out, err := transforms.ComputeWindowColumn(wc.Call, wc.Window, wc.OwnerIdx, nf, callIndex, wc.Field)
+			out, err := window.ComputeColumn(wc.Call, wc.Window, wc.OwnerIdx, nf, callIndex, wc.Field)
 			if err != nil {
 				return nil, false, err
 			}

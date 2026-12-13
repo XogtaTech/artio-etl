@@ -1,4 +1,4 @@
-package transforms
+package window
 
 import (
 	"encoding/json"
@@ -6,6 +6,8 @@ import (
 	"math"
 	"os"
 	"testing"
+
+	"github.com/xogtatech/artio-etl/internal/transforms"
 
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
@@ -72,15 +74,15 @@ func TestWindowMatchesSparkOracle(t *testing.T) {
 			}
 		}
 		for ci, c := range doc.Cases {
-			w := Window{PartitionBy: c.Part}
+			w := Spec{PartitionBy: c.Part}
 			for _, o := range c.Order {
-				w.OrderBy = append(w.OrderBy, WindowOrder{Column: o[0].(string), Desc: o[1].(bool)})
+				w.OrderBy = append(w.OrderBy, Order{Column: o[0].(string), Desc: o[1].(bool)})
 			}
-			call := Call{Fn: c.Fn}
+			call := transforms.Call{Fn: c.Fn}
 			for _, a := range c.Args {
-				call.Args = append(call.Args, Arg{Kind: ArgLiteral, Value: a})
+				call.Args = append(call.Args, transforms.Arg{Kind: transforms.ArgLiteral, Value: a})
 			}
-			got, err := ComputeWindow(call, w, index[c.Owner], f, index)
+			got, err := Compute(call, w, index[c.Owner], f, index)
 			if err != nil {
 				t.Fatalf("dataset %d %s: %v", di, c.SQL, err)
 			}

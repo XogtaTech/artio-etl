@@ -4,18 +4,19 @@ import (
 	"github.com/xogtatech/artio-etl/internal/aggregate"
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/transforms"
+	"github.com/xogtatech/artio-etl/internal/window"
 )
 
 // windowOf converts the contract's declared OVER clause into the transform
 // package's own shape — the two are kept separate so the filter evaluator can
 // use window ordering without importing the document schema.
-func windowOf(w *contract.Window) transforms.Window {
+func windowOf(w *contract.Window) window.Spec {
 	if w == nil {
-		return transforms.Window{}
+		return window.Spec{}
 	}
-	out := transforms.Window{PartitionBy: w.PartitionBy}
+	out := window.Spec{PartitionBy: w.PartitionBy}
 	for _, o := range w.OrderBy {
-		out.OrderBy = append(out.OrderBy, transforms.WindowOrder{Column: o.Column, Desc: o.Desc})
+		out.OrderBy = append(out.OrderBy, window.Order{Column: o.Column, Desc: o.Desc})
 	}
 	return out
 }

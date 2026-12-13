@@ -1,9 +1,11 @@
-package transforms
+package window
 
 import (
 	"math/rand"
 	"sync"
 	"testing"
+
+	"github.com/xogtatech/artio-etl/internal/transforms"
 
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
@@ -48,16 +50,16 @@ func orderedFrame(n, groups int) (*frame.Frame, map[string]int) {
 func TestComputeWindowOrderedMatchesInputOrdered(t *testing.T) {
 	const n = 5000
 	f, index := orderedFrame(n, 300)
-	w := Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o"}}}
+	w := Spec{PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "o"}}}
 	calls := append(fuseCalls(w, 2, 3),
-		WindowCall{Call: Call{Fn: "sum"}, Window: w, OwnerIdx: 2, Field: frame.Field{Kind: frame.KindInt}},
-		WindowCall{Call: Call{Fn: "count"}, Window: w, OwnerIdx: 2, Field: frame.Field{Kind: frame.KindInt}})
-	want, err := ComputeWindowColumns(calls, f, index)
+		Call{Call: transforms.Call{Fn: "sum"}, Window: w, OwnerIdx: 2, Field: frame.Field{Kind: frame.KindInt}},
+		Call{Call: transforms.Call{Fn: "count"}, Window: w, OwnerIdx: 2, Field: frame.Field{Kind: frame.KindInt}})
+	want, err := ComputeColumns(calls, f, index)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, pieceRows := range []int{1, 64, 1000, n * 2} {
-		wo, ok, err := ComputeWindowOrdered(calls, f, index, pieceRows, 1<<20)
+		wo, ok, err := ComputeOrdered(calls, f, index, pieceRows, 1<<20)
 		if err != nil || !ok {
 			t.Fatalf("pieceRows %d: ok %v, err %v", pieceRows, ok, err)
 		}
@@ -132,26 +134,26 @@ func TestComputeWindowOrderedMatchesInputOrdered(t *testing.T) {
 // the input-ordered form.
 func TestComputeWindowOrderedDeclines(t *testing.T) {
 	f, index := orderedFrame(2000, 10)
-	asc := Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o"}}}
-	desc := Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o", Desc: true}}}
-	rn := func(w Window) WindowCall {
-		return WindowCall{Call: Call{Fn: "row_number"}, Window: w, OwnerIdx: 2, Field: frame.Field{Kind: frame.KindInt}}
+	asc := Spec{PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "o"}}}
+	desc := Spec{PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "o", Desc: true}}}
+	rn := func(w Spec) Call {
+		return Call{Call: transforms.Call{Fn: "row_number"}, Window: w, OwnerIdx: 2, Field: frame.Field{Kind: frame.KindInt}}
 	}
-	if _, ok, err := ComputeWindowOrdered([]WindowCall{rn(asc), rn(desc)}, f, index, 100, 1<<20); ok || err != nil {
+	if _, ok, err := ComputeOrdered([]Call{rn(asc), rn(desc)}, f, index, 100, 1<<20); ok || err != nil {
 		t.Fatalf("two clauses: ok %v, err %v", ok, err)
 	}
-	if _, ok, err := ComputeWindowOrdered([]WindowCall{rn(asc)}, f, index, 100, 50); ok || err != nil {
+	if _, ok, err := ComputeOrdered([]Call{rn(asc)}, f, index, 100, 50); ok || err != nil {
 		t.Fatalf("a partition past the bound: ok %v, err %v", ok, err)
 	}
-	if _, ok, err := ComputeWindowOrdered([]WindowCall{rn(asc)}, f, index, 100, 1<<20); !ok || err != nil {
+	if _, ok, err := ComputeOrdered([]Call{rn(asc)}, f, index, 100, 1<<20); !ok || err != nil {
 		t.Fatalf("one clause: ok %v, err %v", ok, err)
 	}
 	empty := frame.New(f.Fields)
-	if _, ok, err := ComputeWindowOrdered([]WindowCall{rn(asc)}, empty, index, 100, 1<<20); ok || err != nil {
+	if _, ok, err := ComputeOrdered([]Call{rn(asc)}, empty, index, 100, 1<<20); ok || err != nil {
 		t.Fatalf("empty frame: ok %v, err %v", ok, err)
 	}
-	bad := rn(Window{PartitionBy: []string{"nope"}, OrderBy: []WindowOrder{{Column: "o"}}})
-	if _, _, err := ComputeWindowOrdered([]WindowCall{bad}, f, index, 100, 1<<20); err == nil {
+	bad := rn(Spec{PartitionBy: []string{"nope"}, OrderBy: []Order{{Column: "o"}}})
+	if _, _, err := ComputeOrdered([]Call{bad}, f, index, 100, 1<<20); err == nil {
 		t.Fatal("an unknown partition column is an error")
 	}
 }
@@ -161,12 +163,12 @@ func TestComputeWindowOrderedDeclines(t *testing.T) {
 // function its index and the value it fetches, an aggregate eight.
 func TestOrderedMovesLess(t *testing.T) {
 	f, _ := orderedFrame(2000, 50) // five bigint columns and a one-letter string: 57 bytes a row
-	w := Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o"}}}
-	mk := func(fn string, owner int) WindowCall {
-		return WindowCall{Call: Call{Fn: fn}, Window: w, OwnerIdx: owner}
+	w := Spec{PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "o"}}}
+	mk := func(fn string, owner int) Call {
+		return Call{Call: transforms.Call{Fn: fn}, Window: w, OwnerIdx: owner}
 	}
-	repeat := func(c WindowCall, n int) []WindowCall {
-		out := make([]WindowCall, n)
+	repeat := func(c Call, n int) []Call {
+		out := make([]Call, n)
 		for i := range out {
 			out[i] = c
 		}
@@ -174,7 +176,7 @@ func TestOrderedMovesLess(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name  string
-		calls []WindowCall
+		calls []Call
 		want  bool
 	}{
 		{"one ranking", repeat(mk("row_number", 2), 1), false},

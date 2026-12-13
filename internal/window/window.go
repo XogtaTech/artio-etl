@@ -1,4 +1,4 @@
-package transforms
+package window
 
 // The window functions: row_number, rank, dense_rank, percent_rank,
 // cume_dist, ntile, lag, lead, nth_value, first_value, last_value, and the
@@ -32,8 +32,9 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"strings"
 	"sync"
+
+	"github.com/xogtatech/artio-etl/internal/transforms"
 
 	"github.com/xogtatech/artio-etl/internal/frame"
 	"github.com/xogtatech/artio-etl/internal/memory"
@@ -43,13 +44,13 @@ import (
 // separate from the contract's declaration of one: importing the contract
 // here would make every filter expression depend on the document schema,
 // and a cycle with it.
-type Window struct {
+type Spec struct {
 	PartitionBy []string
-	OrderBy     []WindowOrder
+	OrderBy     []Order
 }
 
-// WindowOrder orders one column inside a partition.
-type WindowOrder struct {
+// Order orders one column inside a partition.
+type Order struct {
 	Column string
 	Desc   bool
 }
@@ -58,96 +59,23 @@ type WindowOrder struct {
 // (see fusedPass).
 var windowDirect = os.Getenv("ARTIO_WINDOW_DIRECT") == "1"
 
-// windowNames are the registered window functions.
-//
-// They live in a list rather than a switch so that something can enumerate
-// them. internal/envelope states how many operations this engine supports and
-// checks that claim against the registries; a set that can only be asked about
-// one name at a time cannot be counted, and an engine that cannot count its
-// own operations cannot honestly declare them.
-var windowNames = []string{
-	"row_number", "rank", "dense_rank", "percent_rank", "cume_dist",
-	"ntile", "lag", "lead", "nth_value", "first_value", "last_value",
-	"sum", "avg", "count", "min", "max",
-}
-
-// windowAggregate reports whether fn is an aggregate evaluated over a window,
-// the one family that may run without an ORDER BY.
-func windowAggregate(fn string) bool {
-	switch fn {
-	case "sum", "avg", "count", "min", "max":
-		return true
-	}
-	return false
-}
-
-// windowNavigation is true for the functions that answer with another row's
-// value: the answer is held as that row's index and fetched when wanted.
-func windowNavigation(fn string) bool {
-	switch fn {
-	case "lag", "lead", "first_value", "last_value", "nth_value":
-		return true
-	}
-	return false
-}
-
-// WindowNames lists the registered window functions.
-func WindowNames() []string {
-	out := make([]string, len(windowNames))
-	copy(out, windowNames)
-
-	return out
-}
-
-// WindowKnown reports whether fn is one of the registered window functions.
-func WindowKnown(fn string) bool {
-	for _, name := range windowNames {
-		if name == fn {
-			return true
-		}
-	}
-
-	return false
-}
-
-// WindowResultKind is the type a window function produces. The navigational
-// three carry their input column's kind; the ranking family produce numbers.
-func WindowResultKind(fn string, input frame.Kind) frame.Kind {
-	switch fn {
-	case "row_number", "rank", "dense_rank", "ntile":
-		return frame.KindInt
-	case "percent_rank", "cume_dist", "avg":
-		return frame.KindFloat
-	case "count":
-		return frame.KindInt
-	case "sum":
-		// Spark: integral sums are bigint, everything else is taken as double.
-		if input == frame.KindInt {
-			return frame.KindInt
-		}
-		return frame.KindFloat
-	default:
-		return input
-	}
-}
-
 type windowOrderCol struct {
 	idx  int
 	desc bool
 }
 
-// ComputeWindow evaluates call under its OVER clause across the whole frame,
+// Compute evaluates call under its OVER clause across the whole frame,
 // returning one value per row in the frame's own order. It is the cell-at-a-time
-// view of ComputeWindowColumn, kept for callers that want values.
-func ComputeWindow(
-	call Call, w Window, ownerIdx int,
+// view of ComputeColumn, kept for callers that want values.
+func Compute(
+	call transforms.Call, w Spec, ownerIdx int,
 	in *frame.Frame, index map[string]int,
 ) ([]frame.Value, error) {
-	field := frame.Field{Kind: WindowResultKind(call.Fn, in.Col(ownerIdx).Kind())}
+	field := frame.Field{Kind: transforms.WindowResultKind(call.Fn, in.Col(ownerIdx).Kind())}
 	if field.Kind == in.Col(ownerIdx).Kind() && in.Fields != nil {
 		field = in.Fields[ownerIdx]
 	}
-	col, err := ComputeWindowColumn(call, w, ownerIdx, in, index, field)
+	col, err := ComputeColumn(call, w, ownerIdx, in, index, field)
 	if err != nil {
 		return nil, err
 	}
@@ -158,37 +86,37 @@ func ComputeWindow(
 	return out, nil
 }
 
-// ComputeWindowColumn evaluates call under its OVER clause across the whole
+// ComputeColumn evaluates call under its OVER clause across the whole
 // frame and returns the answer as a column of the given field's type.
 //
 // ownerIdx positions the owning column; index maps column names to positions,
 // exactly as the per-row Apply takes them, so column arguments resolve the
 // same way both paths go. The sort is shared between the calls of one block
 // that name the same frame and OVER clause.
-func ComputeWindowColumn(
-	call Call, w Window, ownerIdx int,
+func ComputeColumn(
+	call transforms.Call, w Spec, ownerIdx int,
 	in *frame.Frame, index map[string]int, field frame.Field,
 ) (*frame.Column, error) {
-	cols, err := ComputeWindowColumns(
-		[]WindowCall{{Call: call, Window: w, OwnerIdx: ownerIdx, Field: field}}, in, index)
+	cols, err := ComputeColumns(
+		[]Call{{Call: call, Window: w, OwnerIdx: ownerIdx, Field: field}}, in, index)
 	if err != nil {
 		return nil, err
 	}
 	return cols[0], nil
 }
 
-// WindowCall is one window column to evaluate: the call, its OVER clause, the
+// Call is one window column to evaluate: the call, its OVER clause, the
 // owning column's position and the field of the answer.
-type WindowCall struct {
-	Call     Call
-	Window   Window
+type Call struct {
+	Call     transforms.Call
+	Window   Spec
 	OwnerIdx int
 	Field    frame.Field
 }
 
-// winTask is a validated WindowCall with its plan resolved.
+// winTask is a validated Call with its plan resolved.
 type winTask struct {
-	call  Call
+	call  transforms.Call
 	wa    winArgs
 	owner *frame.Column
 	field frame.Field
@@ -203,30 +131,30 @@ type winTask struct {
 	agg  *frame.Column // an aggregate's whole answer, built on first use
 }
 
-// ComputeWindowColumns evaluates every call over the frame and returns the
+// ComputeColumns evaluates every call over the frame and returns the
 // answers in call order. Calls that share a plan (same partitionBy and
 // orderBy) are evaluated in one pass over its partitions: per partition each
 // ranking function and each navigation function's index computation run back
 // to back, so perm, starts and peer are read once per row and the outputs are
 // written together instead of one scatter pass per column. Aggregates over a
 // window keep their own pass. Every answer is bit-identical to what
-// ComputeWindowColumn gives the call alone.
-func ComputeWindowColumns(
-	calls []WindowCall, in *frame.Frame, index map[string]int,
+// ComputeColumn gives the call alone.
+func ComputeColumns(
+	calls []Call, in *frame.Frame, index map[string]int,
 ) ([]*frame.Column, error) {
-	wc, err := ComputeWindowColumnsChunked(calls, in, index, 0)
+	wc, err := ComputeColumnsChunked(calls, in, index, 0)
 	if err != nil {
 		return nil, err
 	}
 	return wc.Get(0)
 }
 
-// WindowChunks holds a block's window answers computed over the whole frame,
+// Chunks holds a block's window answers computed over the whole frame,
 // handed out a chunk of rows at a time: Get(c) builds the answer columns of
 // chunk c (calls in order) and lets go of what it was built from, so a caller
 // that streams the frame a chunk at a time holds the answers of the chunks
 // still to come and nothing of the ones written.
-type WindowChunks struct {
+type Chunks struct {
 	N         int
 	ChunkRows int
 	Chunks    int
@@ -236,12 +164,12 @@ type WindowChunks struct {
 	empty     bool
 }
 
-// ComputeWindowColumnsChunked is ComputeWindowColumns with the answers cut
+// ComputeColumnsChunked is ComputeColumns with the answers cut
 // into chunks of chunkRows rows of the frame (0: one chunk, the whole). Only
 // the plan and the fused pass run here; a chunk's columns are built by Get.
-func ComputeWindowColumnsChunked(
-	calls []WindowCall, in *frame.Frame, index map[string]int, chunkRows int,
-) (*WindowChunks, error) {
+func ComputeColumnsChunked(
+	calls []Call, in *frame.Frame, index map[string]int, chunkRows int,
+) (*Chunks, error) {
 	n := in.NumRows()
 	shift, _, nchunks := chunkShift(n, chunkRows)
 	// The chunk is a power of two of rows (chunkShift rounds up); the caller
@@ -257,7 +185,7 @@ func ComputeWindowColumnsChunked(
 	if err != nil {
 		return nil, err
 	}
-	wc := &WindowChunks{N: n, ChunkRows: chunkRows, Chunks: nchunks, tasks: tasks, in: in}
+	wc := &Chunks{N: n, ChunkRows: chunkRows, Chunks: nchunks, tasks: tasks, in: in}
 	if n == 0 {
 		wc.empty = true
 		return wc, nil
@@ -272,17 +200,17 @@ func ComputeWindowColumnsChunked(
 // resolveWindowCalls validates the calls against the frame and resolves each
 // one's plan through planOf (not asked for an empty frame, which has none).
 func resolveWindowCalls(
-	calls []WindowCall, in *frame.Frame, index map[string]int,
+	calls []Call, in *frame.Frame, index map[string]int,
 	planOf func(partIdx []int, order []windowOrderCol) *winPlan,
 ) ([]winTask, error) {
 	n := in.NumRows()
 	tasks := make([]winTask, len(calls))
 	for k, wc := range calls {
 		call, w := wc.Call, wc.Window
-		if !WindowKnown(call.Fn) {
+		if !transforms.WindowKnown(call.Fn) {
 			return nil, fmt.Errorf("UNKNOWN_TRANSFORM: %q is not a window function", call.Fn)
 		}
-		if len(w.OrderBy) == 0 && !windowAggregate(call.Fn) {
+		if len(w.OrderBy) == 0 && !transforms.WindowAggregate(call.Fn) {
 			return nil, fmt.Errorf(
 				"WINDOW_INVALID: %s requires an orderBy; every window function answers a question about position", call.Fn)
 		}
@@ -331,10 +259,10 @@ func evaluateWindowTasks(tasks []winTask, n, chunkRows, workers int, reclaim boo
 	var order []*winPlan
 	for k := range tasks {
 		t := &tasks[k]
-		if windowAggregate(t.call.Fn) {
+		if transforms.WindowAggregate(t.call.Fn) {
 			continue
 		}
-		t.nav = windowNavigation(t.call.Fn)
+		t.nav = transforms.WindowNavigation(t.call.Fn)
 		if t.nav {
 			t.ot = lower(t.owner, n)
 		}
@@ -360,7 +288,7 @@ func evaluateWindowTasks(tasks []winTask, n, chunkRows, workers int, reclaim boo
 	// are views of that answer.
 	for k := range tasks {
 		t := &tasks[k]
-		if !windowAggregate(t.call.Fn) {
+		if !transforms.WindowAggregate(t.call.Fn) {
 			continue
 		}
 		ot := lower(t.owner, n)
@@ -379,7 +307,7 @@ func evaluateWindowTasks(tasks []winTask, n, chunkRows, workers int, reclaim boo
 // Get builds chunk c's answer columns, one per call, and lets go of the
 // chunk's working data. Each chunk is built once; the gathers and conversions
 // run on the pool.
-func (wc *WindowChunks) Get(c int) ([]*frame.Column, error) {
+func (wc *Chunks) Get(c int) ([]*frame.Column, error) {
 	cols := make([]*frame.Column, len(wc.tasks))
 	if wc.empty {
 		for k := range wc.tasks {
@@ -574,7 +502,7 @@ func splitChunked[T int32 | int64](buf *chunked[T], width, workers int) [][][]T 
 func (t *winTask) finishChunk(in *frame.Frame, c, lo, hi, workers int) (*frame.Column, error) {
 	var col *frame.Column
 	switch {
-	case windowAggregate(t.call.Fn):
+	case transforms.WindowAggregate(t.call.Fn):
 		whole := frame.NewFromColumns([]frame.Field{{Name: "a", Kind: t.agg.Kind()}}, []*frame.Column{t.agg})
 		col = whole.Slice(lo, hi).Col(0)
 	case t.nav:
@@ -601,43 +529,4 @@ func asField(col *frame.Column, f frame.Field) *frame.Column {
 		out.Append(col.At(r))
 	}
 	return out
-}
-
-// compareValues orders two non-null values of any kind: numerics numerically,
-// times chronologically, booleans false-before-true, everything else as text.
-// Nulls count as larger than any value here, which suits the collection
-// functions that share this; the window orders nulls smallest through
-// windowCompare, Spark's default for a window's ORDER BY.
-func compareValues(a, b frame.Value) int {
-	if a.Null && b.Null {
-		return 0
-	}
-	if a.Null {
-		return 1
-	}
-	if b.Null {
-		return -1
-	}
-	af, aok := a.AsFloat()
-	bf, bok := b.AsFloat()
-	if aok && bok && a.Kind != frame.KindString && b.Kind != frame.KindString {
-		switch {
-		case af < bf:
-			return -1
-		case af > bf:
-			return 1
-		}
-		return 0
-	}
-	if a.Kind == frame.KindDate || a.Kind == frame.KindTimestamp {
-		as, bs := a.T.UnixNano(), b.T.UnixNano()
-		switch {
-		case as < bs:
-			return -1
-		case as > bs:
-			return 1
-		}
-		return 0
-	}
-	return strings.Compare(a.String(), b.String())
 }

@@ -1,4 +1,4 @@
-package transforms
+package window
 
 import (
 	"slices"
@@ -8,7 +8,7 @@ import (
 	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
-// WindowTop is a block's window answers when every one of them is row_number
+// Top is a block's window answers when every one of them is row_number
 // over one OVER clause and whoever reads the block keeps only the rows
 // numbered 1..k ("the latest three per customer"). The rows past k need no
 // number, only to be known as past it, so no partition is sorted: its rows
@@ -21,7 +21,7 @@ import (
 // full plan gives them (ties on the order columns fall in input order in
 // both), so a caller can take this form or the other and see no difference
 // past the filter.
-type WindowTop struct {
+type Top struct {
 	rank   []uint8 // rank[r] is row r's number when it is at most k, else 0
 	fields []frame.Field
 }
@@ -30,13 +30,13 @@ type WindowTop struct {
 // right tool for a handful of rows and the wrong one for hundreds.
 const windowTopMax = 32
 
-// ComputeWindowTop answers the calls for the rows numbered up to k. It
+// ComputeTop answers the calls for the rows numbered up to k. It
 // answers false, and the caller computes the windows in full, when a call is
 // not row_number, when the calls do not share one OVER clause, when k is out
 // of range, or when the frame is empty.
-func ComputeWindowTop(
-	calls []WindowCall, in *frame.Frame, index map[string]int, k int,
-) (*WindowTop, bool, error) {
+func ComputeTop(
+	calls []Call, in *frame.Frame, index map[string]int, k int,
+) (*Top, bool, error) {
 	n := in.NumRows()
 	if n == 0 || len(calls) == 0 || k < 1 || k > windowTopMax {
 		return nil, false, nil
@@ -66,7 +66,7 @@ func ComputeWindowTop(
 	if !same {
 		return nil, false, nil
 	}
-	wt := &WindowTop{rank: topRanks(in, partIdx, order, k, windowWorkers())}
+	wt := &Top{rank: topRanks(in, partIdx, order, k, windowWorkers())}
 	for _, wc := range calls {
 		wt.fields = append(wt.fields, wc.Field)
 	}
@@ -77,7 +77,7 @@ func ComputeWindowTop(
 
 // Select answers rows lo..hi of the frame: the ones that are kept, ascending,
 // and each call's answer for them.
-func (wt *WindowTop) Select(lo, hi int) ([]int32, []*frame.Column) {
+func (wt *Top) Select(lo, hi int) ([]int32, []*frame.Column) {
 	seg := wt.rank[lo:hi]
 	kept := 0
 	for _, v := range seg {

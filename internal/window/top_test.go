@@ -1,10 +1,12 @@
-package transforms
+package window
 
 import (
 	"fmt"
 	"math"
 	"math/rand"
 	"testing"
+
+	"github.com/xogtatech/artio-etl/internal/transforms"
 
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
@@ -50,18 +52,18 @@ func topFrame(n, groups int) (*frame.Frame, map[string]int) {
 // The bounded form keeps exactly the rows the full plan numbers 1..k, with
 // those numbers, whatever the keys and whichever partition path runs.
 func TestComputeWindowTopMatchesFull(t *testing.T) {
-	windows := map[string]Window{
-		"int key":       {PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o"}}},
-		"int key desc":  {PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o", Desc: true}}},
-		"float order":   {PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "f"}}},
-		"float desc":    {PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "f", Desc: true}}},
-		"float key":     {PartitionBy: []string{"f"}, OrderBy: []WindowOrder{{Column: "o"}}},
-		"text key":      {PartitionBy: []string{"s"}, OrderBy: []WindowOrder{{Column: "o", Desc: true}}},
-		"two keys":      {PartitionBy: []string{"g", "s"}, OrderBy: []WindowOrder{{Column: "o"}}},
-		"two orders":    {PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o", Desc: true}, {Column: "f"}}},
-		"text order":    {PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "s"}}},
-		"one partition": {OrderBy: []WindowOrder{{Column: "o", Desc: true}}},
-		"one, two cols": {OrderBy: []WindowOrder{{Column: "s"}, {Column: "f", Desc: true}}},
+	windows := map[string]Spec{
+		"int key":       {PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "o"}}},
+		"int key desc":  {PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "o", Desc: true}}},
+		"float order":   {PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "f"}}},
+		"float desc":    {PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "f", Desc: true}}},
+		"float key":     {PartitionBy: []string{"f"}, OrderBy: []Order{{Column: "o"}}},
+		"text key":      {PartitionBy: []string{"s"}, OrderBy: []Order{{Column: "o", Desc: true}}},
+		"two keys":      {PartitionBy: []string{"g", "s"}, OrderBy: []Order{{Column: "o"}}},
+		"two orders":    {PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "o", Desc: true}, {Column: "f"}}},
+		"text order":    {PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "s"}}},
+		"one partition": {OrderBy: []Order{{Column: "o", Desc: true}}},
+		"one, two cols": {OrderBy: []Order{{Column: "s"}, {Column: "f", Desc: true}}},
 	}
 	defer func() { fastPartition = true }()
 	for _, size := range []struct{ n, groups int }{{700, 40}, {5000, 300}, {70000, 9000}, {70000, 3}} {
@@ -69,17 +71,17 @@ func TestComputeWindowTopMatchesFull(t *testing.T) {
 		for name, w := range windows {
 			for _, fast := range []bool{true, false} {
 				fastPartition = fast
-				calls := []WindowCall{
-					{Call: Call{Fn: "row_number"}, Window: w, OwnerIdx: 4, Field: frame.Field{Kind: frame.KindInt}},
-					{Call: Call{Fn: "row_number"}, Window: w, OwnerIdx: 4, Field: frame.Field{Kind: frame.KindString}},
+				calls := []Call{
+					{Call: transforms.Call{Fn: "row_number"}, Window: w, OwnerIdx: 4, Field: frame.Field{Kind: frame.KindInt}},
+					{Call: transforms.Call{Fn: "row_number"}, Window: w, OwnerIdx: 4, Field: frame.Field{Kind: frame.KindString}},
 				}
-				want, err := ComputeWindowColumns(calls, f, index)
+				want, err := ComputeColumns(calls, f, index)
 				if err != nil {
 					t.Fatal(err)
 				}
 				for _, k := range []int{1, 2, 3, 7, windowTopMax} {
 					at := fmt.Sprintf("%s, %d rows, fast %v, k %d", name, size.n, fast, k)
-					wt, ok, err := ComputeWindowTop(calls, f, index, k)
+					wt, ok, err := ComputeTop(calls, f, index, k)
 					if err != nil || !ok {
 						t.Fatalf("%s: ok %v, err %v", at, ok, err)
 					}
@@ -127,27 +129,27 @@ func TestComputeWindowTopMatchesFull(t *testing.T) {
 // empty frame. A call the full plan rejects is rejected here too.
 func TestComputeWindowTopDeclines(t *testing.T) {
 	f, index := topFrame(500, 20)
-	w := Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o"}}}
-	other := Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o", Desc: true}}}
-	call := func(fn string, w Window) WindowCall {
-		return WindowCall{Call: Call{Fn: fn}, Window: w, OwnerIdx: 4, Field: frame.Field{Kind: frame.KindInt}}
+	w := Spec{PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "o"}}}
+	other := Spec{PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "o", Desc: true}}}
+	call := func(fn string, w Spec) Call {
+		return Call{Call: transforms.Call{Fn: fn}, Window: w, OwnerIdx: 4, Field: frame.Field{Kind: frame.KindInt}}
 	}
-	declined := func(name string, calls []WindowCall, in *frame.Frame, k int) {
+	declined := func(name string, calls []Call, in *frame.Frame, k int) {
 		t.Helper()
-		if wt, ok, err := ComputeWindowTop(calls, in, index, k); err != nil || ok || wt != nil {
+		if wt, ok, err := ComputeTop(calls, in, index, k); err != nil || ok || wt != nil {
 			t.Errorf("%s: ok %v, err %v", name, ok, err)
 		}
 	}
-	declined("rank", []WindowCall{call("rank", w)}, f, 3)
-	declined("row_number and sum", []WindowCall{call("row_number", w), call("sum", w)}, f, 3)
-	declined("two clauses", []WindowCall{call("row_number", w), call("row_number", other)}, f, 3)
-	declined("k 0", []WindowCall{call("row_number", w)}, f, 0)
-	declined("k past the bound", []WindowCall{call("row_number", w)}, f, windowTopMax+1)
+	declined("rank", []Call{call("rank", w)}, f, 3)
+	declined("row_number and sum", []Call{call("row_number", w), call("sum", w)}, f, 3)
+	declined("two clauses", []Call{call("row_number", w), call("row_number", other)}, f, 3)
+	declined("k 0", []Call{call("row_number", w)}, f, 0)
+	declined("k past the bound", []Call{call("row_number", w)}, f, windowTopMax+1)
 	declined("no calls", nil, f, 3)
-	declined("empty frame", []WindowCall{call("row_number", w)}, frame.New(f.Fields), 3)
+	declined("empty frame", []Call{call("row_number", w)}, frame.New(f.Fields), 3)
 
-	missing := Window{PartitionBy: []string{"nope"}, OrderBy: []WindowOrder{{Column: "o"}}}
-	if _, ok, err := ComputeWindowTop([]WindowCall{call("row_number", missing)}, f, index, 3); err == nil || ok {
+	missing := Spec{PartitionBy: []string{"nope"}, OrderBy: []Order{{Column: "o"}}}
+	if _, ok, err := ComputeTop([]Call{call("row_number", missing)}, f, index, 3); err == nil || ok {
 		t.Errorf("unknown partition column: ok %v, err %v", ok, err)
 	}
 }

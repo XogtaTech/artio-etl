@@ -1,4 +1,4 @@
-package transforms
+package window
 
 import (
 	"math/rand"

@@ -8,6 +8,7 @@ import (
 	"github.com/xogtatech/artio-etl/internal/frame"
 	"github.com/xogtatech/artio-etl/internal/predicate"
 	"github.com/xogtatech/artio-etl/internal/transforms"
+	"github.com/xogtatech/artio-etl/internal/window"
 )
 
 // projection is a block's declared columns, resolved against a schema once so
@@ -109,7 +110,7 @@ func (p *Projection) ApplyWindowed(in *frame.Frame, winAt map[int]int, workers i
 		c := p.Kept[i]
 		src := in.Col(p.Src[i])
 		if c.Transform.Window != nil {
-			out, err := transforms.ComputeWindowColumn(transforms.Call{
+			out, err := window.ComputeColumn(transforms.Call{
 				Fn:   c.Transform.Fn,
 				Args: literalArgs(c.Transform.Args),
 			}, windowOf(c.Transform.Window), p.Src[i], in, p.Index, p.Fields[i])

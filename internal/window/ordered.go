@@ -1,23 +1,24 @@
-package transforms
+package window
 
 import (
 	"github.com/xogtatech/artio-etl/internal/frame"
 	"github.com/xogtatech/artio-etl/internal/memory"
+	"github.com/xogtatech/artio-etl/internal/transforms"
 )
 
-// WindowOrdered is a block's window answers handed out in the plan's order
+// Ordered is a block's window answers handed out in the plan's order
 // instead of the frame's: a piece is a run of whole partitions, its rows
 // gathered out of the frame side by side and its answers computed over those
 // rows alone. Nothing is scattered back to the rows' input positions, so no
 // answer outlives the piece it belongs to: what is held is the frame, the
-// plan and the pieces in flight, where the input-ordered form (WindowChunks)
+// plan and the pieces in flight, where the input-ordered form (Chunks)
 // holds every row's answers until the row's turn comes.
 //
 // The rows come out partition by partition, each partition in its window's
 // order. It is the form for a block that does not ask for its input order to
 // be kept.
-type WindowOrdered struct {
-	calls []WindowCall
+type Ordered struct {
+	calls []Call
 	in    *frame.Frame
 	index map[string]int
 	pl    *winPlan
@@ -25,15 +26,15 @@ type WindowOrdered struct {
 	ident []int32
 }
 
-// ComputeWindowOrdered plans the block's windows over the frame and cuts the
+// ComputeOrdered plans the block's windows over the frame and cuts the
 // plan into pieces of about pieceRows rows. It answers false, and the caller
 // keeps the input-ordered form, when the calls do not share one OVER clause
 // (there is then no one order to emit in), when a partition is larger than
 // maxPartRows (a piece is evaluated on one core and held whole), or when the
 // frame is empty.
-func ComputeWindowOrdered(
-	calls []WindowCall, in *frame.Frame, index map[string]int, pieceRows, maxPartRows int,
-) (*WindowOrdered, bool, error) {
+func ComputeOrdered(
+	calls []Call, in *frame.Frame, index map[string]int, pieceRows, maxPartRows int,
+) (*Ordered, bool, error) {
 	n := in.NumRows()
 	if n == 0 || len(calls) == 0 {
 		return nil, false, nil
@@ -51,7 +52,7 @@ func ComputeWindowOrdered(
 		}
 	}
 	pieceRows = max(pieceRows, 1)
-	wo := &WindowOrdered{calls: calls, in: in, index: index, pl: pl}
+	wo := &Ordered{calls: calls, in: in, index: index, pl: pl}
 	np, p0, widest := pl.parts(), 0, 0
 	for p := 0; p < np; p++ {
 		if int(pl.starts[p+1]-pl.starts[p]) > maxPartRows {
@@ -91,7 +92,7 @@ func ComputeWindowOrdered(
 // faster and 7% smaller; 56 (and a last_value), 5 to 7% faster and 8% smaller;
 // 92 (window_wide's eleven columns), 22% faster and a tenth smaller, a fifth
 // with twelve writers. A tie goes to input order.
-func OrderedMovesLess(calls []WindowCall, in *frame.Frame) bool {
+func OrderedMovesLess(calls []Call, in *frame.Frame) bool {
 	rows := 0
 	for i := 0; i < in.NumCols(); i++ {
 		rows += in.Col(i).MoveBytes()
@@ -99,9 +100,9 @@ func OrderedMovesLess(calls []WindowCall, in *frame.Frame) bool {
 	answers := 0
 	for _, wc := range calls {
 		switch fn := wc.Call.Fn; {
-		case windowNavigation(fn):
+		case transforms.WindowNavigation(fn):
 			answers += 4 + in.Col(wc.OwnerIdx).MoveBytes()
-		case windowAggregate(fn) || !rankingInt32(fn):
+		case transforms.WindowAggregate(fn) || !rankingInt32(fn):
 			answers += 8
 		default:
 			answers += 4
@@ -111,12 +112,12 @@ func OrderedMovesLess(calls []WindowCall, in *frame.Frame) bool {
 }
 
 // Pieces is how many pieces Get answers for.
-func (wo *WindowOrdered) Pieces() int { return len(wo.cuts) }
+func (wo *Ordered) Pieces() int { return len(wo.cuts) }
 
 // Get builds piece c: the frame's columns for the piece's rows, in the plan's
 // order, and the answer columns for those rows, one per call. It runs on the
 // calling goroutine and may be called for different pieces concurrently.
-func (wo *WindowOrdered) Get(c int) (*frame.Frame, []*frame.Column, error) {
+func (wo *Ordered) Get(c int) (*frame.Frame, []*frame.Column, error) {
 	ch, pl := wo.cuts[c], wo.pl
 	lo, hi := int(pl.starts[ch.p0]), int(pl.starts[ch.p1])
 	n := hi - lo

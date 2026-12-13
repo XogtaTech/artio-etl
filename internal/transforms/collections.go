@@ -3,7 +3,7 @@ package transforms
 // The array family, phase 2b: everything here reads and writes list cells
 // through the same three shapes the vertical slice proved — produce a list,
 // read a list, navigate a list. Equality across all of them goes through
-// compareValues, so a null element equals only another null element and
+// CompareValues, so a null element equals only another null element and
 // numbers compare numerically whatever their rendering.
 
 import (
@@ -53,7 +53,7 @@ func init() {
 		}
 		want := args[0].asValue()
 		for _, e := range elems {
-			if compareValues(e, want) == 0 {
+			if CompareValues(e, want) == 0 {
 				return frame.Bool(true), nil
 			}
 		}
@@ -70,7 +70,7 @@ func init() {
 		for _, e := range elems {
 			dup := false
 			for _, kept := range out {
-				if compareValues(e, kept) == 0 {
+				if CompareValues(e, kept) == 0 {
 					dup = true
 					break
 				}
@@ -100,7 +100,7 @@ func init() {
 			}
 			inRight := func(e frame.Value) bool {
 				for _, r := range right {
-					if compareValues(e, r) == 0 {
+					if CompareValues(e, r) == 0 {
 						return true
 					}
 				}
@@ -180,8 +180,8 @@ func init() {
 			return best, nil
 		})
 	}
-	extreme("array_max", func(a, b frame.Value) bool { return compareValues(a, b) > 0 })
-	extreme("array_min", func(a, b frame.Value) bool { return compareValues(a, b) < 0 })
+	extreme("array_max", func(a, b frame.Value) bool { return CompareValues(a, b) > 0 })
+	extreme("array_min", func(a, b frame.Value) bool { return CompareValues(a, b) < 0 })
 
 	// array_position is 1-based; absent answers 0.
 	register("array_position", "array", frame.KindInt, false, func(o frame.Value, args []resolved) (frame.Value, error) {
@@ -194,7 +194,7 @@ func init() {
 		}
 		want := args[0].asValue()
 		for i, e := range elems {
-			if compareValues(e, want) == 0 {
+			if CompareValues(e, want) == 0 {
 				return frame.Int(int64(i + 1)), nil
 			}
 		}
@@ -212,7 +212,7 @@ func init() {
 		want := args[0].asValue()
 		var out []frame.Value
 		for _, e := range elems {
-			if compareValues(e, want) != 0 {
+			if CompareValues(e, want) != 0 {
 				out = append(out, e)
 			}
 		}
@@ -242,7 +242,7 @@ func init() {
 		if !ok {
 			return frame.NullOf(frame.KindList), nil
 		}
-		sort.SliceStable(elems, func(a, b int) bool { return compareValues(elems[a], elems[b]) < 0 })
+		sort.SliceStable(elems, func(a, b int) bool { return CompareValues(elems[a], elems[b]) < 0 })
 		return listValueTyped(elems, elemFieldOf(elems)), nil
 	})
 

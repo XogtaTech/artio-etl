@@ -190,7 +190,7 @@ func init() {
 		})
 	}
 
-	// array_min and array_max answer one element. compareValues puts a null
+	// array_min and array_max answer one element. CompareValues puts a null
 	// after every value, so max over a list holding a null is that null.
 	extreme := func(max bool) func(*kctx) (*frame.Column, bool, error) {
 		return func(k *kctx) (*frame.Column, bool, error) {

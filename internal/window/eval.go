@@ -1,7 +1,9 @@
-package transforms
+package window
 
 import (
 	"fmt"
+
+	"github.com/xogtatech/artio-etl/internal/transforms"
 
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
@@ -34,12 +36,12 @@ const (
 	dfltColumn
 )
 
-func literalInt(call Call, i int) (int, bool, error) {
+func literalInt(call transforms.Call, i int) (int, bool, error) {
 	if len(call.Args) <= i {
 		return 0, false, nil
 	}
 	a := call.Args[i]
-	if a.Kind != ArgLiteral {
+	if a.Kind != transforms.ArgLiteral {
 		return 0, false, fmt.Errorf(
 			"ARGUMENT_TYPE: %s's argument must be a literal, not %q", call.Fn, a.Kind)
 	}
@@ -61,12 +63,12 @@ func literalInt(call Call, i int) (int, bool, error) {
 	}
 }
 
-func literalBool(call Call, i int) (bool, error) {
+func literalBool(call transforms.Call, i int) (bool, error) {
 	if len(call.Args) <= i {
 		return false, nil
 	}
 	a := call.Args[i]
-	if a.Kind != ArgLiteral {
+	if a.Kind != transforms.ArgLiteral {
 		return false, fmt.Errorf(
 			"ARGUMENT_TYPE: %s's ignoreNulls must be a literal, not %q", call.Fn, a.Kind)
 	}
@@ -85,7 +87,7 @@ func literalBool(call Call, i int) (bool, error) {
 		"ARGUMENT_TYPE: %s's ignoreNulls must be true or false, got %v", call.Fn, a.Value)
 }
 
-func parseWinArgs(call Call, index map[string]int) (winArgs, error) {
+func parseWinArgs(call transforms.Call, index map[string]int) (winArgs, error) {
 	var wa winArgs
 	switch call.Fn {
 	case "ntile":
@@ -112,7 +114,7 @@ func parseWinArgs(call Call, index map[string]int) (winArgs, error) {
 		if len(call.Args) >= 2 {
 			a := call.Args[1]
 			switch {
-			case a.Kind == ArgColumn:
+			case a.Kind == transforms.ArgColumn:
 				name, _ := a.Value.(string)
 				j, ok := index[name]
 				if !ok {
@@ -121,7 +123,7 @@ func parseWinArgs(call Call, index map[string]int) (winArgs, error) {
 				wa.dflt, wa.dfltCol = dfltColumn, j
 			case a.Value == nil:
 			default:
-				wa.dflt, wa.dfltVal = dfltLit, resolved{raw: a.Value, lit: true}.asValue()
+				wa.dflt, wa.dfltVal = dfltLit, transforms.LiteralValue(a.Value)
 			}
 		}
 	case "first_value", "last_value", "nth_value":
@@ -167,7 +169,7 @@ func (pl *winPlan) forChunks(workers int, fn func(ch planChunk)) {
 // partEval evaluates one function over one partition of the plan, writing its
 // answers at the input row positions. It is the unit the fused pass composes:
 // ranking and navigate each wrap one partEval in their own pass, and
-// ComputeWindowColumns runs several back to back per partition so that perm,
+// ComputeColumns runs several back to back per partition so that perm,
 // starts and peer are read once while every output is being written.
 //
 // An evaluator writes row r's answer to buf[r*st+of]. Alone, st is 1 and the
@@ -302,7 +304,7 @@ const (
 // last_value is the last peer's value (the column itself when there are no
 // ties), first_value the partition's first, and nth_value(k) the k-th row of
 // the partition if the frame has reached it and null before that.
-func (pl *winPlan) navigateEval(call Call, wa winArgs, owner *tcol, idx *chunkedI32, st, of int) partEval {
+func (pl *winPlan) navigateEval(call transforms.Call, wa winArgs, owner *tcol, idx *chunkedI32, st, of int) partEval {
 	perm, starts := pl.perm, pl.starts
 	oob := int32(idxNull)
 	if wa.dflt != dfltNull {
@@ -412,7 +414,7 @@ func (pl *winPlan) navigateEval(call Call, wa winArgs, owner *tcol, idx *chunked
 
 // navigate builds the index vector for lag, lead, first_value, last_value and
 // nth_value: for every input row, the input row that supplies its answer.
-func (pl *winPlan) navigate(call Call, wa winArgs, owner *tcol, workers int) []int32 {
+func (pl *winPlan) navigate(call transforms.Call, wa winArgs, owner *tcol, workers int) []int32 {
 	idx := newChunkedI32(pl.n, pl.n, 1)
 	ev := pl.navigateEval(call, wa, owner, idx, 1, 0)
 	pl.forChunks(workers, func(ch planChunk) {

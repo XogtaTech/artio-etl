@@ -318,6 +318,13 @@ func (r resolved) asValue() frame.Value {
 	}
 }
 
+// LiteralValue is a declared literal argument as the value a function sees:
+// asValue for a literal, for the window package, which builds its calls
+// outside this one.
+func LiteralValue(raw any) frame.Value {
+	return resolved{raw: raw, lit: true}.asValue()
+}
+
 // Fn is the signature every curated function implements. `owner` is the value of
 // the column the transform is declared on.
 type Fn func(owner frame.Value, args []resolved) (frame.Value, error)
@@ -453,7 +460,7 @@ func notFound(fn string) error {
 
 // Known reports whether fn is runnable at all: a registered scalar function
 // or a window function. The per-row Apply rejects window functions — they
-// need ComputeWindow and a whole partition — so callers that evaluate row by
+// need window.Compute and a whole partition — so callers that evaluate row by
 // row must consult WindowKnown before choosing how to run.
 func Known(name string) bool {
 	_, ok := registry[name]

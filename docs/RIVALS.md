@@ -937,7 +937,7 @@ for the write to set the pace; on the other six it still does nothing.
   regexp it replaced (`_` is one character, not one byte; the escape may
   precede only `%`, `_` or itself, anything else is an error, as Spark's).
   RLIKE and the other predicates run column-wise.
-- *Window* (`internal/transforms/window_plan.go`, `window_sort.go`). One plan
+- *Window* (`internal/window/plan.go`, `sort.go`). One plan
   per OVER clause: a permutation of the frame's rows grouped by partition and
   ordered inside each, the partition boundaries and the peer-group starts, so
   the sort is paid once however many functions the block declares, and runs of
@@ -2101,7 +2101,7 @@ correctness bug on the way.
 customer by recency and its one reader keeps the first three. When a passthrough reader
 bounds row_number from above (`<=`, `<` or `=` against an integer from 1 to 32) and every
 window of the block is row_number over the same clause, the block is now answered for the
-first k rows of each partition alone (`transforms.ComputeWindowTop`): rows past the bound
+first k rows of each partition alone (`window.ComputeTop`): rows past the bound
 are never numbered, gathered or projected. Both forms of a window block take it, the whole
 frame and the two-pass one, with `preserveOrder` on or off; the reader's other filters are
 applied to the kept rows as before. `ARTIO_WINDOW_TOP=never` answers in full. The answers are

@@ -138,7 +138,7 @@ func init() {
 				k, v := m.MapKey(i), m.MapValue(i)
 				replaced := false
 				for j, existing := range keys {
-					if compareValues(existing, k) == 0 {
+					if CompareValues(existing, k) == 0 {
 						vals[j] = v
 						replaced = true
 						break

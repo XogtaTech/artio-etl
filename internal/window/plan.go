@@ -1,4 +1,4 @@
-package transforms
+package window
 
 import (
 	"hash/maphash"
@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"unsafe"
 	"weak"
+
+	"github.com/xogtatech/artio-etl/internal/transforms"
 
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
@@ -168,12 +170,12 @@ func nullCmp(an, bn bool) int {
 	return 1
 }
 
-// windowCompare is compareValues with nulls smallest, for the generic path.
+// windowCompare is transforms.CompareValues with nulls smallest, for the generic path.
 func windowCompare(a, b frame.Value) int {
 	if a.Null || b.Null {
 		return nullCmp(a.Null, b.Null)
 	}
-	return compareValues(a, b)
+	return transforms.CompareValues(a, b)
 }
 
 // ---- ordering --------------------------------------------------------------

@@ -453,5 +453,5 @@ func keyEqual(a, b frame.Value) bool {
 		rb, _ := ratOf(b)
 		return ra != nil && rb != nil && ra.Cmp(rb) == 0
 	}
-	return compareValues(a, b) == 0
+	return CompareValues(a, b) == 0
 }

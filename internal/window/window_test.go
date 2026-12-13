@@ -1,7 +1,9 @@
-package transforms
+package window
 
 import (
 	"testing"
+
+	"github.com/xogtatech/artio-etl/internal/transforms"
 
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
@@ -32,10 +34,10 @@ func windowFixture(t *testing.T) (*frame.Frame, map[string]int) {
 }
 
 func compute(t *testing.T, f *frame.Frame, index map[string]int,
-	fn string, owner string, w Window, args ...Arg,
+	fn string, owner string, w Spec, args ...transforms.Arg,
 ) []frame.Value {
 	t.Helper()
-	vals, err := ComputeWindow(Call{Fn: fn, Args: args}, w, index[owner], f, index)
+	vals, err := Compute(transforms.Call{Fn: fn, Args: args}, w, index[owner], f, index)
 	if err != nil {
 		t.Fatalf("%s: %v", fn, err)
 	}
@@ -53,9 +55,9 @@ func wantInts(vals []frame.Value, want ...int64) bool {
 
 func TestWindowRankingFamilyOverDepartments(t *testing.T) {
 	f, idx := windowFixture(t)
-	w := Window{
+	w := Spec{
 		PartitionBy: []string{"dept"},
-		OrderBy:     []WindowOrder{{Column: "salary", Desc: true}},
+		OrderBy:     []Order{{Column: "salary", Desc: true}},
 	}
 
 	// Engineering holds a tie at the top: alice and carol share rank 1, bob
@@ -94,10 +96,10 @@ func intsOf(vals []frame.Value) []int64 {
 // Five rows into two buckets: three then two, smaller buckets never first.
 func TestNtileSplitsAsEvenlyAsPossible(t *testing.T) {
 	f, idx := windowFixture(t)
-	w := Window{
-		OrderBy: []WindowOrder{{Column: "salary"}},
+	w := Spec{
+		OrderBy: []Order{{Column: "salary"}},
 	}
-	got := compute(t, f, idx, "ntile", "salary", w, lit(2))
+	got := compute(t, f, idx, "ntile", "salary", w, windowLit(2))
 	if !wantInts(got, 2, 1, 2, 1, 1) {
 		t.Errorf("ntile(2) by salary asc = %v, want 2,1,2,1,1", intsOf(got))
 	}
@@ -105,8 +107,8 @@ func TestNtileSplitsAsEvenlyAsPossible(t *testing.T) {
 
 func TestLagAndLeadNavigateWithDefaults(t *testing.T) {
 	f, idx := windowFixture(t)
-	w := Window{
-		OrderBy: []WindowOrder{{Column: "salary"}},
+	w := Spec{
+		OrderBy: []Order{{Column: "salary"}},
 	}
 	// Ascending salary orders the partition erin, dave, bob, alice, carol;
 	// values come back in the frame's own row order, so each row carries its
@@ -120,7 +122,7 @@ func TestLagAndLeadNavigateWithDefaults(t *testing.T) {
 		t.Errorf("lag values = %v %v, want 90, 80", lag[0].I, lag[1].I)
 	}
 
-	lead := compute(t, f, idx, "lead", "salary", w, lit(1), lit(-1))
+	lead := compute(t, f, idx, "lead", "salary", w, windowLit(1), windowLit(-1))
 	if lead[2].I != -1 {
 		t.Errorf("lead past the end with default -1 (carol) = %v, want -1", lead[2].I)
 	}
@@ -131,11 +133,11 @@ func TestLagAndLeadNavigateWithDefaults(t *testing.T) {
 
 func TestNthValueReadsTheOrderedPosition(t *testing.T) {
 	f, idx := windowFixture(t)
-	w := Window{
+	w := Spec{
 		PartitionBy: []string{"dept"},
-		OrderBy:     []WindowOrder{{Column: "salary"}},
+		OrderBy:     []Order{{Column: "salary"}},
 	}
-	got := compute(t, f, idx, "nth_value", "salary", w, lit(2))
+	got := compute(t, f, idx, "nth_value", "salary", w, windowLit(2))
 	// Spark's default frame ends at the last peer of the current row. eng
 	// ordered: bob 90, alice 100, carol 100 → bob's frame holds one row (null),
 	// alice and carol are peers and see both (100); ops: erin 70 sees one row
@@ -149,31 +151,31 @@ func TestWindowValidationIsTypedAndEarly(t *testing.T) {
 	f, idx := windowFixture(t)
 
 	// No orderBy: there is no position to answer from.
-	if _, err := ComputeWindow(Call{Fn: "rank"}, Window{}, idx["salary"], f, idx); err == nil {
+	if _, err := Compute(transforms.Call{Fn: "rank"}, Spec{}, idx["salary"], f, idx); err == nil {
 		t.Error("rank without orderBy must be refused")
 	}
 	// Not a window function at all.
-	if _, err := ComputeWindow(Call{Fn: "upper"}, Window{
-		OrderBy: []WindowOrder{{Column: "salary"}},
+	if _, err := Compute(transforms.Call{Fn: "upper"}, Spec{
+		OrderBy: []Order{{Column: "salary"}},
 	}, idx["salary"], f, idx); err == nil {
 		t.Error("upper under a window must be refused")
 	}
 	// A reference to a column the node does not have.
-	if _, err := ComputeWindow(Call{Fn: "row_number"}, Window{
-		OrderBy: []WindowOrder{{Column: "missing"}},
+	if _, err := Compute(transforms.Call{Fn: "row_number"}, Spec{
+		OrderBy: []Order{{Column: "missing"}},
 	}, idx["salary"], f, idx); err == nil {
 		t.Error("orderBy naming an unknown column must be refused")
 	}
 }
 
 func TestWindowKindsFollowTheFunction(t *testing.T) {
-	if k := WindowResultKind("row_number", frame.KindInt); k != frame.KindInt {
+	if k := transforms.WindowResultKind("row_number", frame.KindInt); k != frame.KindInt {
 		t.Errorf("row_number kind = %v, want int", k)
 	}
-	if k := WindowResultKind("lag", frame.KindDate); k != frame.KindDate {
+	if k := transforms.WindowResultKind("lag", frame.KindDate); k != frame.KindDate {
 		t.Errorf("lag kind = %v, want the input's date", k)
 	}
-	if k := WindowResultKind("cume_dist", frame.KindInt); k != frame.KindFloat {
+	if k := transforms.WindowResultKind("cume_dist", frame.KindInt); k != frame.KindFloat {
 		t.Errorf("cume_dist kind = %v, want float", k)
 	}
 }
@@ -202,8 +204,8 @@ func nullableFixture(t *testing.T) (*frame.Frame, map[string]int) {
 	return f, map[string]int{"g": 0, "o": 1, "v": 2}
 }
 
-func orderedByO() Window {
-	return Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o"}}}
+func orderedByO() Spec {
+	return Spec{PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "o"}}}
 }
 
 // Spark's default frame for an ordered window is RANGE BETWEEN UNBOUNDED
@@ -228,9 +230,9 @@ func TestFirstAndLastValueAnswerOverSparksDefaultFrame(t *testing.T) {
 // Without ignoreNulls a null is a value like any other and is returned as one.
 func TestFirstValueReturnsANullItLandsOn(t *testing.T) {
 	f, idx := nullableFixture(t)
-	got := compute(t, f, idx, "first_value", "v", Window{
+	got := compute(t, f, idx, "first_value", "v", Spec{
 		PartitionBy: []string{"g"},
-		OrderBy:     []WindowOrder{{Column: "o", Desc: true}},
+		OrderBy:     []Order{{Column: "o", Desc: true}},
 	})
 	// k descending: d, c, null, a → first is "d"; partition z is a lone null.
 	if got[0].S != "d" {
@@ -246,10 +248,10 @@ func TestFirstValueReturnsANullItLandsOn(t *testing.T) {
 func TestIgnoreNullsSkipsRatherThanCounts(t *testing.T) {
 	f, idx := nullableFixture(t)
 	// v ordered is a, NULL, c, d. Position 2 is the null; ignoring nulls it is "c".
-	if got := compute(t, f, idx, "nth_value", "v", orderedByO(), lit(2)); !got[0].Null {
+	if got := compute(t, f, idx, "nth_value", "v", orderedByO(), windowLit(2)); !got[0].Null {
 		t.Errorf("nth_value(2) = %q, want NULL", got[0].S)
 	}
-	got := compute(t, f, idx, "nth_value", "v", orderedByO(), lit(2), Arg{Kind: ArgLiteral, Value: true})
+	got := compute(t, f, idx, "nth_value", "v", orderedByO(), windowLit(2), transforms.Arg{Kind: transforms.ArgLiteral, Value: true})
 	// Frames grow with the row: a and the null see one non-null, c and d two.
 	if !got[0].Null || !got[1].Null || got[2].S != "c" || got[3].S != "c" {
 		t.Errorf("nth_value(2, ignoreNulls) = %v %v %v %v, want NULL NULL c c", got[0], got[1], got[2], got[3])
@@ -262,10 +264,10 @@ func TestIgnoreNullsSkipsRatherThanCounts(t *testing.T) {
 
 func TestFirstAndLastValueAreKnownWindowFunctions(t *testing.T) {
 	for _, fn := range []string{"first_value", "last_value"} {
-		if !WindowKnown(fn) {
+		if !transforms.WindowKnown(fn) {
 			t.Errorf("%s is not registered as a window function", fn)
 		}
-		if got := WindowResultKind(fn, frame.KindString); got != frame.KindString {
+		if got := transforms.WindowResultKind(fn, frame.KindString); got != frame.KindString {
 			t.Errorf("%s result kind = %v, want the input's", fn, got)
 		}
 	}
@@ -273,8 +275,8 @@ func TestFirstAndLastValueAreKnownWindowFunctions(t *testing.T) {
 
 func TestIgnoreNullsMustBeABoolean(t *testing.T) {
 	f, idx := nullableFixture(t)
-	_, err := ComputeWindow(
-		Call{Fn: "first_value", Args: []Arg{{Kind: ArgLiteral, Value: "yes"}}},
+	_, err := Compute(
+		transforms.Call{Fn: "first_value", Args: []transforms.Arg{{Kind: transforms.ArgLiteral, Value: "yes"}}},
 		orderedByO(), idx["v"], f, idx)
 	if err == nil {
 		t.Error("first_value with a non-boolean ignoreNulls must be refused")
@@ -302,7 +304,7 @@ func TestIgnoreNullsChangesFirstAndLastAtTheEdges(t *testing.T) {
 		}
 	}
 	idx := map[string]int{"g": 0, "o": 1, "v": 2}
-	yes := Arg{Kind: ArgLiteral, Value: true}
+	yes := transforms.Arg{Kind: transforms.ArgLiteral, Value: true}
 
 	if got := compute(t, f, idx, "first_value", "v", orderedByO()); !got[0].Null {
 		t.Errorf("first_value = %q, want NULL", got[0].S)
@@ -331,7 +333,7 @@ func TestPercentRankAndCumeDistOnASingleRowPartition(t *testing.T) {
 		t.Fatal(err)
 	}
 	idx := map[string]int{"dept": 0, "salary": 1}
-	w := Window{PartitionBy: []string{"dept"}, OrderBy: []WindowOrder{{Column: "salary"}}}
+	w := Spec{PartitionBy: []string{"dept"}, OrderBy: []Order{{Column: "salary"}}}
 
 	if got := compute(t, f, idx, "percent_rank", "salary", w); got[0].F != 0 {
 		t.Errorf("percent_rank of a lone row = %v, want 0", got[0].F)
@@ -345,9 +347,9 @@ func TestPercentRankAndCumeDistOnASingleRowPartition(t *testing.T) {
 // unasserted: ops is dave 80 then erin 70 descending, with no tie.
 func TestPercentRankAndCumeDistOverAnUntiedPartition(t *testing.T) {
 	f, idx := windowFixture(t)
-	w := Window{
+	w := Spec{
 		PartitionBy: []string{"dept"},
-		OrderBy:     []WindowOrder{{Column: "salary", Desc: true}},
+		OrderBy:     []Order{{Column: "salary", Desc: true}},
 	}
 	pr := compute(t, f, idx, "percent_rank", "salary", w)
 	cd := compute(t, f, idx, "cume_dist", "salary", w)
@@ -359,3 +361,6 @@ func TestPercentRankAndCumeDistOverAnUntiedPartition(t *testing.T) {
 		t.Errorf("cume_dist ops = %v,%v, want 0.5,1", cd[3].F, cd[4].F)
 	}
 }
+
+// windowLit is a literal argument, as transforms' own tests write one.
+func windowLit(v any) transforms.Arg { return transforms.Arg{Kind: transforms.ArgLiteral, Value: v} }

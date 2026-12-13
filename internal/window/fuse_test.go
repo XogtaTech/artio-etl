@@ -1,17 +1,19 @@
-package transforms
+package window
 
 import (
 	"math/rand"
 	"sync"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/transforms"
+
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
-func litArgs(vs ...any) []Arg {
-	out := make([]Arg, len(vs))
+func litArgs(vs ...any) []transforms.Arg {
+	out := make([]transforms.Arg, len(vs))
 	for i, v := range vs {
-		out[i] = Arg{Kind: ArgLiteral, Value: v}
+		out[i] = transforms.Arg{Kind: transforms.ArgLiteral, Value: v}
 	}
 	return out
 }
@@ -19,12 +21,12 @@ func litArgs(vs ...any) []Arg {
 // fuseCalls is every ranking and navigation function over one OVER clause,
 // with ntile at several k, lag/lead with offsets and a literal or column
 // default, nth_value at several k, and the ignoreNulls variants.
-func fuseCalls(w Window, v, d int) []WindowCall {
-	mk := func(fn string, owner int, args ...Arg) WindowCall {
-		return WindowCall{Call: Call{Fn: fn, Args: args}, Window: w, OwnerIdx: owner}
+func fuseCalls(w Spec, v, d int) []Call {
+	mk := func(fn string, owner int, args ...transforms.Arg) Call {
+		return Call{Call: transforms.Call{Fn: fn, Args: args}, Window: w, OwnerIdx: owner}
 	}
-	col := Arg{Kind: ArgColumn, Value: "d"}
-	calls := []WindowCall{
+	col := transforms.Arg{Kind: transforms.ArgColumn, Value: "d"}
+	calls := []Call{
 		mk("row_number", v), mk("rank", v), mk("dense_rank", v),
 		mk("percent_rank", v), mk("cume_dist", v),
 		mk("ntile", v, litArgs(1)...), mk("ntile", v, litArgs(3)...), mk("ntile", v, litArgs(7)...),
@@ -37,7 +39,7 @@ func fuseCalls(w Window, v, d int) []WindowCall {
 		mk("nth_value", v, litArgs(3, true)...), mk("nth_value", v, litArgs(50)...),
 	}
 	for i := range calls {
-		calls[i].Field = frame.Field{Kind: WindowResultKind(calls[i].Call.Fn, frame.KindInt)}
+		calls[i].Field = frame.Field{Kind: transforms.WindowResultKind(calls[i].Call.Fn, frame.KindInt)}
 	}
 	return calls
 }
@@ -69,19 +71,19 @@ func TestComputeWindowColumnsMatchesPerColumn(t *testing.T) {
 		}
 	}
 	index := map[string]int{"g": 0, "o": 1, "v": 2, "d": 3}
-	asc := Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o"}}}
-	desc := Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o", Desc: true}}}
+	asc := Spec{PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "o"}}}
+	desc := Spec{PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "o", Desc: true}}}
 	// Two OVER clauses and an aggregate in one call exercise the grouping.
 	calls := append(fuseCalls(asc, 2, 3), fuseCalls(desc, 2, 3)...)
-	calls = append(calls, WindowCall{
-		Call: Call{Fn: "sum"}, Window: asc, OwnerIdx: 2, Field: frame.Field{Kind: frame.KindInt}})
+	calls = append(calls, Call{
+		Call: transforms.Call{Fn: "sum"}, Window: asc, OwnerIdx: 2, Field: frame.Field{Kind: frame.KindInt}})
 
-	fused, err := ComputeWindowColumns(calls, f, index)
+	fused, err := ComputeColumns(calls, f, index)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for k, wc := range calls {
-		want, err := ComputeWindowColumn(wc.Call, wc.Window, wc.OwnerIdx, f, index, wc.Field)
+		want, err := ComputeColumn(wc.Call, wc.Window, wc.OwnerIdx, f, index, wc.Field)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,29 +120,29 @@ func benchWindowFrame() (*frame.Frame, map[string]int) {
 		map[string]int{"g": 0, "o": 1, "v": 2}
 }
 
-func benchWindowCalls() []WindowCall {
-	w := Window{PartitionBy: []string{"g"}, OrderBy: []WindowOrder{{Column: "o"}}}
-	var calls []WindowCall
+func benchWindowCalls() []Call {
+	w := Spec{PartitionBy: []string{"g"}, OrderBy: []Order{{Column: "o"}}}
+	var calls []Call
 	for _, fn := range []string{"row_number", "rank", "dense_rank", "percent_rank", "cume_dist"} {
-		calls = append(calls, WindowCall{Call: Call{Fn: fn}, Window: w, OwnerIdx: 2})
+		calls = append(calls, Call{Call: transforms.Call{Fn: fn}, Window: w, OwnerIdx: 2})
 	}
-	calls = append(calls, WindowCall{Call: Call{Fn: "ntile", Args: litArgs(4)}, Window: w, OwnerIdx: 2})
+	calls = append(calls, Call{Call: transforms.Call{Fn: "ntile", Args: litArgs(4)}, Window: w, OwnerIdx: 2})
 	for _, fn := range []string{"lag", "lead", "first_value", "last_value", "nth_value"} {
-		c := WindowCall{Call: Call{Fn: fn}, Window: w, OwnerIdx: 2}
+		c := Call{Call: transforms.Call{Fn: fn}, Window: w, OwnerIdx: 2}
 		if fn == "nth_value" {
 			c.Call.Args = litArgs(2)
 		}
 		calls = append(calls, c)
 	}
 	for i := range calls {
-		calls[i].Field = frame.Field{Kind: WindowResultKind(calls[i].Call.Fn, frame.KindInt)}
+		calls[i].Field = frame.Field{Kind: transforms.WindowResultKind(calls[i].Call.Fn, frame.KindInt)}
 	}
 	return calls
 }
 
 // BenchmarkWindowWide measures the 11 ranking and navigation columns of
 // window_wide: per-column is the runner's old shape (one goroutine per column
-// over the shared plan), fused is ComputeWindowColumns.
+// over the shared plan), fused is ComputeColumns.
 func BenchmarkWindowWide(b *testing.B) {
 	f, index := benchWindowFrame()
 	calls := benchWindowCalls()
@@ -152,7 +154,7 @@ func BenchmarkWindowWide(b *testing.B) {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					if _, err := ComputeWindowColumn(wc.Call, wc.Window, wc.OwnerIdx, f, index, wc.Field); err != nil {
+					if _, err := ComputeColumn(wc.Call, wc.Window, wc.OwnerIdx, f, index, wc.Field); err != nil {
 						b.Error(err)
 					}
 				}()
@@ -163,7 +165,7 @@ func BenchmarkWindowWide(b *testing.B) {
 	b.Run("fused", func(b *testing.B) {
 		for it := 0; it < b.N; it++ {
 			clearPlanCache()
-			if _, err := ComputeWindowColumns(calls, f, index); err != nil {
+			if _, err := ComputeColumns(calls, f, index); err != nil {
 				b.Fatal(err)
 			}
 		}
