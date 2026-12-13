@@ -79,6 +79,11 @@ FLOAT_TOLERANCE = 1e-9
 KNOWN_PATH = ROOT / "scripts" / "engine_diff_known.json"
 
 
+def version_key(version):
+    """A dotted document version as a tuple of ints, so "1.11" sorts after "1.4"."""
+    return tuple(int(part) for part in str(version).split("."))
+
+
 # ---------------------------------------------------------------------------
 # corpus
 # ---------------------------------------------------------------------------
@@ -223,7 +228,7 @@ def prepare_example(path: Path, work: Path, difflake: str, extra_rows: int) -> O
             notes.append("%s: %s/%s target -> overwrite" % (target["block"], target["format"], target["load"]["mode"]))
         target["format"], target["catalog"] = "iceberg", "out"
         target["load"] = {"mode": "overwrite", "strategy": "table"}
-    document["version"] = max(document["version"], "1.4")
+    document["version"] = max(document["version"], "1.4", key=version_key)
     spec = root / "spec.json"
     spec.write_text(json.dumps({"warehouse": str(root / "lake"), "tables": tables}))
     built = run([difflake, "-spec", str(spec)])
