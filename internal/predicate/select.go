@@ -595,7 +595,8 @@ func selectCompare(c *cmpCond, f *frame.Frame, index map[string]int, n int) ([]t
 		unknownWhereNull(m, d.Nulls)
 	case col.Kind() == frame.KindFloat && isNumKind(lv.Kind) && len(d.Fixed) == n && cmpFloatLit(m, d.Fixed, floatOf(lv), c.op):
 		unknownWhereNull(m, d.Nulls)
-	case col.Kind() == frame.KindDecimal && (lv.Kind == frame.KindInt || lv.Kind == frame.KindDecimal) && len(d.Fixed) == n:
+	case col.Kind() == frame.KindDecimal && (lv.Kind == frame.KindInt || lv.Kind == frame.KindDecimal) && len(d.Fixed) == n &&
+		d.Hi == nil && lv.Hi == 0:
 		ls := int32(0)
 		if lv.Kind == frame.KindDecimal {
 			ls = lv.Scale

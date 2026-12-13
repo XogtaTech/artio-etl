@@ -35,7 +35,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/xogtatech/artio-etl/internal/decimal"
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
@@ -136,9 +135,6 @@ func parseDDLSchema(fn, ddl string) ([]csvCol, error) {
 		}
 		c := csvCol{name: name, t: t, float: strings.EqualFold(m[1], "float") || strings.EqualFold(m[1], "real")}
 		if t.kind == frame.KindDecimal {
-			if t.prec > decimal.MaxPrecision {
-				return nil, fmt.Errorf("UNSUPPORTED_DATATYPE: decimal precision above %d is beyond this engine's decimals", decimal.MaxPrecision)
-			}
 			c.field = frame.DecimalField(name, t.prec, t.scale)
 		} else {
 			c.field = frame.Field{Name: name, Kind: t.kind}
@@ -467,7 +463,7 @@ func csvWrite(v frame.Value, opts csvOpts) (string, error) {
 	case frame.KindFloat:
 		text = javaDoubleString(v.F)
 	case frame.KindDecimal:
-		text = decimal.Format(v.I, v.Scale)
+		text = v.String()
 	case frame.KindDate:
 		text = v.T.UTC().Format("2006-01-02")
 	case frame.KindTimestamp:

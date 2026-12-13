@@ -229,6 +229,13 @@ func valueAsInt(v frame.Value) (n int, ok, done bool) {
 		return int(v.I), true, true
 	case frame.KindDecimal:
 		// Truncated toward zero, as a double was: 2.50 reads as 2.
+		if v.Wide() {
+			q, _ := decimal.QuoRem128(v.Unscaled(), decimal.Pow10(max(v.Scale, 0)))
+			if !q.IsInt64() || v.Scale < 0 {
+				return 0, false, true
+			}
+			return int(q.Int64()), true, true
+		}
 		i := v.I
 		if v.Scale >= 0 {
 			for s := int32(0); s < v.Scale && i != 0; s++ {

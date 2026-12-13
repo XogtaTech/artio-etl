@@ -93,7 +93,10 @@ func (k *kctx) slowFixed(i int, args *[]resolved, out []int64, onulls *[]uint64)
 		return true, nil
 	}
 	cv, ok := coerce(v, k.out)
-	if !ok || cv.Kind != k.out.Kind {
+	if !ok || cv.Kind != k.out.Kind || cv.Wide() {
+		// A wide decimal does not fit the one-word output: the kernel steps
+		// aside and the cell-at-a-time builder, which keeps both words,
+		// answers the column.
 		return false, nil
 	}
 	out[i] = frame.Pack(cv)

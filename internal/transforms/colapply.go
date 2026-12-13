@@ -2,6 +2,7 @@ package transforms
 
 import (
 	"fmt"
+	"github.com/xogtatech/artio-etl/internal/decimal"
 	"os"
 	"sync/atomic"
 
@@ -163,12 +164,11 @@ func typed(f frame.Field) bool {
 func coerce(v frame.Value, f frame.Field) (frame.Value, bool) {
 	if v.Kind == f.Kind {
 		if v.Kind == frame.KindDecimal && v.Scale != f.Scale() {
-			if v.Scale < f.Scale() && f.Scale()-v.Scale <= 18 {
-				m := int64(1)
-				for i := v.Scale; i < f.Scale(); i++ {
-					m *= 10
-				}
-				return frame.Decimal(v.I*m, f.Scale()), true
+			// Moved to the column's scale when that loses nothing: up always,
+			// down only past trailing zeros.
+			u, err := decimal.RescaleWide(v.Unscaled(), v.Scale, f.Scale())
+			if err == nil && u.FitsPrecision(f.Precision()) {
+				return frame.DecimalOf(u, f.Scale(), f.Precision()), true
 			}
 			return v, false
 		}
@@ -191,12 +191,11 @@ func coerce(v frame.Value, f frame.Field) (frame.Value, bool) {
 			}
 		}
 	case frame.KindDecimal:
-		if v.Kind == frame.KindInt && f.Scale() <= 18 {
-			m := int64(1)
-			for i := int32(0); i < f.Scale(); i++ {
-				m *= 10
+		if v.Kind == frame.KindInt {
+			u, err := decimal.RescaleWide(decimal.I128(v.I), 0, f.Scale())
+			if err == nil && u.FitsPrecision(f.Precision()) {
+				return frame.DecimalOf(u, f.Scale(), f.Precision()), true
 			}
-			return frame.Decimal(v.I*m, f.Scale()), true
 		}
 	case frame.KindTimestamp:
 		if v.Kind == frame.KindDate {
@@ -291,7 +290,9 @@ func evalTyped(k *kctx) (*frame.Column, bool, error) {
 		}
 		if v.Kind != k.out.Kind || v.Kind == frame.KindDecimal {
 			cv, ok := coerce(v, k.out)
-			if !ok {
+			if !ok || cv.Wide() {
+				// A wide decimal needs both words; the cell-at-a-time
+				// builder keeps them.
 				return nil, false, nil
 			}
 			v = cv

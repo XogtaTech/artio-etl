@@ -24,7 +24,7 @@ import (
 type decCase struct {
 	precision int32
 	scale     int32
-	unscaled  int64
+	unscaled  decimal.Int128
 	null      bool
 }
 
@@ -35,44 +35,44 @@ func (d decCase) value() Value {
 		return NullOf(KindDecimal)
 	}
 
-	return Decimal(d.unscaled, d.scale)
+	return DecimalOf(d.unscaled, d.scale, 0)
 }
 
 func genDecimal(rnd *rand.Rand) decCase {
 	scale := int32(rnd.Intn(7))
 	precision := scale + 1 + int32(rnd.Intn(int(decimal.MaxPrecision-scale)))
 
-	var unscaled int64
+	var unscaled decimal.Int128
 	switch rnd.Intn(10) {
 	case 0:
-		unscaled = 0
+		unscaled = decimal.I128(0)
 	case 1:
-		unscaled = 1
+		unscaled = decimal.I128(1)
 	case 2:
 		// The largest value this precision holds, which is where overflow
 		// lives.
-		unscaled = pow10i(precision) - 1
+		unscaled, _ = decimal.Sub128(decimal.Pow10(precision), decimal.I128(1))
 	case 3, 4:
 		// Trailing zeros: the same number is also expressible at a smaller
 		// scale, which is what the join key has to canonicalise.
-		unscaled = int64(rnd.Intn(10_000)) * 100
+		unscaled = decimal.I128(int64(rnd.Intn(10_000)) * 100)
+		if precision > 24 && rnd.Intn(2) == 0 {
+			unscaled, _ = unscaled.MulPow10(18)
+		}
 	default:
-		unscaled = rnd.Int63n(pow10i(precision))
+		// Uniform over the precision's digits: an int64-sized value when
+		// the precision allows, and a two-word one past eighteen digits.
+		hi := decimal.I128(rnd.Int63())
+		lo := decimal.I128(rnd.Int63n(1_000_000_000_000_000_000))
+		v, _ := hi.MulPow10(18)
+		v, _ = decimal.Add128(v, lo)
+		_, unscaled = decimal.QuoRem128(v, decimal.Pow10(precision))
 	}
 	if rnd.Intn(3) == 0 {
-		unscaled = -unscaled
+		unscaled = unscaled.Neg()
 	}
 
 	return decCase{precision: precision, scale: scale, unscaled: unscaled, null: rnd.Intn(20) == 0}
-}
-
-func pow10i(n int32) int64 {
-	out := int64(1)
-	for i := int32(0); i < n; i++ {
-		out *= 10
-	}
-
-	return out
 }
 
 // Deterministic: a failure is reproducible from the seed printed with it.
@@ -105,9 +105,9 @@ func TestPropertyAColumnRoundTripsEveryDecimal(t *testing.T) {
 		if got.Kind != KindDecimal {
 			t.Fatalf("decimal(%d,%d) came back as %v", c.precision, c.scale, got.Kind)
 		}
-		if got.I != c.unscaled || got.Scale != c.scale {
-			t.Fatalf("decimal(%d,%d) %d came back as %d at scale %d",
-				c.precision, c.scale, c.unscaled, got.I, got.Scale)
+		if got.Unscaled() != c.unscaled || got.Scale != c.scale || got.Prec != c.precision {
+			t.Fatalf("decimal(%d,%d) %v came back as %v at scale %d",
+				c.precision, c.scale, c.unscaled, got.Unscaled(), got.Scale)
 		}
 	}
 }
@@ -145,9 +145,9 @@ func TestPropertySetRowsRoundTripsEveryDecimal(t *testing.T) {
 
 			continue
 		}
-		if got.I != c.unscaled || got.Scale != c.scale {
-			t.Fatalf("decimal(%d,%d) %d became %d at scale %d",
-				c.precision, c.scale, c.unscaled, got.I, got.Scale)
+		if got.Unscaled() != c.unscaled || got.Scale != c.scale {
+			t.Fatalf("decimal(%d,%d) %v became %v at scale %d",
+				c.precision, c.scale, c.unscaled, got.Unscaled(), got.Scale)
 		}
 	}
 }
@@ -159,8 +159,8 @@ func TestPropertyFormatAndParseAreInverses(t *testing.T) {
 		if c.null {
 			continue
 		}
-		text := decimal.Format(c.unscaled, c.scale)
-		back, err := decimal.Parse(text, c.scale)
+		text := decimal.FormatWide(c.unscaled, c.scale)
+		back, err := decimal.ParseWide(text, c.scale)
 		if err != nil {
 			t.Fatalf("decimal(%d,%d) %d rendered %q, which will not parse: %v",
 				c.precision, c.scale, c.unscaled, text, err)
@@ -182,17 +182,18 @@ func TestPropertyEqualityIsByValueAcrossScales(t *testing.T) {
 			continue
 		}
 		// The same number written one scale wider.
-		wider, err := decimal.Rescale(c.unscaled, c.scale, c.scale+1)
+		wider, err := decimal.RescaleWide(c.unscaled, c.scale, c.scale+1)
 		if err != nil {
 			continue
 		}
-		a, b := Decimal(c.unscaled, c.scale), Decimal(wider, c.scale+1)
+		a, b := DecimalOf(c.unscaled, c.scale, 0), DecimalOf(wider, c.scale+1, 0)
 		if !compareKey(a, b) {
 			t.Fatalf("%s and %s are the same number but compare unequal", a.String(), b.String())
 		}
 
 		// And a genuinely different number does not.
-		other := Decimal(c.unscaled+1, c.scale)
+		next, _ := decimal.Add128(c.unscaled, decimal.I128(1))
+		other := DecimalOf(next, c.scale, 0)
 		if compareKey(a, other) {
 			t.Fatalf("%s and %s compare equal", a.String(), other.String())
 		}
@@ -210,7 +211,7 @@ func TestPropertyTheKeyAgreesWithTheComparison(t *testing.T) {
 		if a.null || b.null {
 			continue
 		}
-		av, bv := Decimal(a.unscaled, a.scale), Decimal(b.unscaled, b.scale)
+		av, bv := DecimalOf(a.unscaled, a.scale, 0), DecimalOf(b.unscaled, b.scale, 0)
 
 		ak, ok1 := av.Key()
 		bk, ok2 := bv.Key()
@@ -240,7 +241,7 @@ func TestPropertyTheColumnKeyAndTheValueKeyAgree(t *testing.T) {
 		}
 		valueKey, _ := col.At(0).Key()
 		if b.String() != valueKey {
-			t.Fatalf("decimal(%d,%d) %d: column key %q, value key %q",
+			t.Fatalf("decimal(%d,%d) %v: column key %q, value key %q",
 				c.precision, c.scale, c.unscaled, b.String(), valueKey)
 		}
 	}

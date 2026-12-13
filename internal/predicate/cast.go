@@ -102,11 +102,8 @@ func parseCastType(raw string) (castSpec, error) {
 				c.s = int32(s)
 			}
 		}
-		switch {
-		case c.p < 1 || c.p > 38 || c.s > c.p:
+		if c.p < 1 || c.p > decimal.MaxPrecision || c.s > c.p {
 			return castSpec{}, fmt.Errorf("UNSUPPORTED_FILTER: CAST to %s: Spark needs 1 <= precision <= 38 and scale <= precision", strings.ToUpper(raw))
-		case c.p > decimal.MaxPrecision:
-			return castSpec{}, fmt.Errorf("UNSUPPORTED_FILTER: CAST to %s: this engine carries %d significant digits exactly; a wider decimal is refused rather than rounded", strings.ToUpper(raw), decimal.MaxPrecision)
 		}
 	}
 	return c, nil
@@ -214,7 +211,7 @@ func castValue(c castSpec, v frame.Value, row []frame.Value, index map[string]in
 		case frame.KindInt:
 			return frame.Bool(v.I != 0), nil
 		case frame.KindDecimal:
-			return frame.Bool(v.I != 0), nil
+			return frame.Bool(!v.Unscaled().IsZero()), nil
 		case frame.KindFloat:
 			return frame.Bool(v.F != 0), nil
 		}
@@ -268,10 +265,12 @@ func castIntegral(c castSpec, v frame.Value) (frame.Value, error) {
 			n = 1
 		}
 	case frame.KindDecimal:
-		n = v.I
-		for i := int32(0); i < v.Scale; i++ {
-			n /= 10 // toward zero, as Spark truncates
+		// Toward zero, as Spark truncates.
+		q, _ := decimal.QuoRem128(v.Unscaled(), decimal.Pow10(v.Scale))
+		if !q.IsInt64() {
+			return frame.Value{}, overflowCast(v, c.to)
 		}
+		n = q.Int64()
 	case frame.KindFloat:
 		if math.IsNaN(v.F) || v.F >= 9.223372036854775807e18 || v.F < -9.223372036854775808e18 {
 			return frame.Value{}, overflowCast(v, c.to)
@@ -299,19 +298,12 @@ func castDecimal(c castSpec, v frame.Value) (frame.Value, error) {
 		return evalErr("NUMERIC_VALUE_OUT_OF_RANGE", "%s cannot be represented as Decimal(%d, %d); Spark (ANSI) raises here too",
 			quoteVal(v), c.p, c.s)
 	}
-	fits := func(u int64) bool {
-		lim := int64(1)
-		for i := int32(0); i < c.p; i++ {
-			lim *= 10
-		}
-		return u > -lim && u < lim
-	}
 	if v.Kind == frame.KindDecimal {
-		u, err := decimal.Round(v.I, v.Scale, c.s, decimal.HalfUp)
-		if err != nil || !fits(u) {
+		u, err := decimal.RoundWide(v.Unscaled(), v.Scale, c.s, decimal.HalfUp)
+		if err != nil || !u.FitsPrecision(c.p) {
 			return frame.Value{}, outOfRange()
 		}
-		return frame.Decimal(u, c.s), nil
+		return frame.DecimalOf(u, c.s, c.p), nil
 	}
 	var text string
 	switch v.Kind {
@@ -350,8 +342,9 @@ func castDecimal(c castSpec, v frame.Value) (frame.Value, error) {
 	if neg {
 		q.Neg(q)
 	}
-	if !q.IsInt64() || !fits(q.Int64()) {
+	u, ok := decimal.FromBig(q)
+	if !ok || !u.FitsPrecision(c.p) {
 		return frame.Value{}, outOfRange()
 	}
-	return frame.Decimal(q.Int64(), c.s), nil
+	return frame.DecimalOf(u, c.s, c.p), nil
 }

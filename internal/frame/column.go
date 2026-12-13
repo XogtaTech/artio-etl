@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/xogtatech/artio-etl/internal/decimal"
 )
 
 // Column is one column's storage, and it is the answer to the measurement that
@@ -49,12 +51,22 @@ type Column struct {
 	kind Kind
 	// scale reads a KindDecimal column's fixed values; zero otherwise.
 	scale int32
+	// prec is a KindDecimal column's declared precision; zero otherwise.
+	prec  int32
 	n     int
 	nulls []uint64
 	fixed []int64
 	text  []string
 	// kinds is nil until a value arrives whose Kind differs from the column's.
 	kinds []uint8
+	// hi is nil until a decimal arrives whose unscaled value does not fit an
+	// int64 — one wider than 18 digits. From then on it holds, per cell, the
+	// high word a frame.Value carries in Hi (zero for every cell that fits),
+	// so a decimal(38,s) column of ordinary amounts costs 8 bytes a cell like
+	// any other and only a column that actually holds wide values pays 16.
+	// A column with hi is not Uniform: every fast path that reads fixed alone
+	// checks Uniform first, and so stays off a column it would misread.
+	hi []int64
 	// KindList only: offsets holds n+1 boundaries into child, so cell i is
 	// child[offsets[i]:offsets[i+1]] — Arrow's layout, chosen so element nulls
 	// live in the child's own bitmap and a list costs one int32 more per row
@@ -85,7 +97,7 @@ func NewColumn(kind Kind, capacity int) *Column {
 // NewColumnFor builds an empty column for a field, which for a KindList also
 // builds the child column its elements share.
 func NewColumnFor(f Field, capacity int) *Column {
-	c := &Column{kind: f.Kind, elem: f.Elem, scale: f.scale}
+	c := &Column{kind: f.Kind, elem: f.Elem, scale: f.scale, prec: f.precision}
 	if f.Kind == KindDecimal && f.precision == 0 {
 		// The last net. A decimal field with no precision was not built by
 		// DecimalField, which means it was rebuilt from a Kind somewhere and
@@ -293,6 +305,9 @@ func (c *Column) pad() {
 	for c.fixed != nil && len(c.fixed) < c.n {
 		c.fixed = append(c.fixed, 0)
 	}
+	for c.hi != nil && len(c.hi) < c.n {
+		c.hi = append(c.hi, 0)
+	}
 	for c.text != nil && len(c.text) < c.n {
 		c.text = append(c.text, "")
 	}
@@ -411,10 +426,36 @@ func (c *Column) Append(v Value) {
 	} else {
 		c.ensureFixed()
 		c.fixed = append(c.fixed, packed(v))
+		if v.Hi != 0 && v.Kind == KindDecimal {
+			c.appendHi(v.Hi)
+		}
 	}
 	c.n++
 	c.pad()
 }
+
+// appendHi records the high word of the cell about to be appended at index n,
+// allocating the column's high words the first time one is not zero.
+func (c *Column) appendHi(h int64) {
+	if c.hi == nil {
+		c.hi = make([]int64, c.n, c.n+16)
+	}
+	for len(c.hi) < c.n {
+		c.hi = append(c.hi, 0)
+	}
+	c.hi = append(c.hi, h)
+}
+
+func (c *Column) hiAt(i int) int64 {
+	if i < len(c.hi) {
+		return c.hi[i]
+	}
+	return 0
+}
+
+// Wide reports whether the column holds a decimal wider than an int64, in
+// which case its fixed values are only the low words.
+func (c *Column) Wide() bool { return c.hi != nil }
 
 // AppendFixed appends a run of already-packed cells to a fixed-width column,
 // null where null says so. AppendText is the same for a string column.
@@ -514,7 +555,7 @@ func (c *Column) At(i int) Value {
 	case KindInt:
 		return Value{Kind: KindInt, I: c.fixedAt(i)}
 	case KindDecimal:
-		return Value{Kind: KindDecimal, I: c.fixedAt(i), Scale: c.scale}
+		return Value{Kind: KindDecimal, I: c.fixedAt(i), Hi: c.hiAt(i), Scale: c.scale, Prec: c.prec}
 	case KindFloat:
 		return Value{Kind: KindFloat, F: math.Float64frombits(uint64(c.fixedAt(i)))}
 	case KindBool:
@@ -573,6 +614,9 @@ func (c *Column) AppendFrom(src *Column, i int) {
 	} else {
 		c.ensureFixed()
 		c.fixed = append(c.fixed, src.fixedAt(i))
+		if h := src.hiAt(i); h != 0 {
+			c.appendHi(h)
+		}
 	}
 	c.n++
 	c.pad()
@@ -587,7 +631,11 @@ func (c *Column) textAt(i int) string {
 
 // Uniform reports whether every cell carries the column's own kind, which is
 // true of every column that was not handed a value disagreeing with it.
-func (c *Column) Uniform() bool { return c.kinds == nil }
+//
+// A column holding wide decimals (see Wide) is not uniform either: its fixed
+// array is half of each value, and every caller that asks this is about to
+// read that array alone.
+func (c *Column) Uniform() bool { return c.kinds == nil && c.hi == nil }
 
 // Packed returns cell i's stored 8-byte form, and false for a null.
 //
@@ -634,6 +682,10 @@ func (c *Column) View() *Column {
 	if c.kinds != nil {
 		v.kinds = c.kinds[:len(c.kinds):len(c.kinds)]
 	}
+	if c.hi != nil {
+		v.hi = c.hi[:len(c.hi):len(c.hi)]
+	}
+	v.prec = c.prec
 	// A container's cells live in its offsets and child columns, not in
 	// fixed or text. A view that left them behind read as a column of n null
 	// -looking cells with no elements, which is what an array passed through
@@ -670,7 +722,7 @@ func (c *Column) WriteKey(b *strings.Builder, i int) bool {
 		writeKey(b, k, 0, s, c.scale)
 		return true
 	}
-	writeKey(b, k, c.fixedAt(i), "", c.scale)
+	writeKeyWide(b, k, c.fixedAt(i), c.hiAt(i), "", c.scale)
 	return true
 }
 
@@ -688,6 +740,28 @@ func canonicalDecimal(unscaled int64, scale int32) (int64, int32) {
 }
 
 func writeKey(b *strings.Builder, k Kind, i int64, s string, scaleOf int32) {
+	writeKeyWide(b, k, i, 0, s, scaleOf)
+}
+
+// writeKeyWide is writeKey for a value that may carry a decimal's high word.
+// A decimal that fits an int64 writes exactly the bytes it always did, so a
+// key spilled before wide decimals existed still matches.
+func writeKeyWide(b *strings.Builder, k Kind, i, hi int64, s string, scaleOf int32) {
+	if k == KindDecimal && hi != 0 {
+		u, scale := decimal.FromParts(hi, i), scaleOf
+		for scale > 0 {
+			q, r := decimal.QuoRem128(u, decimal.I128(10))
+			if !r.IsZero() {
+				break
+			}
+			u, scale = q, scale-1
+		}
+		b.WriteString("n:")
+		b.WriteString(u.String())
+		b.WriteByte(':')
+		b.WriteString(strconv.FormatInt(int64(scale), 10))
+		return
+	}
 	switch k {
 	case KindInt:
 		b.WriteString("i:")
@@ -744,7 +818,7 @@ func WriteKeyPart(b *strings.Builder, part string) {
 // counted once per cell even though equal strings usually share their bytes,
 // which errs high — the budget exists to be conservative.
 func (c *Column) Bytes() int64 {
-	n := int64(len(c.fixed))*8 + int64(len(c.nulls))*8 + int64(len(c.kinds))
+	n := int64(len(c.fixed))*8 + int64(len(c.hi))*8 + int64(len(c.nulls))*8 + int64(len(c.kinds))
 	if c.text != nil {
 		n += int64(len(c.text)) * stringHeader
 		for i := range c.text {
@@ -771,6 +845,9 @@ func (c *Column) Bytes() int64 {
 // of a list or map cell and the fields of a struct cell, recursively.
 func (c *Column) CellBytes(i int) int64 {
 	n := int64(8)
+	if c.hi != nil {
+		n += 8
+	}
 	if i < len(c.text) {
 		n += stringHeader + int64(len(c.text[i]))
 	}
@@ -813,6 +890,9 @@ func (c *Column) MoveBytes() int {
 	if len(c.fixed) > 0 {
 		n = 8
 	}
+	if len(c.hi) > 0 {
+		n += 8
+	}
 	if len(c.text) > 0 {
 		const samples = 1024
 		step, seen, sum := max(len(c.text)/samples, 1), 0, 0
@@ -848,6 +928,10 @@ func RowBytes(fields []Field) int64 {
 			n += stringHeader + nominalStringBytes
 			continue
 		}
+		if f.Kind == KindDecimal && f.precision > decimal.NarrowPrecision {
+			// A wide decimal may need its high word as well.
+			n += 8
+		}
 		n += 8
 	}
 	// The null bitmaps, one bit per column.
@@ -872,9 +956,14 @@ type ColumnData struct {
 	// a decimal that travels without its scale comes back as its unscaled
 	// integer, which compares as a different number and matches nothing.
 	Scale int32
+	// Prec is a KindDecimal column's declared precision.
+	Prec  int32
 	N     int
 	Nulls []uint64
 	Fixed []int64
+	// Hi is the high words of a column holding wide decimals, nil otherwise:
+	// see Column.Wide. Fixed alone is then only the low half of each value.
+	Hi    []int64
 	Text  []string
 	Kinds []uint8
 	// Containers: KindList carries its cell boundaries and element column;
@@ -891,8 +980,8 @@ type ColumnData struct {
 // Data exposes the column's storage for an encoder.
 func (c *Column) Data() ColumnData {
 	d := ColumnData{
-		Kind: c.kind, Scale: c.scale, N: c.n,
-		Nulls: c.nulls, Fixed: c.fixed, Text: c.text, Kinds: c.kinds,
+		Kind: c.kind, Scale: c.scale, Prec: c.prec, N: c.n,
+		Nulls: c.nulls, Fixed: c.fixed, Hi: c.hi, Text: c.text, Kinds: c.kinds,
 	}
 	switch c.kind {
 	case KindList:
@@ -926,6 +1015,9 @@ func ColumnFromData(d ColumnData) (*Column, error) {
 	if d.Text != nil && len(d.Text) < d.N {
 		return nil, fmt.Errorf("column of %d cells carries %d strings", d.N, len(d.Text))
 	}
+	if d.Hi != nil && len(d.Hi) < d.N {
+		return nil, fmt.Errorf("column of %d cells carries %d high words", d.N, len(d.Hi))
+	}
 	if d.Kinds != nil && len(d.Kinds) < d.N {
 		return nil, fmt.Errorf("column of %d cells carries %d kinds", d.N, len(d.Kinds))
 	}
@@ -945,8 +1037,8 @@ func ColumnFromData(d ColumnData) (*Column, error) {
 		return nil, fmt.Errorf("column of %d cells carries no values", d.N)
 	}
 	c := &Column{
-		kind: d.Kind, scale: d.Scale, n: d.N,
-		nulls: d.Nulls, fixed: d.Fixed, text: d.Text, kinds: d.Kinds,
+		kind: d.Kind, scale: d.Scale, prec: d.Prec, n: d.N,
+		nulls: d.Nulls, fixed: d.Fixed, hi: d.Hi, text: d.Text, kinds: d.Kinds,
 		offsets: d.Offsets,
 	}
 	if d.Child != nil {

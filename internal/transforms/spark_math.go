@@ -14,10 +14,12 @@ package transforms
 //
 // Width. This engine has one 64-bit integer, so arithmetic that would overflow
 // a 32-bit INT in Spark is exact here and answers the larger number (see the
-// integer-width class in known-divergences.json). Decimals are held to 18
-// digits; a result that needs more is an error, or null in the try_ forms.
+// integer-width class in known-divergences.json). Decimals follow Spark's
+// result-type rules up to 38 digits (internal/decimal/spark.go); a result that
+// does not fit its type is an error, or null in the try_ forms.
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -49,7 +51,7 @@ func operandNumber(v frame.Value) (frame.Value, error) {
 // bigOf reads an exact operand as an unscaled big integer at its scale.
 func bigOf(v frame.Value) (*big.Int, int32) {
 	if v.Kind == frame.KindDecimal {
-		return big.NewInt(v.I), v.Scale
+		return v.Unscaled().Big(), v.Scale
 	}
 	return big.NewInt(v.I), 0
 }
@@ -57,11 +59,21 @@ func bigOf(v frame.Value) (*big.Int, int32) {
 func pow10Big(n int32) *big.Int { return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil) }
 
 func toDecimalValue(x *big.Int, scale int32) (frame.Value, bool) {
-	limit := pow10Big(decimal.MaxPrecision)
-	if new(big.Int).Abs(x).Cmp(limit) >= 0 || !x.IsInt64() {
+	u, ok := decimal.FromBig(x)
+	if !ok || !u.FitsPrecision(decimal.MaxPrecision) {
 		return frame.Value{}, false
 	}
-	return frame.Decimal(x.Int64(), scale), true
+	return frame.DecimalOf(u, scale, 0), true
+}
+
+// exactArith is Spark's decimal arithmetic over two exact operands, at
+// least one of them a decimal.
+func exactArith(op byte, a, b frame.Value) (frame.Value, error) {
+	n, err := decimal.Arith(op, a.DecimalNumber(), b.DecimalNumber())
+	if err != nil {
+		return frame.Value{}, err
+	}
+	return frame.FromNumber(n), nil
 }
 
 var errRemainderByZero = fmt.Errorf("REMAINDER_BY_ZERO: remainder by zero; use try_mod to tolerate a zero divisor and return NULL instead")
@@ -92,29 +104,19 @@ func remainder(a, b frame.Value) (r frame.Value, zero bool, err error) {
 		}
 		return frame.Int(a.I % b.I), false, nil
 	}
-	x, sx := bigOf(a)
-	y, sy := bigOf(b)
-	scale := sx
-	if sy > scale {
-		scale = sy
-	}
-	x.Mul(x, pow10Big(scale-sx))
-	y.Mul(y, pow10Big(scale-sy))
-	if y.Sign() == 0 {
+	r, err = exactArith('%', a, b)
+	if errors.Is(err, decimal.ErrDivideByZero) {
 		return frame.Value{}, true, nil
 	}
-	m := new(big.Int).Rem(x, y) // sign of the dividend, as Spark's
-	v, ok := toDecimalValue(m, scale)
-	if !ok {
-		return frame.Value{}, false, decimal.ErrOverflow
-	}
-	return v, false, nil
+	return r, false, err
 }
 
 func isNegative(v frame.Value) bool {
 	switch v.Kind {
-	case frame.KindInt, frame.KindDecimal:
+	case frame.KindInt:
 		return v.I < 0
+	case frame.KindDecimal:
+		return v.Unscaled().Sign() < 0
 	case frame.KindFloat:
 		return v.F < 0
 	}
@@ -135,19 +137,7 @@ func addValues(a, b frame.Value) (frame.Value, error) {
 		}
 		return frame.Int(sum), nil
 	}
-	x, sx := bigOf(a)
-	y, sy := bigOf(b)
-	scale := sx
-	if sy > scale {
-		scale = sy
-	}
-	x.Mul(x, pow10Big(scale-sx))
-	y.Mul(y, pow10Big(scale-sy))
-	v, ok := toDecimalValue(x.Add(x, y), scale)
-	if !ok {
-		return frame.Value{}, decimal.ErrOverflow
-	}
-	return v, nil
+	return exactArith('+', a, b)
 }
 
 func negateValue(v frame.Value) (frame.Value, error) {
@@ -160,7 +150,7 @@ func negateValue(v frame.Value) (frame.Value, error) {
 		}
 		return frame.Int(-v.I), nil
 	default:
-		return frame.Decimal(-v.I, v.Scale), nil
+		return frame.DecimalOf(v.Unscaled().Neg(), v.Scale, v.Prec), nil
 	}
 }
 
@@ -188,41 +178,17 @@ func multiplyValues(a, b frame.Value) (frame.Value, error) {
 		}
 		return frame.Int(int64(lo)), nil
 	}
-	x, sx := bigOf(a)
-	y, sy := bigOf(b)
-	v, ok := toDecimalValue(x.Mul(x, y), sx+sy)
-	if !ok {
-		return frame.Value{}, decimal.ErrOverflow
-	}
-	return v, nil
+	return exactArith('*', a, b)
 }
 
-// digitsOf is the number of decimal digits in |u|, and at least one.
-func digitsOf(u int64) int32 {
-	s := strings.TrimPrefix(strconv.FormatInt(u, 10), "-")
-	return int32(len(s))
-}
-
-// precisionOf estimates the declared precision of an exact operand from the
-// digits it holds, which is what a literal's precision is. A column's declared
-// precision is not carried on a value; see conform.DecimalPrecisionIsNotCompared.
-func precisionOf(v frame.Value) int32 {
-	if v.Kind == frame.KindInt {
-		if v.I >= math.MinInt32 && v.I <= math.MaxInt32 {
-			return 10
-		}
-		return 20
-	}
-	p := digitsOf(v.I)
-	if p < v.Scale {
-		p = v.Scale
-	}
-	return p
-}
+// precisionOf is the precision of an exact operand's type: the one it carries
+// (from its column, cast or arithmetic), or the one its digits make, which is
+// what a literal's precision is.
+func precisionOf(v frame.Value) int32 { return v.DecimalNumber().Prec }
 
 // divideValues is try_divide's arithmetic. Two integers or any double divide as
 // doubles; two exact operands with a decimal among them divide as a decimal at
-// Spark's result scale, max(6, s1 + p2 + 1), rounded half up.
+// Spark's result type (decimal.DivType), rounded half up.
 func divideValues(a, b frame.Value) (frame.Value, bool, error) {
 	if a.Kind == frame.KindFloat || b.Kind == frame.KindFloat || (a.Kind == frame.KindInt && b.Kind == frame.KindInt) {
 		x, _ := a.AsApproximate()
@@ -232,38 +198,11 @@ func divideValues(a, b frame.Value) (frame.Value, bool, error) {
 		}
 		return frame.Float(x / y), false, nil
 	}
-	x, sx := bigOf(a)
-	y, sy := bigOf(b)
-	if y.Sign() == 0 {
+	v, err := exactArith('/', a, b)
+	if errors.Is(err, decimal.ErrDivideByZero) {
 		return frame.Value{}, true, nil
 	}
-	p1, p2 := precisionOf(a), precisionOf(b)
-	scale := sx + p2 + 1
-	if scale < 6 {
-		scale = 6
-	}
-	intDigits := p1 - sx + sy
-	if intDigits+scale > 38 {
-		scale = 38 - intDigits
-		if scale < 6 {
-			scale = 6
-		}
-	}
-	// a/b at scale: (x / 10^sx) / (y / 10^sy) = x * 10^(scale - sx + sy) / y.
-	num := new(big.Int).Mul(x, pow10Big(scale-sx+sy))
-	q, r := new(big.Int).QuoRem(num, y, new(big.Int))
-	if new(big.Int).Mul(new(big.Int).Abs(r), big.NewInt(2)).Cmp(new(big.Int).Abs(y)) >= 0 {
-		if (num.Sign() < 0) != (y.Sign() < 0) {
-			q.Sub(q, big.NewInt(1))
-		} else {
-			q.Add(q, big.NewInt(1))
-		}
-	}
-	v, ok := toDecimalValue(q, scale)
-	if !ok {
-		return frame.Value{}, false, decimal.ErrOverflow
-	}
-	return v, false, nil
+	return v, false, err
 }
 
 // roundFloat rounds a double to a number of decimal places the way Spark does:
@@ -359,7 +298,7 @@ func floorCeil(name string, up bool) {
 			if !hasScale {
 				target = 0
 			}
-			return roundDecimalInt(big.NewInt(o.I), o.Scale, target, up)
+			return roundDecimalInt(o.Unscaled().Big(), o.Scale, target, up)
 		}
 		f := o.F
 		if hasScale {
