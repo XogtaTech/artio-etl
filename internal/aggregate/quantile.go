@@ -3,6 +3,11 @@ package aggregate
 // A port of Spark's QuantileSummaries, the Greenwald-Khanna sketch behind
 // percentile_approx.
 //
+// Source: Apache Spark,
+// sql/catalyst/src/main/scala/org/apache/spark/sql/catalyst/util/QuantileSummaries.scala,
+// matched against Spark 4.2. Licensed under the Apache License, Version 2.0;
+// see NOTICE.
+//
 // This is a port rather than an implementation of the paper. GK admits several
 // correct realisations that answer different values for the same input at the
 // same error bound, and the point here is to answer what the other engine

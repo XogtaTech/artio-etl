@@ -500,3 +500,9 @@ fewer than 50 employees and less than US$50 million in annual revenue; any
 other production deployment needs a commercial licence from Xogta Technologies
 Limited, and no one may offer it as a hosted service under the grant. See
 [LICENSE](LICENSE).
+
+Some functions are ports of third-party code — Apache Spark (Apache-2.0) and
+ReproBLAS (BSD) — so that their answers match bit for bit. [NOTICE](NOTICE)
+lists each one by file, and
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) carries the licence text
+those sources require.

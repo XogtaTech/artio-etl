@@ -447,6 +447,10 @@ func roundDecimalInt(u *big.Int, from int32, target int64, up bool) (frame.Value
 
 // xorShift is org.apache.spark.util.random.XORShiftRandom, which seeds
 // java.util.Random's interface with a murmur-hashed seed and an xorshift step.
+// Ported from Apache Spark (core/src/main/scala/org/apache/spark/util/random/
+// XORShiftRandom.scala), Apache License, Version 2.0; see NOTICE.
+// nextDouble and nextGauss are the algorithms java.util.Random's
+// specification states (the polar method of Box, Muller and Marsaglia).
 type xorShift struct {
 	seed         int64
 	haveGaussian bool

@@ -19,9 +19,12 @@ import "math"
 // and it is the same on one core or forty-eight.
 //
 // This is a port of ReproBLAS's double-precision binned routines (dmdupdate,
-// dmddeposit, dmrenorm, dmdmadd, ddmconv), University of California, BSD
-// licence, with the fold fixed at three. Requires round-to-nearest, which Go
-// has.
+// dmddeposit, dmrenorm, dmdmadd, ddmconv), with the fold fixed at three.
+// Requires round-to-nearest, which Go has.
+//
+// Source: ReproBLAS v2.1.0 (https://github.com/willow-ahrens/ReproBLAS),
+// Copyright (c) 2016, University of California, under a three-clause BSD
+// licence whose notice and text are reproduced in THIRD_PARTY_NOTICES.md.
 type binned struct {
 	pri [binnedFold]float64
 	car [binnedFold]float64

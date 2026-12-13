@@ -210,7 +210,9 @@ func trimChars(s, set string, left, right bool) string {
 	return s
 }
 
-// sparkSoundex is UTF8String.soundex, byte for byte.
+// sparkSoundex is UTF8String.soundex, byte for byte. Ported from Apache Spark
+// (common/unsafe/src/main/java/org/apache/spark/unsafe/types/UTF8String.java),
+// Apache License, Version 2.0; see NOTICE.
 func sparkSoundex(s string) string {
 	if s == "" {
 		return ""

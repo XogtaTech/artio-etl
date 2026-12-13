@@ -11,6 +11,11 @@ import "math"
 // converted to float64 before it is combined, which the language defines as a
 // rounding point, so the answer no longer depends on how a caller inlines it.
 // The sequence of operations is Spark's (CentralMomentAgg, Covariance, Corr).
+//
+// Source: Apache Spark, sql/catalyst/src/main/scala/org/apache/spark/sql/
+// catalyst/expressions/aggregate/{CentralMomentAgg,Covariance,Corr}.scala,
+// matched against Spark 4.2. Licensed under the Apache License, Version 2.0;
+// see NOTICE.
 
 // mom is the running state of a column's mean and central moments.
 type mom struct {

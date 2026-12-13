@@ -1,0 +1,48 @@
+Artio ETL
+Copyright 2026 Xogta Technologies Limited
+
+This product includes software developed at Xogta Technologies Limited.
+
+Licensed under the Business Source License 1.1, converting to the Apache
+License, Version 2.0 on the Change Date stated in LICENSE. Production use is
+granted to organizations with fewer than 50 employees and less than
+US$50,000,000 in annual revenue; others need a commercial license (see the
+Additional Use Grant in LICENSE). All intellectual property rights in this
+software, other than the third-party material listed below, are owned by Xogta
+Technologies Limited.
+
+Apache Spark
+Copyright 2014 and onwards The Apache Software Foundation
+
+This product includes software developed at The Apache Software Foundation
+(https://www.apache.org/). The following are Go ports of Apache Spark code,
+licensed under the Apache License, Version 2.0, and matched against Spark 4.2:
+
+  internal/transforms/spark_murmur3.go
+      Murmur3_x86_32 (org.apache.spark.unsafe.hash), the Hive-variant
+      Murmur3 behind hash() and the seeding of XORShiftRandom.
+  internal/aggregate/quantile.go
+      QuantileSummaries (org.apache.spark.sql.catalyst.util), the
+      Greenwald-Khanna sketch behind percentile_approx.
+  internal/aggregate/moments.go
+      The update order of CentralMomentAgg, Covariance and Corr
+      (org.apache.spark.sql.catalyst.expressions.aggregate).
+  internal/transforms/spark_math.go (xorShift)
+      XORShiftRandom (org.apache.spark.util.random), behind rand, randn
+      and randstr.
+  internal/transforms/spark_strings.go (sparkSoundex)
+      UTF8String.soundex (org.apache.spark.unsafe.types).
+
+Source and license: https://github.com/apache/spark
+A copy of the Apache License, Version 2.0 is at
+https://www.apache.org/licenses/LICENSE-2.0
+
+ReproBLAS
+Copyright (c) 2016, University of California. All rights reserved.
+
+internal/aggregate/binned.go is a Go port of ReproBLAS v2.1.0's
+double-precision binned summation routines, distributed under a three-clause
+BSD license. Its copyright notice, conditions and disclaimer are reproduced in
+full in THIRD_PARTY_NOTICES.md.
+
+Source: https://github.com/willow-ahrens/ReproBLAS

@@ -1,5 +1,9 @@
 // Spark's Murmur3_x86_32, ported from catalyst's copy of the Hive variant.
 //
+// Source: Apache Spark (org.apache.spark.unsafe.hash.Murmur3_x86_32,
+// hashInt/hashLong/hashUnsafeBytes), matched against Spark 4.2. Licensed under
+// the Apache License, Version 2.0; see NOTICE.
+//
 // It is NOT the reference Murmur3: the tail bytes past the last full
 // four-byte block are mixed one at a time through mixK1/mixH1 — where the
 // reference packs them into a single partial word — so a standard library
