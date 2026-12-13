@@ -57,7 +57,7 @@ already happened; it has not kept a promise about the next one.
 	unbounded := Unbounded()
 	fmt.Fprintf(&b, "## What is not yet bounded\n\n")
 	if len(unbounded) == 0 {
-		b.WriteString("Nothing: every boundary above is refused before data is read.\n")
+		b.WriteString("Nothing: every boundary above is refused rather than measured.\n")
 
 		return b.String()
 	}

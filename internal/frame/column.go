@@ -766,6 +766,37 @@ func (c *Column) Bytes() int64 {
 	return n
 }
 
+// CellBytes is what cell i retains, counted as Bytes counts a column: eight
+// bytes for the fixed slot, a string's header and contents, and the elements
+// of a list or map cell and the fields of a struct cell, recursively.
+func (c *Column) CellBytes(i int) int64 {
+	n := int64(8)
+	if i < len(c.text) {
+		n += stringHeader + int64(len(c.text[i]))
+	}
+	switch c.kind {
+	case KindList:
+		if c.child != nil && i+1 < len(c.offsets) {
+			for j := c.offsets[i]; j < c.offsets[i+1]; j++ {
+				n += c.child.CellBytes(int(j))
+			}
+		}
+	case KindMap:
+		if i+1 < len(c.offsets) {
+			for _, ch := range c.children {
+				for j := c.offsets[i]; j < c.offsets[i+1]; j++ {
+					n += ch.CellBytes(int(j))
+				}
+			}
+		}
+	case KindStruct:
+		for _, ch := range c.children {
+			n += ch.CellBytes(i)
+		}
+	}
+	return n
+}
+
 // MoveBytes is about what one row of the column costs to move to another
 // place: eight bytes for a fixed-width cell, the header and the sampled
 // length for a string, and the column's bytes over its rows for the nested

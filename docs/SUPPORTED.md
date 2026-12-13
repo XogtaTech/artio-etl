@@ -125,8 +125,8 @@ already happened; it has not kept a promise about the next one.
 
 ### an oversized row
 
-- **Supported:** a row whose cells each fit the memory budget
-- **Outside:** refused when a join holds it. Nothing divides one value, so no execution strategy makes it fit
+- **Supported:** a row that fits the memory budget
+- **Outside:** refused where it is read (MEMORY_BUDGET_EXCEEDED, naming the block and the row), before it is carried, partitioned or held by any operator. Nothing divides one row, so no execution strategy makes it fit. Under the permit policy the row is read; a cdc source under `serve` is not checked
 - **Held by:** refused
 
 ### a slow consumer
@@ -135,23 +135,12 @@ already happened; it has not kept a promise about the next one.
 - **Outside:** there is no outside. A slow destination slows the source down instead of accumulating behind it — a bound by construction rather than one that has to be measured
 - **Held by:** refused
 
-### the size of a queued batch
+### the bytes of queued batches
 
-- **Supported:** a bounded number of batches between a producer and each writer
-- **Outside:** the count is bounded and the bytes are not: how much writers x 3 batches comes to depends on the batch size and the row width, and that product is not checked against the budget
-- **Held by:** detected
-- **To make it a bound:** sizing the queue in bytes against the budget rather than in batches
-
-### when an oversized row is caught
-
-- **Supported:** a row whose cells each fit the budget
-- **Outside:** refused at the point a join holds the value, which is later than it could be: the value was read, carried and partitioned first
-- **Held by:** detected
-- **To make it a bound:** a declared maximum cell size, refused at read time
+- **Supported:** with a declared budget, the batches dealt to parallel writers (a file target's part files, an Iceberg table's data files) and not yet written are held to it in bytes: the producer waits while the next batch would take them past the budget
+- **Outside:** a single batch larger than the budget by itself is refused (MEMORY_BUDGET_EXCEEDED, an oversized batch) rather than held; under the permit policy it is admitted alone. What a writer buffers once it has taken a batch (an open Parquet row group) is the writer's own and is not counted here
+- **Held by:** refused
 
 ## What is not yet bounded
 
-2 of 20 boundaries are measured rather than enforced. They are listed here together so the shortfall is one paragraph rather than something a reader has to assemble from the tables above.
-
-- **the size of a queued batch** (workload shapes) — sizing the queue in bytes against the budget rather than in batches
-- **when an oversized row is caught** (workload shapes) — a declared maximum cell size, refused at read time
+Nothing: every boundary above is refused rather than measured.

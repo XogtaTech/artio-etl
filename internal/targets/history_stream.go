@@ -209,7 +209,7 @@ func WriteIcebergStream(ctx context.Context, cat icecatalog.Catalog, t contract.
 		// partly matching files.
 		if _, whole := scope.(iceberg.AlwaysTrue); whole || load.Mode == "append" {
 			if plan, ok := planFast(ctx, tbl, fields); ok {
-				return writeIcebergFast(ctx, plan, t, load, batches, scope, writers)
+				return writeIcebergFast(ctx, plan, t, load, batches, scope, writers, budget)
 			}
 		}
 		rdr := newStreamBatches(batches, fields)

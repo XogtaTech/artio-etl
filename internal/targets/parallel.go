@@ -76,13 +76,13 @@ func WriteStreamParallel(
 	// the destination's speed — a bound by construction rather than one that
 	// has to be measured and reported afterwards.
 	//
-	// It bounds the *count* of batches and not their size. How many bytes that
-	// is depends on the batch size and the row width, and that product is not
-	// checked against the run's memory budget. docs/SUPPORTED.md says so
-	// rather than leaving the reader to infer a byte bound from a batch one.
-	queues := make([]chan *frame.Frame, writers)
+	// The depth bounds the *count* of batches; their bytes are bounded by the
+	// gate, which holds what has been dealt and not yet written against the
+	// run's memory budget (see byteGate).
+	gate := newByteGate(opts.Budget, "the writers of "+table)
+	queues := make([]chan dealt, writers)
 	for i := range queues {
-		queues[i] = make(chan *frame.Frame, queueDepth)
+		queues[i] = make(chan dealt, queueDepth)
 	}
 
 	var (
@@ -100,15 +100,18 @@ func WriteStreamParallel(
 
 	for i, w := range ws {
 		wg.Add(1)
-		go func(w *Writer, in <-chan *frame.Frame) {
+		go func(w *Writer, in <-chan dealt) {
 			defer wg.Done()
-			for batch := range in {
-				if err := w.Write(batch); err != nil {
+			for d := range in {
+				err := w.Write(d.b)
+				gate.release(d.n)
+				if err != nil {
 					fail(err)
 					// Keep draining: the producer is blocked on a send until
 					// this queue is read, and a deadlock is a worse failure
 					// than the one that already happened.
-					for range in {
+					for d := range in {
+						gate.release(d.n)
 					}
 					return
 				}
@@ -122,7 +125,12 @@ func WriteStreamParallel(
 			fail(err)
 			break
 		}
-		queues[seq%writers] <- batch
+		n := gate.batchBytes(batch)
+		if err := gate.acquire(n); err != nil {
+			fail(err)
+			break
+		}
+		queues[seq%writers] <- dealt{batch, n}
 		seq++
 	}
 	for _, q := range queues {

@@ -19,6 +19,7 @@ import (
 
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
@@ -277,14 +278,17 @@ const (
 // writeFiles lands the stream as data files in the table's location through
 // `writers` parallel writers, each dealt batches round-robin as the Parquet
 // target deals them. On failure every file written is removed.
-func (p *fastPlan) writeFiles(ctx context.Context, batches frame.Stream, writers int) (*icebergFiles, error) {
+//
+// budget bounds the bytes dealt and not yet written, as in WriteStreamParallel.
+func (p *fastPlan) writeFiles(ctx context.Context, batches frame.Stream, writers int, budget memory.Budget) (*icebergFiles, error) {
 	writers = icebergWriters(writers)
 	run := uuid.NewString()
 	ws := make([]*fileWorker, writers)
-	queues := make([]chan *frame.Frame, writers)
+	gate := newByteGate(budget, "the writers of the iceberg table's data files")
+	queues := make([]chan dealt, writers)
 	for i := range ws {
 		ws[i] = &fileWorker{p: p, id: i, run: run}
-		queues[i] = make(chan *frame.Frame, queueDepth)
+		queues[i] = make(chan dealt, queueDepth)
 	}
 
 	var (
@@ -301,12 +305,15 @@ func (p *fastPlan) writeFiles(ctx context.Context, batches frame.Stream, writers
 	}
 	for i, w := range ws {
 		wg.Add(1)
-		go func(w *fileWorker, in <-chan *frame.Frame) {
+		go func(w *fileWorker, in <-chan dealt) {
 			defer wg.Done()
-			for b := range in {
-				if err := w.write(b); err != nil {
+			for d := range in {
+				err := w.write(d.b)
+				gate.release(d.n)
+				if err != nil {
 					fail(err)
-					for range in {
+					for d := range in {
+						gate.release(d.n)
 					}
 					break
 				}
@@ -340,9 +347,18 @@ func (p *fastPlan) writeFiles(ctx context.Context, batches frame.Stream, writers
 			break
 		}
 		open := min(1+max(dealtRows/writerRampRows, int(dealtBytes/writerRampBytes)), writers)
-		queues[seq%open] <- b
+		bytes := b.Bytes()
+		var n int64
+		if gate != nil {
+			n = bytes
+		}
+		if err := gate.acquire(n); err != nil {
+			fail(err)
+			break
+		}
+		queues[seq%open] <- dealt{b, n}
 		dealtRows += b.NumRows()
-		dealtBytes += b.Bytes()
+		dealtBytes += bytes
 		seq++
 	}
 	for _, q := range queues {
@@ -398,10 +414,10 @@ func (p *fastPlan) commitFiles(ctx context.Context, txn *icetable.Transaction, f
 // writeIcebergFast is the append and whole-table overwrite of WriteIcebergStream
 // and WriteIceberg on a table planFast accepted: the stream lands as data files,
 // then one transaction adds them.
-func writeIcebergFast(ctx context.Context, plan *fastPlan, t contract.Target, load contract.Load, batches frame.Stream, scope iceberg.BooleanExpression, writers int) (*IcebergWrite, error) {
-	files, err := plan.writeFiles(ctx, batches, writers)
+func writeIcebergFast(ctx context.Context, plan *fastPlan, t contract.Target, load contract.Load, batches frame.Stream, scope iceberg.BooleanExpression, writers int, budget memory.Budget) (*IcebergWrite, error) {
+	files, err := plan.writeFiles(ctx, batches, writers, budget)
 	if err != nil {
-		return nil, fmt.Errorf("WRITE_FAILED: %s: %v", load.Mode, err)
+		return nil, fmt.Errorf("WRITE_FAILED: %s: %w", load.Mode, err)
 	}
 	out := &IcebergWrite{Written: Written{Table: t.Table, Format: "iceberg", Mode: load.Mode, RowCount: files.rows, Bytes: files.bytes}}
 	txn := plan.tbl.NewTransaction()
@@ -420,7 +436,7 @@ func writeIcebergFast(ctx context.Context, plan *fastPlan, t contract.Target, lo
 	}
 	if err := plan.commitFiles(ctx, txn, files.paths, load.Mode == "overwrite", nil); err != nil {
 		plan.remove(files.paths)
-		return nil, fmt.Errorf("WRITE_FAILED: %s: %v", load.Mode, err)
+		return nil, fmt.Errorf("WRITE_FAILED: %s: %w", load.Mode, err)
 	}
 	if _, err := txn.Commit(ctx); err != nil {
 		plan.remove(files.paths)

@@ -316,6 +316,9 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		if err != nil {
 			return fail(res, started, "READ_FAILED", "", err)
 		}
+		// A row larger than the budget is refused where it is read, not
+		// where an operator later tries to hold it.
+		src.Batches = opts.Budget.RefuseOversizeRows(src.Batches, "block "+b.Name)
 		res.Inputs = append(res.Inputs,
 			fmt.Sprintf("%s/%s", src.Dataset.Namespace, src.Dataset.Name))
 		readApplied[b.Name] = src.FiltersApplied()
@@ -359,10 +362,14 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				func(cols []contract.Column, snapshot string, positions bool, keep []int64) (*sources.Streamed, error) {
 					s := bs.Source
 					s.SnapshotID = snapshot
-					return sources.Open(s, cols, opts.Connections, opts.Catalogs, sources.ReadOptions{
+					st, err := sources.Open(s, cols, opts.Connections, opts.Catalogs, sources.ReadOptions{
 						Bounded: opts.Budget.Allocated > 0, Readers: opts.SourceReaders, Ctx: opts.Ctx,
 						Filters: readFilters, Limit: readLimit, Positions: positions, Keep: keep,
 					})
+					if err == nil {
+						st.Batches = opts.Budget.RefuseOversizeRows(st.Batches, "block "+bs.Name)
+					}
+					return st, err
 				})
 			if err != nil {
 				return fail(res, started, "READ_FAILED", "", err)
@@ -709,7 +716,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		if format == "" {
 			format = opts.Format
 		}
-		opt := targets.Options{Warehouse: opts.Warehouse, Format: format}
+		opt := targets.Options{Warehouse: opts.Warehouse, Format: format, Budget: opts.Budget}
 
 		// A quality gate is a question about the whole dataset — uniqueness,
 		// and a failing fraction against a tolerance — so it cannot be answered
@@ -935,6 +942,13 @@ func runQualityGate(f *frame.Frame, spec *quality.Spec, node, runID string,
 }
 
 func fail(res *Result, started time.Time, code, pointer string, err error) (*Result, error) {
+	// A refused budget is its own outcome wherever the stream carrying it
+	// surfaced — a read, a write, a join — and is not worth a retry: the
+	// pipeline is correct and the machine was too small for it.
+	var exceeded *memory.Exceeded
+	if errors.As(err, &exceeded) {
+		code = "MEMORY_BUDGET_EXCEEDED"
+	}
 	res.Status = "failed"
 	res.Duration = fmt.Sprintf("%d", time.Since(started).Milliseconds())
 	res.Failure = &Failure{

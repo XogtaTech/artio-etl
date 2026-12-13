@@ -11,6 +11,7 @@ import (
 
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
@@ -114,7 +115,7 @@ func WriteIceberg(ctx context.Context, cat icecatalog.Catalog, t contract.Target
 		}
 		if _, whole := scope.(iceberg.AlwaysTrue); whole || load.Mode == "append" {
 			if plan, ok := planFast(ctx, tbl, f.Fields); ok {
-				return writeIcebergFast(ctx, plan, t, load, frameStream(f, writeBatchRows), scope, plan.writersFor(f.NumRows()))
+				return writeIcebergFast(ctx, plan, t, load, frameStream(f, writeBatchRows), scope, plan.writersFor(f.NumRows()), memory.Budget{})
 			}
 		}
 		rdr := newFrameBatches(f, writeBatchRows)

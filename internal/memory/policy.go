@@ -90,8 +90,9 @@ func (b Budget) Refusal(shape, where string, held int64, remedy string) error {
 // The shapes, named once so the engine, the refusal and docs/SUPPORTED.md say
 // the same words.
 const (
-	ShapeSkew        = "skew: one join key carries most of the build side"
-	ShapeFanOut      = "fan-out: the result is larger than the budget"
-	ShapeOversizeRow = "an oversized row: one value exceeds the budget by itself"
-	ShapeSlowConsume = "a slow consumer: rows arrive faster than the destination takes them"
+	ShapeSkew          = "skew: one join key carries most of the build side"
+	ShapeFanOut        = "fan-out: the result is larger than the budget"
+	ShapeOversizeRow   = "an oversized row: one value exceeds the budget by itself"
+	ShapeOversizeBatch = "an oversized batch: one batch exceeds the budget by itself"
+	ShapeSlowConsume   = "a slow consumer: rows arrive faster than the destination takes them"
 )

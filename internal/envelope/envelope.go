@@ -257,7 +257,7 @@ func Boundaries() []Boundary {
 	out = append(out, providerBoundaries()...)
 	out = append(out, workloadBoundaries()...)
 
-	return append(out, notYetBound()...)
+	return out
 }
 
 // providerBoundaries reads the capability table rather than restating it, so a
@@ -283,13 +283,8 @@ func providerBoundaries() []Boundary {
 	return out
 }
 
-// workloadBoundaries are the four hostile shapes.
-//
-// Three of the four are measured rather than bounded today, and each says what
-// is missing. This is the honest position: a join that exceeds its budget
-// reports that it did, which is strictly better than the engine's older
-// behaviour of reporting success while holding gigabytes, and strictly worse
-// than not exceeding it.
+// workloadBoundaries are the hostile shapes, and the bytes between a producer
+// and its writers.
 func workloadBoundaries() []Boundary {
 	return []Boundary{
 		{
@@ -335,9 +330,11 @@ func workloadBoundaries() []Boundary {
 		{
 			Dimension: DimWorkload,
 			Name:      "an oversized row",
-			Inside:    "a row whose cells each fit the memory budget",
-			Outside: "refused when a join holds it. Nothing divides one value, so no execution " +
-				"strategy makes it fit",
+			Inside:    "a row that fits the memory budget",
+			Outside: "refused where it is read (MEMORY_BUDGET_EXCEEDED, naming the block and the row), " +
+				"before it is carried, partitioned or held by any operator. Nothing divides one row, so no " +
+				"execution strategy makes it fit. Under the permit policy the row is read; a cdc source " +
+				"under `serve` is not checked",
 			How: Refused,
 		},
 		{
@@ -351,36 +348,17 @@ func workloadBoundaries() []Boundary {
 				"be measured",
 			How: Refused,
 		},
-	}
-}
-
-// notYetBound are the limits that are stated but not enforced against the
-// run's memory budget.
-//
-// These are not shapes with a boundary somewhere else; they are the parts of
-// the four boundaries above that are held in the wrong unit. Keeping them here
-// rather than in a comment means docs/SUPPORTED.md carries them and the gate
-// notices when the list changes.
-func notYetBound() []Boundary {
-	return []Boundary{
 		{
 			Dimension: DimWorkload,
-			Name:      "the size of a queued batch",
-			Inside:    "a bounded number of batches between a producer and each writer",
-			Outside: "the count is bounded and the bytes are not: how much writers x 3 batches " +
-				"comes to depends on the batch size and the row width, and that product is " +
-				"not checked against the budget",
-			How:     Detected,
-			Missing: "sizing the queue in bytes against the budget rather than in batches",
-		},
-		{
-			Dimension: DimWorkload,
-			Name:      "when an oversized row is caught",
-			Inside:    "a row whose cells each fit the budget",
-			Outside: "refused at the point a join holds the value, which is later than it could " +
-				"be: the value was read, carried and partitioned first",
-			How:     Detected,
-			Missing: "a declared maximum cell size, refused at read time",
+			Name:      "the bytes of queued batches",
+			Inside: "with a declared budget, the batches dealt to parallel writers (a file target's part " +
+				"files, an Iceberg table's data files) and not yet written are held to it in bytes: the " +
+				"producer waits while the next batch would take them past the budget",
+			Outside: "a single batch larger than the budget by itself is refused (MEMORY_BUDGET_EXCEEDED, " +
+				"an oversized batch) rather than held; under the permit policy it is admitted alone. " +
+				"What a writer buffers once it has taken a batch (an open Parquet row group) is the " +
+				"writer's own and is not counted here",
+			How: Refused,
 		},
 	}
 }

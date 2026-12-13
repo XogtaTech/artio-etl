@@ -14,6 +14,7 @@ import (
 	"fmt"
 
 	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 // Written records one target's output.
@@ -35,6 +36,9 @@ type Options struct {
 	Warehouse string
 	// Format is "csv", "jsonl" or "parquet". All three stream: see Writer.
 	Format string
+	// Budget bounds the bytes of the batches waiting for parallel writers
+	// (see byteGate). The zero value is unbounded.
+	Budget memory.Budget
 }
 
 // CheckFormat refuses a file format the writers do not produce. The empty

@@ -127,3 +127,26 @@ func TestEveryBoundaryDeclaresHowItIsHeld(t *testing.T) {
 		}
 	}
 }
+
+// The two workload boundaries that used to be measured are refused: the bytes
+// between a producer and its writers (targets.byteGate) and an oversized row
+// at read time (memory.Budget.RefuseOversizeRows).
+func TestTheQueuedBytesAndTheOversizedRowAreBounds(t *testing.T) {
+	want := map[string]bool{"the bytes of queued batches": false, "an oversized row": false}
+	for _, b := range Boundaries() {
+		if _, ok := want[b.Name]; ok && b.Dimension == DimWorkload {
+			if b.How != Refused {
+				t.Errorf("%s is %s, want refused", b.Name, b.How)
+			}
+			want[b.Name] = true
+		}
+	}
+	for name, found := range want {
+		if !found {
+			t.Errorf("no workload boundary named %q", name)
+		}
+	}
+	if u := Unbounded(); len(u) != 0 {
+		t.Errorf("%d boundaries are still only detected: %v", len(u), u)
+	}
+}
