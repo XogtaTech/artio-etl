@@ -2,6 +2,7 @@ package sources
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/big"
 	"strings"
@@ -142,5 +143,32 @@ func TestMissingObjectsAreRecognised(t *testing.T) {
 	err := readFailure(contract.Source{Table: "live_err"}, errors.New("code: 60, message: Unknown table 'secret-row-value'"))
 	if !strings.Contains(err.Error(), `"live_err" does not exist`) || strings.Contains(err.Error(), "secret") {
 		t.Errorf("%v", err)
+	}
+}
+
+// go-sql-driver/mysql 1.11 sends a BIGINT UNSIGNED past 2^63-1 as decimal
+// text. Read back into a uint64 it converts as it did when the driver sent a
+// uint64: a null wherever the declared type cannot hold it, never a false
+// from a bool column's text rules.
+func TestUnsignedTextConvertsAsTheUint64ItIs(t *testing.T) {
+	const max = "18446744073709551615"
+	for _, raw := range []any{[]byte(max), max} {
+		v := unsignedFromText(raw)
+		if _, ok := v.(uint64); !ok {
+			t.Fatalf("unsignedFromText(%T) = %T, want uint64", raw, v)
+		}
+		for _, k := range []frame.Kind{frame.KindInt, frame.KindFloat, frame.KindBool, frame.KindDecimal} {
+			if got := convert(v, k, 0); !got.Null {
+				t.Errorf("%s of %s = %v, want null", k, max, got)
+			}
+		}
+		if got := convert(v, frame.KindString, 0); got.String() != max {
+			t.Errorf("string of %s = %v", max, got)
+		}
+	}
+	for _, other := range []any{[]byte("-1"), []byte("1.5"), int64(7), nil} {
+		if got := unsignedFromText(other); fmt.Sprint(got) != fmt.Sprint(other) {
+			t.Errorf("unsignedFromText(%v) = %v, want it unchanged", other, got)
+		}
 	}
 }

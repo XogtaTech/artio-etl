@@ -292,12 +292,17 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 		if q.Get("sslmode") == "" {
 			q.Set("sslmode", "disable")
 		}
+		// pgx (from 5.11) reads the URI as libpq does, and to libpq a + in
+		// a query value is a plus, not the space Encode writes it for:
+		// options=-c statement_timeout=0 arrived as "-c+statement_timeout=0".
+		// A space goes as %20, which every parser reads the same way; a
+		// literal + is already %2B.
 		return "pgx", (&url.URL{
 			Scheme:   "postgres",
 			User:     url.UserPassword(user, pass),
 			Host:     u.Host,
 			Path:     "/" + db,
-			RawQuery: q.Encode(),
+			RawQuery: strings.ReplaceAll(q.Encode(), "+", "%20"),
 		}).String(), nil
 
 	case "mysql":
@@ -648,7 +653,7 @@ func openJDBC(
 	}
 
 	rows.Close()
-	batches := readParts(opt.Ctx, db, query, whereOrAnd(hasWhere), parts, fields, kinds, batchRows)
+	batches := readParts(opt.Ctx, db, query, whereOrAnd(hasWhere), parts, fields, kinds, adjust, batchRows)
 	return &Streamed{Fields: fields, Dataset: ds, Batches: batches, Residual: residual}, nil
 }
 
@@ -666,8 +671,15 @@ func openJDBC(
 // column holds (REAL 0.1 arrived as 0.1, not 0.10000000149011612); it is
 // narrowed back, which is the value Trino holds and the one Spark's JDBC
 // read widens to a double.
+//
+// go-sql-driver/mysql (from 1.11) hands a BIGINT UNSIGNED above 2^63-1 back
+// as its decimal text rather than a uint64. Read back into a uint64, it
+// meets the rule every unsigned integer does here (convert: a value the
+// declared type cannot hold is a null), where the text would have been
+// parsed by the declared type's own rules instead: a bool column read it as
+// false, a timestamp column as null.
 func cellAdjusters(driver string, rows *sql.Rows) []func(any) any {
-	if driver != "trino" {
+	if driver != "trino" && driver != "mysql" {
 		return nil
 	}
 	types, err := rows.ColumnTypes()
@@ -682,6 +694,12 @@ func cellAdjusters(driver string, rows *sql.Rows) []func(any) any {
 		out[i] = f
 	}
 	for i, ct := range types {
+		if driver == "mysql" {
+			if strings.ToUpper(ct.DatabaseTypeName()) == "UNSIGNED BIGINT" {
+				set(i, unsignedFromText)
+			}
+			continue
+		}
 		switch strings.ToUpper(ct.DatabaseTypeName()) {
 		case "DATE", "TIMESTAMP":
 			set(i, func(v any) any {
@@ -711,6 +729,24 @@ func cellAdjusters(driver string, rows *sql.Rows) []func(any) any {
 		}
 	}
 	return out
+}
+
+// unsignedFromText reads an unsigned integer a driver sent as text back into
+// the uint64 it is, and leaves anything else alone.
+func unsignedFromText(v any) any {
+	var text string
+	switch t := v.(type) {
+	case []byte:
+		text = string(t)
+	case string:
+		text = t
+	default:
+		return v
+	}
+	if n, err := strconv.ParseUint(text, 10, 64); err == nil {
+		return n
+	}
+	return v
 }
 
 // wallClockUTC is the same wall clock read in UTC.
@@ -956,7 +992,7 @@ func whereOrAnd(hasWhere bool) string {
 // the price of the parallelism and the reason it is opt-in.
 func readParts(
 	ctx context.Context, db *sql.DB, query, joiner string, parts []string,
-	fields []frame.Field, kinds []frame.Kind, batchRows int,
+	fields []frame.Field, kinds []frame.Kind, adjust []func(any) any, batchRows int,
 ) frame.Stream {
 	return func(yield func(*frame.Frame, error) bool) {
 		defer db.Close()
@@ -994,7 +1030,7 @@ func readParts(
 					}
 					return
 				}
-				scanRows(rows, fields, kinds, nil, batchRows, send)
+				scanRows(rows, fields, kinds, adjust, batchRows, send)
 			}(where)
 		}
 		go func() {

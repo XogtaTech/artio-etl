@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/xogtatech/artio-etl/internal/contract"
 )
 
@@ -230,6 +231,37 @@ func TestMySQLPasswordWithSeparatorsSurvives(t *testing.T) {
 	}
 	if cfg.Addr != "db.internal:3306" || cfg.DBName != "finance" || cfg.User != "etl" {
 		t.Errorf("addr/db/user = %q/%q/%q", cfg.Addr, cfg.DBName, cfg.User)
+	}
+}
+
+// pgx reads a URI as libpq does, where + in a query value is a plus. The DSN
+// built here must say a space as %20, or options=-c statement_timeout=0
+// reaches the server as "-c+statement_timeout=0"; and a password holding the
+// URI's own separators has to come back whole.
+func TestPostgresDSNSurvivesPgxParsing(t *testing.T) {
+	conn := contract.Connection{
+		URL:        "jdbc:postgresql://db.internal:5432/finance?application_name=nightly%20load&options=-c%20statement_timeout%3D0&tag=a%2Bb",
+		Properties: props(map[string]string{"user": "etl", "password": "p@ss w+rd/x:y"}),
+	}
+	driver, target, err := dsn(conn)
+	if err != nil || driver != "pgx" {
+		t.Fatalf("driver %q, err %v", driver, err)
+	}
+	cfg, err := pgx.ParseConfig(target)
+	if err != nil {
+		t.Fatalf("pgx cannot parse the DSN we built for it: %v", err)
+	}
+	if cfg.User != "etl" || cfg.Password != "p@ss w+rd/x:y" || cfg.Host != "db.internal" || cfg.Database != "finance" {
+		t.Errorf("user/password ok/host/db = %q/%v/%q/%q", cfg.User, cfg.Password == "p@ss w+rd/x:y", cfg.Host, cfg.Database)
+	}
+	for k, want := range map[string]string{
+		"application_name": "nightly load",
+		"options":          "-c statement_timeout=0",
+		"tag":              "a+b",
+	} {
+		if got := cfg.RuntimeParams[k]; got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
 	}
 }
 
