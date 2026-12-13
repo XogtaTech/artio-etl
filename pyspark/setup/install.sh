@@ -54,11 +54,11 @@ if [[ ! -d "$VENV" ]]; then
 fi
 
 say "installing engine and control-plane dependencies"
-"$VENV/bin/python" -m pip install --quiet --upgrade pip
+"$VENV/bin/python" -m pip install --quiet "pip==26.3.1"
 "$VENV/bin/python" -m pip install --quiet \
-  "pyspark==4.2.*" "jsonschema>=4" "requests>=2" \
-  "fastapi>=0.115" "uvicorn>=0.30" "pydantic>=2" \
-  pytest httpx
+  "pyspark==4.2.1" "jsonschema==4.26.0" "requests==2.34.2" \
+  "fastapi==0.168.0" "uvicorn==0.56.0" "pydantic==2.14.4" \
+  "pytest==9.2.0" "httpx==0.29.0"
 
 # --- runtime jars ------------------------------------------------------------
 

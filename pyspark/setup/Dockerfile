@@ -25,10 +25,10 @@ WORKDIR /opt/etl-engine
 # a validator does not re-download Spark.
 RUN python3 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
-RUN pip install --quiet --upgrade pip \
+RUN pip install --quiet "pip==26.3.1" \
  && pip install --quiet \
-      "pyspark==4.2.*" "jsonschema>=4" "requests>=2" \
-      "fastapi>=0.115" "uvicorn>=0.30" "pydantic>=2"
+      "pyspark==4.2.1" "jsonschema==4.26.0" "requests==2.34.2" \
+      "fastapi==0.168.0" "uvicorn==0.56.0" "pydantic==2.14.4"
 
 # The build context is the repository root (`docker build -f pyspark/setup/Dockerfile .`):
 # the schemas and examples are the ones artio-etl reads too, and the engine
