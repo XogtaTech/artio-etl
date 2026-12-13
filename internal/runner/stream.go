@@ -525,6 +525,14 @@ type fieldOrigin struct {
 	// filter `recency_rank = 1` on a rank over updated_at reached an Iceberg
 	// scan as `updated_at = 1` and read nothing, silently.
 	derived bool
+	// shared marks a column whose path from its block to the current node
+	// passes through a node with more than one consumer (a block that feeds a
+	// target as well as a join, a self-join, a join read twice). A predicate
+	// pushed into that block's read would prune the rows every other consumer
+	// sees too: an inner join's inferred `key IS NOT NULL` silently dropped
+	// the null-keyed rows of a target reading the same block. Such a column
+	// is filtered where it is declared, never at the scan.
+	shared bool
 }
 
 // fuseEngineFilters switches routing a downstream filter's engine-only
@@ -600,6 +608,20 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		blockByName[b.Name] = b
 	}
 	uses := map[string]int{}
+	// consumers counts every reader of every node up front, because whether a
+	// downstream predicate may be pushed into a block's read depends on who
+	// else reads that block, and a target or a later join that reads it is
+	// declared after the join doing the pushing.
+	consumers := map[string]int{}
+	for _, j := range doc.Pipeline.Joins {
+		consumers[j.Left]++
+		if j.Right != "" {
+			consumers[j.Right]++
+		}
+	}
+	for _, t := range doc.Pipeline.Targets {
+		consumers[t.Block]++
+	}
 
 	// belowBlock reports whether a predicate a reader of the block declared,
 	// over the block's source columns cols, may be applied to the block's
@@ -704,6 +726,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			origins = append(origins, fieldOrigin{
 				exposed: fields[i].Name, block: b.Name, sourceName: fields[i].Name,
 				derived: i < len(kept) && kept[i].Transform != nil,
+				shared:  consumers[b.Name] > 1,
 			})
 		}
 		if gp != nil {
@@ -718,6 +741,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			for _, g := range gp.gen {
 				out = append(out, fieldOrigin{
 					exposed: g.Name, block: b.Name, sourceName: g.Name, derived: true,
+					shared: consumers[b.Name] > 1,
 				})
 			}
 			origins, fields = out, gp.fields
@@ -793,14 +817,19 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		if j.Right != "" {
 			rightChain = nodeOrigin[j.Right]
 		}
+		// A column stays shared once any node on its path has another
+		// consumer: this join's input being read elsewhere too counts as much
+		// as the block's.
 		combined := make([]fieldOrigin, 0, len(leftChain)+len(rightChain))
 		for _, o := range leftChain {
 			combined = append(combined, fieldOrigin{exposed: o.exposed, block: o.block,
-				sourceName: o.sourceName, side: "left", derived: o.derived})
+				sourceName: o.sourceName, side: "left", derived: o.derived,
+				shared: o.shared || consumers[j.Left] > 1})
 		}
 		for _, o := range rightChain {
 			combined = append(combined, fieldOrigin{exposed: o.exposed, block: o.block,
-				sourceName: o.sourceName, side: "right", derived: o.derived})
+				sourceName: o.sourceName, side: "right", derived: o.derived,
+				shared: o.shared || consumers[j.Right] > 1})
 		}
 		for i := range combined {
 			if as, renamed := aliases[combined[i].exposed]; renamed {
@@ -825,9 +854,11 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 					if o.sourceName != k && o.exposed != k {
 						continue
 					}
-					if !prunable[o.side] || o.derived {
+					if !prunable[o.side] || o.derived || o.shared {
 						// A derived key may be non-null where its source is
-						// null (coalesce), so the source cannot be pruned.
+						// null (coalesce), so the source cannot be pruned. A
+						// shared block's null-keyed rows still belong to its
+						// other consumers, so it cannot be pruned either.
 						continue
 					}
 					if !belowBlock(o.block, o.sourceName) {
@@ -887,9 +918,11 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 					sidesSeen := map[string]bool{}
 					for _, cn := range cols {
 						o, found := byExposed[cn]
-						if !found || o.derived {
+						if !found || o.derived || o.shared {
 							// A computed column has no source column to
-							// filter on; the predicate runs in the engine.
+							// filter on, and a shared block's rows are not
+							// this join's alone to drop; the predicate runs
+							// in the engine.
 							resolvable = false
 							break
 						}
@@ -946,7 +979,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 						if keySides[cols[0]] != nil && strings.HasPrefix(text, cols[0]) {
 							for _, o := range combined {
 								if o.side != side && (o.sourceName == cols[0]) {
-									if belowBlock(o.block, o.sourceName) {
+									if !o.shared && belowBlock(o.block, o.sourceName) {
 										p.pushed[o.block] = append(p.pushed[o.block], text)
 									}
 									break
@@ -983,7 +1016,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 					blk, side, ok := "", "", true
 					for _, cn := range cols {
 						o, found := byExposed[cn]
-						if !found || o.derived || (blk != "" && (blk != o.block || side != o.side)) {
+						if !found || o.derived || o.shared || (blk != "" && (blk != o.block || side != o.side)) {
 							ok = false
 							break
 						}

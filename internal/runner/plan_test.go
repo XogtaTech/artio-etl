@@ -351,10 +351,12 @@ func TestAFilterOnADerivedColumnIsNotPushedToTheSource(t *testing.T) {
 			contract.Column{Name: "cust_id", Type: "bigint", Alias: "cust_abs", Keep: true,
 				Transform: &contract.Transform{Fn: "abs"}},
 		)
-		d.Pipeline.Joins = append(d.Pipeline.Joins, contract.Join{
+		// The passthrough is the block's only reader, so its filters on plain
+		// columns may reach the scan.
+		d.Pipeline.Joins = []contract.Join{{
 			Name: "latest", Left: b.Name, Type: "passthrough",
 			Filters: []string{"recency_rank = 1", "cust_abs > 0", "cust_id > 0"},
-		})
+		}}
 		d.Pipeline.Targets = []contract.Target{{Block: "latest", Table: "out.latest", Load: contract.Load{Mode: "overwrite"}}}
 	})
 	pl, err := planRun(d, false)
