@@ -2,6 +2,7 @@ package frame
 
 import (
 	"testing"
+	"unsafe"
 
 	"github.com/xogtatech/artio-etl/internal/decimal"
 )
@@ -114,5 +115,14 @@ func TestDecimalsCompareByValueNotByEmptyString(t *testing.T) {
 func TestADecimalRefusesToBecomeAFloat(t *testing.T) {
 	if _, ok := Decimal(12345, 2).AsFloat(); ok {
 		t.Fatal("a decimal must not coerce to float64")
+	}
+}
+
+// Hi made a Value a word longer; keeping the two bools side by side gives the
+// word back. A Value is copied on every row of the row path, so its size is
+// part of the budget the narrow decimals must not lose (docs/design/decimal38.md).
+func TestAValueIsNoLargerThanBeforeWideDecimals(t *testing.T) {
+	if got := unsafe.Sizeof(Value{}); got > 96 {
+		t.Fatalf("frame.Value is %d bytes, was 96 before wide decimals", got)
 	}
 }

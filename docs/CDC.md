@@ -342,7 +342,7 @@ connector cannot follow without `binlog_row_metadata=FULL`), `CDC_CHARSET`,
 
 **Type mapping.** `TINYINT`..`BIGINT`, `YEAR`, `BIT(n<=63)` → `bigint`
 (`BIGINT UNSIGNED` above 2^63-1 is refused, not wrapped: declare the column
-`string`, `double` or `decimal(18,0)`); `DECIMAL(p<=18,s)` → `decimal`, wider →
+`string`, `double` or `decimal(20,0)`); `DECIMAL(p<=38,s)` → `decimal`, wider →
 `string`; `FLOAT`, `DOUBLE` → `double`; `DATE` (`0000-00-00` is null);
 `DATETIME` (wall clock carried as UTC) and `TIMESTAMP` (the instant) →
 `timestamp`; `TIME` → `string` `[-]HH:MM:SS[.ffffff]`; `CHAR`, `VARCHAR`,
@@ -547,8 +547,9 @@ value for it.
 | Oracle | engine | note |
 |---|---|---|
 | `NUMBER(p,0)`, p <= 18 | bigint | read as text and parsed, never through a float |
-| `NUMBER(p,s)`, s > 0, p <= 18 | decimal(p,s) | |
-| `NUMBER(p>18)`, `NUMBER`, `NUMBER(*,0)`, `INTEGER` | string | every digit kept (as the other drivers do beyond 18) |
+| `NUMBER(p,0)`, 18 < p <= 38, and `INTEGER` (`NUMBER(38,0)`) | decimal(p,0) | wider than a bigint, so an exact decimal |
+| `NUMBER(p,s)`, s > 0, p <= 38 | decimal(p,s) | |
+| `NUMBER`, `NUMBER(*,0)` (no precision) | string | every digit kept |
 | `FLOAT`, `BINARY_FLOAT`, `BINARY_DOUBLE` | double | |
 | `VARCHAR2`, `NVARCHAR2`, `CHAR`, `NCHAR`, `ROWID` | string | `CHAR` keeps its padding; Oracle's empty string is null |
 | `DATE`, `TIMESTAMP(n)`, `TIMESTAMP(n) WITH TIME ZONE`, `... WITH LOCAL TIME ZONE` | timestamp (UTC) | a zone is normalized to the instant; a `DATE` is its wall clock read as UTC; the session is pinned to ISO formats and `TIME_ZONE = '+00:00'` |
@@ -1204,11 +1205,11 @@ role), `CDC_PRIVILEGE`, `CDC_NO_KEY` and `CDC_COLUMN_NOT_FOUND` (merge keys),
 `CDC_PROTOCOL`. `startAt.lsn` is refused (`INVALID_START_AT`): a position here is
 a time, and `startAt.timestamp` or `replay --from` take one.
 
-**Type mapping.** `NUMBER`: scale 0 and precision up to 18 is `bigint`; scale
-above 0 and precision up to 18 is `decimal(p,s)`; a precision above 18 is read
-as text (so a bare `NUMBER`/`INTEGER`, which is `NUMBER(38,0)`, is a string
-unless the column is declared `bigint` or `decimal`; the declared type wins, as
-on a table read). Exact numerics are read through `TO_VARCHAR`, never a float.
+**Type mapping.** `NUMBER`: scale 0 and precision up to 18 is `bigint`; any
+other scale and precision up to 38 is `decimal(p,s)`, so a bare
+`NUMBER`/`INTEGER`, which is `NUMBER(38,0)`, is an exact `decimal(38,0)`
+(declare the column `bigint` to read it as one; the declared type wins, as on a
+table read). Exact numerics are read through `TO_VARCHAR`, never a float.
 `VARCHAR` string, `BOOLEAN`, `DATE`, `FLOAT` double, `TIME` string
 (`HH24:MI:SS.FF9`). `TIMESTAMP_NTZ` is a wall clock read as UTC;
 `TIMESTAMP_LTZ` and `TIMESTAMP_TZ` are instants converted to UTC.
@@ -1335,7 +1336,7 @@ is a type change.
 
 **Type mapping.** Every value is read so the driver returns one thing per type:
 `DECIMAL` as text and parsed (never through a float), exact when the precision is
-18 or less and a string otherwise (the same rule as a table read);
+38 or less and a string otherwise (the same rule as a table read);
 `TINYINT`/`SMALLINT`/`INT`/`BIGINT` as integers; `FLOAT`/`DOUBLE` as floats
 (a `FLOAT` is widened by the driver, so its digits are those of the widened
 value); `BOOLEAN`; `DATE`; `TIMESTAMP` as an instant in UTC; `TIMESTAMP_NTZ`

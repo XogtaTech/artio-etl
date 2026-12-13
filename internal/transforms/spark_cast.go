@@ -522,8 +522,10 @@ func castToFloat(o frame.Value, t castTarget) (frame.Value, error) {
 	case frame.KindInt:
 		return frame.Float(float64(o.I)), nil
 	case frame.KindDecimal:
-		f, _ := o.AsApproximate()
-		return frame.Float(f), nil
+		if o.Hi == 0 {
+			return frame.Float(decimal.Float(o.I, o.Scale)), nil
+		}
+		return frame.Float(decimal.FloatWide(o.Unscaled(), o.Scale)), nil
 	case frame.KindBool:
 		if o.B {
 			return frame.Float(1), nil

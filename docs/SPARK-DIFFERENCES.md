@@ -44,38 +44,43 @@ way. An invalid one fails on Spark and is absorbed here.
 **Workaround.** None needed for a well-formed log. If you depend on that
 failure to detect a broken upstream, add a quality gate on the source block.
 
-### Decimals wider than 18 digits are refused
+### Decimals: what is left after 38 digits
 
-**What differs.** artio-etl holds a decimal as an unscaled `int64` and a scale,
-so it carries at most 18 significant digits. Spark carries up to 38.
+Decimals are carried to Spark's 38 digits, with Spark's result types for
+`+ - * / %` under `allowPrecisionLoss` (its default), one HALF_UP rounding and
+`NUMERIC_VALUE_OUT_OF_RANGE` on overflow (`docs/design/decimal38.md`). What
+still differs:
 
-- A declared type wider than 18 digits, such as `decimal(38,2)`, is refused
-  when the type is parsed (`internal/decimal/decimal.go`, `ParseType`): "A
-  wider decimal is refused rather than rounded". A bare `decimal` with no
-  precision and scale is refused too.
-- An Iceberg table with a decimal column wider than 18 digits is refused when
-  the read opens (`internal/sources/iceberg.go`, `UnsupportedDecimals`).
-- `CAST(x AS DECIMAL(30,2))` in a filter is `UNSUPPORTED_FILTER`
-  (`internal/predicate/cast.go`). The transform `cast(x, 'decimal(30,2)')` is
-  `UNKNOWN_TYPE`.
-- A decimal computation whose result needs more than 18 digits is an error,
-  or null in the `try_` forms (`internal/transforms/spark_math.go`). Spark
-  widens the result type up to 38 digits instead. For example, multiplying
-  two `decimal(18,2)` values gives Spark a `decimal(37,4)`; here the product
-  must fit in 18 digits.
-- Some source readers take the text route on their own. A MySQL `DECIMAL`
-  wider than 18 digits, and an Oracle `NUMBER` with more than 18 digits or no
-  precision, arrive as strings with every digit kept
-  (`internal/cdc/mysql/types.go`, `internal/cdc/oracle/types.go`). A Kafka
-  decimal wider than 18 digits is refused (`internal/cdc/kafka/convert.go`).
-  ClickHouse `Decimal(38,10)` is read as text.
+- **An integer operand takes part by its value, not its declared type.**
+  Spark treats an `INT` as `decimal(10,0)` and a `BIGINT` as `decimal(20,0)`.
+  This engine has one integer width, so an integer that fits 32 bits is
+  `decimal(10,0)` and a larger one `decimal(20,0)` (`decimal.IntPrecision`).
+  The two only part when the result type needs more than 38 digits and is
+  adjusted: `decimal(30,10) * CAST(3 AS BIGINT)` is `decimal(38,6)` in Spark
+  and `decimal(38,7)` here, the same number with one more place.
+- **Negating a decimal of more than 34 significant digits.** Spark 4.2.0
+  negates (`-x`, `negative`, and `abs` of a negative) through a 34-digit
+  `MathContext`: `negative` of a 37-digit `decimal(38,0)` answers the value
+  rounded to 34 digits, and of 38 nines raises `NUMERIC_VALUE_OUT_OF_RANGE`.
+  This engine negates exactly. The conformance cases stay within 34 digits.
+- **A numeric literal of more than 38 digits** is
+  `DECIMAL_PRECISION_EXCEEDS_MAX_PRECISION` in Spark; here it reads as a
+  double, as a literal with an exponent does in both.
+- **A stored value wider than its column's declared precision** (a table
+  whose writer did not check) raises in Spark when it is read; this engine
+  carries the value it finds.
+- **`avg` rounds once.** Spark computes a decimal `avg` as a quotient at an
+  intermediate type and then casts it to `decimal(p+4,s+4)`, two HALF_UP
+  roundings; this engine rounds the exact quotient once. They can differ only
+  when the digits between the two scales are a run of 9s ending in a 5 or
+  more; none of the 66 aggregate cases does.
+- **Decimal precision is not compared by the conformance gate**, only the
+  scale (`conform.DecimalPrecisionIsNotCompared`), although values now carry
+  their type's precision.
 
-**Workaround.** Declare the column `string` to carry the digits through
-exactly, untouched by arithmetic. Or `cast` it to `double` if an approximate
-number is acceptable; that cast is the one deliberate way from a decimal to a
-float. Narrow the column at the source (`CAST(... AS DECIMAL(18,s))`) if its
-values fit. A pipeline that needs exact arithmetic beyond 18 digits belongs on
-the PySpark engine.
+**Workaround.** Cast an integer operand to the decimal type Spark would use
+(`CAST(x AS DECIMAL(20,0))`) when a wide product or quotient must match a
+`BIGINT` column's Spark answer to the last place.
 
 ## Differences in a function's answer
 
@@ -87,14 +92,16 @@ name differs: `abs(-5)` is `int` in Spark and `bigint` here. Arithmetic that
 would overflow a 32-bit `INT` in Spark answers the larger exact number here.
 `cast(x, 'int')` still range-checks to 32 bits and raises `CAST_OVERFLOW`
 (`internal/transforms/spark_cast.go`). The conformance gate pins this
-difference as the `integer-width` class (180 of the 263 entries in
+difference as the `integer-width` class (186 of the 269 entries in
 `known-divergences.json`).
 
 **Where the value differs as well: `hash` and `xxhash64` of an `INT`.** Spark
 hashes an `INT` as 4 bytes and a `BIGINT` as 8. artio-etl hashes every integer
 as 8 (`internal/transforms/spark_hash.go`). The same integer therefore hashes
 differently when the Spark column is `INT`. Strings, dates, timestamps,
-doubles, booleans and decimals up to 18 digits hash identically.
+doubles, booleans and decimals hash identically: up to 18 digits of declared
+precision as the unscaled long, wider ones as the bytes of the unscaled value,
+as Spark does.
 
 **Workaround.** On the Spark side, declare or cast integer key columns to
 `BIGINT` before hashing, for bucketing or surrogate keys shared across the two
@@ -229,7 +236,7 @@ statements can be recognised.
   `try_subtract`, `try_multiply`, `try_divide`, `mod`, `pmod`, `div`, `round`,
   `bround`, `floor`, `ceil`, `abs`, `negative` and `positive` compute exactly
   on decimals and return a decimal at Spark's result scale (`div`, as in Spark,
-  returns the integer quotient), within the 18-digit limit above (`internal/transforms/spark_math.go`, `exact.go`). Functions
+  returns the integer quotient), up to 38 digits (`internal/transforms/spark_math.go`, `exact.go`). Functions
   whose result is a double, such as `sqrt`, `ln`, `cbrt` and `power`, convert
   the decimal to a double as Spark does (`AsApproximate`; the conformance
   cases feed each of them a decimal).

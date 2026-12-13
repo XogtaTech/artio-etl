@@ -555,7 +555,10 @@ func (c *Column) At(i int) Value {
 	case KindInt:
 		return Value{Kind: KindInt, I: c.fixedAt(i)}
 	case KindDecimal:
-		return Value{Kind: KindDecimal, I: c.fixedAt(i), Hi: c.hiAt(i), Scale: c.scale, Prec: c.prec}
+		if c.hi != nil {
+			return Value{Kind: KindDecimal, I: c.fixedAt(i), Hi: c.hiAt(i), Scale: c.scale, Prec: c.prec}
+		}
+		return Value{Kind: KindDecimal, I: c.fixedAt(i), Scale: c.scale, Prec: c.prec}
 	case KindFloat:
 		return Value{Kind: KindFloat, F: math.Float64frombits(uint64(c.fixedAt(i)))}
 	case KindBool:

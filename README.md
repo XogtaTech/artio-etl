@@ -19,9 +19,9 @@ an Iceberg table in step with a database's change log (`artio-etl serve`).
 
 - **Engine.** Eight join types with SQL null semantics; scalar, window and
   aggregate functions (counts below); nested types (list, struct, map); exact
-  decimals up to 18 digits; quality gates with a dead-letter; `when` guards;
-  run parameters; a memory ceiling that spills to disk rather than exceed it;
-  contract versions 1.0 to 1.11.
+  decimals up to 38 digits with Spark's result types; quality gates with a
+  dead-letter; `when` guards; run parameters; a memory ceiling that spills to
+  disk rather than exceed it; contract versions 1.0 to 1.11.
 - **Sources.** Eight database dialects over each one's own URL scheme;
   Iceberg through `hadoop`, `rest` (Polaris, Unity, Fabric/OneLake read-only),
   `glue`, `biglake` and `hive` catalogs; EBCDIC files decoded in process with a
@@ -47,16 +47,16 @@ file, not from a list kept by hand.
 | **410** | Functions in Spark 4.2's catalogue: the reference list, not something this engine implements | `schemas/transform-registry.spark.json` |
 | **312** | Scalar functions this engine implements | `transforms.Names()`; `go test ./internal/transforms -run TestDumpNames` with `DUMP_TRANSFORMS=<file>` |
 | **282** | Of those 312, the ones Spark's catalogue lists under the same name, so 282 of Spark's 410. The other 30 are spellings the catalogue lists differently or not at all (`mod`, `div`, `like`, `try_cast`, `now`, `uuid`, `sha256` and their kin) | `scripts/coverage_transforms.py` |
-| **254** | Scalar functions that are **conformance-tested**: differential against answers a real Spark 4.2.0 produced, in 1,995 cases. 235 of them are in Spark's catalogue under the same name; the other 19 are aliases and SQL forms | `testdata/conformance/cases.json`, `spark.golden.json`; the gate is `internal/conform` |
+| **254** | Scalar functions that are **conformance-tested**: differential against answers a real Spark 4.2.0 produced, in 2,092 cases. 235 of them are in Spark's catalogue under the same name; the other 19 are aliases and SQL forms | `testdata/conformance/cases.json`, `spark.golden.json`; the gate is `internal/conform` |
 | **58** | Scalar functions with unit tests only: the array, map and higher-order forms, the Avro and JSON codecs, the clock and UUID functions and a few aliases. That is 312 − 254 | as above |
 | **16** | Window functions, all differential against Spark 4.2.0: 180 cases over 12 datasets, 2,160 answers | `transforms.WindowNames()`; `internal/transforms/testdata/window_spark_oracle.json` |
 | **41** | Aggregates (with their Spark aliases), each swept against Spark 4.2. CI checks that every one has a case in the sweep; the sweep itself (`cmd/aggconform` against `scripts/spark_agg_eval.py`) is run by hand | `aggregate.Supported`; `scripts/gen_agg_cases.py`; `docs/PARITY.md` §8 |
-| **20 + 6** | Whole documents run through **both engines** and compared row for row: 16 generated shapes and the 4 `examples/`, plus 6 multi-batch merge scenarios (scd2, cdc hard and soft, append, overwrite, filtered overwrite) compared after every batch. All match | `scripts/engine_diff.py`; `scripts/engine_diff_known.json` |
+| **22 + 6** | Whole documents run through **both engines** and compared row for row: 16 generated shapes, the 4 `examples/` and 2 wide-decimal documents (`scripts/engine_diff_docs/`), plus 6 multi-batch merge scenarios (scd2, cdc hard and soft, append, overwrite, filtered overwrite) compared after every batch. All match | `scripts/engine_diff.py`; `scripts/engine_diff_known.json` |
 | **328** | What the UI's function picker offers: 312 scalar plus 16 window | `schemas/transform-registry.json` |
 
 Of Spark's 410, this engine therefore covers 291: the 282 scalar functions
 and 9 of Spark's window functions, which live in the window engine. Of the
-answers that differ from Spark, 263 are pinned in
+answers that differ from Spark, 269 are pinned in
 `testdata/conformance/known-divergences.json`. All of them are differences of
 type, not value, except `hash` over an `INT` column and 12 `sentences()`
 cases, where Unicode UAX #29 and the JVM's break rules segment text
@@ -73,11 +73,6 @@ difference from Spark is in
 
 - **One machine.** A run is one process. It uses every core and spills joins
   and merges to disk under `--memory`. There is no cluster mode.
-- **Decimals wider than 18 digits are refused, never rounded.** Exact decimals
-  are held as an unscaled int64, which is what keeps them fast; Spark and
-  Iceberg allow 38 digits. A wider declared type, Iceberg column or result is
-  refused. Declare such a column `string` to carry it through
-  untouched.
 - **Differences from Spark.** One integer width, no binary type and
   `_cdc_seq` in a cdc table, among others; each is listed in
   [`docs/SPARK-DIFFERENCES.md`](docs/SPARK-DIFFERENCES.md).

@@ -576,7 +576,7 @@ func (a *accumulator) add(v frame.Value) {
 		}
 	}
 	if v.Kind == frame.KindDecimal {
-		a.addDecimal(v)
+		a.addDecimal(&v)
 	}
 	switch a.fn {
 	case "count_if":
@@ -864,6 +864,14 @@ func less(a, b frame.Value) bool {
 		// column were wrong whenever the digit counts differed. Two decimals
 		// that cannot be brought to one scale without overflow are compared
 		// approximately, which is the only answer left.
+		if a.Hi|b.Hi == 0 {
+			if a.Scale == b.Scale {
+				return a.I < b.I // one column, one scale: the common case
+			}
+			if c, err := decimal.Compare(a.I, a.Scale, b.I, b.Scale); err == nil {
+				return c < 0
+			}
+		}
 		return decimal.CompareWide(a.Unscaled(), a.Scale, b.Unscaled(), b.Scale) < 0
 	}
 	if af, ok := a.AsFloat(); ok {
@@ -884,9 +892,19 @@ func less(a, b frame.Value) bool {
 // Values in a column share a scale by construction, but a frame can be handed
 // a value that disagrees, so the wider scale wins and the running total is
 // lifted to meet it rather than the new value being truncated to fit.
-func (a *accumulator) addDecimal(v frame.Value) {
+func (a *accumulator) addDecimal(v *frame.Value) {
 	if a.decLost {
 		return
+	}
+	// The common case in a word: a narrow value at the running scale, added
+	// to a total that still fits an int64.
+	if a.dec && v.Hi == 0 && v.Scale == a.decScale && v.Prec != 0 && a.decSum.IsInt64() {
+		x, y := a.decSum.Int64(), v.I
+		if s := x + y; (x >= 0) != (y >= 0) || (s >= 0) == (x >= 0) {
+			a.decSum = decimal.I128(s)
+			a.decPrec = max(a.decPrec, v.Prec)
+			return
+		}
 	}
 	n := v.DecimalNumber()
 	if !a.dec {

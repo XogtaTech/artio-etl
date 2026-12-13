@@ -3,7 +3,9 @@ package decimal
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
+	"math/bits"
 )
 
 // Spark's decimal arithmetic: the result types of + - * / %, and the
@@ -102,6 +104,11 @@ func WiderType(p1, s1, p2, s2 int32) (int32, int32) {
 func CompareSpark(a, b Number) int {
 	_, s := WiderType(a.Prec, a.Scale, b.Prec, b.Scale)
 	if s >= a.Scale && s >= b.Scale {
+		if a.U.IsInt64() && b.U.IsInt64() {
+			if c, err := Compare(a.U.Int64(), a.Scale, b.U.Int64(), b.Scale); err == nil {
+				return c
+			}
+		}
 		return CompareWide(a.U, a.Scale, b.U, b.Scale)
 	}
 	x, y := a.U, b.U
@@ -159,6 +166,11 @@ var ErrDivideByZero = errors.New("decimal: division by zero")
 // result type, one rounding half up to its scale, and an *OverflowError when
 // the value does not fit it.
 func Arith(op byte, a, b Number) (Number, error) {
+	if a.Prec <= NarrowPrecision && b.Prec <= NarrowPrecision && a.U.IsInt64() && b.U.IsInt64() {
+		if n, ok := arithNarrow(op, a, b); ok {
+			return n, nil
+		}
+	}
 	var p, s int32
 	switch op {
 	case '+', '-':
@@ -181,6 +193,80 @@ func Arith(op byte, a, b Number) (Number, error) {
 		return Number{}, err
 	}
 	return Fit(u, p, s)
+}
+
+// arithNarrow is Arith for two operands of up to 18 digits, on int64s:
+// the common case, money, kept as cheap as it was before wide decimals. Its
+// result types are the same rules — two narrow operands never need the
+// adjustment, since their result has at most 37 digits — and it declines
+// (false) whatever it cannot do in a word: a product or a rescaling past
+// int64, a division, a remainder.
+func arithNarrow(op byte, a, b Number) (Number, bool) {
+	x, y := a.U.Int64(), b.U.Int64()
+	switch op {
+	case '+', '-':
+		s := max(a.Scale, b.Scale)
+		if a.Scale < s {
+			var err error
+			if x, err = Rescale(x, a.Scale, s); err != nil {
+				return Number{}, false
+			}
+		}
+		if b.Scale < s {
+			var err error
+			if y, err = Rescale(y, b.Scale, s); err != nil {
+				return Number{}, false
+			}
+		}
+		if op == '-' {
+			if y == math.MinInt64 {
+				return Number{}, false
+			}
+			y = -y
+		}
+		r := x + y
+		if (x >= 0) == (y >= 0) && (r >= 0) != (x >= 0) {
+			return Number{}, false
+		}
+		p, _ := AddType(a.Prec, a.Scale, b.Prec, b.Scale)
+		if p <= NarrowPrecision && (r <= -pow10[p] || r >= pow10[p]) {
+			return Number{}, false
+		}
+		return Number{U: I128(r), Scale: s, Prec: p}, true
+	case '*':
+		hi, lo := bits.Mul64(uint64(absInt64(x)), uint64(absInt64(y)))
+		neg := (x < 0) != (y < 0)
+		if hi != 0 || lo > math.MaxInt64 {
+			return Number{}, false
+		}
+		r := int64(lo)
+		if neg {
+			r = -r
+		}
+		p := a.Prec + b.Prec + 1
+		if p <= NarrowPrecision && (r <= -pow10[p] || r >= pow10[p]) {
+			return Number{}, false
+		}
+		return Number{U: I128(r), Scale: a.Scale + b.Scale, Prec: p}, true
+	case '%':
+		if y == 0 || a.Scale != b.Scale {
+			return Number{}, false
+		}
+		r := int64(0)
+		if y != -1 {
+			r = x % y
+		}
+		p, s := RemType(a.Prec, a.Scale, b.Prec, b.Scale)
+		return Number{U: I128(r), Scale: s, Prec: p}, true
+	}
+	return Number{}, false
+}
+
+func absInt64(x int64) int64 {
+	if x < 0 {
+		return -x
+	}
+	return x
 }
 
 // Fit checks that u, already at scale s, fits precision p.

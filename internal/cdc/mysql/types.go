@@ -22,7 +22,8 @@ import (
 //	                                              a value above 2^63-1 is REFUSED (CDC_VALUE_OUT_OF_RANGE)
 //	                                              rather than wrapped; declare the column string or
 //	                                              double to carry it
-//	DECIMAL(p<=18,s)                     decimal(p,s), exact; wider than 18 digits is a string (every digit kept)
+//	DECIMAL(p<=38,s)                     decimal(p,s), exact (MySQL's DECIMAL stops at 65 digits;
+//	                                              wider than 38 is a string, every digit kept)
 //	FLOAT, DOUBLE                        double (a FLOAT is widened exactly)
 //	DATE                                 date            ('0000-00-00' is null)
 //	DATETIME, TIMESTAMP                  timestamp       (see below; zero dates are null)

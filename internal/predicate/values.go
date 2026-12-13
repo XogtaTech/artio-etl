@@ -205,9 +205,10 @@ func compareNumbers(a, b frame.Value) (int, bool) {
 	if b.Kind == frame.KindDecimal {
 		sb = b.Scale
 	}
-	if a.Hi != 0 || b.Hi != 0 || a.Prec > decimal.NarrowPrecision || b.Prec > decimal.NarrowPrecision {
+	if a.Hi != 0 || b.Hi != 0 || max(precBound(a)-sa, precBound(b)-sb)+max(sa, sb) > decimal.MaxPrecision {
 		// Wide: at Spark's comparison type (decimal.WiderType), which can
 		// give up places when the two need more than 38 digits together.
+		// Two narrow values whose wider type fits 38 digits never need it.
 		return decimal.CompareSpark(a.DecimalNumber(), b.DecimalNumber()), true
 	}
 	c, err := decimal.Compare(a.I, sa, b.I, sb)
@@ -215,6 +216,20 @@ func compareNumbers(a, b frame.Value) (int, bool) {
 		c = cmpBig(a.I, sa, b.I, sb)
 	}
 	return c, true
+}
+
+// precBound is at least the precision an exact operand takes part in a
+// comparison with: its own where it carries one, and otherwise the most an
+// int64 can be (a decimal of unknown precision that fits a word has at most
+// 19 digits; an integer is Spark's bigint, decimal(20,0)).
+func precBound(v frame.Value) int32 {
+	switch {
+	case v.Kind == frame.KindInt:
+		return 20
+	case v.Prec > 0:
+		return v.Prec
+	}
+	return 19
 }
 
 // numberOfString reads a string operand as the number it is compared with.
@@ -431,6 +446,9 @@ func numberLiteral(text string) frame.Value {
 // stay exact; a double or a string (read as a double) anywhere makes the
 // result a double. Division and remainder by zero, and integer overflow, are typed errors (Spark's ANSI mode raises on all three).
 func arith(op string, a, b frame.Value) (frame.Value, error) {
+	if v, ok := narrowDecimalArith(op, &a, &b); ok {
+		return v, nil
+	}
 	for _, v := range []frame.Value{a, b} {
 		if !isNumKind(v.Kind) && v.Kind != frame.KindString {
 			return frame.Value{}, fmt.Errorf(
@@ -525,6 +543,65 @@ func arith(op string, a, b frame.Value) (frame.Value, error) {
 		return frame.Value{}, overflow(op, a, b, err)
 	}
 	return frame.FromNumber(n), nil
+}
+
+// narrowDecimalArith is + - * of two decimal columns' cells of up to 18
+// digits at one scale, in a word: the shape money arithmetic takes in a
+// filter, answered without building the general operands. Its answer is the
+// one decimal.Arith gives — same type rules, same value — and it declines
+// anything else, including an int64 overflow, which the general path takes.
+func narrowDecimalArith(op string, a, b *frame.Value) (frame.Value, bool) {
+	if a.Null || b.Null || a.Kind != frame.KindDecimal || b.Kind != frame.KindDecimal ||
+		a.Hi != 0 || b.Hi != 0 || a.Scale != b.Scale ||
+		a.Prec < 1 || b.Prec < 1 || a.Prec > decimal.NarrowPrecision || b.Prec > decimal.NarrowPrecision {
+		return frame.Value{}, false
+	}
+	x, y := a.I, b.I
+	switch op {
+	case "+", "-":
+		if op == "-" {
+			if y == math.MinInt64 {
+				return frame.Value{}, false
+			}
+			y = -y
+		}
+		r := x + y
+		if (x >= 0) == (y >= 0) && (r >= 0) != (x >= 0) {
+			return frame.Value{}, false
+		}
+		// decimal.AddType at one scale: one more digit than the wider.
+		p := max(a.Prec, b.Prec) + 1
+		if p <= decimal.NarrowPrecision {
+			return frame.Value{}, false
+		}
+		return frame.Value{Kind: frame.KindDecimal, I: r, Scale: a.Scale, Prec: p}, true
+	case "*":
+		hi, lo := bits.Mul64(uint64(absInt(x)), uint64(absInt(y)))
+		if hi != 0 || lo > math.MaxInt64 || a.Scale+b.Scale > decimal.MaxPrecision {
+			return frame.Value{}, false
+		}
+		r := int64(lo)
+		if (x < 0) != (y < 0) {
+			r = -r
+		}
+		p := a.Prec + b.Prec + 1
+		if p <= decimal.NarrowPrecision {
+			return frame.Value{}, false
+		}
+		return frame.Value{Kind: frame.KindDecimal, I: r, Scale: a.Scale + b.Scale, Prec: p}, true
+	case "%":
+		if y == 0 {
+			return frame.Value{}, false // the general path raises DIVIDE_BY_ZERO
+		}
+		r := int64(0)
+		if y != -1 {
+			r = x % y // the dividend's sign, as Spark's
+		}
+		// decimal.RemType at one scale: the narrower integer part.
+		p := min(a.Prec, b.Prec)
+		return frame.Value{Kind: frame.KindDecimal, I: r, Scale: a.Scale, Prec: p}, true
+	}
+	return frame.Value{}, false
 }
 
 // absInt is |x| as the unsigned magnitude's int64 pattern; for MinInt64 the

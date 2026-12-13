@@ -70,6 +70,9 @@ func exactUnary(name, group string, i func(int64) int64, f func(float64) float64
 			// by a sign change, so the same operation applies to it at its
 			// full width. A decimal never reaches the 128-bit edge, so none
 			// of these can overflow.
+			if o.Hi == 0 && o.I != math.MinInt64 {
+				return frame.Value{Kind: frame.KindDecimal, I: i(o.I), Scale: o.Scale, Prec: o.Prec}, nil
+			}
 			u := o.Unscaled()
 			switch {
 			case name == "negative", name == "abs" && u.Sign() < 0:
@@ -124,11 +127,26 @@ func roundTo(name string, mode decimal.Rounding) {
 			// Spark's type: the scale is min(s, d) — rounding to more places
 			// than the value has changes nothing — with one more integer
 			// digit for the carry, and a negative d answers scale 0.
+			if o.Hi == 0 && o.Prec > 0 && o.Prec <= decimal.NarrowPrecision && scale >= 0 {
+				// A narrow value in a word: rounding adds at most the one
+				// digit the type allows for, so it cannot leave an int64.
+				to := min(o.Scale, int32(scale))
+				r := o.I
+				if to < o.Scale {
+					r, _ = decimal.Round(o.I, o.Scale, to, mode)
+				}
+				return frame.Value{Kind: frame.KindDecimal, I: r, Scale: to, Prec: o.Prec - o.Scale + 1 + to}, nil
+			}
 			n := o.DecimalNumber()
 			to := min(n.Scale, int32(max(scale, -decimal.MaxPrecision-1)))
 			u := n.U
 			if to < n.Scale {
-				u = u.RoundPow10(n.Scale-to, mode)
+				if o.Hi == 0 && n.Scale-to <= decimal.NarrowPrecision {
+					r, _ := decimal.Round(o.I, n.Scale, to, mode)
+					u = decimal.I128(r)
+				} else {
+					u = u.RoundPow10(n.Scale-to, mode)
+				}
 			}
 			outScale := max(to, 0)
 			if to < 0 {

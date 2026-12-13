@@ -21,6 +21,8 @@
            "transform": {"fn": "try_subtract", "args": [{"kind": "column", "value": "qty"}]}},
           {"name": "amount", "type": "decimal(38,10)", "keep": true, "alias": "amount_mod_rate",
            "transform": {"fn": "try_mod", "args": [{"kind": "column", "value": "rate"}]}},
+          {"name": "amount", "type": "decimal(38,10)", "keep": true, "alias": "amount_div_rate",
+           "transform": {"fn": "try_divide", "args": [{"kind": "column", "value": "rate"}]}},
           {"name": "amount", "type": "decimal(38,10)", "keep": true, "alias": "amount_round2",
            "transform": {"fn": "round", "args": [{"kind": "literal", "value": 2}]}},
           {"name": "amount", "type": "decimal(38,10)", "keep": true, "alias": "amount_bround_neg3",

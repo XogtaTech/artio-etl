@@ -182,6 +182,15 @@ func FieldForOwner(fn, ownerName string, in frame.Field, args []Arg, schema func
 		if in.Kind == frame.KindDecimal {
 			return roundedDecimalField(in, args)
 		}
+	case "try_divide":
+		// Two exact operands with a decimal among them divide as a decimal,
+		// at Spark's result type; anything else is a double, as before.
+		if len(args) == 1 && (in.Kind == frame.KindDecimal || in.Kind == frame.KindInt) {
+			if f, ok := argField(args[0]); ok && (f.Kind == frame.KindDecimal || f.Kind == frame.KindInt) &&
+				(f.Kind == frame.KindDecimal || in.Kind == frame.KindDecimal) {
+				return decimalArithField(fn, in, f, args[0]), nil
+			}
+		}
 	case "mod", "try_mod", "pmod", "try_add", "try_subtract", "try_multiply":
 		// Arithmetic answers the common type of its operands: an integer
 		// modulo a double is a double.
@@ -404,6 +413,8 @@ func decimalArithField(fn string, a, b frame.Field, arg Arg) frame.Field {
 		p, s = decimal.AddType(p1, s1, p2, s2)
 	case "try_multiply":
 		p, s = decimal.MulType(p1, s1, p2, s2)
+	case "try_divide":
+		p, s = decimal.DivType(p1, s1, p2, s2)
 	default: // mod, try_mod, pmod
 		p, s = decimal.RemType(p1, s1, p2, s2)
 	}

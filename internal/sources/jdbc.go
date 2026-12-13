@@ -1282,6 +1282,10 @@ func convert(v any, k frame.Kind, scale int32) frame.Value {
 			}
 
 			return frame.NullOf(k)
+		case fmt.Stringer:
+			// A driver's own decimal type (ClickHouse hands back one for a
+			// Decimal column): its text is every digit, exactly.
+			return decimalFrom(t.String(), scale)
 		}
 
 		return frame.NullOf(k)

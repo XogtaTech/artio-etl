@@ -364,6 +364,10 @@ func kindOnly(t string) Kind {
 // its column's Kind so an all-null column still has a type to write out.
 type Value struct {
 	Null bool
+	// B sits beside Null so the two bools share one word: Hi made the value
+	// a word longer, and this gives the word back (unsafe.Sizeof is 96 bytes,
+	// as it was before wide decimals).
+	B    bool
 	Kind Kind
 	// I is the integer for KindInt and the unscaled value for KindDecimal.
 	I int64
@@ -385,7 +389,6 @@ type Value struct {
 	Prec int32
 	F    float64
 	S    string
-	B    bool
 	T    time.Time
 	// nv carries a container cell as a view over its column — elements,
 	// fields and entries stay in the child columns and are read on demand,

@@ -209,6 +209,23 @@ func TestArithAgainstBig(t *testing.T) {
 			if !n.U.FitsPrecision(n.Prec) || n.Prec > MaxPrecision || n.Scale > n.Prec {
 				t.Fatalf("Arith gave %v at (%d,%d)", n.U.Big(), n.Prec, n.Scale)
 			}
+			// The narrow int64 path and the 128-bit one agree on the value
+			// and on the type.
+			want := arithBig(op, a.U.Big(), a.Scale, b.U.Big(), b.Scale, n.Scale)
+			var p, s int32
+			switch op {
+			case '+', '-':
+				p, s = AddType(a.Prec, a.Scale, b.Prec, b.Scale)
+			case '*':
+				p, s = MulType(a.Prec, a.Scale, b.Prec, b.Scale)
+			case '/':
+				p, s = DivType(a.Prec, a.Scale, b.Prec, b.Scale)
+			default:
+				p, s = RemType(a.Prec, a.Scale, b.Prec, b.Scale)
+			}
+			if n.U.Big().Cmp(want) != 0 || n.Prec != p || n.Scale != s {
+				t.Fatalf("Arith(%c) = %v at (%d,%d), want %v at (%d,%d)", op, n.U.Big(), n.Prec, n.Scale, want, p, s)
+			}
 		} else if !errors.Is(err, ErrOverflow) {
 			t.Fatalf("Arith: %v", err)
 		}
@@ -217,6 +234,11 @@ func TestArithAgainstBig(t *testing.T) {
 
 func randNumber(r *rand.Rand) Number {
 	p := int32(r.Intn(38) + 1)
+	if r.Intn(2) == 0 {
+		// Half the operands narrow, so the int64 path is exercised as hard
+		// as the 128-bit one.
+		p = int32(r.Intn(18) + 1)
+	}
 	s := int32(r.Intn(int(p) + 1))
 	u := genWide(r)
 	for !u.FitsPrecision(p) {
