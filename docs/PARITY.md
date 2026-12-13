@@ -157,7 +157,7 @@ the reasoning that "SQL returns null for a domain error". Spark returns NaN.
    `xpath_*` family, and Spark's `variant` type, which is a type this engine has
    no other reason to carry.
 4. **Never do D and E (82).** Route any pipeline declaring one to the PySpark
-   engine; the capability check in `internal/runner/capability.go` already
+   engine; the capability check in `internal/plan/capability.go` already
    refuses unknown functions with a typed error, so this is already safe. Note
    that nine of D's entries are implemented — the window functions, which live
    in the window engine and are refused here only as *transforms*.

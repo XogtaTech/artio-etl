@@ -8,7 +8,7 @@
 - **Affects**: `schemas/pipeline.schema.json` (`loadScd2`, version 1.6),
   `ui/src/state/pipeline.ts`, `ui/src/state/factories.ts`,
   `ui/src/state/editor.ts`, `ui/src/panels/Inspector.tsx`,
-  `internal/contract`, `internal/runner/capability.go`
+  `internal/contract`, `internal/plan/capability.go`
 - **Patch as drafted**: [`docs/proposals/loadScd2.proposed.json`](../proposals/loadScd2.proposed.json) — kept as the fragment to hand the PySpark engine if it adopts 1.6
 
 ## Context

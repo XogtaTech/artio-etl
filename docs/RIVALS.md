@@ -778,9 +778,9 @@ None was worked around in the shapes except by leaving the expression out;
 
 - `cast(price, 'decimal(12,2)')`, `try_cast(price, 'decimal(12,2)')` and
   `decimal(price, 12, 2)` on a double column panic the planner:
-  `frame: decimal(0,0) is not a type`. `projectedFields` builds the output
+  `frame: decimal(0,0) is not a type`. `execute.ProjectedFields` builds the output
   field from the input column's precision and scale, which a double has none
-  of (`internal/runner/stream.go`, the `KindDecimal` branch).
+  of (`internal/execute/projection.go`, the `KindDecimal` branch).
 - `json_object_keys(payload)` panics: `frame: a list column needs Field.Elem`.
 - `json_tuple(payload, 'k')` with one field fails the write: `WRITE_FAILED:
   cannot write struct type ... with no children field to parquet`.
@@ -914,7 +914,7 @@ for the write to set the pace; on the other six it still does nothing.
 
 **What changed, by area.**
 
-- *Projection* (`internal/transforms/colapply.go`, `internal/runner/parallel.go`).
+- *Projection* (`internal/transforms/colapply.go`, `internal/execute/parallel.go`).
   The column, not the cell, is the unit of evaluation. `EvalColumn` does once
   per call everything that does not depend on the row: the registry lookup,
   the resolution of column arguments, the conversion of literal arguments (a
@@ -1053,7 +1053,7 @@ string was not vectorised.
   for that file alone, in its place in the order. Kill switch:
   `ARTIO_ICEBERG_FASTSCAN=0`.
 - *Window blocks computed once, the rest streamed*
-  (`internal/runner/window_twopass.go`). The window is computed once over the
+  (`internal/execute/window_twopass.go`). The window is computed once over the
   columns it needs, and everything else in the block runs per morsel instead of
   over a whole held frame. When a downstream filter names only window columns
   and the source can replay, a first pass reads just the window's columns,

@@ -4,7 +4,7 @@
 - **Date**: 2026-08-28
 - **Depends on**: upstream `etl-engine` ADR 0004 (SCD2 and CDC support two
   merge strategies), which this record does not modify
-- **Affects**: `internal/sources/iceberg.go`, `internal/runner/capability.go`,
+- **Affects**: `internal/sources/iceberg.go`, `internal/plan/capability.go`,
   `schemas/` (catalogs file), `docs/FEASIBILITY.md`, `docs/ROADMAP.md`,
   `README.md`
 
@@ -78,7 +78,7 @@ Two facts make that urgent rather than theoretical:
    A UniForm or Snowflake-managed table will accept data files at the object
    store while the authoritative metadata ignores them. The result is a table
    that looks committed and is not: the right row count, the wrong contents.
-   That is precisely the failure `internal/runner/capability.go` exists to
+   That is precisely the failure `internal/plan/capability.go` exists to
    prevent, moved from the load-mode layer to the catalog layer.
 
 ## Decision

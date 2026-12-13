@@ -455,11 +455,18 @@ engine reads, so the designer cannot emit a document the engine would reject.
 | `internal/aggregate` | grouping and the 41 registered aggregates |
 | `internal/guards` | `when` conditions, and why an unresolvable one errors |
 | `internal/quality` | rules, tolerance, and the dead-letter's evidence columns |
-| `internal/runner` | eager execution, and the capability check that refuses what it cannot honour |
+| `internal/runner` | a batch run: wires the planned nodes, joins and targets, quality gates and dead letters |
+| `internal/plan` | what is decided before a row is read: streaming or materialised, schemas, pushdown, and the capability check that refuses what it cannot honour |
+| `internal/execute` | what runs a node: projection, filters, parallel pools, generators, streamed aggregates, window execution |
+| `internal/window` | window function evaluation |
+| `internal/cdcserve` | the resident CDC mode (`serve`, `replay`, `cdc status`) |
 | `internal/memory` | the `--memory` ceiling, and the spill directory joins and merges write through |
 | `internal/observe` | the run's last-run gauges, and the Pushgateway push |
 | `pyspark/` | the PySpark engine, which reads the same schema; see "Two engines, one document" |
 | `cmd/difflake` | writes small Iceberg tables from JSON, for the differential run's example inputs |
+
+`docs/ARCHITECTURE.md` has the package map and the dependency rule, which
+`internal/archcheck` enforces.
 
 Decisions with reasoning behind them are in `docs/adr/`: catalog access and
 cloud writes (0001), how a merge is encoded and why history survives compaction
