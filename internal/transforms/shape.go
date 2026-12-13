@@ -31,6 +31,9 @@ func FieldFor(fn string, in frame.Field, args []Arg, schema func(string) (frame.
 func FieldForOwner(fn, ownerName string, in frame.Field, args []Arg, schema func(string) (frame.Field, bool)) (frame.Field, error) {
 	kind, ok := KindFor(fn, in.Kind, args...)
 	if !ok {
+		if _, ok := Refused(fn); ok {
+			return frame.Field{}, notFound(fn)
+		}
 		return frame.Field{}, fmt.Errorf("TRANSFORM_NOT_FOUND: %q", fn)
 	}
 	out := frame.Field{Kind: kind}
@@ -139,8 +142,6 @@ func FieldForOwner(fn, ownerName string, in frame.Field, args []Arg, schema func
 		return elemOf(in), nil
 	case "split", "json_object_keys":
 		return listOf(str), nil
-	case "sentences":
-		return listOf(listOf(str)), nil
 	case "map_keys":
 		if in.Kind == frame.KindMap && in.Elem != nil && len(in.Elem.Child) == 2 {
 			return listOf(in.Elem.Child[0]), nil

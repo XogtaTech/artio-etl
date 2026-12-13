@@ -72,8 +72,11 @@ func Check(doc *contract.Document) error {
 				continue
 			}
 			if !transforms.Known(c.Transform.Fn) {
-				bad = append(bad, fmt.Sprintf("transform %q at %s/columns/%d",
-					c.Transform.Fn, where, j))
+				item := fmt.Sprintf("transform %q at %s/columns/%d", c.Transform.Fn, where, j)
+				if why, ok := transforms.Refused(c.Transform.Fn); ok {
+					item += fmt.Sprintf(" (%s is not supported: %s)", c.Transform.Fn, why)
+				}
+				bad = append(bad, item)
 				continue
 			}
 			// The window clause and the window functions are two halves of

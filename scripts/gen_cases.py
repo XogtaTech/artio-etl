@@ -702,46 +702,6 @@ EXTRA = {
         (3, [100]), (3, [101]),
     ],
 
-    # --- sentences: java.text.BreakIterator, sentence then word -----------
-    "sentences": [
-        ("Hi there! Good morning.", []),
-        ("Hello, world. How are you? Fine!", []),
-        ("Dr. Smith went to Washington. He arrived at 5 p.m. yesterday.", []),
-        ("Mr. Jones paid $3.50 for it. Really!", []),
-        ("multiple    spaces   here.   And   there.", []),
-        ("", []), (None, []), ("...", []), ("!?.,;:", []), ("   ", []),
-        ("Ünïcode lëtters wörk. Ça va? Très bien!", []),
-        ("日本語の文章です。次の文です。", []),
-        ("I have 3 apples and 4.5 pears. 100% sure.", []),
-        ("Don't stop. It's John's book. 'Quoted' words and rock'n'roll.", []),
-        ("end with no punct", []), ("One. Two. Three.", []),
-        ("a.b.c is a thing. e.g. this one", []),
-        ("Visit www.example.com for more. Or email a@b.com now.", []),
-        ("He said \"Hello.\" Then left.", []), ("He said \"Hello!\" Then left.", []),
-        ("Wait... what? No!!! Yes.", []),
-        ("line one.\nline two.\n\nline three", []),
-        ("tab\tseparated\twords. ok", []),
-        ("hyphen-ated words and under_scores here", []),
-        ("3.14 is pi. 2.71 is e.", []), ("U.S.A. is big. The U.S. is large.", []),
-        ("a1b2 c3d4. 5 6", []), ("_under _score", []), ("'quoted'", []), ("'", []),
-        ("it's.", []), ("rock'n'roll 'n' roll", []), ("a,b;c:d", []),
-        ("1,000 and 1.5 and 1:30 and a.m. and 3/4", []),
-        ("email@example.com is mine.", []),
-        ("x.y", []), ("x. y", []), ("x .y", []), ("Hello.World", []), ("Hello. world", []),
-        ("Hello!world", []), ("Hello?World", []), ("What?! No.", []),
-        ("(Parenthesis.) Next one.", []), ("Em—dash and en–dash.", []),
-        ("ellipsis… next.", []), ("naïve café résumé", []),
-        ("ß and ǅ and ª", []), ("٣ arabic digit and ½ fraction", []),
-        ("a b nbsp", []), ("emoji \U0001F600 here. \U0001F600", []),
-        ("x​y zero-width", []), ("\U0001D49C math script A. next", []),
-        ("Hello world", ["en"]), ("Hello world", ["en", "US"]), ("Hello world", ["fr", "FR"]),
-        ("Hello world", ["xx"]), ("Hello world", ["EN", "us"]), ("Hello world", [None, "US"]),
-        ("Hello world", [None]), ("Hello world", ["en", None]), ("Hello world", [""]),
-        ("Hello world", ["", ""]), ("Hello world", ["en", ""]), (None, ["en"]),
-        ("Hi there! Good morning.", ["en", "US"]), ("", ["en"]),
-        (123, []), (4.5, []),
-    ],
-
 }
 for _fn, _variants in EXTRA.items():
     CASES.setdefault(_fn, []).extend(_variants)
@@ -1338,6 +1298,8 @@ DESIGN_REFUSALS = {
     "regexp_replace": [("foobar", ["foo(?=bar)", "X"]), ("aa", ["(a)\\1", "X"])],
 }
 DESIGN_REFUSALS["randstr"] = [(10, [])]  # no seed: refused, like rand(), because it cannot be reproduced
+# Not implemented until a Unicode UAX #29 version lands; every call is refused.
+DESIGN_REFUSALS["sentences"] = [("Hi there! Good morning.", [])]
 NOT_IN_SPARK = ["convert_tz", "sha256", "now_utc"]
 
 def main():

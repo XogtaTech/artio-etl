@@ -7,7 +7,7 @@ page, not taken from older notes. Each says what differs, where the code
 decides it, and what to do about it where something can be done.
 
 How the two engines are kept in agreement, and the counts behind it, are in
-the README's [Status](../README.md#status). In short: 254 scalar functions are
+the README's [Status](../README.md#status). In short: 253 scalar functions are
 compared with answers Spark 4.2.0 produced (`testdata/conformance/`), the 16
 window functions and the 41 aggregates have their own Spark oracles, and 20
 whole documents plus 6 multi-batch merge scenarios run through both engines
@@ -155,6 +155,16 @@ window block with `preserveOrder` off can differ in its last digit between
 runs on machines with different core counts, because it adds the same values
 in a different order. Spark has the same property. Exact types (integers and
 decimals) are not affected.
+
+### `sentences()` is not supported
+
+**What differs.** Spark's `sentences()` answers; artio-etl refuses it. The
+name is not registered, so a document that uses it is refused before any data
+is read, with the message `sentences is not supported: ...` and the reason
+(`internal/transforms/transforms.go`, `refused`). The PySpark engine runs
+Spark's own function and answers. An implementation based on Unicode UAX #29
+is planned; until it lands, run a document that needs `sentences()` on the
+PySpark engine.
 
 ## Listed as differences elsewhere, no longer true
 

@@ -2,8 +2,8 @@
 
 ## v1.0 — current
 
-The engine computes real pipelines end to end: eight join types, 312 scalar
-functions (254 of them conformance-tested against Spark 4.2; the README's Status
+The engine computes real pipelines end to end: eight join types, 311 scalar
+functions (253 of them conformance-tested against Spark 4.2; the README's Status
 section says what each count measures) plus 16 window functions, nested types
 (list/struct/map) through storage, reads, writes and declarations, container-
 capable filters via GoSQLX-parsed expressions, block-level quality gates,

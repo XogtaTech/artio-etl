@@ -176,7 +176,7 @@ valid.
 - **Canvas positions live in `pipeline.design`**, which the engine preserves and
   ignores. Nodes without a saved position are laid out by dependency depth, so a
   hand-edited JSON opens as a readable graph instead of a pile at the origin.
-- **The function picker is a type-ahead, not a list.** 328 functions (312
+- **The function picker is a type-ahead, not a list.** 327 functions (311
   scalar and 16 window, `schemas/transform-registry.json`) cannot be
   navigated in a grouped select — you would have to know the group and the name
   before you could look either up. Matches rank by exact name, then prefix, then

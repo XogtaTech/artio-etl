@@ -2,6 +2,7 @@ package transforms
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -153,45 +154,20 @@ func TestRandstrMatchesSpark(t *testing.T) {
 	}
 }
 
-// The expectations are what Spark 4.2's sentences() answered, abbreviation
-// quirks included: the JDK breaks after "Dr." because a capital follows, and
-// not after "p.m." because a lower-case word does.
-func TestSentencesMatchesSpark(t *testing.T) {
-	for _, c := range []struct{ in, want string }{
-		{"Hi there! Good morning.", "[['Hi','there'],['Good','morning']]"},
-		{"Dr. Smith went to Washington. He arrived at 5 p.m. yesterday.",
-			"[['Dr'],['Smith','went','to','Washington'],['He','arrived','at','5','p.m','yesterday']]"},
-		{"", "[]"}, {"...", "[[]]"}, {"!?.,;:", "[[],[]]"}, {"   ", "[[]]"},
-		{"Don't stop. It's John's book.", "[['Don't','stop'],['It's','John's','book']]"},
-		{"I have 3 apples and 4.5 pears. 100% sure.", "[['I','have','3','apples','and','4.5','pears','100%','sure']]"},
-		{"Hello!world", "[['Hello'],['world']]"}, {"x. y", "[['x','y']]"},
-		{"emoji \U0001F600 here. \U0001F600", "[['emoji','here'],[],[]]"},
-	} {
-		got, err := applyFn(t, "sentences", frame.Str(c.in))
-		if err != nil || listCanon(got) != c.want {
-			t.Errorf("sentences(%q) = %s, %v; want %s", c.in, listCanon(got), err, c.want)
-		}
+// sentences is refused, by name and with the reason, everywhere a call is
+// resolved: it is not registered, so it cannot be offered or counted.
+func TestSentencesIsRefused(t *testing.T) {
+	if Known("sentences") {
+		t.Fatal("sentences must not be registered")
 	}
-	if got, _ := applyFn(t, "sentences", frame.NullOf(frame.KindString)); !got.Null {
-		t.Error("sentences(NULL) must be null")
+	if _, err := applyFn(t, "sentences", frame.Str("Hi there. Bye.")); err == nil ||
+		!strings.Contains(err.Error(), "sentences is not supported: ") {
+		t.Errorf("Apply: want a not-supported refusal, got %v", err)
 	}
-	if got, err := applyFn(t, "sentences", frame.Str("Hello world"), nil, nil); err != nil || listCanon(got) != "[['Hello','world']]" {
-		t.Errorf("a null language and country is the default locale, got %s, %v", listCanon(got), err)
+	if _, err := FieldFor("sentences", frame.Field{Kind: frame.KindString}, nil, nil); err == nil ||
+		!strings.Contains(err.Error(), "sentences is not supported: ") {
+		t.Errorf("FieldFor: want a not-supported refusal, got %v", err)
 	}
-}
-
-func listCanon(v frame.Value) string {
-	if v.Kind != frame.KindList {
-		return "'" + v.String() + "'"
-	}
-	s := "["
-	for i := 0; i < v.ListLen(); i++ {
-		if i > 0 {
-			s += ","
-		}
-		s += listCanon(v.ListAt(i))
-	}
-	return s + "]"
 }
 
 func TestThreeArgumentDateAddAndDiff(t *testing.T) {

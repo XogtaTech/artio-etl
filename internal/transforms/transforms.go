@@ -424,6 +424,29 @@ func KindFor(fn string, input frame.Kind, args ...Arg) (frame.Kind, bool) {
 	return ResultKind(fn)
 }
 
+// refused are Spark functions this engine does not register, with the reason,
+// so a document naming one is told why rather than only that the name is
+// unknown.
+var refused = map[string]string{
+	"sentences": "Spark's answer depends on the JDK's locale break rules, which this engine " +
+		"does not carry; an implementation based on Unicode UAX #29 is planned",
+}
+
+// Refused reports why fn is refused when it is a Spark function this engine
+// deliberately does not implement.
+func Refused(name string) (string, bool) {
+	why, ok := refused[name]
+	return why, ok
+}
+
+// notFound is the error for a call to a function that is not registered.
+func notFound(fn string) error {
+	if why, ok := refused[fn]; ok {
+		return fmt.Errorf("TRANSFORM_NOT_FOUND: %s is not supported: %s", fn, why)
+	}
+	return fmt.Errorf("TRANSFORM_NOT_FOUND: %q is not a curated function", fn)
+}
+
 // Known reports whether fn is runnable at all: a registered scalar function
 // or a window function. The per-row Apply rejects window functions — they
 // need ComputeWindow and a whole partition — so callers that evaluate row by
@@ -453,7 +476,7 @@ var nullTolerantFns = map[string]bool{
 func Apply(call Call, owner frame.Value, row []frame.Value, index map[string]int) (frame.Value, error) {
 	e, ok := registry[call.Fn]
 	if !ok {
-		return frame.Value{}, fmt.Errorf("TRANSFORM_NOT_FOUND: %q is not a curated function", call.Fn)
+		return frame.Value{}, notFound(call.Fn)
 	}
 
 	args := make([]resolved, len(call.Args))

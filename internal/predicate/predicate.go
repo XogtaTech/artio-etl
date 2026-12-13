@@ -746,6 +746,9 @@ func compileValue(e ast.Expression) (valueNode, error) {
 			return nil, fmt.Errorf(
 				"UNSUPPORTED_FILTER: %q is an aggregate; aggregates cannot run inside a row filter", v.Name)
 		case !transforms.Known(name):
+			if why, ok := transforms.Refused(name); ok {
+				return nil, fmt.Errorf("UNKNOWN_TRANSFORM: %s is not supported: %s", v.Name, why)
+			}
 			return nil, fmt.Errorf(
 				"UNKNOWN_TRANSFORM: %q is not a registered function", v.Name)
 		case transforms.WindowKnown(name):

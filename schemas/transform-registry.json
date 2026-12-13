@@ -2917,18 +2917,6 @@
       "signature": "second(expr)"
     },
     {
-      "name": "sentences",
-      "group": "custom",
-      "description": "Splits `str` into an array of array of words.",
-      "returnType": "any",
-      "inputTypes": [
-        "any"
-      ],
-      "enabled": true,
-      "curated": false,
-      "signature": "sentences(str[, lang[, country]])"
-    },
-    {
       "name": "sequence",
       "group": "custom",
       "description": "Generates an array of elements from start to stop (inclusive), incrementing by step. The type of the returned elements is the same as the type of argument expressions. Supported types are: byte, short, integer, long, date, timestamp. The start and stop expressions must resolve to the same type. If start and stop expressions resolve to the 'date' or 'timestamp' type then the step expression must resolve to the 'interval' or 'year-month interval' or 'day-time interval' type, otherwise to the same type as the start and stop expressions.",

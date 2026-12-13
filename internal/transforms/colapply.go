@@ -27,7 +27,7 @@ import (
 func EvalColumn(call Call, owner *frame.Column, in *frame.Frame, index map[string]int, out frame.Field) (*frame.Column, error) {
 	e, ok := registry[call.Fn]
 	if !ok {
-		return nil, fmt.Errorf("TRANSFORM_NOT_FOUND: %q is not a curated function", call.Fn)
+		return nil, notFound(call.Fn)
 	}
 	kc := &kctx{call: call, e: e, owner: owner, n: owner.Len(), out: out}
 	kc.args = make([]resolved, len(call.Args))

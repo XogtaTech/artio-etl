@@ -31,8 +31,7 @@ import (
 func callNamed(fn string, owner frame.Value, extra []resolved) (frame.Value, error) {
 	e, ok := registry[fn]
 	if !ok {
-		return frame.Value{}, fmt.Errorf(
-			"TRANSFORM_NOT_FOUND: %q is not a curated function", fn)
+		return frame.Value{}, notFound(fn)
 	}
 	if WindowKnown(fn) {
 		return frame.Value{}, fmt.Errorf(
