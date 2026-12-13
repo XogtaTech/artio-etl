@@ -33,6 +33,13 @@
   "isNull": true
  },
  {
+  "fn": "abs",
+  "expr": "abs(CAST('-12345678901234567890.0123456789' AS decimal(38,10)))",
+  "type": "decimal(*,10)",
+  "value": "12345678901234567890.0123456789",
+  "isNull": false
+ },
+ {
   "fn": "acos",
   "expr": "acos(0.5)",
   "type": "double",
@@ -1023,6 +1030,18 @@
   "isNull": false
  },
  {
+  "fn": "bigint",
+  "expr": "bigint(CAST('12345678901234567890123' AS decimal(38,0)))",
+  "error": "[CAST_OVERFLOW] The value 12345678901234567890123BD of the type \"DECIMAL(38,0)\" cannot be cast to \"BIGINT\" due to an ove"
+ },
+ {
+  "fn": "bigint",
+  "expr": "bigint(CAST('-12345678901234.999' AS decimal(25,3)))",
+  "type": "bigint",
+  "value": "-12345678901234",
+  "isNull": false
+ },
+ {
   "fn": "bin",
   "expr": "bin(5)",
   "type": "string",
@@ -1287,6 +1306,20 @@
   "isNull": false
  },
  {
+  "fn": "bround",
+  "expr": "bround(CAST('123456789012345678901234567.25' AS decimal(30,2)), 1)",
+  "type": "decimal(*,1)",
+  "value": "123456789012345678901234567.2",
+  "isNull": false
+ },
+ {
+  "fn": "bround",
+  "expr": "bround(CAST('123456789012345678901234567.35' AS decimal(30,2)), 1)",
+  "type": "decimal(*,1)",
+  "value": "123456789012345678901234567.4",
+  "isNull": false
+ },
+ {
   "fn": "btrim",
   "expr": "btrim('xxabcxx', 'x')",
   "type": "string",
@@ -1417,6 +1450,150 @@
   "isNull": false
  },
  {
+  "fn": "cast",
+  "expr": "CAST('12345678901234567890.0123456789' AS DECIMAL(38,10))",
+  "type": "decimal(*,10)",
+  "value": "12345678901234567890.0123456789",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST('12345678901234567890.0123456789' AS DECIMAL(30,2))",
+  "type": "decimal(*,2)",
+  "value": "12345678901234567890.01",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST('123456789012345678901234567890' AS DECIMAL(20,2))",
+  "error": "[NUMERIC_VALUE_OUT_OF_RANGE.WITH_SUGGESTION]  123456789012345678901234567890 cannot be represented as Decimal(20, 2). If"
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST('99999999999999999999999999999999999999' AS DECIMAL(38,0))",
+  "type": "decimal(*,0)",
+  "value": "99999999999999999999999999999999999999",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST('100000000000000000000000000000000000000' AS DECIMAL(38,0))",
+  "error": "[NUMERIC_OUT_OF_SUPPORTED_RANGE] The value 100000000000000000000000000000000000000 cannot be interpreted as a numeric si"
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST('-0.12345678901234567890123456789012345678' AS DECIMAL(38,38))",
+  "type": "decimal(*,38)",
+  "value": "-0.12345678901234567890123456789012345678",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST('123.456' AS DECIMAL)",
+  "type": "decimal(*,0)",
+  "value": "123",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST('123.5' AS DECIMAL)",
+  "type": "decimal(*,0)",
+  "value": "124",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(CAST('12345678901234567.8950000000' AS decimal(38,10)) AS DECIMAL(20,2))",
+  "type": "decimal(*,2)",
+  "value": "12345678901234567.90",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(CAST('-12345678901234567.8950000000' AS decimal(38,10)) AS DECIMAL(20,2))",
+  "type": "decimal(*,2)",
+  "value": "-12345678901234567.90",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(CAST('12345678901234567890.0123456789' AS decimal(38,10)) AS DECIMAL(18,2))",
+  "error": "[NUMERIC_VALUE_OUT_OF_RANGE.WITH_SUGGESTION]  12345678901234567890.0123456789 cannot be represented as Decimal(18, 2). I"
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(CAST('-98765432109876543210.98' AS decimal(30,2)) AS BIGINT)",
+  "error": "[CAST_OVERFLOW] The value -98765432109876543210.98BD of the type \"DECIMAL(30,2)\" cannot be cast to \"BIGINT\" due to an ov"
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(CAST('922337203685477580.79' AS decimal(30,2)) AS BIGINT)",
+  "type": "bigint",
+  "value": "922337203685477580",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(CAST('-2147483648.99' AS decimal(30,2)) AS INT)",
+  "type": "int",
+  "value": "-2147483648",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(CAST('12345678901234567890.0123456789' AS decimal(38,10)) AS DOUBLE)",
+  "type": "double",
+  "value": "1.23456789e+19",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(CAST('12345678901234567890.0123456789' AS decimal(38,10)) AS STRING)",
+  "type": "string",
+  "value": "12345678901234567890.0123456789",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(CAST('0.00' AS decimal(38,2)) AS BOOLEAN)",
+  "type": "boolean",
+  "value": "false",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(CAST('-0.01' AS decimal(38,2)) AS BOOLEAN)",
+  "type": "boolean",
+  "value": "true",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(CAST(-9223372036854775808 AS bigint) AS DECIMAL(38,10))",
+  "type": "decimal(*,10)",
+  "value": "-9223372036854775808.0000000000",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(CAST(1.5e+20 AS double) AS DECIMAL(38,4))",
+  "type": "decimal(*,4)",
+  "value": "150000000000000000000.0000",
+  "isNull": false
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(CAST(1e+40 AS double) AS DECIMAL(38,0))",
+  "error": "[NUMERIC_VALUE_OUT_OF_RANGE.WITH_SUGGESTION]  10000000000000000000000000000000000000000 cannot be represented as Decimal"
+ },
+ {
+  "fn": "cast",
+  "expr": "CAST(CAST('9999999999999999.99' AS decimal(18,2)) AS DECIMAL(38,20))",
+  "type": "decimal(*,20)",
+  "value": "9999999999999999.99000000000000000000",
+  "isNull": false
+ },
+ {
   "fn": "cbrt",
   "expr": "cbrt(27)",
   "type": "double",
@@ -1477,6 +1654,20 @@
   "expr": "ceil(5)",
   "type": "bigint",
   "value": "5",
+  "isNull": false
+ },
+ {
+  "fn": "ceil",
+  "expr": "ceil(CAST('12345678901234567890.0123456789' AS decimal(38,10)))",
+  "type": "decimal(*,0)",
+  "value": "12345678901234567891",
+  "isNull": false
+ },
+ {
+  "fn": "ceil",
+  "expr": "ceil(CAST('-12345678901234567890.0123456789' AS decimal(38,10)), 2)",
+  "type": "decimal(*,2)",
+  "value": "-12345678901234567890.01",
   "isNull": false
  },
  {
@@ -2746,6 +2937,18 @@
   "isNull": false
  },
  {
+  "fn": "decimal",
+  "expr": "decimal('12345678901234567890.0123456789')",
+  "error": "[NUMERIC_VALUE_OUT_OF_RANGE.WITH_SUGGESTION]  12345678901234567890.0123456789 cannot be represented as Decimal(10, 0). I"
+ },
+ {
+  "fn": "decimal",
+  "expr": "decimal('1234567890.4')",
+  "type": "decimal(*,0)",
+  "value": "1234567890",
+  "isNull": false
+ },
+ {
   "fn": "decode",
   "expr": "decode('hello', 'utf-8')",
   "type": "string",
@@ -2833,6 +3036,13 @@
   "error": "[DIVIDE_BY_ZERO] Division by zero. Use `try_divide` to tolerate divisor being 0 and return NULL instead. If necessary se"
  },
  {
+  "fn": "div",
+  "expr": "CAST('12345678901234567890123' AS decimal(38,0)) div CAST('1000000' AS decimal(38,0))",
+  "type": "bigint",
+  "value": "12345678901234567",
+  "isNull": false
+ },
+ {
   "fn": "double",
   "expr": "double('4.5')",
   "type": "double",
@@ -2891,6 +3101,20 @@
   "expr": "double(1.25)",
   "type": "double",
   "value": "1.25",
+  "isNull": false
+ },
+ {
+  "fn": "double",
+  "expr": "double(CAST('12345678901234567890.0123456789' AS decimal(38,10)))",
+  "type": "double",
+  "value": "1.23456789e+19",
+  "isNull": false
+ },
+ {
+  "fn": "double",
+  "expr": "double(CAST('99999999999999999999999999999999999999' AS decimal(38,0)))",
+  "type": "double",
+  "value": "1e+38",
   "isNull": false
  },
  {
@@ -3155,6 +3379,13 @@
   "expr": "equal_null('a', 'b')",
   "type": "boolean",
   "value": "false",
+  "isNull": false
+ },
+ {
+  "fn": "equal_null",
+  "expr": "equal_null(CAST('12345678901234567890.0123456789' AS decimal(38,10)), CAST('12345678901234567890.01' AS decimal(38,2)))",
+  "type": "boolean",
+  "value": "true",
   "isNull": false
  },
  {
@@ -3474,6 +3705,27 @@
   "isNull": false
  },
  {
+  "fn": "floor",
+  "expr": "floor(CAST('-12345678901234567890.0123456789' AS decimal(38,10)))",
+  "type": "decimal(*,0)",
+  "value": "-12345678901234567891",
+  "isNull": false
+ },
+ {
+  "fn": "floor",
+  "expr": "floor(CAST('12345678901234567890.0123456789' AS decimal(38,10)), 3)",
+  "type": "decimal(*,3)",
+  "value": "12345678901234567890.012",
+  "isNull": false
+ },
+ {
+  "fn": "floor",
+  "expr": "floor(CAST('12345678901234567890.0123456789' AS decimal(38,10)), -5)",
+  "type": "decimal(*,0)",
+  "value": "12345678901234500000",
+  "isNull": false
+ },
+ {
   "fn": "forall",
   "expr": "forall(array('abc', 'xyz'), x -> contains(x, 'b'))",
   "type": "boolean",
@@ -3615,6 +3867,27 @@
   "type": "string",
   "value": "",
   "isNull": true
+ },
+ {
+  "fn": "format_number",
+  "expr": "format_number(CAST('12345678901234567890.0123456789' AS decimal(38,10)), 2)",
+  "type": "string",
+  "value": "12,345,678,901,234,567,890.01",
+  "isNull": false
+ },
+ {
+  "fn": "format_number",
+  "expr": "format_number(CAST('-98765432109876543210.98' AS decimal(30,2)), 0)",
+  "type": "string",
+  "value": "-98,765,432,109,876,543,211",
+  "isNull": false
+ },
+ {
+  "fn": "format_number",
+  "expr": "format_number(CAST('12345678901234567890.0050000000' AS decimal(38,10)), 2)",
+  "type": "string",
+  "value": "12,345,678,901,234,567,890.00",
+  "isNull": false
  },
  {
   "fn": "format_string",
@@ -4426,6 +4699,20 @@
   "isNull": false
  },
  {
+  "fn": "greatest",
+  "expr": "greatest(CAST('12345678901234567890.0123456789' AS decimal(38,10)), CAST('-98765432109876543210.98' AS decimal(30,2)))",
+  "type": "decimal(*,10)",
+  "value": "12345678901234567890.0123456789",
+  "isNull": false
+ },
+ {
+  "fn": "greatest",
+  "expr": "greatest(CAST('99999999999999999999999999999999999999' AS decimal(38,0)), CAST('-1' AS decimal(38,0)))",
+  "type": "decimal(*,0)",
+  "value": "99999999999999999999999999999999999999",
+  "isNull": false
+ },
+ {
   "fn": "hash",
   "expr": "hash('abc')",
   "type": "int",
@@ -4535,6 +4822,41 @@
   "expr": "hash('abcdefgh')",
   "type": "int",
   "value": "-804741815",
+  "isNull": false
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(CAST('12345678901234567890.0123456789' AS decimal(38,10)))",
+  "type": "int",
+  "value": "-579698952",
+  "isNull": false
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(CAST('1.50' AS decimal(38,2)))",
+  "type": "int",
+  "value": "-339019914",
+  "isNull": false
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(CAST('1.50' AS decimal(18,2)))",
+  "type": "int",
+  "value": "-2056712946",
+  "isNull": false
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(CAST('-1' AS decimal(19,0)))",
+  "type": "int",
+  "value": "1398487324",
+  "isNull": false
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(CAST('-99999999999999999999999999999999999999' AS decimal(38,0)))",
+  "type": "int",
+  "value": "1400911110",
   "isNull": false
  },
  {
@@ -5279,6 +5601,13 @@
   "expr": "least(2, 1.5)",
   "type": "decimal(*,1)",
   "value": "1.5",
+  "isNull": false
+ },
+ {
+  "fn": "least",
+  "expr": "least(CAST('12345678901234567890.0123456789' AS decimal(38,10)), CAST('-98765432109876543210.98' AS decimal(30,2)))",
+  "type": "decimal(*,10)",
+  "value": "-98765432109876543210.9800000000",
   "isNull": false
  },
  {
@@ -6314,6 +6643,27 @@
   "isNull": false
  },
  {
+  "fn": "mod",
+  "expr": "mod(CAST('12345678901234567890.123' AS decimal(30,3)), CAST('7' AS decimal(5,2)))",
+  "type": "decimal(*,3)",
+  "value": "1.123",
+  "isNull": false
+ },
+ {
+  "fn": "mod",
+  "expr": "mod(CAST('4769461607219884961467770034034042745' AS decimal(38,0)), CAST('62073146653233991571256108407748' AS decimal(38,0)))",
+  "type": "decimal(*,0)",
+  "value": "9310971997985098735688416317417",
+  "isNull": false
+ },
+ {
+  "fn": "mod",
+  "expr": "mod(CAST('-12345678901234567890.0123456789' AS decimal(38,10)), CAST('123456789.5' AS decimal(20,1)))",
+  "type": "decimal(*,10)",
+  "value": "-123456532.0123456789",
+  "isNull": false
+ },
+ {
   "fn": "month",
   "expr": "month('2026-08-31')",
   "type": "int",
@@ -6448,6 +6798,13 @@
   "isNull": false
  },
  {
+  "fn": "negative",
+  "expr": "negative(CAST('9999999999999999999999999999999999' AS decimal(38,0)))",
+  "type": "decimal(*,0)",
+  "value": "-9999999999999999999999999999999999",
+  "isNull": false
+ },
+ {
   "fn": "next_day",
   "expr": "next_day('2026-08-24', 'FRIDAY')",
   "type": "date",
@@ -6507,6 +6864,13 @@
   "type": "int",
   "value": "5",
   "isNull": false
+ },
+ {
+  "fn": "nullif",
+  "expr": "nullif(CAST('12345678901234567890.0123456789' AS decimal(38,10)), CAST('12345678901234567890.0123456789' AS decimal(30,10)))",
+  "type": "decimal(*,10)",
+  "value": "",
+  "isNull": true
  },
  {
   "fn": "nullifzero",
@@ -6762,6 +7126,20 @@
   "isNull": false
  },
  {
+  "fn": "pmod",
+  "expr": "pmod(CAST('-12345678901234567890123' AS decimal(38,0)), CAST('7' AS decimal(10,0)))",
+  "type": "decimal(*,0)",
+  "value": "4",
+  "isNull": false
+ },
+ {
+  "fn": "pmod",
+  "expr": "pmod(CAST('-1234567890123456789.12345' AS decimal(30,5)), CAST('-0.00007' AS decimal(30,5)))",
+  "type": "decimal(*,5)",
+  "value": "-0.00001",
+  "isNull": false
+ },
+ {
   "fn": "position",
   "expr": "position('lo', 'hello')",
   "type": "int",
@@ -6773,6 +7151,13 @@
   "expr": "positive(-5)",
   "type": "int",
   "value": "-5",
+  "isNull": false
+ },
+ {
+  "fn": "positive",
+  "expr": "positive(CAST('-98765432109876543210.98' AS decimal(30,2)))",
+  "type": "decimal(*,2)",
+  "value": "-98765432109876543210.98",
   "isNull": false
  },
  {
@@ -7455,6 +7840,39 @@
   "type": "int",
   "value": "5",
   "isNull": false
+ },
+ {
+  "fn": "round",
+  "expr": "round(CAST('12345678901234567890.0123456789' AS decimal(38,10)), 4)",
+  "type": "decimal(*,4)",
+  "value": "12345678901234567890.0123",
+  "isNull": false
+ },
+ {
+  "fn": "round",
+  "expr": "round(CAST('12345678901234567890.0123456789' AS decimal(38,10)), -3)",
+  "type": "decimal(*,0)",
+  "value": "12345678901234568000",
+  "isNull": false
+ },
+ {
+  "fn": "round",
+  "expr": "round(CAST('12345678901234567890.0123456789' AS decimal(38,10)), 12)",
+  "type": "decimal(*,10)",
+  "value": "12345678901234567890.0123456789",
+  "isNull": false
+ },
+ {
+  "fn": "round",
+  "expr": "round(CAST('-123456789012345678901234567.85' AS decimal(30,2)), 1)",
+  "type": "decimal(*,1)",
+  "value": "-123456789012345678901234567.9",
+  "isNull": false
+ },
+ {
+  "fn": "round",
+  "expr": "round(CAST('99999999999999999999999999999999999999' AS decimal(38,0)), -1)",
+  "error": "[NUMERIC_VALUE_OUT_OF_RANGE.WITHOUT_SUGGESTION]  The 100000000000000000000000000000000000000 rounded half up from 1.0000"
  },
  {
   "fn": "rpad",
@@ -8508,6 +8926,13 @@
   "isNull": false
  },
  {
+  "fn": "sign",
+  "expr": "sign(CAST('-12345678901234567890.0123456789' AS decimal(38,10)))",
+  "type": "double",
+  "value": "-1",
+  "isNull": false
+ },
+ {
   "fn": "signum",
   "expr": "signum(-5)",
   "type": "double",
@@ -8837,6 +9262,13 @@
   "expr": "string(false)",
   "type": "string",
   "value": "false",
+  "isNull": false
+ },
+ {
+  "fn": "string",
+  "expr": "string(CAST('0.12345678901234567890123456789012345678' AS decimal(38,38)))",
+  "type": "string",
+  "value": "0.12345678901234567890123456789012345678",
   "isNull": false
  },
  {
@@ -10631,6 +11063,20 @@
   "error": "[DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE] Cannot resolve \"to_char(true, 99)\" due to data type mismatch: The first parame"
  },
  {
+  "fn": "to_char",
+  "expr": "to_char(CAST('1234567890123456789012345678.91' AS decimal(30,2)), '9999999999999999999999999999.99')",
+  "type": "string",
+  "value": "1234567890123456789012345678.91",
+  "isNull": false
+ },
+ {
+  "fn": "to_char",
+  "expr": "to_char(CAST('-98765432109876543210.98' AS decimal(30,2)), 'S99999999999999999999999.99')",
+  "type": "string",
+  "value": "   -98765432109876543210.98",
+  "isNull": false
+ },
+ {
   "fn": "to_csv",
   "expr": "to_csv(named_struct('a', 1, 'b', 'x'))",
   "type": "string",
@@ -11796,6 +12242,20 @@
   "isNull": false
  },
  {
+  "fn": "to_number",
+  "expr": "to_number('1234567890123456789012.34', '9999999999999999999999.99')",
+  "type": "decimal(*,2)",
+  "value": "1234567890123456789012.34",
+  "isNull": false
+ },
+ {
+  "fn": "to_number",
+  "expr": "to_number('-12345678901234567890123456789012345678', 'S99999999999999999999999999999999999999')",
+  "type": "decimal(*,0)",
+  "value": "-12345678901234567890123456789012345678",
+  "isNull": false
+ },
+ {
   "fn": "to_timestamp",
   "expr": "to_timestamp('2026-08-31 10:11:12')",
   "type": "timestamp",
@@ -12177,6 +12637,48 @@
   "isNull": true
  },
  {
+  "fn": "try_add",
+  "expr": "try_add(CAST('1.5' AS decimal(38,10)), CAST('2.5' AS decimal(38,10)))",
+  "type": "decimal(*,9)",
+  "value": "4.000000000",
+  "isNull": false
+ },
+ {
+  "fn": "try_add",
+  "expr": "try_add(CAST('99999999999999999999999999999999999999' AS decimal(38,0)), CAST('1' AS decimal(38,0)))",
+  "type": "decimal(*,0)",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "try_add",
+  "expr": "try_add(CAST('9999999999999999.99' AS decimal(18,2)), CAST('0.01' AS decimal(18,2)))",
+  "type": "decimal(*,2)",
+  "value": "10000000000000000.00",
+  "isNull": false
+ },
+ {
+  "fn": "try_add",
+  "expr": "try_add(CAST('12345678901234567890.0123456789' AS decimal(38,10)), CAST('-98765432109876543210.98' AS decimal(30,2)))",
+  "type": "decimal(*,9)",
+  "value": "-86419753208641975320.967654321",
+  "isNull": false
+ },
+ {
+  "fn": "try_add",
+  "expr": "try_add(CAST('10000000000000000000000000000000000000' AS decimal(38,0)), CAST('0.5' AS decimal(38,38)))",
+  "type": "decimal(*,6)",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "try_add",
+  "expr": "try_add(CAST('99999999999999999999' AS decimal(20,0)), 1)",
+  "type": "decimal(*,0)",
+  "value": "100000000000000000000",
+  "isNull": false
+ },
+ {
   "fn": "try_cast",
   "expr": "TRY_CAST('abc' AS INT)",
   "type": "int",
@@ -12210,6 +12712,20 @@
   "type": "boolean",
   "value": "",
   "isNull": true
+ },
+ {
+  "fn": "try_cast",
+  "expr": "TRY_CAST('123456789012345678901234567890' AS DECIMAL(20,2))",
+  "type": "decimal(*,2)",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "try_cast",
+  "expr": "TRY_CAST('12345678901234567890.0123456789' AS DECIMAL(38,10))",
+  "type": "decimal(*,10)",
+  "value": "12345678901234567890.0123456789",
+  "isNull": false
  },
  {
   "fn": "try_divide",
@@ -12252,6 +12768,62 @@
   "type": "double",
   "value": "",
   "isNull": true
+ },
+ {
+  "fn": "try_divide",
+  "expr": "try_divide(CAST('1' AS decimal(38,0)), CAST('3' AS decimal(38,0)))",
+  "type": "decimal(*,6)",
+  "value": "0.333333",
+  "isNull": false
+ },
+ {
+  "fn": "try_divide",
+  "expr": "try_divide(CAST('2' AS decimal(10,2)), CAST('3' AS decimal(10,2)))",
+  "type": "decimal(*,13)",
+  "value": "0.6666666666667",
+  "isNull": false
+ },
+ {
+  "fn": "try_divide",
+  "expr": "try_divide(CAST('12345678901234567890.0123456789' AS decimal(38,10)), CAST('0' AS decimal(38,10)))",
+  "type": "decimal(*,6)",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "try_divide",
+  "expr": "try_divide(CAST('4769461607219884961467770034034042745' AS decimal(38,0)), CAST('6207314665323399157125610840774873214' AS decimal(38,0)))",
+  "type": "decimal(*,6)",
+  "value": "0.768361",
+  "isNull": false
+ },
+ {
+  "fn": "try_divide",
+  "expr": "try_divide(CAST('1464709211237378152563735819666056194' AS decimal(38,0)), CAST('2187708627836282326546708367841103771' AS decimal(38,0)))",
+  "type": "decimal(*,6)",
+  "value": "0.669517",
+  "isNull": false
+ },
+ {
+  "fn": "try_divide",
+  "expr": "try_divide(CAST('1.00000000000000000000000000000000000' AS decimal(38,35)), CAST('3' AS decimal(38,0)))",
+  "type": "decimal(*,35)",
+  "value": "0.33333333333333333333333333333333333",
+  "isNull": false
+ },
+ {
+  "fn": "try_divide",
+  "expr": "try_divide(CAST('99999999999999999999999999999999999999' AS decimal(38,0)), CAST('100' AS decimal(38,0)))",
+  "type": "decimal(*,6)",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "try_divide",
+  "expr": "try_divide(CAST('-12345678901234.5678' AS decimal(20,4)), CAST('-0.7' AS decimal(5,1)))",
+  "type": "decimal(*,10)",
+  "value": "17636684144620.8111428571",
+  "isNull": false
  },
  {
   "fn": "try_element_at",
@@ -12448,6 +13020,13 @@
   "isNull": true
  },
  {
+  "fn": "try_mod",
+  "expr": "try_mod(CAST('1234567890123456789012.34' AS decimal(38,2)), CAST('0' AS decimal(38,2)))",
+  "type": "decimal(*,2)",
+  "value": "",
+  "isNull": true
+ },
+ {
   "fn": "try_multiply",
   "expr": "try_multiply(3, 2)",
   "type": "int",
@@ -12476,6 +13055,48 @@
   "isNull": false
  },
  {
+  "fn": "try_multiply",
+  "expr": "try_multiply(CAST('1.0000005' AS decimal(38,10)), CAST('1' AS decimal(38,10)))",
+  "type": "decimal(*,6)",
+  "value": "1.000001",
+  "isNull": false
+ },
+ {
+  "fn": "try_multiply",
+  "expr": "try_multiply(CAST('12345678901234567.89' AS decimal(20,2)), CAST('98765.43' AS decimal(20,2)))",
+  "type": "decimal(*,4)",
+  "value": "1219326285322359628520.0427",
+  "isNull": false
+ },
+ {
+  "fn": "try_multiply",
+  "expr": "try_multiply(CAST('10000000000000000000000000000000000000' AS decimal(38,0)), CAST('10' AS decimal(38,0)))",
+  "type": "decimal(*,0)",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "try_multiply",
+  "expr": "try_multiply(CAST('12345678.91' AS decimal(10,2)), CAST('98765432.19' AS decimal(10,2)))",
+  "type": "decimal(*,4)",
+  "value": "1219326313225118.1129",
+  "isNull": false
+ },
+ {
+  "fn": "try_multiply",
+  "expr": "try_multiply(CAST('0.333333333333333333333333333333333333' AS decimal(38,36)), CAST('3.0000000000000000000000000000000000015' AS decimal(38,37)))",
+  "type": "decimal(*,34)",
+  "value": "1.0000000000000000000000000000000000",
+  "isNull": false
+ },
+ {
+  "fn": "try_multiply",
+  "expr": "try_multiply(CAST('-12345678901234567890.0123456789' AS decimal(30,10)), CAST(3 AS int))",
+  "type": "decimal(*,7)",
+  "value": "-37037036703703703670.0370370",
+  "isNull": false
+ },
+ {
   "fn": "try_subtract",
   "expr": "try_subtract(-9223372036854775808, 1)",
   "type": "bigint",
@@ -12495,6 +13116,20 @@
   "type": "decimal(*,2)",
   "value": "-0.75",
   "isNull": false
+ },
+ {
+  "fn": "try_subtract",
+  "expr": "try_subtract(CAST('-98765432109876543210.98' AS decimal(30,2)), CAST('12345678901234567890.0123456789' AS decimal(38,10)))",
+  "type": "decimal(*,9)",
+  "value": "-111111111011111111100.992345679",
+  "isNull": false
+ },
+ {
+  "fn": "try_subtract",
+  "expr": "try_subtract(CAST('-99999999999999999999999999999999999999' AS decimal(38,0)), CAST('1' AS decimal(38,0)))",
+  "type": "decimal(*,0)",
+  "value": "",
+  "isNull": true
  },
  {
   "fn": "try_to_binary",
@@ -12864,6 +13499,20 @@
   "isNull": false
  },
  {
+  "fn": "typeof",
+  "expr": "typeof(CAST('12345678901234567890.0123456789' AS decimal(38,10)))",
+  "type": "string",
+  "value": "decimal(38,10)",
+  "isNull": false
+ },
+ {
+  "fn": "typeof",
+  "expr": "typeof(CAST('1' AS decimal(19,0)))",
+  "type": "string",
+  "value": "decimal(19,0)",
+  "isNull": false
+ },
+ {
   "fn": "ucase",
   "expr": "ucase('abc')",
   "type": "string",
@@ -13209,6 +13858,20 @@
   "expr": "xxhash64('abcdefgh')",
   "type": "bigint",
   "value": "2470326616177429180",
+  "isNull": false
+ },
+ {
+  "fn": "xxhash64",
+  "expr": "xxhash64(CAST('12345678901234567890.0123456789' AS decimal(38,10)))",
+  "type": "bigint",
+  "value": "8894366694230364377",
+  "isNull": false
+ },
+ {
+  "fn": "xxhash64",
+  "expr": "xxhash64(CAST('1.50' AS decimal(38,2)))",
+  "type": "bigint",
+  "value": "-194698251525976593",
   "isNull": false
  },
  {

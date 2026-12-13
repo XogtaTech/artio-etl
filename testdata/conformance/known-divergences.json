@@ -185,6 +185,14 @@
  },
  {
   "fn": "cast",
+  "expr": "CAST(CAST('-2147483648.99' AS decimal(30,2)) AS INT)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "cast",
   "expr": "CAST(NULL AS INT)",
   "class": "integer-width",
   "goType": "bigint",
@@ -714,6 +722,46 @@
  {
   "fn": "hash",
   "expr": "hash(446744073709551616)",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(CAST('-1' AS decimal(19,0)))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(CAST('-99999999999999999999999999999999999999' AS decimal(38,0)))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(CAST('1.50' AS decimal(18,2)))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(CAST('1.50' AS decimal(38,2)))",
+  "class": "integer-width",
+  "goType": "bigint",
+  "sparkType": "int",
+  "why": "Go has one integer width where Spark has four; both answers are the same exact integer"
+ },
+ {
+  "fn": "hash",
+  "expr": "hash(CAST('12345678901234567890.0123456789' AS decimal(38,10)))",
   "class": "integer-width",
   "goType": "bigint",
   "sparkType": "int",

@@ -677,7 +677,9 @@ func init() {
 		}
 		v, err := castValue(o, t)
 		if err != nil {
-			return frame.NullOf(t.kind), nil
+			null := frame.NullOf(t.kind)
+			null.Scale, null.Prec = t.scale, t.prec
+			return null, nil
 		}
 		return v, nil
 	})

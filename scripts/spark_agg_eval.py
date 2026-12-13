@@ -39,6 +39,8 @@ spark.sparkContext.setLogLevel("ERROR")
 
 
 def sql_type(t):
+    if t.startswith("decimal"):
+        return t.upper()
     return {"string": "STRING", "bigint": "BIGINT",
             "double": "DOUBLE", "boolean": "BOOLEAN"}[t]
 
@@ -92,6 +94,10 @@ for c in cases:
             elif col["type"] == "string":
                 esc = raw.replace("'", "\\'")
                 lits.append(f"'{esc}'")
+            elif col["type"].startswith("decimal"):
+                # Written as text in the case so no digit passes through a
+                # double on the way in.
+                lits.append(f"CAST('{raw}' AS {sql_type(col['type'])})")
             elif isinstance(raw, str):  # "NaN" in a double column
                 lits.append(f"CAST('{raw}' AS DOUBLE)")
             elif col["type"] == "boolean":

@@ -575,7 +575,7 @@ func init() {
 	// tryArith answers null for what the plain operator would raise on, and for
 	// a null operand. The null carries the type the answer would have had:
 	// try_divide of two integers is a double however it fails.
-	tryArith := func(name string, f func(a, b frame.Value) (frame.Value, error), resultKind func(a, b frame.Value) frame.Kind) {
+	tryArith := func(name string, op byte, f func(a, b frame.Value) (frame.Value, error), resultKind func(a, b frame.Value) frame.Kind) {
 		register(name, "math", frame.KindFloat, true, func(o frame.Value, args []resolved) (frame.Value, error) {
 			if len(args) == 0 {
 				return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: %s needs a second operand", name)
@@ -598,7 +598,7 @@ func init() {
 			}
 			v, err := f(a, b)
 			if err != nil {
-				return nullOfKind(resultKind(a, b), a, b), nil
+				return nullOfOp(resultKind(a, b), op, a, b), nil
 			}
 			return v, nil
 		})
@@ -618,16 +618,16 @@ func init() {
 		}
 		return frame.KindFloat
 	}
-	tryArith("try_add", addValues, sameKind)
-	tryArith("try_subtract", func(a, b frame.Value) (frame.Value, error) {
+	tryArith("try_add", '+', addValues, sameKind)
+	tryArith("try_subtract", '-', func(a, b frame.Value) (frame.Value, error) {
 		nb, err := negateValue(b)
 		if err != nil {
 			return frame.Value{}, err
 		}
 		return addValues(a, nb)
 	}, sameKind)
-	tryArith("try_multiply", multiplyValues, sameKind)
-	tryArith("try_divide", func(a, b frame.Value) (frame.Value, error) {
+	tryArith("try_multiply", '*', multiplyValues, sameKind)
+	tryArith("try_divide", '/', func(a, b frame.Value) (frame.Value, error) {
 		v, zero, err := divideValues(a, b)
 		if err != nil || zero {
 			return frame.Value{}, fmt.Errorf("null")
@@ -671,8 +671,8 @@ func init() {
 			// The answer is in the widest kind of what went in.
 			if best.Kind == frame.KindInt || best.Kind == frame.KindDecimal {
 				kinds := vals
-				if widestExact(kinds...) == frame.KindDecimal && best.Kind == frame.KindInt {
-					return frame.Decimal(best.I, 0), nil
+				if widestExact(kinds...) == frame.KindDecimal {
+					return widerDecimal(best, vals)
 				}
 				if widestExact(kinds...) == frame.KindFloat {
 					f, _ := best.AsApproximate()
@@ -937,28 +937,63 @@ func sparkCompare(a, b frame.Value) (int, error) {
 		}
 		return 0, nil
 	}
-	x, sx := bigOf(an)
-	y, sy := bigOf(bn)
-	scale := sx
-	if sy > scale {
-		scale = sy
+	return decimal.CompareSpark(an.DecimalNumber(), bn.DecimalNumber()), nil
+}
+
+// exactEqual reports whether two values are both exact numbers (one of them a
+// decimal) and, if so, whether Spark's comparison finds them equal.
+func exactEqual(a, b frame.Value) (equal, ok bool) {
+	exact := func(v frame.Value) bool { return v.Kind == frame.KindInt || v.Kind == frame.KindDecimal }
+	if !exact(a) || !exact(b) || (a.Kind != frame.KindDecimal && b.Kind != frame.KindDecimal) {
+		return false, false
 	}
-	x.Mul(x, pow10Big(scale-sx))
-	y.Mul(y, pow10Big(scale-sy))
-	return x.Cmp(y), nil
+	return decimal.CompareSpark(a.DecimalNumber(), b.DecimalNumber()) == 0, true
+}
+
+// widerDecimal casts an exact value to the type a set of exact values meets
+// at (decimal.WiderType), as greatest, least and coalesce answer in it.
+func widerDecimal(v frame.Value, vals []frame.Value) (frame.Value, error) {
+	var p, s int32
+	for i, x := range vals {
+		n := x.DecimalNumber()
+		if i == 0 {
+			p, s = n.Prec, n.Scale
+			continue
+		}
+		p, s = decimal.WiderType(p, s, n.Prec, n.Scale)
+	}
+	n := v.DecimalNumber()
+	u, err := decimal.RoundWide(n.U, n.Scale, s, decimal.HalfUp)
+	if err != nil || !u.FitsPrecision(p) {
+		return frame.Value{}, &decimal.OverflowError{Value: v.String(), Precision: p, Scale: s}
+	}
+	return frame.DecimalOf(u, s, p), nil
 }
 
 // nullOfKind is a null of the given kind, carrying the scale a decimal result
 // would have had, so that a failed decimal operation is still typed decimal(_,s).
 func nullOfKind(k frame.Kind, a, b frame.Value) frame.Value {
+	return nullOfOp(k, '%', a, b)
+}
+
+// nullOfOp is nullOfKind for the result of a op b, typed by Spark's rules
+// for that operator: try_divide's null is decimal(38,6) where try_add's of
+// the same operands may be decimal(38,9).
+func nullOfOp(k frame.Kind, op byte, a, b frame.Value) frame.Value {
 	v := frame.NullOf(k)
-	if k == frame.KindDecimal {
-		_, sa := bigOf(a)
-		_, sb := bigOf(b)
-		if sb > sa {
-			sa = sb
+	if k == frame.KindDecimal && (a.Kind == frame.KindInt || a.Kind == frame.KindDecimal) &&
+		(b.Kind == frame.KindInt || b.Kind == frame.KindDecimal) {
+		x, y := a.DecimalNumber(), b.DecimalNumber()
+		switch op {
+		case '+', '-':
+			v.Prec, v.Scale = decimal.AddType(x.Prec, x.Scale, y.Prec, y.Scale)
+		case '*':
+			v.Prec, v.Scale = decimal.MulType(x.Prec, x.Scale, y.Prec, y.Scale)
+		case '/':
+			v.Prec, v.Scale = decimal.DivType(x.Prec, x.Scale, y.Prec, y.Scale)
+		default:
+			v.Prec, v.Scale = decimal.RemType(x.Prec, x.Scale, y.Prec, y.Scale)
 		}
-		v.Scale = sa
 	}
 	return v
 }

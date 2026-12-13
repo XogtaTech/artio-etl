@@ -205,8 +205,10 @@ func compareNumbers(a, b frame.Value) (int, bool) {
 	if b.Kind == frame.KindDecimal {
 		sb = b.Scale
 	}
-	if a.Hi != 0 || b.Hi != 0 {
-		return decimal.CompareWide(a.Unscaled(), sa, b.Unscaled(), sb), true
+	if a.Hi != 0 || b.Hi != 0 || a.Prec > decimal.NarrowPrecision || b.Prec > decimal.NarrowPrecision {
+		// Wide: at Spark's comparison type (decimal.WiderType), which can
+		// give up places when the two need more than 38 digits together.
+		return decimal.CompareSpark(a.DecimalNumber(), b.DecimalNumber()), true
 	}
 	c, err := decimal.Compare(a.I, sa, b.I, sb)
 	if err != nil {

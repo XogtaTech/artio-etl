@@ -309,6 +309,36 @@ func TestArithMatchesSpark(t *testing.T) {
 	}
 }
 
+// Spark 4.2 compares decimal(38,10) with decimal(38,2) at decimal(38,2), and
+// decimal(20,10) with decimal(20,2) at decimal(28,10): pinned from Spark.
+func TestCompareSparkWidensLikeSpark(t *testing.T) {
+	num := func(text string, p, s int32) Number {
+		u, err := ParseWide(text, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Number{U: u, Scale: s, Prec: p}
+	}
+	for _, c := range []struct {
+		a, b Number
+		want int
+	}{
+		{num("12345678901234567890.0123456789", 38, 10), num("12345678901234567890.01", 38, 2), 0},
+		{num("1.0123456789", 38, 10), num("1.01", 38, 2), 0},
+		{num("1.0123456789", 20, 10), num("1.01", 20, 2), 1},
+		{num("1", 38, 0), num("0.5", 38, 38), 0},
+		{num("2", 18, 2), num("1.99", 18, 2), 1},
+	} {
+		if got := CompareSpark(c.a, c.b); got != c.want {
+			t.Errorf("CompareSpark(%s, %s) = %d, want %d", FormatWide(c.a.U, c.a.Scale),
+				FormatWide(c.b.U, c.b.Scale), got, c.want)
+		}
+	}
+	if p, s := WiderType(38, 10, 38, 2); p != 38 || s != 2 {
+		t.Errorf("WiderType(38,10,38,2) = %d,%d", p, s)
+	}
+}
+
 func TestParseTypeWidths(t *testing.T) {
 	for _, c := range []struct {
 		in   string

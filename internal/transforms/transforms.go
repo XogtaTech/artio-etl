@@ -577,8 +577,14 @@ func init() {
 		if o.Null || len(args) == 0 {
 			return o, nil
 		}
-		if o.String() == args[0].asString() {
-			return frame.NullOf(o.Kind), nil
+		equal := o.String() == args[0].asString()
+		if eq, ok := exactEqual(o, args[0].asValue()); ok {
+			equal = eq
+		}
+		if equal {
+			null := frame.NullOf(o.Kind)
+			null.Scale, null.Prec = o.Scale, o.Prec
+			return null, nil
 		}
 		return o, nil
 	})

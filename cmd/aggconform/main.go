@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/xogtatech/artio-etl/internal/decimal"
 	"math"
 	"os"
 	"sort"
@@ -143,7 +144,7 @@ func runCase(c aggCase) ([][]string, error) {
 		}
 		vals := make([]frame.Value, len(row))
 		for ci, raw := range row {
-			v, err := coerceCell(raw, fields[ci].Kind, c.Name, ri, ci)
+			v, err := coerceCell(raw, fields[ci], c.Name, ri, ci)
 			if err != nil {
 				return nil, err
 			}
@@ -208,11 +209,18 @@ func cell(v frame.Value) string {
 	return conform.Canonical(v)
 }
 
-func coerceCell(raw any, k frame.Kind, caseName string, r, c int) (frame.Value, error) {
+func coerceCell(raw any, f frame.Field, caseName string, r, c int) (frame.Value, error) {
+	k := f.Kind
 	if raw == nil {
 		return frame.NullOf(k), nil
 	}
 	switch k {
+	case frame.KindDecimal:
+		// A decimal cell is written as text in the case, every digit kept.
+		text := fmt.Sprint(raw)
+		if u, err := decimal.ParseWide(text, f.Scale()); err == nil && u.FitsPrecision(f.Precision()) {
+			return frame.DecimalOf(u, f.Scale(), f.Precision()), nil
+		}
 	case frame.KindInt:
 		switch t := raw.(type) {
 		case json.Number:

@@ -439,6 +439,52 @@ CASES += [
 ]
 
 
+# Decimals wider than 18 digits, and narrow ones whose totals pass 18: sum is
+# decimal(p+10,s) and avg decimal(p+4,s+4), both capped at 38, so a total is
+# exact until it passes its type, where plain sum raises and try_sum is null.
+# Cells are text so no digit passes through a double on the way in. No value
+# is below 1e-7: pyspark hands one to Python in exponent form with a trailing
+# zero (1.00E-10 for 1E-10), an artefact of the bridge rather than of Spark.
+def wide_rows():
+    vals = ["12345678901234567890.0123456789", "-98765432109876543210.9876543210",
+            "0.1000000001", None, "99999999999999999999.9999999999",
+            "-0.5000000000", "27.1828182845"]
+    return [["k" if i % 2 else "z", v] for i, v in enumerate(vals)] + [["k", "1.0000000000"]]
+
+
+def lcg_decimals(n, digits, scale, seed=24680):
+    out, x = [], seed
+    for _ in range(n):
+        x = (1103515245 * x + 12345) % (2 ** 31)
+        u = (x * 2654435761) % (10 ** digits)
+        sign = "-" if x % 5 == 0 else ""
+        text = str(u).rjust(scale + 1, "0")
+        out.append(sign + text[:-scale] + "." + text[-scale:] if scale else sign + text)
+    return out
+
+
+DEC38 = [{"name": "g", "type": "string"}, {"name": "v", "type": "decimal(38,10)"}]
+DEC18 = [{"name": "g", "type": "string"}, {"name": "v", "type": "decimal(18,2)"}]
+DEC38_0 = [{"name": "g", "type": "string"}, {"name": "v", "type": "decimal(38,0)"}]
+CASES += [
+    case("decimal38_sum_avg_min_max", [
+        agg("v", "sum"), agg("v", "avg"), agg("v", "min"), agg("v", "max"),
+        agg("v", "count"), agg("v", "try_sum"), agg("v", "try_avg")],
+        cols=DEC38, rows=wide_rows()),
+    # Totals past an int64 on the vector path: many rows, few groups.
+    case("decimal18_totals_past_int64", [
+        agg("v", "sum"), agg("v", "avg"), agg("v", "try_sum"), agg("v", "min"), agg("v", "max")],
+        cols=DEC18, rows=[["g%d" % (i % 3), "9999999999999999.99" if i % 4 else "-12345678901234.56"]
+                          for i in range(240)]),
+    case("decimal38_spread_by_group", [
+        agg("v", "sum"), agg("v", "avg"), agg("v", "min"), agg("v", "max")],
+        cols=DEC38, rows=[["g%d" % (i % 5), v] for i, v in enumerate(lcg_decimals(400, 28, 10))]),
+    case("decimal38_sum_overflows", [agg("v", "sum")], expect="error",
+         cols=DEC38_0, rows=[["k", "9" * 38], ["k", "9" * 38]]),
+    case("decimal38_try_sum_overflow_is_null", [agg("v", "try_sum"), agg("v", "count")],
+         cols=DEC38_0, rows=[["k", "9" * 38], ["k", "9" * 38], ["z", "1"]]),
+]
+
 def main():
     print(json.dumps(CASES, indent=1))
 

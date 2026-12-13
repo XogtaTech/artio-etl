@@ -78,6 +78,42 @@ func SumType(p, s int32) (int32, int32) { return Bounded(p+10, s) }
 // AvgType is avg's result type over decimal(p,s): four more digits each side.
 func AvgType(p, s int32) (int32, int32) { return Bounded(p+4, s+4) }
 
+// WiderType is the type two decimals meet at to be compared, or to be one
+// column (greatest, least, coalesce, a CASE): the larger scale and the larger
+// integer part, and when the two need more than 38 digits the integer part
+// wins and the scale gives up what it must — Spark's
+// DecimalType.boundedPreferIntegralDigits. decimal(38,10) against
+// decimal(38,2) is decimal(38,2): 1.0123456789 compares equal to 1.01 there,
+// because both are rounded to two places first.
+func WiderType(p1, s1, p2, s2 int32) (int32, int32) {
+	s := max(s1, s2)
+	p := max(p1-s1, p2-s2) + s
+	if p <= MaxPrecision {
+		return p, s
+	}
+	return MaxPrecision, max(0, s-(p-MaxPrecision))
+}
+
+// CompareSpark orders two exact operands the way a Spark comparison does:
+// both are cast to WiderType (rounding half up where that type has fewer
+// places than an operand) and then compared exactly. For any pair whose
+// wider type fits 38 digits — every pair of decimals of up to 18 digits
+// among them — that is the exact comparison.
+func CompareSpark(a, b Number) int {
+	_, s := WiderType(a.Prec, a.Scale, b.Prec, b.Scale)
+	if s >= a.Scale && s >= b.Scale {
+		return CompareWide(a.U, a.Scale, b.U, b.Scale)
+	}
+	x, y := a.U, b.U
+	if a.Scale > s {
+		x = x.RoundPow10(a.Scale-s, HalfUp)
+	}
+	if b.Scale > s {
+		y = y.RoundPow10(b.Scale-s, HalfUp)
+	}
+	return CompareWide(x, min(a.Scale, s), y, min(b.Scale, s))
+}
+
 // IntPrecision is the decimal precision an integer operand takes part with:
 // Spark's int is decimal(10,0) and its bigint decimal(20,0).
 func IntPrecision(v int64) int32 {
