@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/frame"
 	"github.com/xogtatech/artio-etl/internal/quality"
 	"github.com/xogtatech/artio-etl/internal/targets"
@@ -19,21 +21,11 @@ func violationList(vs []quality.Violation) string {
 	return strings.Join(parts, "; ")
 }
 
-// gateFailure tags a quality-gate error with the code its caller reports,
-// because one gate can fail three different ways and each has its own name.
-type gateFailure struct {
-	code string
-	err  error
-}
-
-func (e *gateFailure) Error() string { return e.err.Error() }
-func (e *gateFailure) Unwrap() error { return e.err }
-
 func failGate(res *Result, started time.Time, err error) (*Result, error) {
 	code := "QUALITY_FAILED"
-	var gf *gateFailure
+	var gf *execute.CodedError
 	if errors.As(err, &gf) {
-		code = gf.code
+		code = gf.Code
 	}
 	return fail(res, started, code, "", err)
 }
@@ -54,14 +46,14 @@ func runQualityGate(f *frame.Frame, spec *quality.Spec, node, runID string,
 ) (*frame.Frame, error) {
 	q, err := quality.Apply(f, spec, node, runID, started)
 	if err != nil {
-		return nil, &gateFailure{"QUALITY_FAILED", err}
+		return nil, &execute.CodedError{Code: "QUALITY_FAILED", Err: err}
 	}
 	res.Violations = append(res.Violations, q.Violations...)
 
 	if q.Rejected.NumRows() > 0 && !dryRun {
 		dl, err := newDeadLetterWriter(spec.DeadLetter, opt, ro).writeFrame(q.Rejected)
 		if err != nil {
-			return nil, &gateFailure{"WRITE_FAILED", err}
+			return nil, &execute.CodedError{Code: "WRITE_FAILED", Err: err}
 		}
 		res.DeadLetter = append(res.DeadLetter, *dl)
 	}
@@ -72,8 +64,8 @@ func runQualityGate(f *frame.Frame, spec *quality.Spec, node, runID string,
 		return f, nil
 	case "fail", "":
 		if len(q.Violations) > 0 {
-			return nil, &gateFailure{"QUALITY_VIOLATION",
-				fmt.Errorf("%s: rejected rows are in %s",
+			return nil, &execute.CodedError{Code: "QUALITY_VIOLATION",
+				Err: fmt.Errorf("%s: rejected rows are in %s",
 					violationList(q.Violations), spec.DeadLetter.Table)}
 		}
 		return f, nil

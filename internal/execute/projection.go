@@ -1,4 +1,4 @@
-package runner
+package execute
 
 import (
 	"fmt"
@@ -12,16 +12,16 @@ import (
 
 // projection is a block's declared columns, resolved against a schema once so
 // that every batch does not repeat the work.
-type projection struct {
-	fields []frame.Field
-	kept   []contract.Column
-	index  map[string]int
-	src    []int
+type Projection struct {
+	Fields []frame.Field
+	Kept   []contract.Column
+	Index  map[string]int
+	Src    []int
 }
 
-// keptColumns is the columns a block exposes, in order: the ones marked keep,
+// KeptColumns is the columns a block exposes, in order: the ones marked keep,
 // or all of them when none is.
-func keptColumns(cols []contract.Column) []contract.Column {
+func KeptColumns(cols []contract.Column) []contract.Column {
 	kept := make([]contract.Column, 0, len(cols))
 	for _, c := range cols {
 		if c.Keep {
@@ -34,24 +34,24 @@ func keptColumns(cols []contract.Column) []contract.Column {
 	return kept
 }
 
-func newProjection(in []frame.Field, cols []contract.Column) (*projection, error) {
+func NewProjection(in []frame.Field, cols []contract.Column) (*Projection, error) {
 	index := map[string]int{}
 	for i, fl := range in {
 		index[fl.Name] = i
 	}
-	kept := keptColumns(cols)
+	kept := KeptColumns(cols)
 
-	fields, err := projectedFields(cols)
+	fields, err := ProjectedFields(cols)
 	if err != nil {
 		return nil, err
 	}
-	p := &projection{kept: kept, index: index, fields: fields, src: make([]int, len(kept))}
+	p := &Projection{Kept: kept, Index: index, Fields: fields, Src: make([]int, len(kept))}
 	for i, c := range kept {
 		j, ok := index[c.Name]
 		if !ok {
 			return nil, fmt.Errorf("COLUMN_NOT_FOUND: %q is not in the source", c.Name)
 		}
-		p.src[i] = j
+		p.Src[i] = j
 	}
 	return p, nil
 }
@@ -63,8 +63,8 @@ func newProjection(in []frame.Field, cols []contract.Column) (*projection, error
 // cannot be answered row by row like every other column. The planner only
 // hands this path whole frames when a window is present; per-batch calls see
 // batches small enough to make the position question meaningless.
-func (p *projection) apply(in *frame.Frame) (*frame.Frame, error) {
-	return p.applyWith(in, 1)
+func (p *Projection) Apply(in *frame.Frame) (*frame.Frame, error) {
+	return p.ApplyWith(in, 1)
 }
 
 // applyWith projects one batch, evaluating its transformed columns on up to
@@ -77,8 +77,8 @@ func (p *projection) apply(in *frame.Frame) (*frame.Frame, error) {
 // column, shared without a copy; a transformed column is one call that
 // evaluates its function over the whole column into storage allocated once
 // (transforms.EvalColumn). No row is built.
-func (p *projection) applyWith(in *frame.Frame, workers int) (*frame.Frame, error) {
-	return p.applyWindowed(in, nil, workers)
+func (p *Projection) ApplyWith(in *frame.Frame, workers int) (*frame.Frame, error) {
+	return p.ApplyWindowed(in, nil, workers)
 }
 
 // applyWindowed is applyWith for a frame that already carries the answers of
@@ -87,14 +87,14 @@ func (p *projection) applyWith(in *frame.Frame, workers int) (*frame.Frame, erro
 // instead of being computed. This is what lets a block with a window function
 // compute the windows once over the whole frame and then run everything else a
 // morsel at a time.
-func (p *projection) applyWindowed(in *frame.Frame, winAt map[int]int, workers int) (*frame.Frame, error) {
-	cols := make([]*frame.Column, len(p.kept))
-	errs := make([]error, len(p.kept))
+func (p *Projection) ApplyWindowed(in *frame.Frame, winAt map[int]int, workers int) (*frame.Frame, error) {
+	cols := make([]*frame.Column, len(p.Kept))
+	errs := make([]error, len(p.Kept))
 	var todo, windows []int
-	for i, c := range p.kept {
+	for i, c := range p.Kept {
 		switch {
 		case c.Transform == nil:
-			cols[i] = in.Col(p.src[i]).View()
+			cols[i] = in.Col(p.Src[i]).View()
 		case c.Transform.Window != nil:
 			if at, ok := winAt[i]; ok {
 				cols[i] = in.Col(at).View()
@@ -106,13 +106,13 @@ func (p *projection) applyWindowed(in *frame.Frame, winAt map[int]int, workers i
 		}
 	}
 	one := func(i int) {
-		c := p.kept[i]
-		src := in.Col(p.src[i])
+		c := p.Kept[i]
+		src := in.Col(p.Src[i])
 		if c.Transform.Window != nil {
 			out, err := transforms.ComputeWindowColumn(transforms.Call{
 				Fn:   c.Transform.Fn,
 				Args: literalArgs(c.Transform.Args),
-			}, windowOf(c.Transform.Window), p.src[i], in, p.index, p.fields[i])
+			}, windowOf(c.Transform.Window), p.Src[i], in, p.Index, p.Fields[i])
 			if err != nil {
 				errs[i] = err
 				return
@@ -121,7 +121,7 @@ func (p *projection) applyWindowed(in *frame.Frame, winAt map[int]int, workers i
 			return
 		}
 		call := transforms.Call{Fn: c.Transform.Fn, OwnerName: c.Name, Args: literalArgs(c.Transform.Args)}
-		cols[i], errs[i] = transforms.EvalColumn(call, src, in, p.index, p.fields[i])
+		cols[i], errs[i] = transforms.EvalColumn(call, src, in, p.Index, p.Fields[i])
 	}
 	// A window column is computed over the whole frame by its own code, which
 	// may use every core itself, so it is not run alongside the scalar columns.
@@ -161,16 +161,16 @@ func (p *projection) applyWindowed(in *frame.Frame, winAt map[int]int, workers i
 			}
 		}
 	}
-	return frame.NewFromColumns(p.fields, cols), nil
+	return frame.NewFromColumns(p.Fields, cols), nil
 }
 
-// projectedFields is a block's output schema, from its declared columns alone.
+// ProjectedFields is a block's output schema, from its declared columns alone.
 //
 // Nothing here consults a source, and it does not have to: the declared type
 // wins over whatever a driver or an Arrow schema reports — that rule is what
 // makes the two engines agree about a column whose database type is vague — so
 // the shape of a block's output is a property of the document.
-func projectedFields(cols []contract.Column) ([]frame.Field, error) {
+func ProjectedFields(cols []contract.Column) ([]frame.Field, error) {
 	kept := make([]contract.Column, 0, len(cols))
 	for _, c := range cols {
 		if c.Keep {
@@ -227,38 +227,38 @@ func projectedFields(cols []contract.Column) ([]frame.Field, error) {
 func projectStream(
 	in []frame.Field, s frame.Stream, cols []contract.Column,
 ) ([]frame.Field, frame.Stream, error) {
-	p, err := newProjection(in, cols)
+	p, err := NewProjection(in, cols)
 	if err != nil {
 		return nil, nil, err
 	}
 	workers := 1
-	for _, c := range p.kept {
+	for _, c := range p.Kept {
 		if c.Transform != nil && c.Transform.Window == nil {
-			workers = projectWorkers()
+			workers = ProjectWorkers()
 			break
 		}
 	}
-	return p.fields, parallelMap(s, workers, p.apply), nil
+	return p.Fields, ParallelMap(s, workers, p.Apply), nil
 }
 
-// filterStream applies a node's filters to every batch.
+// FilterStream applies a node's filters to every batch.
 //
 // The expressions are compiled and their columns checked once, before a row is
 // read, so a filter naming a column that does not exist fails the run rather
 // than the tenth batch.
-func filterStream(fields []frame.Field, s frame.Stream, filters []string) (frame.Stream, error) {
-	keep, err := filterFunc(fields, filters)
+func FilterStream(fields []frame.Field, s frame.Stream, filters []string) (frame.Stream, error) {
+	keep, err := FilterFunc(fields, filters)
 	if err != nil || keep == nil {
 		return s, err
 	}
 	// Each morsel is filtered by one worker of the pool, the same grain the
 	// projection ahead of it runs at, and the survivors come out in input order.
-	return parallelMap(s, projectWorkers(), keep), nil
+	return ParallelMap(s, ProjectWorkers(), keep), nil
 }
 
-// filterFunc compiles a node's filters against its schema once and returns the
+// FilterFunc compiles a node's filters against its schema once and returns the
 // function that applies them to one batch, or nil when there are none.
-func filterFunc(fields []frame.Field, filters []string) (func(*frame.Frame) (*frame.Frame, error), error) {
+func FilterFunc(fields []frame.Field, filters []string) (func(*frame.Frame) (*frame.Frame, error), error) {
 	if len(filters) == 0 {
 		return nil, nil
 	}
@@ -290,4 +290,32 @@ func filterFunc(fields []frame.Field, filters []string) (func(*frame.Frame) (*fr
 // order; predicate's own tests hold the two to that.
 func selectRows(f *frame.Frame, exprs []*predicate.Expr, index map[string]int) (*frame.Frame, error) {
 	return predicate.KeepRows(f, exprs, index)
+}
+
+func ApplyFilters(f *frame.Frame, filters []string) (*frame.Frame, error) {
+	index := map[string]int{}
+	for i, fl := range f.Fields {
+		index[fl.Name] = i
+	}
+	exprs := make([]*predicate.Expr, len(filters))
+	for i, s := range filters {
+		e, err := predicate.Compile(s)
+		if err != nil {
+			return nil, err
+		}
+		// Validate column references before examining a single row.
+		for _, c := range e.Columns() {
+			if _, ok := index[c]; !ok {
+				return nil, fmt.Errorf("COLUMN_NOT_FOUND: filter references unknown column %q", c)
+			}
+		}
+		exprs[i] = e
+	}
+
+	out, err := selectRows(f, exprs, index)
+	if err != nil {
+		return nil, err
+	}
+	out.Fields = append([]frame.Field{}, f.Fields...)
+	return out, nil
 }

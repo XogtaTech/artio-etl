@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/sources"
 )
@@ -79,8 +81,8 @@ func TestAWindowBlockOverIcebergGivesOneAnswerHoweverItIsRead(t *testing.T) {
 	writeFnTables(t, cats, n)
 	// Every shape left free takes the partition-ordered form here, the ones
 	// the engine would answer in input order because that moves less too.
-	defer func(w string) { windowOrderedWhen = w }(windowOrderedWhen)
-	windowOrderedWhen = "always"
+	defer func(w string) { execute.WindowOrderedWhen = w }(execute.WindowOrderedWhen)
+	execute.WindowOrderedWhen = "always"
 
 	shapes := map[string]*contract.Document{
 		"everything":      fnEverything(n),
@@ -111,12 +113,12 @@ func TestAWindowBlockOverIcebergGivesOneAnswerHoweverItIsRead(t *testing.T) {
 						t.Setenv(k, m.env[k])
 					}
 					out := t.TempDir()
-					before := twoPassBlocks.Load()
+					before := execute.TwoPassBlocks.Load()
 					res, err := Run(doc, Options{Catalogs: cats, Warehouse: out, Format: "csv", TargetWriters: 2})
 					if err != nil || res.Status != "succeeded" {
 						t.Fatalf("%s: %v %+v", m.name, err, res.Failure)
 					}
-					if used := twoPassBlocks.Load() - before; (m.name == "two-pass" && name == "everything") != (used > 0) {
+					if used := execute.TwoPassBlocks.Load() - before; (m.name == "two-pass" && name == "everything") != (used > 0) {
 						t.Fatalf("%s: %d blocks were read twice", m.name, used)
 					}
 					lines := outputLines(t, out)
@@ -207,10 +209,10 @@ func TestAWindowBlockKeepsItsInputOrderOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("the plain block wrote %d rows, want %d", len(plain), n)
 	}
 
-	defer func(a, b int) { windowChunkRows, windowOrderedRows = a, b }(windowChunkRows, windowOrderedRows)
+	defer func(a, b int) { execute.WindowChunkRows, execute.WindowOrderedRows = a, b }(execute.WindowChunkRows, execute.WindowOrderedRows)
 	var kept []string
 	for _, rows := range []int{1 << 17, 1 << 9} {
-		windowChunkRows = rows
+		execute.WindowChunkRows = rows
 		kept = run(windowed(true))
 		if strings.Join(ids(kept), ",") != strings.Join(plain, ",") {
 			t.Fatalf("chunk %d: preserveOrder did not hand the rows on as they were read", rows)
@@ -219,7 +221,7 @@ func TestAWindowBlockKeepsItsInputOrderOnlyWhenAsked(t *testing.T) {
 	want := append([]string{}, kept...)
 	sort.Strings(want)
 	for _, rows := range []int{1 << 15, 300, 1} {
-		windowOrderedRows = rows
+		execute.WindowOrderedRows = rows
 		free := run(windowed(false))
 		// event_id, cust_id, amount_cents, updated_at, w_row_number, ...
 		seen, cur, rn := map[string]bool{}, "", 0
@@ -259,8 +261,8 @@ func TestAWindowBlockKeepsItsInputOrderOnlyWhenAsked(t *testing.T) {
 	if strings.Join(ids(left), ",") != strings.Join(plain, ",") {
 		t.Fatal("a block with one ranking left its input order, which costs it more than keeping it")
 	}
-	defer func(w string) { windowOrderedWhen = w }(windowOrderedWhen)
-	windowOrderedWhen = "always"
+	defer func(w string) { execute.WindowOrderedWhen = w }(execute.WindowOrderedWhen)
+	execute.WindowOrderedWhen = "always"
 	moved := run(narrow())
 	if strings.Join(ids(moved), ",") == strings.Join(plain, ",") {
 		t.Fatal("always: the partition-ordered form did not run")
@@ -270,7 +272,7 @@ func TestAWindowBlockKeepsItsInputOrderOnlyWhenAsked(t *testing.T) {
 	if strings.Join(left, "\n") != strings.Join(moved, "\n") {
 		t.Fatal("the two forms answer a one-ranking block differently")
 	}
-	windowOrderedWhen = "never"
+	execute.WindowOrderedWhen = "never"
 	if strings.Join(ids(run(windowed(false))), ",") != strings.Join(plain, ",") {
 		t.Fatal("never: the wide block still left its input order")
 	}

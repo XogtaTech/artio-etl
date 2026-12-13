@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
 	"github.com/xogtatech/artio-etl/internal/sources"
@@ -48,7 +50,7 @@ func TestGapsProjectionCost(t *testing.T) {
 		rows += f.NumRows()
 	}
 	t.Logf("%d batches, %d rows", len(batches), rows)
-	p, err := newProjection(src.Fields, b.Columns)
+	p, err := execute.NewProjection(src.Fields, b.Columns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,14 +60,14 @@ func TestGapsProjectionCost(t *testing.T) {
 		d    time.Duration
 	}
 	var costs []cost
-	for i, c := range p.kept {
+	for i, c := range p.Kept {
 		if c.Transform == nil {
 			continue
 		}
-		one := &projection{fields: p.fields[i : i+1], kept: p.kept[i : i+1], index: p.index, src: p.src[i : i+1]}
+		one := &execute.Projection{Fields: p.Fields[i : i+1], Kept: p.Kept[i : i+1], Index: p.Index, Src: p.Src[i : i+1]}
 		start := time.Now()
 		for _, f := range batches {
-			if _, err := one.apply(f); err != nil {
+			if _, err := one.Apply(f); err != nil {
 				t.Fatalf("%s: %v", c.Output(), err)
 			}
 		}
@@ -83,13 +85,13 @@ func TestGapsProjectionCost(t *testing.T) {
 	for rep := 0; rep < 3; rep++ {
 		start := time.Now()
 		n := 0
-		for f, err := range parallelMap(frame.Stream(func(yield func(*frame.Frame, error) bool) {
+		for f, err := range execute.ParallelMap(frame.Stream(func(yield func(*frame.Frame, error) bool) {
 			for _, f := range batches {
 				if !yield(f, nil) {
 					return
 				}
 			}
-		}), projectWorkers(), p.apply) {
+		}), execute.ProjectWorkers(), p.Apply) {
 			if err != nil {
 				t.Fatal(err)
 			}

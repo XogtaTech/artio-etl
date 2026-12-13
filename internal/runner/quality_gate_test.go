@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/frame"
 	"github.com/xogtatech/artio-etl/internal/quality"
 	"github.com/xogtatech/artio-etl/internal/targets"
@@ -65,8 +67,8 @@ func TestAFailingDefaultPolicyStopsAfterTheDeadLetterIsWritten(t *testing.T) {
 	if err == nil {
 		t.Fatal("a failing rule under the default policy must fail the gate")
 	}
-	var gf *gateFailure
-	if !errors.As(err, &gf) || gf.code != "QUALITY_VIOLATION" {
+	var gf *execute.CodedError
+	if !errors.As(err, &gf) || gf.Code != "QUALITY_VIOLATION" {
 		t.Fatalf("error %v is not a QUALITY_VIOLATION gate failure", err)
 	}
 	if len(res.DeadLetter) != 1 {
@@ -117,8 +119,8 @@ func TestADryRunStillFailsOnTheFailPolicy(t *testing.T) {
 	res := &Result{}
 	_, err := runQualityGate(gateFixture(t), gateSpec("fail"), "customers",
 		"run-1", time.Now(), targets.Options{Warehouse: t.TempDir(), Format: "csv"}, Options{}, res, true)
-	var gf *gateFailure
-	if !errors.As(err, &gf) || gf.code != "QUALITY_VIOLATION" {
+	var gf *execute.CodedError
+	if !errors.As(err, &gf) || gf.Code != "QUALITY_VIOLATION" {
 		t.Fatalf("error %v is not a QUALITY_VIOLATION gate failure", err)
 	}
 }
@@ -159,12 +161,12 @@ func TestAStreamedGateMatchesTheWholeFrameGate(t *testing.T) {
 		}
 		res := &Result{}
 		wh := t.TempDir()
-		n, err := gatedStream(streaming(fields, src), spec, "n", "run", now,
+		n, err := gatedStream(execute.Streaming(fields, src), spec, "n", "run", now,
 			targets.Options{Warehouse: wh, Format: "parquet"}, Options{}, res, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := n.collect()
+		got, err := n.Collect()
 		if err != nil {
 			t.Fatal(err)
 		}

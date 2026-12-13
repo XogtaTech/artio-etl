@@ -1,4 +1,4 @@
-package runner
+package execute
 
 import (
 	"iter"
@@ -33,10 +33,10 @@ func (p piece) frame() *frame.Frame {
 	return p.f.Slice(p.lo, p.hi)
 }
 
-// projectWorkers is the width of a stage's pool.
-func projectWorkers() int { return max(runtime.GOMAXPROCS(0), 1) }
+// ProjectWorkers is the width of a stage's pool.
+func ProjectWorkers() int { return max(runtime.GOMAXPROCS(0), 1) }
 
-// parallelMap applies fn to every batch of s on a pool of workers and yields
+// ParallelMap applies fn to every batch of s on a pool of workers and yields
 // the results in the order the batches arrived.
 //
 // The stage is bounded twice over: the feeder holds a token per morsel in
@@ -45,13 +45,13 @@ func projectWorkers() int { return max(runtime.GOMAXPROCS(0), 1) }
 // pending results grow without limit. An error does not jump the queue: the
 // batches before the failing one are delivered, then the error, and nothing
 // after it — the prefix a serial run gives.
-func parallelMap(s frame.Stream, workers int, fn func(*frame.Frame) (*frame.Frame, error)) frame.Stream {
-	return parallelMapOf(s, workers, fn)
+func ParallelMap(s frame.Stream, workers int, fn func(*frame.Frame) (*frame.Frame, error)) frame.Stream {
+	return ParallelMapOf(s, workers, fn)
 }
 
-// parallelMapOf is parallelMap for a stage whose result is not one frame: a
+// ParallelMapOf is ParallelMap for a stage whose result is not one frame: a
 // quality gate's morsel yields the rows that passed and the rows that did not.
-func parallelMapOf[T any](s frame.Stream, workers int, fn func(*frame.Frame) (T, error)) iter.Seq2[T, error] {
+func ParallelMapOf[T any](s frame.Stream, workers int, fn func(*frame.Frame) (T, error)) iter.Seq2[T, error] {
 	if workers <= 1 {
 		return func(yield func(T, error) bool) {
 			var zero T
@@ -207,12 +207,12 @@ func parallelMapOf[T any](s frame.Stream, workers int, fn func(*frame.Frame) (T,
 	}
 }
 
-// parallelPieces is parallelMap for a stage that makes its own input: fn(i)
+// ParallelPieces is ParallelMap for a stage that makes its own input: fn(i)
 // builds piece i of n, on a pool of workers, and the pieces are yielded in
 // order. About as many pieces as there are workers are being built or waiting
 // to be taken (a piece is a larger thing than a batch, so the bound is half
-// parallelMap's), and an error ends the stream after the pieces before it.
-func parallelPieces(n, workers int, fn func(i int) (*frame.Frame, error)) frame.Stream {
+// ParallelMap's), and an error ends the stream after the pieces before it.
+func ParallelPieces(n, workers int, fn func(i int) (*frame.Frame, error)) frame.Stream {
 	if workers <= 1 || n <= 1 {
 		return func(yield func(*frame.Frame, error) bool) {
 			for i := 0; i < n; i++ {

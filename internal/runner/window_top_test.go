@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
 	"github.com/xogtatech/artio-etl/internal/predicate"
@@ -25,7 +27,7 @@ func TestAWindowBlockNumbersOnlyTheRowsItsReaderKeeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFnTables(t, cats, n)
-	defer func(w string) { windowTopWhen = w }(windowTopWhen)
+	defer func(w string) { execute.WindowTopWhen = w }(execute.WindowTopWhen)
 
 	recency := win("updated_at", "recency", "row_number", []string{"cust_id"}, []contract.WindowOrder{{Column: "updated_at", Desc: true}})
 	blocks := map[string]contract.Block{
@@ -61,17 +63,17 @@ func TestAWindowBlockNumbersOnlyTheRowsItsReaderKeeps(t *testing.T) {
 					doc.Version = "1.11"
 					run := func(when string) []string {
 						t.Helper()
-						windowTopWhen = when
+						execute.WindowTopWhen = when
 						out := t.TempDir()
-						top, twice := windowTopBlocks.Load(), twoPassBlocks.Load()
+						top, twice := execute.WindowTopBlocks.Load(), execute.TwoPassBlocks.Load()
 						res, err := Run(doc, Options{Catalogs: cats, Warehouse: out, Format: "csv", TargetWriters: 1})
 						if err != nil || res.Status != "succeeded" {
 							t.Fatalf("%v %+v", err, res.Failure)
 						}
-						if used := windowTopBlocks.Load() - top; (when == "" && c.bounded) != (used > 0) {
+						if used := execute.WindowTopBlocks.Load() - top; (when == "" && c.bounded) != (used > 0) {
 							t.Fatalf("ARTIO_WINDOW_TOP=%q: %d blocks were answered in the bounded form", when, used)
 						}
-						if used := twoPassBlocks.Load() - twice; (name == "read twice") != (used > 0) {
+						if used := execute.TwoPassBlocks.Load() - twice; (name == "read twice") != (used > 0) {
 							t.Fatalf("%d blocks were read twice", used)
 						}
 						if keepOrder {
@@ -95,7 +97,7 @@ func TestAWindowBlockNumbersOnlyTheRowsItsReaderKeeps(t *testing.T) {
 // The bound is read off the conjuncts that compare a window column with a
 // whole number from above, and is the tightest of them.
 func TestRowNumberBound(t *testing.T) {
-	p := &projection{fields: []frame.Field{
+	p := &execute.Projection{Fields: []frame.Field{
 		{Name: "cust_id", Kind: frame.KindInt},
 		{Name: "recency", Kind: frame.KindInt},
 		{Name: "ratio", Kind: frame.KindFloat},
@@ -126,7 +128,7 @@ func TestRowNumberBound(t *testing.T) {
 			}
 			exprs = append(exprs, e)
 		}
-		if got := p.rowNumberBound(exprs, winAt); got != c.want {
+		if got := p.RowNumberBound(exprs, winAt); got != c.want {
 			t.Errorf("%v: bound %d, want %d", c.filters, got, c.want)
 		}
 	}

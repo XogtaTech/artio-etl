@@ -5,6 +5,8 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/aggregate"
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
@@ -49,7 +51,7 @@ type plan struct {
 	// they read whole-frame, after their source is fully collected.
 	window map[string]bool
 	// gen holds the resolved generator of every block that declares one.
-	gen map[string]*genPlan
+	gen map[string]*execute.GenPlan
 	// pushed holds filters collected from downstream joins and passthroughs
 	// that reference only one source block's columns — pushed into that
 	// block's read so unread rows cost nothing. Keyed by block name.
@@ -80,7 +82,7 @@ type plan struct {
 	// aggIn holds, for a grouping node that can aggregate as a stream, the
 	// schema of the rows it groups (the join's output, before the grouping).
 	// A node named here is still materialised — its result is the groups — but
-	// its input is never held. See streamAggregate.
+	// its input is never held. See execute.StreamAggregate.
 	aggIn map[string][]frame.Field
 	// streaming is how many joins will run as streams. A chain of streaming
 	// joins is already a concurrent pipeline — every stage runs at the same
@@ -176,7 +178,7 @@ func pushSides(t string) map[string]bool {
 
 func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 	p := plan{
-		materialise: map[string]bool{}, window: map[string]bool{}, gen: map[string]*genPlan{},
+		materialise: map[string]bool{}, window: map[string]bool{}, gen: map[string]*execute.GenPlan{},
 		pushed: map[string][]string{}, schema: map[string][]frame.Field{}, aggIn: map[string][]frame.Field{},
 		early: map[string][]*predicate.Expr{}, engineOnly: map[string][]*predicate.Expr{},
 		scanApplied: map[string][]bool{},
@@ -253,7 +255,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		// A generator is resolved first, because it decides which of the
 		// block's filters are the source's and which run after the expansion,
 		// and what the block's output schema is.
-		gp, err := planGenerator(b)
+		gp, err := execute.PlanGenerator(b)
 		if err != nil {
 			return p, err
 		}
@@ -274,7 +276,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			if gp != nil {
 				// A filter naming a generated column was validated by the
 				// generator's plan, against the columns that survive.
-				for _, g := range gp.gen {
+				for _, g := range gp.Gen {
 					declared[strings.ToLower(g.Name)] = true
 				}
 			}
@@ -294,12 +296,12 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			// first answer exists, so its block reads whole-frame.
 			p.window[b.Name] = true
 		}
-		fields, err := projectedFields(b.Columns)
+		fields, err := execute.ProjectedFields(b.Columns)
 		if err != nil {
 			return p, fmt.Errorf("%s: %w", b.Name, err)
 		}
 		var origins []fieldOrigin
-		kept := keptColumns(b.Columns)
+		kept := execute.KeptColumns(b.Columns)
 		for i := range fields {
 			origins = append(origins, fieldOrigin{
 				exposed: fields[i].Name, block: b.Name, sourceName: fields[i].Name,
@@ -313,16 +315,16 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			// are the source's own and a predicate on them commutes with the
 			// expansion, so those can still be pushed.
 			var out []fieldOrigin
-			for _, i := range gp.keep {
+			for _, i := range gp.Keep {
 				out = append(out, origins[i])
 			}
-			for _, g := range gp.gen {
+			for _, g := range gp.Gen {
 				out = append(out, fieldOrigin{
 					exposed: g.Name, block: b.Name, sourceName: g.Name, derived: true,
 					shared: consumers[b.Name] > 1,
 				})
 			}
-			origins, fields = out, gp.fields
+			origins, fields = out, gp.Fields
 		}
 		nodeOrigin[b.Name] = origins
 		p.schema[b.Name] = fields
@@ -373,12 +375,12 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		if j.Grouping() {
 			specs := make([]aggregate.Spec, len(j.Aggregates))
 			for i, a := range j.Aggregates {
-				specs[i] = aggregateSpec(a)
+				specs[i] = execute.AggregateSpec(a)
 			}
 			// The node's filters run between the join and the grouping, and
 			// HAVING runs after it. Neither changes the shape, so neither
 			// appears here.
-			if streamAggregates && streamableJoin(j.Type) && aggregate.StreamingEligible(fields, j.GroupBy, specs) {
+			if execute.StreamAggregates && streamableJoin(j.Type) && aggregate.StreamingEligible(fields, j.GroupBy, specs) {
 				p.aggIn[j.Name] = fields
 			}
 			if fields, err = aggregate.OutputFields(fields, j.GroupBy, specs); err != nil {
@@ -610,7 +612,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 					unambiguous := true
 					for _, cn := range cols {
 						found := false
-						for _, c := range keptColumns(sb.Columns) {
+						for _, c := range execute.KeptColumns(sb.Columns) {
 							if c.Output() == cn {
 								found = c.Alias == "" && c.Transform == nil
 								break

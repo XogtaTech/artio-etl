@@ -28,6 +28,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/cdc"
 	_ "github.com/xogtatech/artio-etl/internal/cdc/changetable" // registers the driver
 	_ "github.com/xogtatech/artio-etl/internal/cdc/databricks"  // registers the driver
@@ -214,7 +216,7 @@ type cdcBlock struct {
 	baseline map[string]bool // source columns at start
 	schema   *cdc.Schema
 	cols     []contract.Column
-	proj     *projection
+	proj     *execute.Projection
 	version  int
 	srcNames []string
 	required []string
@@ -236,7 +238,7 @@ func (cb *cdcBlock) keysOf() ([]string, error) {
 	var out []string
 	for _, k := range cb.load.Keys {
 		found := false
-		for _, c := range keptColumns(cb.b.Columns) {
+		for _, c := range execute.KeptColumns(cb.b.Columns) {
 			if c.Output() == k {
 				out = append(out, c.Name)
 				found = true
@@ -332,7 +334,7 @@ func (cb *cdcBlock) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if cb.sink, err = targets.OpenCDCSink(ctx, cat, cb.t, cb.b.Name, cb.proj.fields); err != nil {
+	if cb.sink, err = targets.OpenCDCSink(ctx, cat, cb.t, cb.b.Name, cb.proj.Fields); err != nil {
 		return err
 	}
 	if cb.maint, err = newMaintenance(cb.t.Maintenance); err != nil {
@@ -482,7 +484,7 @@ func (cb *cdcBlock) snapshot(ctx context.Context) (cdc.Offset, error) {
 			return nil, ferr
 		}
 		src := withMeta(f, cb.schema.Fields, nil, "I", seq, t0)
-		out, err := cb.proj.applyWith(src, projectWorkers())
+		out, err := cb.proj.ApplyWith(src, execute.ProjectWorkers())
 		if err != nil {
 			return nil, fmt.Errorf("PROJECTION_FAILED: %w", err)
 		}
@@ -613,7 +615,7 @@ func (cb *cdcBlock) apply(ctx context.Context, b cdc.ChangeBatch) error {
 		}
 	}
 	src := changesFrame(b.Schema, col.Finals)
-	out, err := cb.proj.applyWith(src, projectWorkers())
+	out, err := cb.proj.ApplyWith(src, execute.ProjectWorkers())
 	if err != nil {
 		return fmt.Errorf("PROJECTION_FAILED: %w", err)
 	}
@@ -668,7 +670,7 @@ func (cb *cdcBlock) rebuild(s *cdc.Schema) error {
 		}
 	}
 	outputs := map[string]bool{}
-	for _, c := range keptColumns(cols) {
+	for _, c := range execute.KeptColumns(cols) {
 		outputs[c.Output()] = true
 	}
 	for _, n := range cb.required {
@@ -696,7 +698,7 @@ func (cb *cdcBlock) rebuild(s *cdc.Schema) error {
 		cols = append(cols, contract.Column{Name: n, Type: typ, Keep: true})
 	}
 	fields := append(append([]frame.Field(nil), s.Fields...), metaFields()...)
-	p, err := newProjection(fields, cols)
+	p, err := execute.NewProjection(fields, cols)
 	if err != nil {
 		return cdc.Errorf("PROJECTION_FAILED", "%v", err)
 	}

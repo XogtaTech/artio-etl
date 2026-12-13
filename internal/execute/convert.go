@@ -1,4 +1,4 @@
-package runner
+package execute
 
 import (
 	"github.com/xogtatech/artio-etl/internal/aggregate"
@@ -25,10 +25,10 @@ func windowOf(w *contract.Window) transforms.Window {
 // aggregateArgs carries a declared aggregate argument through to the grouping,
 // mirroring literalArgs below. The two packages keep their own argument types
 // so neither depends on the document schema.
-// aggregateSpec carries a declared aggregate across to the package that
+// AggregateSpec carries a declared aggregate across to the package that
 // executes it, every field of it: a field dropped here would be a flag the
 // document set and the engine never saw.
-func aggregateSpec(a contract.Aggregate) aggregate.Spec {
+func AggregateSpec(a contract.Aggregate) aggregate.Spec {
 	return aggregate.Spec{
 		Column: a.Column, Fn: a.Fn, Alias: a.Alias, Args: aggregateArgs(a.Args),
 		Distinct: a.Distinct, WithinGroup: a.WithinGroup,

@@ -1,4 +1,4 @@
-package runner
+package execute
 
 import (
 	"testing"
@@ -15,7 +15,7 @@ import (
 // 100000. Nothing in the runner's tests projected a decimal, so the bug had
 // nowhere to show itself.
 func TestAProjectedDecimalKeepsItsType(t *testing.T) {
-	fields, err := projectedFields([]contract.Column{
+	fields, err := ProjectedFields([]contract.Column{
 		{Name: "region", Type: "string", Keep: true},
 		{Name: "amount", Type: "decimal(11,2)", Keep: true},
 	})

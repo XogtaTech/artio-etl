@@ -1,4 +1,4 @@
-package runner
+package execute
 
 import (
 	"errors"
@@ -13,11 +13,11 @@ import (
 	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
-// streamAggregates is the switch the benchmark harness flips to compare with
+// StreamAggregates is the switch the benchmark harness flips to compare with
 // the frame path; a pipeline has no reason to.
-var streamAggregates = true
+var StreamAggregates = true
 
-// streamAggregate groups a node's rows as they arrive and applies its HAVING.
+// StreamAggregate groups a node's rows as they arrive and applies its HAVING.
 //
 // The frame path collects the join's (or generator's) whole output and then
 // groups it, which for an exploded ten-million-row frame is the memory and the
@@ -29,17 +29,17 @@ var streamAggregates = true
 //
 // The returned code names the failure when there is one: the stream's own
 // errors keep the code the stage that produced them would have had.
-func streamAggregate(in frame.Stream, fields []frame.Field, j contract.Join) (frame.Stream, []frame.Field, string, error) {
+func StreamAggregate(in frame.Stream, fields []frame.Field, j contract.Join) (frame.Stream, []frame.Field, string, error) {
 	specs := make([]aggregate.Spec, len(j.Aggregates))
 	for i, a := range j.Aggregates {
-		specs[i] = aggregateSpec(a)
+		specs[i] = AggregateSpec(a)
 	}
 	agg, err := aggregate.NewStreamingAggregator(fields, j.GroupBy, specs, 0)
 	if err != nil {
 		return nil, nil, "AGGREGATE_FAILED", err
 	}
 	defer agg.Close()
-	keep, err := filterFunc(fields, j.Filters)
+	keep, err := FilterFunc(fields, j.Filters)
 	if err != nil {
 		return nil, nil, "FILTER_FAILED", err
 	}
@@ -69,7 +69,7 @@ func streamAggregate(in frame.Stream, fields []frame.Field, j contract.Join) (fr
 	}
 
 	var upstream error
-	prepared := parallelMapOf(src, projectWorkers(), func(b *frame.Frame) (*aggregate.Routed, error) {
+	prepared := ParallelMapOf(src, ProjectWorkers(), func(b *frame.Frame) (*aggregate.Routed, error) {
 		// The node's filters (a WHERE) and the hashing of what survives are
 		// one pass over the morsel, on one worker.
 		if keep != nil {
@@ -100,7 +100,7 @@ func streamAggregate(in frame.Stream, fields []frame.Field, j contract.Join) (fr
 	if upstream != nil {
 		var ae *aggregateError
 		var fe *filterError
-		var gf *gateFailure
+		var gf *CodedError
 		var exceeded *memory.Exceeded
 		switch {
 		case errors.As(upstream, &ae) && errors.Is(ae.err, aggregate.ErrNotStreamable) && rec.held():
@@ -118,7 +118,7 @@ func streamAggregate(in frame.Stream, fields []frame.Field, j contract.Join) (fr
 		case errors.As(upstream, &fe):
 			return nil, nil, "FILTER_FAILED", fe.err
 		case errors.As(upstream, &gf):
-			return nil, nil, gf.code, upstream
+			return nil, nil, gf.Code, upstream
 		case errors.As(upstream, &exceeded):
 			return nil, nil, "MEMORY_BUDGET_EXCEEDED", upstream
 		case j.Type != "passthrough":
@@ -133,7 +133,7 @@ func streamAggregate(in frame.Stream, fields []frame.Field, j contract.Join) (fr
 	out := agg.FinishStream()
 	if len(j.Having) > 0 {
 		var err error
-		if out, err = filterStream(agg.Fields(), out, j.Having); err != nil {
+		if out, err = FilterStream(agg.Fields(), out, j.Having); err != nil {
 			return nil, nil, "HAVING_FAILED", err
 		}
 	}
@@ -244,7 +244,7 @@ func fallbackAggregate(rec *recorder, next func() (*frame.Frame, error, bool), k
 		return nil, "AGGREGATE_FAILED", err
 	}
 	if len(j.Having) > 0 {
-		if result, err = applyFilters(result, j.Having); err != nil {
+		if result, err = ApplyFilters(result, j.Having); err != nil {
 			return nil, "HAVING_FAILED", err
 		}
 	}

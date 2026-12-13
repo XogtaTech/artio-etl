@@ -1,4 +1,4 @@
-package runner
+package execute
 
 import (
 	"fmt"
@@ -12,12 +12,12 @@ import (
 // It is either a materialised frame or a stream that can be consumed once. The
 // distinction is decided before the run starts, by plan(), because a stream can
 // only be handed to one consumer and only where that consumer can take one.
-type node struct {
-	fields []frame.Field
+type Node struct {
+	Fields []frame.Field
 	frame  *frame.Frame
 	stream frame.Stream
 	taken  bool
-	rows   int
+	Rows   int
 
 	// observe is told about each batch as it passes, for a watcher outside the
 	// run. Nil for a run nobody is watching, which is the common case and
@@ -28,8 +28,8 @@ type node struct {
 	finished func()
 }
 
-func materialised(f *frame.Frame) *node {
-	return &node{fields: f.Fields, frame: f, rows: f.NumRows()}
+func Materialised(f *frame.Frame) *Node {
+	return &Node{Fields: f.Fields, frame: f, Rows: f.NumRows()}
 }
 
 // watch attaches an observer, reporting what the node already holds.
@@ -37,11 +37,11 @@ func materialised(f *frame.Frame) *node {
 // A materialised node has counted its rows before anyone could be watching, so
 // the whole amount is reported at once rather than lost; a streaming node has
 // counted nothing yet and reports as it goes.
-func (n *node) watch(observe func(rows int, bytes int64), finished func()) {
+func (n *Node) watch(observe func(rows int, bytes int64), finished func()) {
 	n.observe, n.finished = observe, finished
 	if n.frame != nil {
-		if n.rows > 0 {
-			observe(n.rows, n.frame.Bytes())
+		if n.Rows > 0 {
+			observe(n.Rows, n.frame.Bytes())
 		}
 		// A materialised node is already whole; there is no later moment at
 		// which it becomes complete.
@@ -52,8 +52,8 @@ func (n *node) watch(observe func(rows int, bytes int64), finished func()) {
 // streaming wraps a stream so the node counts its rows as they pass. That is
 // what lets a node that was never materialised still report a row count on the
 // result, without the count being the reason it had to be materialised.
-func streaming(fields []frame.Field, s frame.Stream) *node {
-	n := &node{fields: fields}
+func Streaming(fields []frame.Field, s frame.Stream) *Node {
+	n := &Node{Fields: fields}
 	n.stream = func(yield func(*frame.Frame, error) bool) {
 		// Whatever ends this stream — exhaustion, an error, or a consumer that
 		// stopped ranging — the node is finished, and a watcher left showing
@@ -68,7 +68,7 @@ func streaming(fields []frame.Field, s frame.Stream) *node {
 				yield(nil, err)
 				return
 			}
-			n.rows += batch.NumRows()
+			n.Rows += batch.NumRows()
 			if n.observe != nil {
 				n.observe(batch.NumRows(), batch.Bytes())
 			}
@@ -81,12 +81,12 @@ func streaming(fields []frame.Field, s frame.Stream) *node {
 }
 
 // streams reports whether this node has not been materialised.
-func (n *node) streams() bool { return n.frame == nil }
+func (n *Node) Streams() bool { return n.frame == nil }
 
 // take returns the node's batches. A materialised node can be taken any number
 // of times; a streaming one exactly once, and taking it twice is a planning
 // bug rather than a user error.
-func (n *node) take() (frame.Stream, error) {
+func (n *Node) Take() (frame.Stream, error) {
 	if n.frame != nil {
 		return frame.Of(n.frame), nil
 	}
@@ -99,11 +99,11 @@ func (n *node) take() (frame.Stream, error) {
 }
 
 // collect materialises the node, caching the result.
-func (n *node) collect() (*frame.Frame, error) {
+func (n *Node) Collect() (*frame.Frame, error) {
 	if n.frame != nil {
 		return n.frame, nil
 	}
-	s, err := n.take()
+	s, err := n.Take()
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (n *node) collect() (*frame.Frame, error) {
 	}
 	if f == nil {
 		// An empty stream is still a result with a schema.
-		f = frame.New(n.fields)
+		f = frame.New(n.Fields)
 	}
 	n.frame = f
 	return f, nil
@@ -128,7 +128,7 @@ func (n *node) collect() (*frame.Frame, error) {
 // database cursor stays open until the process exits. Draining releases it,
 // and as a side effect gives the node an honest row count instead of the
 // fabricated zero it would otherwise report.
-func (n *node) drain() error {
+func (n *Node) Drain() error {
 	if n.frame != nil || n.taken || n.stream == nil {
 		return nil
 	}
@@ -141,10 +141,10 @@ func (n *node) drain() error {
 	return nil
 }
 
-// passthroughStream renames a node's columns without copying its rows. A frame
+// PassthroughStream renames a node's columns without copying its rows. A frame
 // clone shares its columns and clips them, so this is a handful of slice
 // headers per batch rather than a copy of the data.
-func passthroughStream(s frame.Stream, fields []frame.Field) frame.Stream {
+func PassthroughStream(s frame.Stream, fields []frame.Field) frame.Stream {
 	return func(yield func(*frame.Frame, error) bool) {
 		for batch, err := range s {
 			if err != nil {
@@ -163,7 +163,7 @@ func passthroughStream(s frame.Stream, fields []frame.Field) frame.Stream {
 // Declaring the node as well as counting it is deliberate: a watcher should
 // see the whole shape of the pipeline from its first snapshot, including the
 // nodes that have not produced a row yet and the ones that never will.
-func watch(p *progress.Collector, name string, n *node) {
+func Watch(p *progress.Collector, name string, n *Node) {
 	if p == nil {
 		return
 	}
@@ -181,7 +181,7 @@ func watch(p *progress.Collector, name string, n *node) {
 // collected first, and by the time there is a node to attach a counter to,
 // the whole read is over. Watching the read itself is what makes a large
 // table's progress visible while it is still arriving.
-func observed(s frame.Stream, report func(rows int, bytes int64)) frame.Stream {
+func Observed(s frame.Stream, report func(rows int, bytes int64)) frame.Stream {
 	if report == nil {
 		return s
 	}

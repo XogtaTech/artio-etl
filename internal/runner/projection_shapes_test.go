@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
 	"github.com/xogtatech/artio-etl/internal/transforms"
@@ -208,15 +210,15 @@ func probeShape(t *testing.T, list func(...frame.Value) frame.Value, fn, typ str
 	}
 	// The planner answers before a row is read; an error here is a document
 	// the engine refuses, which tells us nothing about shape.
-	declared, err := projectedFields(cols)
+	declared, err := execute.ProjectedFields(cols)
 	if err != nil {
 		return "", false
 	}
-	p, err := newProjection(in, cols)
+	p, err := execute.NewProjection(in, cols)
 	if err != nil {
 		return "", false
 	}
-	out, err := p.apply(fr)
+	out, err := p.Apply(fr)
 	if err != nil {
 		return "", false
 	}

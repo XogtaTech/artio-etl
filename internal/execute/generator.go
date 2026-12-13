@@ -1,4 +1,4 @@
-package runner
+package execute
 
 import (
 	"fmt"
@@ -24,24 +24,24 @@ import (
 //
 // The limit counts generated rows, so it is never pushed to the source: the
 // rows read before an expansion do not bound the rows after it.
-type genPlan struct {
+type GenPlan struct {
 	fn    contract.Generator
 	kind  frame.GenKind
 	outer bool
 	// src is the generator column's index in the projected schema.
 	src int
 	// gen are the generated columns, aliases applied.
-	gen []frame.Field
+	Gen []frame.Field
 	// keep are the projected columns that pass through, repeated per
 	// generated row.
-	keep []int
+	Keep []int
 	// fields is the block's output schema: keep, then gen.
-	fields []frame.Field
+	Fields []frame.Field
 	// sourceFilters name no generated column and are pushed to the source as
 	// every block filter is; postFilters name one, so they run on the
 	// expanded rows in the engine.
-	sourceFilters []string
-	postFilters   []string
+	SourceFilters []string
+	PostFilters   []string
 }
 
 func genKindOf(fn string) frame.GenKind {
@@ -54,9 +54,9 @@ func genKindOf(fn string) frame.GenKind {
 	return frame.GenExplode
 }
 
-// planGenerator resolves a block's generator, or returns nil for a block that
+// PlanGenerator resolves a block's generator, or returns nil for a block that
 // has none.
-func planGenerator(b contract.Block) (*genPlan, error) {
+func PlanGenerator(b contract.Block) (*GenPlan, error) {
 	g := b.Generator
 	if g == nil {
 		return nil, nil
@@ -67,11 +67,11 @@ func planGenerator(b contract.Block) (*genPlan, error) {
 				"generator; Spark computes it over the expanded rows and this engine cannot yet", b.Name, c.Output())
 		}
 	}
-	proj, err := projectedFields(b.Columns)
+	proj, err := ProjectedFields(b.Columns)
 	if err != nil {
 		return nil, err
 	}
-	gp := &genPlan{fn: *g, kind: genKindOf(g.Fn), outer: g.Outer(), src: -1}
+	gp := &GenPlan{fn: *g, kind: genKindOf(g.Fn), outer: g.Outer(), src: -1}
 	for i, f := range proj {
 		if f.Name == g.Column {
 			gp.src = i
@@ -81,7 +81,7 @@ func planGenerator(b contract.Block) (*genPlan, error) {
 		return nil, fmt.Errorf("COLUMN_NOT_FOUND: %s: the generator names %q, which the block does not project",
 			b.Name, g.Column)
 	}
-	if gp.gen, err = frame.GeneratedFields(proj[gp.src], gp.kind, g.As); err != nil {
+	if gp.Gen, err = frame.GeneratedFields(proj[gp.src], gp.kind, g.As); err != nil {
 		// Already a typed error naming the function and the column, in
 		// Spark's own classes; a prefix in front of it would bury the code.
 		return nil, err
@@ -95,7 +95,7 @@ func planGenerator(b contract.Block) (*genPlan, error) {
 		taken[strings.ToLower(c.Output())] = true
 	}
 	generated := map[string]bool{}
-	for _, f := range gp.gen {
+	for _, f := range gp.Gen {
 		l := strings.ToLower(f.Name)
 		if taken[l] || generated[l] {
 			return nil, fmt.Errorf("DUPLICATE_COLUMN: %s: the generator produces %q, which is already a column of the block; name the generated columns with `as`",
@@ -108,16 +108,16 @@ func planGenerator(b contract.Block) (*genPlan, error) {
 		if i == gp.src && g.DropInput {
 			continue
 		}
-		gp.keep = append(gp.keep, i)
-		gp.fields = append(gp.fields, f)
+		gp.Keep = append(gp.Keep, i)
+		gp.Fields = append(gp.Fields, f)
 	}
-	gp.fields = append(gp.fields, gp.gen...)
+	gp.Fields = append(gp.Fields, gp.Gen...)
 
 	// Split the filters. One that names a generated column cannot be asked of
 	// the source, which has no such column; it runs on the expanded rows and
 	// so may name only the columns that survive to the output.
 	have := map[string]bool{}
-	for _, f := range gp.fields {
+	for _, f := range gp.Fields {
 		have[f.Name] = true
 	}
 	for _, text := range b.Filters {
@@ -132,7 +132,7 @@ func planGenerator(b contract.Block) (*genPlan, error) {
 			}
 		}
 		if !post {
-			gp.sourceFilters = append(gp.sourceFilters, text)
+			gp.SourceFilters = append(gp.SourceFilters, text)
 			continue
 		}
 		for _, c := range e.Columns() {
@@ -141,24 +141,24 @@ func planGenerator(b contract.Block) (*genPlan, error) {
 					b.Name, text, c)
 			}
 		}
-		gp.postFilters = append(gp.postFilters, text)
+		gp.PostFilters = append(gp.PostFilters, text)
 	}
 	return gp, nil
 }
 
 // generateStream expands every batch. Empty results are not passed on: an
 // input batch whose rows all explode to nothing has nothing to say.
-func generateStream(s frame.Stream, gp *genPlan, limited bool) frame.Stream {
+func generateStream(s frame.Stream, gp *GenPlan, limited bool) frame.Stream {
 	// A generator is batch-local, so batches are expanded on the pool and come
 	// out in input order; the ones that expand to nothing are dropped after.
 	// A block with a limit expands one batch at a time instead: the pool reads
 	// ahead of its consumer, and a limit is a promise to stop reading.
-	workers := projectWorkers()
+	workers := ProjectWorkers()
 	if limited {
 		workers = 1
 	}
-	expanded := parallelMap(s, workers, func(batch *frame.Frame) (*frame.Frame, error) {
-		return batch.Generate(gp.src, gp.kind, gp.outer, gp.gen, gp.keep)
+	expanded := ParallelMap(s, workers, func(batch *frame.Frame) (*frame.Frame, error) {
+		return batch.Generate(gp.src, gp.kind, gp.outer, gp.Gen, gp.Keep)
 	})
 	return func(yield func(*frame.Frame, error) bool) {
 		for out, err := range expanded {
@@ -197,11 +197,11 @@ func limitStream(s frame.Stream, n int) frame.Stream {
 	}
 }
 
-// blockStream is a block's rows after its projection and generator: the
+// BlockStream is a block's rows after its projection and generator: the
 // streaming half of a block, over whatever batches the source produced. Run
 // calls it, and so does everything that wants to run a block over rows it
 // already holds.
-func blockStream(in []frame.Field, s frame.Stream, b contract.Block, gp *genPlan) ([]frame.Field, frame.Stream, error) {
+func BlockStream(in []frame.Field, s frame.Stream, b contract.Block, gp *GenPlan) ([]frame.Field, frame.Stream, error) {
 	fields, out, err := projectStream(in, s, b.Columns)
 	if err != nil {
 		return nil, nil, err
@@ -210,13 +210,13 @@ func blockStream(in []frame.Field, s frame.Stream, b contract.Block, gp *genPlan
 		return fields, out, nil
 	}
 	out = generateStream(out, gp, b.Limit != nil)
-	if out, err = filterStream(gp.fields, out, gp.postFilters); err != nil {
+	if out, err = FilterStream(gp.Fields, out, gp.PostFilters); err != nil {
 		return nil, nil, err
 	}
 	if b.Limit != nil {
 		out = limitStream(out, *b.Limit)
 	}
-	return gp.fields, out, nil
+	return gp.Fields, out, nil
 }
 
 // ApplyBlock runs a block's projection, generator, post-generator filters and
@@ -225,7 +225,7 @@ func blockStream(in []frame.Field, s frame.Stream, b contract.Block, gp *genPlan
 // streaming path of Run without a source, which is what lets a harness compare
 // the engine's answer with Spark's on a dataset it built itself.
 func ApplyBlock(in *frame.Frame, b contract.Block, batchRows int) (*frame.Frame, error) {
-	gp, err := planGenerator(b)
+	gp, err := PlanGenerator(b)
 	if err != nil {
 		return nil, err
 	}
@@ -240,15 +240,15 @@ func ApplyBlock(in *frame.Frame, b contract.Block, batchRows int) (*frame.Frame,
 	// to say otherwise — the limit.
 	filters := b.Filters
 	if gp != nil {
-		filters = gp.sourceFilters
+		filters = gp.SourceFilters
 	}
-	if s, err = filterStream(in.Fields, s, filters); err != nil {
+	if s, err = FilterStream(in.Fields, s, filters); err != nil {
 		return nil, err
 	}
 	if gp == nil && b.Limit != nil {
 		s = limitStream(s, *b.Limit)
 	}
-	fields, out, err := blockStream(in.Fields, s, b, gp)
+	fields, out, err := BlockStream(in.Fields, s, b, gp)
 	if err != nil {
 		return nil, err
 	}

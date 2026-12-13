@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/cdc"
 
 	"github.com/xogtatech/artio-etl/internal/aggregate"
@@ -234,7 +236,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	if err != nil {
 		return fail(res, started, "SCHEMA_INVALID", "", err)
 	}
-	nodes := map[string]*node{}
+	nodes := map[string]*execute.Node{}
 
 	// Every streaming join gets a share of the machine rather than all of it;
 	// they run at the same time, on different batches.
@@ -260,7 +262,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	// does.
 	defer func() {
 		for name, n := range nodes {
-			if err := n.drain(); err != nil && res.Status == "succeeded" {
+			if err := n.Drain(); err != nil && res.Status == "succeeded" {
 				fail(res, started, "READ_FAILED", "", fmt.Errorf("%s: %w", name, err))
 			}
 		}
@@ -295,7 +297,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		gp := pl.gen[b.Name]
 		readFilters, readLimit := b.Filters, rowLimit(b.Limit)
 		if gp != nil {
-			readFilters, readLimit = gp.sourceFilters, 0
+			readFilters, readLimit = gp.SourceFilters, 0
 		}
 		var skipLog *sources.SkipLog
 		if opts.SkipBadRecords > 0 || opts.SkipBadFraction > 0 {
@@ -331,7 +333,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		// is added; a watcher should see a large table arriving either way.
 		if opts.Progress != nil {
 			name := b.Name
-			src.Batches = observed(src.Batches, func(rows int, bytes int64) {
+			src.Batches = execute.Observed(src.Batches, func(rows int, bytes int64) {
 				opts.Progress.Add(name, rows, bytes)
 			})
 		}
@@ -340,9 +342,9 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		// answer questions about position among peers, which no batch can
 		// answer alone. The source is collected raw, then the projection runs
 		// once over everything.
-		var n *node
+		var n *execute.Node
 		if pl.window[b.Name] {
-			p, err := newProjection(src.Fields, b.Columns)
+			p, err := execute.NewProjection(src.Fields, b.Columns)
 			if err != nil {
 				return fail(res, started, "PROJECTION_FAILED", "", err)
 			}
@@ -358,7 +360,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			// windows need first, everything for the surviving rows second.
 			readFilters := append(append([]string{}, readFilters...), pl.pushed[b.Name]...)
 			bs := b
-			two, ok, err := twoPassWindow(b, p, src, wanted, readFilters,
+			two, ok, err := execute.TwoPassWindow(b, p, src, wanted, readFilters,
 				func(cols []contract.Column, snapshot string, positions bool, keep []int64) (*sources.Streamed, error) {
 					s := bs.Source
 					s.SnapshotID = snapshot
@@ -407,7 +409,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			pieces := 0
 			if len(wanted) > 0 {
 				var ok bool
-				piece, pieces, winAt, ok, err = p.windowTop(raw, wanted, windowChunkRows)
+				piece, pieces, winAt, ok, err = p.WindowTop(raw, wanted, execute.WindowChunkRows)
 				if err != nil {
 					return fail(res, started, "PROJECTION_FAILED", "", err)
 				}
@@ -417,7 +419,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			}
 			if piece == nil && !b.PreserveOrder {
 				var ok bool
-				piece, pieces, winAt, ok, err = p.windowOrdered(raw, windowOrderedRows)
+				piece, pieces, winAt, ok, err = p.WindowOrdered(raw, execute.WindowOrderedRows)
 				if err != nil {
 					return fail(res, started, "PROJECTION_FAILED", "", err)
 				}
@@ -427,12 +429,12 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			}
 			var batches frame.Stream
 			if piece == nil {
-				batches, winAt, err = p.windowBatches(raw, windowChunkRows)
+				batches, winAt, err = p.WindowBatches(raw, execute.WindowChunkRows)
 				if err != nil {
 					return fail(res, started, "PROJECTION_FAILED", "", err)
 				}
 			}
-			early, earlyIndex := p.earlyFilters(wanted, winAt)
+			early, earlyIndex := p.EarlyFilters(wanted, winAt)
 			project := func(batch *frame.Frame) (*frame.Frame, error) {
 				if len(early) > 0 {
 					var err error
@@ -440,32 +442,32 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 						return nil, err
 					}
 					if batch.NumRows() == 0 {
-						return frame.NewSized(p.fields, 0), nil
+						return frame.NewSized(p.Fields, 0), nil
 					}
 				}
-				return p.applyWindowed(batch, winAt, 1)
+				return p.ApplyWindowed(batch, winAt, 1)
 			}
 			if piece != nil {
-				n = streaming(p.fields, parallelPieces(pieces, projectWorkers(),
+				n = execute.Streaming(p.Fields, execute.ParallelPieces(pieces, execute.ProjectWorkers(),
 					func(c int) (*frame.Frame, error) {
 						batch, err := piece(c)
 						if err != nil {
 							return nil, err
 						}
 						if batch.NumRows() == 0 {
-							return frame.NewSized(p.fields, 0), nil
+							return frame.NewSized(p.Fields, 0), nil
 						}
 						return project(batch)
 					}))
 			} else {
-				n = streaming(p.fields, parallelMap(batches, projectWorkers(), project))
+				n = execute.Streaming(p.Fields, execute.ParallelMap(batches, execute.ProjectWorkers(), project))
 			}
 		} else {
-			fields, batches, err := blockStream(src.Fields, src.Batches, b, gp)
+			fields, batches, err := execute.BlockStream(src.Fields, src.Batches, b, gp)
 			if err != nil {
 				return fail(res, started, "PROJECTION_FAILED", "", err)
 			}
-			n = streaming(fields, batches)
+			n = execute.Streaming(fields, batches)
 		}
 
 	built:
@@ -477,7 +479,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		// anything downstream reads the node, so quarantined rows never reach
 		// a join or a target. The plan materialises a gated block for exactly
 		// this reason: the gate is a question about the whole dataset.
-		if b.Quality != nil && gateStreams(b.Quality) && n.streams() {
+		if b.Quality != nil && gateStreams(b.Quality) && n.Streams() {
 			// A quarantine gate over one-cell rules is a stage of the stream:
 			// the frame is never held (see gatedStream).
 			g, err := gatedStream(n, b.Quality, b.Name, res.RunID, started,
@@ -487,9 +489,9 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			}
 			n = g
 			if pl.materialise[b.Name] {
-				f, err := n.collect()
+				f, err := n.Collect()
 				if err != nil {
-					var gf *gateFailure
+					var gf *execute.CodedError
 					if errors.As(err, &gf) {
 						return failGate(res, started, err)
 					}
@@ -498,7 +500,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				res.Nodes[b.Name] = f.NumRows()
 			}
 		} else if b.Quality != nil {
-			f, err := n.collect()
+			f, err := n.Collect()
 			if err != nil {
 				return fail(res, started, "READ_FAILED", "", err)
 			}
@@ -507,10 +509,10 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			if err != nil {
 				return failGate(res, started, err)
 			}
-			n = materialised(gated)
+			n = execute.Materialised(gated)
 			res.Nodes[b.Name] = gated.NumRows()
 		} else if pl.materialise[b.Name] {
-			f, err := n.collect()
+			f, err := n.Collect()
 			if err != nil {
 				return fail(res, started, "READ_FAILED", "", err)
 			}
@@ -536,7 +538,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		if !ok {
 			return fail(res, started, "UNKNOWN_INPUT", "", fmt.Errorf("%q was not produced", j.Left))
 		}
-		var right *node
+		var right *execute.Node
 		if j.Type != "passthrough" {
 			if right, ok = nodes[j.Right]; !ok {
 				return fail(res, started, "UNKNOWN_INPUT", "", fmt.Errorf("%q was not produced", j.Right))
@@ -558,7 +560,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		// --- the streaming path --------------------------------------------
 		aggIn, aggStreams := pl.aggIn[j.Name]
 		if (!pl.materialise[j.Name] || aggStreams) && streamableJoin(j.Type) {
-			ls, err := left.take()
+			ls, err := left.Take()
 			if err != nil {
 				return fail(res, started, "JOIN_FAILED", "", err)
 			}
@@ -569,17 +571,17 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 
 			var out frame.Stream
 			if j.Type == "passthrough" {
-				out = passthroughStream(ls, fields)
+				out = execute.PassthroughStream(ls, fields)
 			} else {
-				rs, err := right.take()
+				rs, err := right.Take()
 				if err != nil {
 					return fail(res, started, "JOIN_FAILED", "", err)
 				}
 				// A materialised build side knows exactly how many rows it
 				// holds, which is what the shard count wants and what a stream
 				// cannot say about itself.
-				if right != nil && !right.streams() {
-					spec.BuildRows = int64(right.rows)
+				if right != nil && !right.Streams() {
+					spec.BuildRows = int64(right.Rows)
 				}
 				stats := &joins.Stats{}
 				spec.Workers = joinWorkers
@@ -590,13 +592,13 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			if aggStreams {
 				// The grouping is fed the rows as they arrive, filtered in
 				// the same pass that prepares them; the join's output is
-				// never held. See streamAggregate.
-				grouped, outFields, code, err := streamAggregate(out, fields, j)
+				// never held. See execute.StreamAggregate.
+				grouped, outFields, code, err := execute.StreamAggregate(out, fields, j)
 				if err != nil {
-					return failGate(res, started, &gateFailure{code, err})
+					return failGate(res, started, &execute.CodedError{Code: code, Err: err})
 				}
-				done := streaming(outFields, grouped)
-				watch(opts.Progress, j.Name, done)
+				done := execute.Streaming(outFields, grouped)
+				execute.Watch(opts.Progress, j.Name, done)
 				nodes[j.Name] = done
 				continue
 			}
@@ -611,23 +613,23 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 					}
 				}
 			}
-			if out, err = filterStream(fields, out, filters); err != nil {
+			if out, err = execute.FilterStream(fields, out, filters); err != nil {
 				return fail(res, started, "FILTER_FAILED", "", err)
 			}
-			joined := streaming(fields, out)
-			watch(opts.Progress, j.Name, joined)
+			joined := execute.Streaming(fields, out)
+			execute.Watch(opts.Progress, j.Name, joined)
 			nodes[j.Name] = joined
 			continue
 		}
 
 		// --- the materialised path -----------------------------------------
-		lf, err := left.collect()
+		lf, err := left.Collect()
 		if err != nil {
 			return fail(res, started, "READ_FAILED", "", err)
 		}
 		var rf *frame.Frame
 		if right != nil {
-			if rf, err = right.collect(); err != nil {
+			if rf, err = right.Collect(); err != nil {
 				return fail(res, started, "READ_FAILED", "", err)
 			}
 		}
@@ -660,7 +662,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 
 		result := out.Frame
 		if len(j.Filters) > 0 {
-			result, err = applyFilters(result, j.Filters)
+			result, err = execute.ApplyFilters(result, j.Filters)
 			if err != nil {
 				return fail(res, started, "FILTER_FAILED", "", err)
 			}
@@ -671,7 +673,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		if j.Grouping() {
 			specs := make([]aggregate.Spec, len(j.Aggregates))
 			for i, a := range j.Aggregates {
-				specs[i] = aggregateSpec(a)
+				specs[i] = execute.AggregateSpec(a)
 			}
 			result, err = aggregate.Apply(result, j.GroupBy, specs)
 			if err != nil {
@@ -681,7 +683,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			// aggregate's alias. Applying it before the group-by would silently
 			// turn it into a WHERE.
 			if len(j.Having) > 0 {
-				result, err = applyFilters(result, j.Having)
+				result, err = execute.ApplyFilters(result, j.Having)
 				if err != nil {
 					return fail(res, started, "HAVING_FAILED", "", err)
 				}
@@ -690,8 +692,8 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			return fail(res, started, "HAVING_WITHOUT_GROUPING", "",
 				fmt.Errorf("%q declares `having` but does not group", j.Name))
 		}
-		done := materialised(result)
-		watch(opts.Progress, j.Name, done)
+		done := execute.Materialised(result)
+		execute.Watch(opts.Progress, j.Name, done)
 		nodes[j.Name] = done
 		res.Nodes[j.Name] = result.NumRows()
 	}
@@ -727,7 +729,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		var gated *frame.Frame // non-nil once a gate has spoken
 		rowsForDryRun := 0
 		if t.Quality != nil {
-			f, err := n.collect()
+			f, err := n.Collect()
 			if err != nil {
 				return fail(res, started, "READ_FAILED", "", err)
 			}
@@ -758,24 +760,24 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				return fail(res, started, "CONNECTION_UNAVAILABLE", "", err)
 			}
 			var w *targets.IcebergWrite
-			if gated == nil && n.streams() {
+			if gated == nil && n.Streams() {
 				// Ungated rows reach the table a batch at a time; a history
 				// merge partitions them by key onto disk and merges those
 				// partitions several at a time, so no day is ever whole in
 				// memory however many workers are on it.
-				batches, err := n.take()
+				batches, err := n.Take()
 				if err != nil {
 					return fail(res, started, "READ_FAILED", "", err)
 				}
 				w, err = targets.WriteIcebergStream(
-					opts.Ctx, cat, t, batches, n.fields, map[string]string(params), opts.Budget, opts.MergeWorkers, opts.TargetWriters)
+					opts.Ctx, cat, t, batches, n.Fields, map[string]string(params), opts.Budget, opts.MergeWorkers, opts.TargetWriters)
 				if err != nil {
 					return fail(res, started, "WRITE_FAILED", "", err)
 				}
 			} else {
 				f := gated
 				if f == nil {
-					if f, err = n.collect(); err != nil {
+					if f, err = n.Collect(); err != nil {
 						return fail(res, started, "READ_FAILED", "", err)
 					}
 				}
@@ -814,12 +816,12 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 
 		// No gate: the rows go from the source to the file without the run
 		// ever holding them.
-		batches, err := n.take()
+		batches, err := n.Take()
 		if err != nil {
 			return fail(res, started, "WRITE_FAILED", "", err)
 		}
 		w, err := targets.WriteStreamParallel(
-			batches, n.fields, t.Table, t.Load.Mode, opt, opts.TargetWriters)
+			batches, n.Fields, t.Table, t.Load.Mode, opt, opts.TargetWriters)
 		if err != nil {
 			return fail(res, started, "WRITE_FAILED", "", err)
 		}
@@ -847,10 +849,10 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	}
 	for name, n := range nodes {
 		if _, known := res.Nodes[name]; !known {
-			res.Nodes[name] = n.rows
+			res.Nodes[name] = n.Rows
 		}
 		if blockNames[name] {
-			res.RowsRead[name] = int64(n.rows)
+			res.RowsRead[name] = int64(n.Rows)
 		}
 	}
 	for _, r := range sharded {
@@ -889,34 +891,6 @@ func fail(res *Result, started time.Time, code, pointer string, err error) (*Res
 		Retryable: code == "READ_FAILED" || code == "WRITE_FAILED",
 	}
 	return res, err
-}
-
-func applyFilters(f *frame.Frame, filters []string) (*frame.Frame, error) {
-	index := map[string]int{}
-	for i, fl := range f.Fields {
-		index[fl.Name] = i
-	}
-	exprs := make([]*predicate.Expr, len(filters))
-	for i, s := range filters {
-		e, err := predicate.Compile(s)
-		if err != nil {
-			return nil, err
-		}
-		// Validate column references before examining a single row.
-		for _, c := range e.Columns() {
-			if _, ok := index[c]; !ok {
-				return nil, fmt.Errorf("COLUMN_NOT_FOUND: filter references unknown column %q", c)
-			}
-		}
-		exprs[i] = e
-	}
-
-	out, err := selectRows(f, exprs, index)
-	if err != nil {
-		return nil, err
-	}
-	out.Fields = append([]frame.Field{}, f.Fields...)
-	return out, nil
 }
 
 // rowLimit reads a block's declared cap. Absent is zero, which every source

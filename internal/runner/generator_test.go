@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
@@ -46,11 +48,11 @@ func TestAGeneratorSplitsTheBlocksFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 	gp := pl.gen["ev"]
-	if fmt.Sprint(gp.sourceFilters) != "[id > 3]" {
-		t.Errorf("source filters %v, want only the one on id", gp.sourceFilters)
+	if fmt.Sprint(gp.SourceFilters) != "[id > 3]" {
+		t.Errorf("source filters %v, want only the one on id", gp.SourceFilters)
 	}
-	if len(gp.postFilters) != 2 {
-		t.Errorf("post filters %v", gp.postFilters)
+	if len(gp.PostFilters) != 2 {
+		t.Errorf("post filters %v", gp.PostFilters)
 	}
 	if got := frame.Field(pl.schema["ev"][1]).Name; got != "tag" || len(pl.schema["ev"]) != 2 {
 		t.Errorf("schema %+v", pl.schema["ev"])
@@ -135,7 +137,7 @@ func TestAGeneratorStreamedEqualsAGeneratorWhole(t *testing.T) {
 			b.Filters = []string{"id > 5", "tag <> 't3'"}
 			b.Limit = &lim
 		})
-		whole, err := ApplyBlock(in, b, 0)
+		whole, err := execute.ApplyBlock(in, b, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,7 +145,7 @@ func TestAGeneratorStreamedEqualsAGeneratorWhole(t *testing.T) {
 			t.Fatalf("%s: %d rows", fn, whole.NumRows())
 		}
 		for _, n := range []int{1, 3, 64, 399} {
-			cut, err := ApplyBlock(in, b, n)
+			cut, err := execute.ApplyBlock(in, b, n)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -177,11 +179,11 @@ func TestAGeneratorLimitCountsGeneratedRowsAndStopsReading(t *testing.T) {
 	}
 	lim := 5
 	b := genBlock(func(b *contract.Block) { b.Limit = &lim })
-	gp, err := planGenerator(b)
+	gp, err := execute.PlanGenerator(b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, out, err := blockStream([]frame.Field{{Name: "id", Kind: frame.KindInt}, frame.FieldFromContract("tags", "array<string>")}, src, b, gp)
+	_, out, err := execute.BlockStream([]frame.Field{{Name: "id", Kind: frame.KindInt}, frame.FieldFromContract("tags", "array<string>")}, src, b, gp)
 	if err != nil {
 		t.Fatal(err)
 	}

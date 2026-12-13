@@ -1,4 +1,4 @@
-package runner
+package execute
 
 import (
 	"fmt"
@@ -14,9 +14,9 @@ import (
 	"github.com/xogtatech/artio-etl/internal/transforms"
 )
 
-// twoPassBlocks counts the window blocks read twice, for the tests that need
+// TwoPassBlocks counts the window blocks read twice, for the tests that need
 // to know the second read happened.
-var twoPassBlocks atomic.Int64
+var TwoPassBlocks atomic.Int64
 
 // A window block over a source that can be read twice, read twice.
 //
@@ -51,7 +51,7 @@ var twoPassBlocks atomic.Int64
 // source's own filters name (a filter is evaluated on the rows the source
 // reads, so its columns must be among them). ok is false when a filter names
 // something the block does not declare, which the whole-frame path reports.
-func narrowColumns(b contract.Block, p *projection, early []*predicate.Expr, readFilters []string) (cols []contract.Column, names []string, ok bool) {
+func narrowColumns(b contract.Block, p *Projection, early []*predicate.Expr, readFilters []string) (cols []contract.Column, names []string, ok bool) {
 	cols, names, _, ok = narrowColumnsHeld(b, p, early, readFilters)
 	return cols, names, ok
 }
@@ -60,7 +60,7 @@ func narrowColumns(b contract.Block, p *projection, early []*predicate.Expr, rea
 // pass has to hold once the source has applied its filters: the windows'
 // and the early filter's, not the source filters' own, which are read for
 // the selection and dropped batch by batch.
-func narrowColumnsHeld(b contract.Block, p *projection, early []*predicate.Expr, readFilters []string) (cols []contract.Column, names []string, held map[string]bool, ok bool) {
+func narrowColumnsHeld(b contract.Block, p *Projection, early []*predicate.Expr, readFilters []string) (cols []contract.Column, names []string, held map[string]bool, ok bool) {
 	declared := map[string]contract.Column{}
 	for _, c := range b.Columns {
 		declared[strings.ToLower(c.Name)] = contract.Column{Name: c.Name, Type: c.Type, Keep: true}
@@ -81,7 +81,7 @@ func narrowColumnsHeld(b contract.Block, p *projection, early []*predicate.Expr,
 		held[l] = true
 		return true
 	}
-	for i, c := range p.kept {
+	for i, c := range p.Kept {
 		if c.Transform == nil || c.Transform.Window == nil {
 			continue
 		}
@@ -112,7 +112,7 @@ func narrowColumnsHeld(b contract.Block, p *projection, early []*predicate.Expr,
 		for _, name := range e.Columns() {
 			// An early conjunct names output columns; the ones that are raw
 			// source columns are added by their source name below.
-			for _, c := range p.kept {
+			for _, c := range p.Kept {
 				if c.Transform == nil && p.outputName(c) == name {
 					if !add(c.Name) {
 						return nil, nil, nil, false
@@ -143,15 +143,15 @@ func narrowColumnsHeld(b contract.Block, p *projection, early []*predicate.Expr,
 }
 
 // outputName is the name a kept column carries in the block's output.
-func (p *projection) outputName(c contract.Column) string { return c.Output() }
+func (p *Projection) outputName(c contract.Column) string { return c.Output() }
 
-// twoPassWindow builds the streaming node for a window block from two reads of
+// TwoPassWindow builds the streaming node for a window block from two reads of
 // its source. wide is the already opened full read; narrow opens the first
 // pass's. ok is false, with nothing consumed, when the block does not qualify.
-func twoPassWindow(
-	b contract.Block, p *projection, wide *sources.Streamed, early []*predicate.Expr, readFilters []string,
+func TwoPassWindow(
+	b contract.Block, p *Projection, wide *sources.Streamed, early []*predicate.Expr, readFilters []string,
 	open func(cols []contract.Column, snapshot string, positions bool, keep []int64) (*sources.Streamed, error),
-) (n *node, ok bool, err error) {
+) (n *Node, ok bool, err error) {
 	if !wide.Replayable || os.Getenv("ARTIO_NO_TWOPASS") != "" {
 		return nil, false, nil
 	}
@@ -161,7 +161,7 @@ func twoPassWindow(
 	// narrow read well under the wide one. A block that only passes columns
 	// through, or whose windows need most of what it reads, is read once.
 	computed := false
-	for _, c := range p.kept {
+	for _, c := range p.Kept {
 		if c.Transform != nil && c.Transform.Window == nil {
 			computed = true
 		}
@@ -247,7 +247,7 @@ func twoPassWindow(
 	winFields := []frame.Field{}
 	winAt := map[int]int{} // kept position -> index among the window columns
 	var calls []transforms.WindowCall
-	for i, c := range p.kept {
+	for i, c := range p.Kept {
 		if c.Transform == nil || c.Transform.Window == nil {
 			continue
 		}
@@ -256,7 +256,7 @@ func twoPassWindow(
 			return nil, false, fmt.Errorf("COLUMN_NOT_FOUND: %q is not in the source", c.Name)
 		}
 		winAt[i] = len(calls)
-		f := p.fields[i]
+		f := p.Fields[i]
 		f.Name = fmt.Sprintf("\x00window:%d", i)
 		winFields = append(winFields, f)
 		calls = append(calls, transforms.WindowCall{
@@ -266,7 +266,7 @@ func twoPassWindow(
 			},
 			Window:   windowOf(c.Transform.Window),
 			OwnerIdx: owner,
-			Field:    p.fields[i],
+			Field:    p.Fields[i],
 		})
 	}
 	// An early filter that keeps the first few of each partition by
@@ -276,7 +276,7 @@ func twoPassWindow(
 	var winCols []*frame.Column
 	var top []int32
 	topped := false
-	if k := p.rowNumberBound(early, winAt); k > 0 && windowTopWhen != "never" {
+	if k := p.RowNumberBound(early, winAt); k > 0 && WindowTopWhen != "never" {
 		wt, ok, err := transforms.ComputeWindowTop(calls, nf, callIndex, k)
 		if err != nil {
 			return nil, false, err
@@ -284,7 +284,7 @@ func twoPassWindow(
 		if ok {
 			top, winCols = wt.Select(0, rows)
 			topped = true
-			windowTopBlocks.Add(1)
+			WindowTopBlocks.Add(1)
 		}
 	}
 	if !topped {
@@ -312,14 +312,14 @@ func twoPassWindow(
 		// What the filter may name: a kept column as read, or a window.
 		raw := map[string]int{}
 		win := map[string]int{}
-		for i, c := range p.kept {
+		for i, c := range p.Kept {
 			switch {
 			case c.Transform == nil:
 				if j, found := resolve(c.Name); found {
-					raw[p.fields[i].Name] = j
+					raw[p.Fields[i].Name] = j
 				}
 			case c.Transform.Window != nil:
-				win[p.fields[i].Name] = winAt[i]
+				win[p.Fields[i].Name] = winAt[i]
 			}
 		}
 		exprs := early[:0:0]
@@ -354,8 +354,8 @@ func twoPassWindow(
 			var rawFields []frame.Field
 			var rawParts [][]frame.GatherPart
 			var rawNames []string
-			for i, c := range p.kept {
-				name := p.fields[i].Name
+			for i, c := range p.Kept {
+				name := p.Fields[i].Name
 				if !named[name] {
 					continue
 				}
@@ -378,7 +378,7 @@ func twoPassWindow(
 				}
 			}
 			if len(rawParts) > 0 {
-				g := frame.Gather(rawFields, rawParts, projectWorkers())
+				g := frame.Gather(rawFields, rawParts, ProjectWorkers())
 				for i, name := range rawNames {
 					put(name, rawFields[i], g.Col(i))
 				}
@@ -397,7 +397,7 @@ func twoPassWindow(
 			at := len(pc)
 			put("\x00pos", frame.Field{Name: "\x00pos", Kind: frame.KindInt}, posCol)
 			probe := frame.NewFromColumns(pf, pc)
-			survivors := parallelMap(sliceBatches(probe, 1<<17), projectWorkers(),
+			survivors := ParallelMap(sliceBatches(probe, 1<<17), ProjectWorkers(),
 				func(batch *frame.Frame) (*frame.Frame, error) {
 					return predicate.KeepRows(batch, exprs, probeIndex)
 				})
@@ -479,7 +479,7 @@ func twoPassWindow(
 				"INTERNAL: %s read %d rows the second time and %d the first; a window block cannot align them", b.Name, nextPos, total))
 		}
 	}
-	out := parallelMap(numbered, projectWorkers(), func(batch *frame.Frame) (*frame.Frame, error) {
+	out := ParallelMap(numbered, ProjectWorkers(), func(batch *frame.Frame) (*frame.Frame, error) {
 		last := batch.NumCols() - 1
 		lo := int(batch.Col(last).Data().Fixed[0])
 		m := batch.NumRows()
@@ -512,8 +512,8 @@ func twoPassWindow(
 			}
 			ext = frame.NewFromColumns(extFields, raw)
 		}
-		return p.applyWindowed(ext, winPos, 1)
+		return p.ApplyWindowed(ext, winPos, 1)
 	})
-	twoPassBlocks.Add(1)
-	return streaming(p.fields, out), true, nil
+	TwoPassBlocks.Add(1)
+	return Streaming(p.Fields, out), true, nil
 }

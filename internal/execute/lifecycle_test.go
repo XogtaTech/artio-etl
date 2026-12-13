@@ -1,4 +1,4 @@
-package runner
+package execute
 
 import (
 	"testing"
@@ -12,7 +12,7 @@ import (
 func TestDrainRunsAStreamNobodyConsumed(t *testing.T) {
 	fields := []frame.Field{{Name: "x", Kind: frame.KindInt}}
 	started := false
-	n := streaming(fields, func(yield func(*frame.Frame, error) bool) {
+	n := Streaming(fields, func(yield func(*frame.Frame, error) bool) {
 		started = true
 		f := frame.NewSized(fields, 1)
 		if err := f.Append([]frame.Value{frame.Int(7)}); err != nil {
@@ -24,7 +24,7 @@ func TestDrainRunsAStreamNobodyConsumed(t *testing.T) {
 	if n.taken {
 		t.Fatal("an untouched node already counted as taken")
 	}
-	if err := n.drain(); err != nil {
+	if err := n.Drain(); err != nil {
 		t.Fatal(err)
 	}
 	if !started {
@@ -32,10 +32,10 @@ func TestDrainRunsAStreamNobodyConsumed(t *testing.T) {
 	}
 	// Draining counts the rows honestly rather than leaving the zero an
 	// unconsumed node would have reported.
-	if n.rows != 1 {
-		t.Fatalf("drained node reports %d rows, want 1", n.rows)
+	if n.Rows != 1 {
+		t.Fatalf("drained node reports %d rows, want 1", n.Rows)
 	}
-	if _, err := n.take(); err == nil {
+	if _, err := n.Take(); err == nil {
 		t.Fatal("a drained node allowed a second consumption")
 	}
 }
@@ -46,8 +46,8 @@ func TestDrainLeavesMaterialisedAndTakenNodesAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := materialised(f)
-	if err := m.drain(); err != nil {
+	m := Materialised(f)
+	if err := m.Drain(); err != nil {
 		t.Fatal(err)
 	}
 	if m.frame != f {
@@ -55,15 +55,15 @@ func TestDrainLeavesMaterialisedAndTakenNodesAlone(t *testing.T) {
 	}
 
 	var ran bool
-	s := streaming(f.Fields, func(yield func(*frame.Frame, error) bool) {
+	s := Streaming(f.Fields, func(yield func(*frame.Frame, error) bool) {
 		ran = true
 		yield(frame.NewSized(f.Fields, 0), nil)
 	})
-	if _, err := s.take(); err != nil {
+	if _, err := s.Take(); err != nil {
 		t.Fatal(err)
 	}
 	ran = false
-	if err := s.drain(); err != nil {
+	if err := s.Drain(); err != nil {
 		t.Fatal(err)
 	}
 	if ran {

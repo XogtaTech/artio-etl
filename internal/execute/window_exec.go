@@ -1,4 +1,4 @@
-package runner
+package execute
 
 import (
 	"fmt"
@@ -15,16 +15,16 @@ import (
 // returns frame in with those columns appended, plus the position of each in
 // the result, ready for applyWindowed. A frame with no window column comes
 // back as it was.
-// windowChunkRows is the chunk a window block is streamed in; a test sets
+// WindowChunkRows is the chunk a window block is streamed in; a test sets
 // it small to exercise many chunks over a small frame.
-var windowChunkRows = envInt("ARTIO_WINDOW_CHUNK_ROWS", 1<<17)
+var WindowChunkRows = envInt("ARTIO_WINDOW_CHUNK_ROWS", 1<<17)
 
 // windowBatches is the block's frame with its window columns, a batch of
 // chunkRows rows at a time: the frame's own columns as views, the window
 // answers as the chunk computed for those rows (windowChunks), which the
 // batch owns and lets go of when it is done. Nothing holds every row's
 // answers at once past the computation itself.
-func (p *projection) windowBatches(in *frame.Frame, chunkRows int) (frame.Stream, map[int]int, error) {
+func (p *Projection) WindowBatches(in *frame.Frame, chunkRows int) (frame.Stream, map[int]int, error) {
 	fields, at, wc, err := p.windowChunks(in, chunkRows)
 	if err != nil {
 		return nil, nil, err
@@ -58,19 +58,19 @@ func (p *projection) windowBatches(in *frame.Frame, chunkRows int) (frame.Stream
 // returns the extended schema (the frame's fields then one per window
 // column), the kept position to extended position map, and the answers in
 // chunks of chunkRows rows (nil when the block has no window column).
-func (p *projection) windowChunks(in *frame.Frame, chunkRows int) ([]frame.Field, map[int]int, *transforms.WindowChunks, error) {
+func (p *Projection) windowChunks(in *frame.Frame, chunkRows int) ([]frame.Field, map[int]int, *transforms.WindowChunks, error) {
 	fields, at, calls := p.windowCalls(in.Fields)
 	if len(calls) == 0 {
 		return fields, at, nil, nil
 	}
-	wc, err := transforms.ComputeWindowColumnsChunked(calls, in, p.index, chunkRows)
+	wc, err := transforms.ComputeWindowColumnsChunked(calls, in, p.Index, chunkRows)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	return fields, at, wc, nil
 }
 
-// windowOrderedRows is the piece a window block is streamed in when it is
+// WindowOrderedRows is the piece a window block is streamed in when it is
 // not asked to keep its input order: a run of whole partitions of about this
 // many rows, gathered, answered and projected on one core. The pieces in
 // flight are what the stage holds; smaller ones measured slower (a piece has
@@ -82,12 +82,12 @@ func (p *projection) windowChunks(in *frame.Frame, chunkRows int) ([]frame.Field
 // A block free of its input order is not thereby bound to the other one: it
 // takes whichever form moves less (transforms.OrderedMovesLess), which for a
 // block with a ranking or two is the input-ordered form it would have taken
-// anyway. windowOrderedWhen is that choice; ARTIO_WINDOW_ORDERED=always or
+// anyway. WindowOrderedWhen is that choice; ARTIO_WINDOW_ORDERED=always or
 // never takes it away, for a measurement or a test of one form.
 var (
-	windowOrderedRows    = envInt("ARTIO_WINDOW_ORDERED_ROWS", 1<<17)
+	WindowOrderedRows    = envInt("ARTIO_WINDOW_ORDERED_ROWS", 1<<17)
 	windowOrderedMaxPart = envInt("ARTIO_WINDOW_ORDERED_MAX_PART", 1<<20)
-	windowOrderedWhen    = os.Getenv("ARTIO_WINDOW_ORDERED")
+	WindowOrderedWhen    = os.Getenv("ARTIO_WINDOW_ORDERED")
 )
 
 // windowOrdered is windowBatches for a block that does not ask for its input
@@ -97,14 +97,14 @@ var (
 // false when the block cannot be answered that way (see
 // transforms.ComputeWindowOrdered) or is cheaper answered the other way, and
 // the caller keeps windowBatches.
-func (p *projection) windowOrdered(in *frame.Frame, pieceRows int) (
+func (p *Projection) WindowOrdered(in *frame.Frame, pieceRows int) (
 	piece func(c int) (*frame.Frame, error), pieces int, at map[int]int, ok bool, err error,
 ) {
 	fields, at, calls := p.windowCalls(in.Fields)
 	if len(calls) == 0 {
 		return nil, 0, nil, false, nil
 	}
-	switch windowOrderedWhen {
+	switch WindowOrderedWhen {
 	case "always":
 	case "never":
 		return nil, 0, nil, false, nil
@@ -113,7 +113,7 @@ func (p *projection) windowOrdered(in *frame.Frame, pieceRows int) (
 			return nil, 0, nil, false, nil
 		}
 	}
-	wo, ok, err := transforms.ComputeWindowOrdered(calls, in, p.index, pieceRows, windowOrderedMaxPart)
+	wo, ok, err := transforms.ComputeWindowOrdered(calls, in, p.Index, pieceRows, windowOrderedMaxPart)
 	if err != nil || !ok {
 		return nil, 0, nil, false, err
 	}
@@ -130,13 +130,13 @@ func (p *projection) windowOrdered(in *frame.Frame, pieceRows int) (
 	}, wo.Pieces(), at, true, nil
 }
 
-// windowTopWhen is ARTIO_WINDOW_TOP: never keeps the full plan where the
+// WindowTopWhen is ARTIO_WINDOW_TOP: never keeps the full plan where the
 // bounded form would have answered, for a measurement or a test of one form.
-var windowTopWhen = os.Getenv("ARTIO_WINDOW_TOP")
+var WindowTopWhen = os.Getenv("ARTIO_WINDOW_TOP")
 
-// windowTopBlocks counts the window blocks answered in the bounded form, for
+// WindowTopBlocks counts the window blocks answered in the bounded form, for
 // the tests that need to know it ran.
-var windowTopBlocks atomic.Int64
+var WindowTopBlocks atomic.Int64
 
 // windowTop is windowBatches for a block whose window columns are row_number
 // and whose reader keeps only the rows numbered up to a bound (conjuncts, the
@@ -146,22 +146,22 @@ var windowTopBlocks atomic.Int64
 // transforms.WindowTop). The conjuncts are still the caller's to apply; only
 // rows the bound alone discards are missing. ok is false when the block is
 // not of that shape, and the caller computes the windows in full.
-func (p *projection) windowTop(in *frame.Frame, conjuncts []*predicate.Expr, chunkRows int) (
+func (p *Projection) WindowTop(in *frame.Frame, conjuncts []*predicate.Expr, chunkRows int) (
 	piece func(c int) (*frame.Frame, error), pieces int, at map[int]int, ok bool, err error,
 ) {
-	if windowTopWhen == "never" {
+	if WindowTopWhen == "never" {
 		return nil, 0, nil, false, nil
 	}
 	fields, at, calls := p.windowCalls(in.Fields)
-	k := p.rowNumberBound(conjuncts, at)
+	k := p.RowNumberBound(conjuncts, at)
 	if len(calls) == 0 || k == 0 {
 		return nil, 0, nil, false, nil
 	}
-	wt, ok, err := transforms.ComputeWindowTop(calls, in, p.index, k)
+	wt, ok, err := transforms.ComputeWindowTop(calls, in, p.Index, k)
 	if err != nil || !ok {
 		return nil, 0, nil, false, err
 	}
-	windowTopBlocks.Add(1)
+	WindowTopBlocks.Add(1)
 	total := in.NumRows()
 	chunkRows = max(chunkRows, 1)
 	return func(c int) (*frame.Frame, error) {
@@ -189,11 +189,11 @@ func (p *projection) windowTop(in *frame.Frame, conjuncts []*predicate.Expr, chu
 // column with a whole number: n <= 3, n < 4, n = 1. Zero when no conjunct
 // bounds one, or the bound keeps nothing. It is a bound on row_number only
 // if the column is one, which whoever acts on it checks.
-func (p *projection) rowNumberBound(conjuncts []*predicate.Expr, winAt map[int]int) int {
+func (p *Projection) RowNumberBound(conjuncts []*predicate.Expr, winAt map[int]int) int {
 	window := map[string]bool{}
 	for i := range winAt {
-		if p.fields[i].Kind == frame.KindInt {
-			window[p.fields[i].Name] = true
+		if p.Fields[i].Kind == frame.KindInt {
+			window[p.Fields[i].Name] = true
 		}
 	}
 	const none = 1 << 30
@@ -228,11 +228,11 @@ func (p *projection) rowNumberBound(conjuncts []*predicate.Expr, winAt map[int]i
 // given fields: the extended schema (the frame's fields then one per window
 // column), the kept position to extended position map, and the calls in that
 // order (none when the block has no window column).
-func (p *projection) windowCalls(in []frame.Field) ([]frame.Field, map[int]int, []transforms.WindowCall) {
+func (p *Projection) windowCalls(in []frame.Field) ([]frame.Field, map[int]int, []transforms.WindowCall) {
 	fields := append([]frame.Field{}, in...)
 	at := map[int]int{}
 	var windows []int
-	for i, c := range p.kept {
+	for i, c := range p.Kept {
 		if c.Transform == nil || c.Transform.Window == nil {
 			continue
 		}
@@ -252,19 +252,19 @@ func (p *projection) windowCalls(in []frame.Field) ([]frame.Field, map[int]int, 
 	// columns): see the commit that introduced it for the measurement.
 	calls := make([]transforms.WindowCall, len(windows))
 	for k, i := range windows {
-		c := p.kept[i]
+		c := p.Kept[i]
 		calls[k] = transforms.WindowCall{
 			Call: transforms.Call{
 				Fn:   c.Transform.Fn,
 				Args: literalArgs(c.Transform.Args),
 			},
 			Window:   windowOf(c.Transform.Window),
-			OwnerIdx: p.src[i],
-			Field:    p.fields[i],
+			OwnerIdx: p.Src[i],
+			Field:    p.Fields[i],
 		}
 	}
 	for _, i := range windows {
-		f := p.fields[i]
+		f := p.Fields[i]
 		f.Name = fmt.Sprintf("\x00window:%d", i)
 		fields = append(fields, f)
 	}
@@ -289,13 +289,13 @@ func sliceBatches(f *frame.Frame, n int) frame.Stream {
 // with the index to evaluate it against a frame that carries both (see
 // windowColumns). A conjunct that names a computed column is left to the
 // node that declared it.
-func (p *projection) earlyFilters(conjuncts []*predicate.Expr, winAt map[int]int) ([]*predicate.Expr, map[string]int) {
+func (p *Projection) EarlyFilters(conjuncts []*predicate.Expr, winAt map[int]int) ([]*predicate.Expr, map[string]int) {
 	index := map[string]int{}
-	for i, c := range p.kept {
-		name := p.fields[i].Name
+	for i, c := range p.Kept {
+		name := p.Fields[i].Name
 		switch {
 		case c.Transform == nil:
-			index[name] = p.src[i]
+			index[name] = p.Src[i]
 		case c.Transform.Window != nil:
 			if at, ok := winAt[i]; ok {
 				index[name] = at

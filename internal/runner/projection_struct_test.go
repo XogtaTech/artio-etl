@@ -3,6 +3,8 @@ package runner
 import (
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
@@ -14,7 +16,7 @@ func TestStructPlansWithoutADeclaredType(t *testing.T) {
 		{Name: "a", Type: "bigint", Keep: true, Transform: &contract.Transform{Fn: "struct", Args: []contract.Arg{colArg("b")}}},
 		{Name: "b", Type: "string"},
 	}
-	fields, err := projectedFields(cols)
+	fields, err := execute.ProjectedFields(cols)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,13 +27,13 @@ func TestStructPlansWithoutADeclaredType(t *testing.T) {
 		t.Fatalf("declared %+v", f)
 	}
 	in := []frame.Field{{Name: "a", Kind: frame.KindInt}, {Name: "b", Kind: frame.KindString}}
-	p, err := newProjection(in, cols)
+	p, err := execute.NewProjection(in, cols)
 	if err != nil {
 		t.Fatal(err)
 	}
 	fr := frame.New(in)
 	_ = fr.Append([]frame.Value{frame.Int(1), frame.Str("x")})
-	out, err := p.apply(fr)
+	out, err := p.Apply(fr)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-package runner
+package execute
 
 import (
 	"errors"
@@ -38,7 +38,7 @@ func TestParallelMapKeepsInputOrder(t *testing.T) {
 	// Batches bigger than a morsel are cut into pieces, and workers finish in
 	// any order; the rows must come out in the order they went in.
 	s, _ := numbered(7, morselRows*2+123)
-	out := parallelMap(s, 8, func(f *frame.Frame) (*frame.Frame, error) {
+	out := ParallelMap(s, 8, func(f *frame.Frame) (*frame.Frame, error) {
 		time.Sleep(time.Duration(f.At(0, 0).I%3) * time.Millisecond)
 		return f, nil
 	})
@@ -63,7 +63,7 @@ func TestParallelMapDeliversThePrefixBeforeAnError(t *testing.T) {
 	s, _ := numbered(40, 1000)
 	boom := errors.New("boom")
 	seen := 0
-	out := parallelMap(s, 6, func(f *frame.Frame) (*frame.Frame, error) {
+	out := ParallelMap(s, 6, func(f *frame.Frame) (*frame.Frame, error) {
 		if f.At(0, 0).I >= 20000 {
 			return nil, boom
 		}
@@ -90,7 +90,7 @@ func TestParallelMapStopsItsGoroutinesWhenTheConsumerLeaves(t *testing.T) {
 	before := runtime.NumGoroutine()
 	for i := 0; i < 20; i++ {
 		s, _ := numbered(30, 5000)
-		out := parallelMap(s, 8, func(f *frame.Frame) (*frame.Frame, error) { return f, nil })
+		out := ParallelMap(s, 8, func(f *frame.Frame) (*frame.Frame, error) { return f, nil })
 		for range out {
 			break
 		}

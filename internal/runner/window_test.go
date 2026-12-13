@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
@@ -71,11 +73,11 @@ func TestWholeFrameProjectionComputesTheWindowColumn(t *testing.T) {
 				},
 			}},
 	}
-	p, err := newProjection(src.Fields, cols)
+	p, err := execute.NewProjection(src.Fields, cols)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := p.apply(src)
+	out, err := p.Apply(src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,11 +121,11 @@ func TestWindowRankFeedsADeduplicationFilter(t *testing.T) {
 				},
 			}},
 	}
-	p, err := newProjection(src.Fields, cols)
+	p, err := execute.NewProjection(src.Fields, cols)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := p.apply(src)
+	out, err := p.Apply(src)
 	if err != nil {
 		t.Fatal(err)
 	}

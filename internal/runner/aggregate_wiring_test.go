@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
@@ -12,7 +14,7 @@ import (
 // Every field a document sets on an aggregate must reach the package that
 // executes it. A flag dropped in the copy is a DISTINCT the engine never saw.
 func TestAggregateSpecCarriesEveryDeclaredField(t *testing.T) {
-	got := aggregateSpec(contract.Aggregate{
+	got := execute.AggregateSpec(contract.Aggregate{
 		Column: "amount", Fn: "max_by", Alias: "top",
 		Args:        []contract.Arg{{Kind: "column", Value: "ts"}},
 		Distinct:    true,
