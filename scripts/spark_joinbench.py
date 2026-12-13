@@ -14,10 +14,11 @@ right side is n/5 rows of (key, label) so every non-null key matches exactly
 once. Both engines therefore return 0.95n rows, which is the check that the two
 are doing the same work.
 
-Run it from the etl-engine virtualenv, which has pyspark and the JDK discovery:
+Run it from the etl-engine virtualenv, which has pyspark and the JDK discovery
+(ETL_ENGINE is a checkout of etl-engine):
 
-    PYTHONPATH=~/Desktop/etl-engine/engine/src \\
-      ~/Desktop/etl-engine/.venv/bin/python scripts/spark_joinbench.py --rows 10000000
+    PYTHONPATH="$ETL_ENGINE/engine/src" \\
+      "$ETL_ENGINE/.venv/bin/python" scripts/spark_joinbench.py --rows 10000000
 """
 
 from __future__ import annotations

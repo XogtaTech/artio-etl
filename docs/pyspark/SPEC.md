@@ -1,7 +1,7 @@
 # ETL Engine — Design & Development Specification
 
 **Working name:** etl-engine (final product name TBD, branded "<Name> BY XOGTATECH")
-**Author:** Raj (xogtatech) · **Spec version:** 0.1 · **Date:** 2026-07-30
+**Author:** Xogta Technologies · **Spec version:** 0.1 · **Date:** 2026-07-30
 **Sources:** handwritten design notes of 2026-07-29, follow-up decisions of 2026-07-30, Artio Orchestra/Palate UI conventions.
 
 ---
@@ -242,7 +242,7 @@ Each area has a README explaining what it does; the monorepo keeps `schemas/` in
 
 Product development is tracked in **Jira** and versioned in **Bitbucket** (SSH remote — `git@bitbucket.org:<workspace>/etl-engine.git`). Everything stays in the Atlassian pair: the Bitbucket workspace holds both this product repo and the separate runtime repo of pipeline JSONs (§7).
 
-Jira carries one epic per milestone (M1–M6) with stories beneath (starter set in `docs/jira-import.csv`). Branch names and commit messages carry the Jira key (`feature/ETL-123-…`, `ETL-123: …`); with Jira and Bitbucket natively linked, every branch, commit, and PR auto-links to its issue — full traceability without manual bookkeeping, and smart commits (`ETL-123 #close`) work out of the box. PRs are the only path to `main` and are gated on the dry-run CI check (Bitbucket Pipelines) once M2 lands. Full workflow in `CONTRIBUTING.md`.
+Jira carries one epic per milestone (M1–M6) with stories beneath. Branch names and commit messages carry the Jira key (`feature/ETL-123-…`, `ETL-123: …`); with Jira and Bitbucket natively linked, every branch, commit, and PR auto-links to its issue — full traceability without manual bookkeeping, and smart commits (`ETL-123 #close`) work out of the box. PRs are the only path to `main` and are gated on the dry-run CI check (Bitbucket Pipelines) once M2 lands. Full workflow in `CONTRIBUTING.md`.
 
 ## 12. Resolved questions (2026-07-30)
 

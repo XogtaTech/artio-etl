@@ -1,6 +1,6 @@
 # Coverage against the real pipelines
 
-Run against all 25 pipeline documents in `~/Desktop/xogtatech-e2e/live/work`,
+Run against all 25 pipeline documents in `live/work` of the e2e fixture stack (`xogtatech-e2e`),
 reading the live Postgres and MySQL fixtures. Regenerate with the script in
 `docs/CONFORMANCE.md`.
 

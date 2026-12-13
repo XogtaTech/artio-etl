@@ -106,7 +106,7 @@ to surface.
 ## Level 1 — unit, no databases
 
 ```bash
-cd ~/Desktop/XogtaTech/artio-etl
+cd artio-etl    # the repository root
 go test ./...
 ```
 
@@ -120,10 +120,11 @@ length, a column argument to `datediff`.
 Requires the e2e stack's containers (`src-postgres`, `src-mysql`) to be up.
 
 ```bash
-~/Desktop/xogtatech-e2e/stack.sh status     # containers should be up
+export E2E=path/to/xogtatech-e2e            # a checkout of the e2e fixture stack
+"$E2E/stack.sh" status                      # containers should be up
 bash <<'SH'
 ARTIO_ETL=./artio-etl
-W=~/Desktop/xogtatech-e2e/live/work
+W="$E2E/live/work"
 for t in inner:3 left:5 right:5 full:7 semi:3 anti:2 cross:25 passthrough:3; do
   name="join_${t%%:*}"; want="${t##*:}"
   got=$("$ARTIO_ETL" run --file "$W/$name.pipeline.json" \

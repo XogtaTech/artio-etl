@@ -6,7 +6,6 @@ Every piece of development on this product is tracked in **Jira** and versioned 
 
 - One **epic per milestone** (M1–M6 from docs/pyspark/SPEC.md §10); stories/tasks hang off their epic.
 - Nothing gets built without an issue. Small fix → task; anything with design impact → story linked to the spec section it changes.
-- Bulk-import starter issues from `docs/pyspark/jira-import.csv` (Jira → Settings → System → External System Import → CSV).
 
 ## Bitbucket
 

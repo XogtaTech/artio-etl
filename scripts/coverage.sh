@@ -3,9 +3,11 @@
 # `validate` and, where it validates, `run`. The point is an honest coverage
 # matrix: what the second engine can do against the real pipelines today, and
 # exactly which typed error stops it where it cannot.
-ETLGO=/home/artio/.claude/jobs/ba13b2c8/tmp/etlgo
-W=/home/artio/Desktop/xogtatech-e2e/live/work
-OUT=/home/artio/.claude/jobs/ba13b2c8/tmp/covwarehouse
+#
+#   W=path/to/xogtatech-e2e/live/work scripts/coverage.sh
+ETLGO=${ETLGO:-./artio-etl}
+W=${W:?set W to the e2e stack\'s live/work directory}
+OUT=${OUT:-$(mktemp -d)/covwarehouse}
 rm -rf "$OUT"
 
 printf '%-34s %-10s %-10s %s\n' PIPELINE VALIDATE RUN DETAIL

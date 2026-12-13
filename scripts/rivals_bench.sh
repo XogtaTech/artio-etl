@@ -23,7 +23,8 @@ SINK=${3:-produce}
 COLS=${4:-3}
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 PY=$HERE/.bench-venv/bin/python
-SPARK_PY=$HOME/Desktop/etl-engine/.venv/bin/python
+ETL_ENGINE=${ETL_ENGINE:-$HERE/../etl-engine}  # a checkout of etl-engine
+SPARK_PY=$ETL_ENGINE/.venv/bin/python
 OUT=${RIVALS_OUT:-$HERE/docs/rivals-$(date +%Y%m%d).tsv}
 
 if [ "$(uname)" = Darwin ]; then
@@ -62,7 +63,7 @@ run polars  "$PY" scripts/polars_joinbench.py --rows "$ROWS" --threads "$THREADS
 run polars-streaming "$PY" scripts/polars_joinbench.py --rows "$ROWS" --threads "$THREADS" --sink "$SINK" --cols "$COLS" --streaming
 if [ -x "$SPARK_PY" ]; then
 	spark_sink=count; [ "$SINK" = produce ] && spark_sink=noop
-	run spark PYTHONPATH="$HOME/Desktop/etl-engine/engine/src" "$SPARK_PY" scripts/spark_joinbench.py --rows "$ROWS" --master "local[$THREADS]" --sink "$spark_sink"
+	run spark PYTHONPATH="$ETL_ENGINE/engine/src" "$SPARK_PY" scripts/spark_joinbench.py --rows "$ROWS" --master "local[$THREADS]" --sink "$spark_sink"
 else
 	printf '  spark: skipped (%s not present)\n' "$SPARK_PY"
 fi

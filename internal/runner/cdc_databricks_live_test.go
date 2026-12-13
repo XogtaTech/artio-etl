@@ -22,7 +22,7 @@ package runner
 // Azure Databricks resource, 2ff814a6-3304-4ab8-85cb-cd0e6f879c1d, as the
 // password); ARTIO_CDC_DATABRICKS_SCHEMA is a Unity Catalog catalog.schema the
 // principal can CREATE TABLE in. The platform demo's Azure workspace and its
-// Entra token flow are in /home/artio/Desktop/XogtaTech/artio/deploy/platform-demo/vault/env.sh
+// Entra token flow are in the artio repository's deploy/platform-demo/vault/env.sh
 // (DATABRICKS_HOST, and a token minted from the service principal in the azure
 // secret); source it, mint the token the way that script does, and build the
 // URL above from DATABRICKS_HOST and a warehouse in that workspace.

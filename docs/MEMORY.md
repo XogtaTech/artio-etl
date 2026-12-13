@@ -1497,9 +1497,9 @@ etl-engine run --file bench.pipeline.json --connections-file ... --master 'local
 go run ./cmd/joinbench -rows 50000000 -workers 12
 
 # Crossover, Spark side. Needs the etl-engine virtualenv, which has pyspark
-# and the JDK discovery.
-PYTHONPATH=~/Desktop/etl-engine/engine/src \
-  ~/Desktop/etl-engine/.venv/bin/python scripts/spark_joinbench.py \
+# and the JDK discovery; ETL_ENGINE is a checkout of etl-engine.
+PYTHONPATH="$ETL_ENGINE/engine/src" \
+  "$ETL_ENGINE/.venv/bin/python" scripts/spark_joinbench.py \
   --rows 50000000 --sink noop
 
 # What the read costs, and what splitting it buys. Needs a connections file

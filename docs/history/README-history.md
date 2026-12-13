@@ -61,7 +61,7 @@ without paying it.
 
 ## What works today
 
-Verified against the live e2e fixtures (`~/Desktop/xogtatech-e2e`), reading the
+Verified against the live e2e fixtures (the `xogtatech-e2e` stack), reading the
 same pipeline documents the PySpark engine runs:
 
 - **All eight join types**, reproducing the answer key in the manual testing

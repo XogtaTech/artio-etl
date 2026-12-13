@@ -4,7 +4,7 @@ Design and development documentation of the PySpark engine (`../../pyspark/`), m
 
 - **SPEC.md** — the design/development specification: architecture, UI design, the pipeline JSON contract, schema discovery, engine execution semantics, Bitbucket integration, setup, and the milestone plan. Read this first.
 - **IMPLEMENTATION_BLUEPRINT.md** — implementation-ready contracts, schema decisions, algorithms, interfaces, test matrices, and the file-by-file build order. Read this before writing production code.
-- **jira-import.csv**, **COST_CONTROLS.md** — archive-only: the starter issue list and the cost-control design.
+- **COST_CONTROLS.md** — archive-only: the cost-control design.
 - **adr/** — architecture decision records for decisions that amend or clarify the blueprint.
 
 Future design docs (UI mockup notes, transform vocabulary docs) also live here. Anything that explains *why* the system is shaped the way it is belongs in this folder; anything executable belongs elsewhere.
