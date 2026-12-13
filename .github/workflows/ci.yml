@@ -80,3 +80,30 @@ jobs:
           GOFLAGS: -p=1
           ARTIO_CHECK_SHORT: "1"
         run: sh ci/check.sh
+
+  # Modelled on artio-ingest's vulnerability scan. Fails on a reachable
+  # vulnerability that has a fixed release: upgrade it (a standard-library
+  # fix means raising the go directive in go.mod, which this job builds
+  # with). One with no fixed release yet (Fixed in: N/A) is a warning, so it
+  # stays visible without failing every run until upstream ships a fix; at
+  # the time of writing that is GO-2026-6665 in github.com/snowflakedb/gosnowflake.
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Vulnerability scan
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          out=$("$(go env GOPATH)/bin/govulncheck" ./... 2>&1) || true
+          echo "$out"
+          if echo "$out" | grep -q '^govulncheck:'; then echo "::error::govulncheck could not run"; exit 1; fi
+          if echo "$out" | grep -qE 'Fixed in: [^N]'; then echo "::error::a reachable vulnerability has a fixed release; upgrade it"; exit 1; fi
+          if echo "$out" | grep -q '^Vulnerability #'; then echo "::warning::reachable vulnerabilities with no fixed release yet (listed above)"; fi

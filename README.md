@@ -68,7 +68,7 @@ known difference from Spark. `docs/PARITY.md` has the per-function detail.
 go install github.com/xogtatech/artio-etl/cmd/artio-etl@v1.1.0
 ```
 
-This needs Go 1.26.11 or later; an older `go` downloads that toolchain itself.
+This needs Go 1.26.12 or later; an older `go` downloads that toolchain itself.
 From a checkout:
 
 ```bash
