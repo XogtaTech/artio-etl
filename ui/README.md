@@ -96,7 +96,10 @@ verification are separate from this UI implementation.
 - **Responsive authoring:** two-row controls wrap at smaller widths; Inspector
   toggles the details panel and stacks beneath the canvas on narrow screens.
   Live-run monitoring is tucked under an explicit disclosure; opening it does
-  not connect until Watch a run is pressed.
+  not connect until Watch a run is pressed. The engine sends no CORS header
+  unless told which origin to trust, so start it with
+  `--progress-addr 127.0.0.1:8791 --progress-origin http://localhost:5173`
+  (the dev server's origin) for the canvas to read the stream.
 - **Appearance:** cool-neutral light surfaces, a dark theme, grouped navigation,
   workspace breadcrumbs, and high-contrast keyboard focus. Product marks are
   unchanged. Appearance follows the operating system automatically using

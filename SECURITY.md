@@ -62,7 +62,8 @@ given, and writes Iceberg tables and files. In scope:
   committed changes while `docs/CDC.md` says it should not.
 - **The HTTP endpoints the engine serves.** `serve`'s `/healthz`, `/metrics`
   and `/progress`, and `--progress-addr`, when they disclose more than run
-  progress and metrics.
+  progress and metrics. They bind `127.0.0.1` unless a host is named and send
+  no CORS header unless `--progress-origin` names an origin.
 - **The container image and the Kubernetes manifests** in `Dockerfile` and
   `deploy/k8s`, where a default runs privileged, exposes a service, or weakens
   a network policy.

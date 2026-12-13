@@ -81,8 +81,12 @@ func main() {
 	manifestIn := fs.String("manifest", "", "metrics: a run manifest to push the gauges of")
 	dryRun := fs.Bool("dry-run", false, "resolve and compute but write nothing")
 	progressAddr := fs.String("progress-addr", "",
-		"serve live per-node row and byte counts while the run executes, e.g. 127.0.0.1:877. "+
+		"serve live per-node row and byte counts while the run executes, e.g. 127.0.0.1:8780; "+
+			"an address with no host (:8780) binds 127.0.0.1, name 0.0.0.0 to listen on every interface. "+
 			"GET /progress is server-sent events, /progress.json is one snapshot")
+	progressOrigin := fs.String("progress-origin", "",
+		"the one browser origin allowed to read the progress endpoints cross-origin, e.g. the UI at "+
+			"http://localhost:5173; empty sends no CORS header")
 	progressEvery := fs.Duration("progress-interval", 250*time.Millisecond,
 		"how often the progress endpoint samples the run")
 	commitSha := fs.String("commit-sha", "",
@@ -279,7 +283,7 @@ func main() {
 		var watcher *progress.Collector
 		if *progressAddr != "" {
 			watcher = progress.New("", doc.Pipeline.Name, time.Now())
-			served, err := progress.Serve(ctx, *progressAddr, watcher, *progressEvery)
+			served, err := progress.Serve(ctx, *progressAddr, watcher, progress.Options{Every: *progressEvery, AllowOrigin: *progressOrigin})
 			if err != nil {
 				fatalErr(err)
 			}
@@ -330,7 +334,7 @@ func main() {
 	case "serve", "stream", "replay", "cdc status":
 		runCDC(cmd, doc, cdcFlags{
 			connFile: *connFile, catFile: *catFile, from: *from, batchRows: *batchRows,
-			batchEvery: *batchEvery, queue: *queueDepth, listen: *progressAddr, untilCaughtUp: *untilCaughtUp,
+			batchEvery: *batchEvery, queue: *queueDepth, listen: *progressAddr, origin: *progressOrigin, untilCaughtUp: *untilCaughtUp,
 			params: guards.Params(params),
 		})
 
@@ -508,7 +512,7 @@ func usage() {
                      [--format csv|jsonl|parquet] [--manifest-dir m] [--dry-run] [--metrics-push url]
                      [--skip-bad-records N] [--skip-bad-fraction F]
   artio-etl serve    <document> --connections-file connections.json --catalogs-file catalogs.json \\
-                     [--progress-addr 127.0.0.1:8780] [--batch-rows 10000] [--batch-interval 1s] [--queue 4]
+                     [--progress-addr 127.0.0.1:8780] [--progress-origin url] [--batch-rows 10000] [--batch-interval 1s] [--queue 4]
                      (a document with a cdc block; alias: stream. GET /healthz, /metrics)
   artio-etl replay   <document> --from <offset|time> --connections-file ... --catalogs-file ...
   artio-etl cdc status <document> --catalogs-file catalogs.json

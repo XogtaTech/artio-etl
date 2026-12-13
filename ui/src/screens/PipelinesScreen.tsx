@@ -473,7 +473,9 @@ const JsonView = ({ document }: { document: PipelineDocument }) => (
  * The address is asked for rather than discovered because there is no control
  * plane to ask: `artio-etl run --progress-addr` prints the URL it is serving,
  * and this is where it goes. A run watched this way needs nothing between the
- * browser and the process doing the work.
+ * browser and the process doing the work, but the engine must be started with
+ * `--progress-origin` set to this page's origin or the browser refuses the
+ * stream.
  */
 const LiveControl = ({
   state,

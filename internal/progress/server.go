@@ -23,29 +23,33 @@ import (
 // small and frequent; a viewer is neither. Sampling makes the cost of being
 // watched a function of the tick rather than of the data, which is what keeps
 // this safe to leave on.
-func Serve(ctx context.Context, addr string, c *Collector, every time.Duration) (string, error) {
-	return ServeWith(ctx, addr, c, every, nil)
-}
-
-// ServeWith is Serve with more routes on the same listener: the resident cdc
-// service adds /healthz and /metrics beside /progress rather than opening a
-// second port.
-func ServeWith(ctx context.Context, addr string, c *Collector, every time.Duration, extra func(*http.ServeMux)) (string, error) {
-	listener, err := net.Listen("tcp", addr)
+func Serve(ctx context.Context, addr string, c *Collector, o Options) (string, error) {
+	listener, err := net.Listen("tcp", Loopback(addr))
 	if err != nil {
 		return "", fmt.Errorf("progress: cannot listen on %s: %w", addr, err)
+	}
+	if o.Every <= 0 {
+		o.Every = time.Second
+	}
+	every := o.Every
+	headers := func(w http.ResponseWriter) {
+		if o.AllowOrigin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", o.AllowOrigin)
+		}
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /progress.json", func(w http.ResponseWriter, _ *http.Request) {
+		headers(w)
 		writeJSON(w, c.Snapshot())
 	})
 	mux.HandleFunc("GET /progress", func(w http.ResponseWriter, r *http.Request) {
+		headers(w)
 		stream(r.Context(), w, c, every)
 	})
 
-	if extra != nil {
-		extra(mux)
+	if o.Extra != nil {
+		o.Extra(mux)
 	}
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
@@ -61,16 +65,33 @@ func ServeWith(ctx context.Context, addr string, c *Collector, every time.Durati
 	return listener.Addr().String(), nil
 }
 
-func cors(w http.ResponseWriter) {
-	// The viewer is a page served from somewhere else — a dev server, or the
-	// built UI on another host. This endpoint exposes counters for a run the
-	// caller already started; there is nothing here to protect from a reader,
-	// and no state a request can change.
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+// Options configures Serve.
+type Options struct {
+	// Every is how often a stream samples the collector; zero means a second.
+	Every time.Duration
+	// AllowOrigin is the one browser origin, e.g. http://localhost:5173, that
+	// may read the endpoints from a page it serves. Empty sends no CORS header,
+	// so only same-origin pages and non-browser clients can read them.
+	AllowOrigin string
+	// Extra adds routes on the same listener: the resident cdc service adds
+	// /healthz and /metrics beside /progress rather than opening a second port.
+	Extra func(*http.ServeMux)
+}
+
+// Loopback is the address Serve listens on for addr: an address with no host
+// (":8780") binds the loopback interface rather than every interface, so the
+// endpoints are reachable from another machine only when a host such as
+// 0.0.0.0 is named explicitly.
+func Loopback(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || host != "" {
+		return addr
+	}
+
+	return net.JoinHostPort("127.0.0.1", port)
 }
 
 func writeJSON(w http.ResponseWriter, report Report) {
-	cors(w)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(report)
 }
@@ -82,7 +103,6 @@ func stream(ctx context.Context, w http.ResponseWriter, c *Collector, every time
 
 		return
 	}
-	cors(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")

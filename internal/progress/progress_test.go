@@ -137,7 +137,7 @@ func TestTheStreamDeliversDuringTheRunAndEndsWithIt(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	addr, err := Serve(ctx, "127.0.0.1:0", c, 20*time.Millisecond)
+	addr, err := Serve(ctx, "127.0.0.1:0", c, Options{Every: 20 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestTheOneShotEndpointAnswers(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	addr, err := Serve(ctx, "127.0.0.1:0", c, time.Second)
+	addr, err := Serve(ctx, "127.0.0.1:0", c, Options{Every: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,5 +227,57 @@ func TestTheOneShotEndpointAnswers(t *testing.T) {
 	}
 	if report.TotalRows != 3 || report.Nodes[0].Bytes != 30 {
 		t.Fatalf("report = %+v", report)
+	}
+}
+
+// An address with no host binds loopback: reaching the endpoints from another
+// machine takes naming a host such as 0.0.0.0.
+func TestAnAddressWithNoHostBindsLoopback(t *testing.T) {
+	for in, want := range map[string]string{
+		":8780":          "127.0.0.1:8780",
+		":0":             "127.0.0.1:0",
+		"0.0.0.0:8780":   "0.0.0.0:8780",
+		"10.0.0.5:8780":  "10.0.0.5:8780",
+		"[::1]:8780":     "[::1]:8780",
+		"localhost:8780": "localhost:8780",
+	} {
+		if got := Loopback(in); got != want {
+			t.Errorf("Loopback(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr, err := Serve(ctx, ":0", New("r", "p", time.Now()), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(addr, "127.0.0.1:") {
+		t.Fatalf("listening on %s, want 127.0.0.1", addr)
+	}
+}
+
+// No origin configured sends no CORS header; a configured one is sent as is,
+// never a wildcard.
+func TestCORSOnlyForTheConfiguredOrigin(t *testing.T) {
+	for _, origin := range []string{"", "http://localhost:5173"} {
+		ctx, cancel := context.WithCancel(context.Background())
+		addr, err := Serve(ctx, "127.0.0.1:0", New("r", "p", time.Now()), Options{AllowOrigin: origin})
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		req, _ := http.NewRequest(http.MethodGet, "http://"+addr+"/progress.json", nil)
+		req.Header.Set("Origin", "http://elsewhere.example")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		cancel()
+		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != origin {
+			t.Fatalf("configured %q: Access-Control-Allow-Origin = %q", origin, got)
+		}
 	}
 }

@@ -71,9 +71,13 @@ type CDCOptions struct {
 	Batch cdc.BatchOptions
 	// QueueDepth is how many batches wait between the connector and the sink.
 	QueueDepth int
-	// Listen serves /healthz, /metrics and /progress.
+	// Listen serves /healthz, /metrics and /progress. An address with no host
+	// binds 127.0.0.1.
 	Listen string
-	Log    *slog.Logger
+	// AllowOrigin is the browser origin allowed to read those endpoints; empty
+	// sends no CORS header.
+	AllowOrigin string
+	Log         *slog.Logger
 	// From re-streams from a position: an offset or an RFC3339 time.
 	From string
 	// ExitWhenCaughtUp stops once the committed position reaches the source's
@@ -133,7 +137,7 @@ func Serve(ctx context.Context, doc *contract.Document, o CDCOptions) error {
 	m := &CDCMetrics{pipeline: doc.Pipeline.Name, started: time.Now(), blocks: map[string]*blockMetrics{}}
 	collector := progress.New("", doc.Pipeline.Name, time.Now())
 	if o.Listen != "" {
-		addr, err := progress.ServeWith(ctx, o.Listen, collector, time.Second, m.routes)
+		addr, err := progress.Serve(ctx, o.Listen, collector, progress.Options{Every: time.Second, AllowOrigin: o.AllowOrigin, Extra: m.routes})
 		if err != nil {
 			return err
 		}

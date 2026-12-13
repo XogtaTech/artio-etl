@@ -1435,7 +1435,7 @@ design. `consumerGroup` reporting is best effort and never read back.
 ```sh
 artio-etl validate  --file orders.cdc.json          # shape, drivers, untyped columns
 artio-etl serve     orders.cdc.json --connections-file connections.json --catalogs-file catalogs.json \
-                    [--progress-addr 127.0.0.1:8780] [--batch-rows 10000] [--batch-interval 1s] \
+                    [--progress-addr 127.0.0.1:8780] [--progress-origin url] [--batch-rows 10000] [--batch-interval 1s] \
                     [--queue 4] [--exit-when-caught-up]      # alias: stream
 artio-etl replay    orders.cdc.json --from 0/16B3748 ...     # an offset, or an RFC 3339 time
 artio-etl cdc status orders.cdc.json --catalogs-file catalogs.json
@@ -1503,6 +1503,11 @@ each naming the tag.
 `GET /healthz` returns the same body, status 503 once any block is `failed` or
 `stopped`. `GET /progress` and `/progress.json` are the engine's common progress
 stream.
+
+An address with no host (`:8780`) binds `127.0.0.1`; a probe or scraper on
+another machine needs the host named, e.g. `--progress-addr 0.0.0.0:8780`. No
+CORS header is sent unless `--progress-origin` names the one browser origin
+allowed to read the endpoints.
 
 ### Stopping, and the controls there are
 

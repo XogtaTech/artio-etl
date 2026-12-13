@@ -23,7 +23,7 @@ type cdcFlags struct {
 	connFile, catFile, from string
 	batchRows, queue        int
 	batchEvery              time.Duration
-	listen                  string
+	listen, origin          string
 	untilCaughtUp           bool
 	params                  guards.Params
 }
@@ -86,6 +86,7 @@ func runCDC(cmd string, doc *contract.Document, f cdcFlags) {
 		Batch:            cdc.BatchOptions{MaxRows: f.batchRows, MaxWait: f.batchEvery},
 		QueueDepth:       f.queue,
 		Listen:           f.listen,
+		AllowOrigin:      f.origin,
 		Log:              log,
 		From:             f.from,
 		ExitWhenCaughtUp: f.untilCaughtUp,
