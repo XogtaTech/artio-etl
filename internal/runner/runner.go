@@ -19,9 +19,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/xogtatech/artio-etl/internal/cdc"
-	"strings"
 	"time"
+
+	"github.com/xogtatech/artio-etl/internal/cdc"
 
 	"github.com/xogtatech/artio-etl/internal/aggregate"
 	"github.com/xogtatech/artio-etl/internal/contract"
@@ -870,77 +870,6 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	return res, nil
 }
 
-func violationList(vs []quality.Violation) string {
-	parts := make([]string, len(vs))
-	for i, v := range vs {
-		parts[i] = v.String()
-	}
-	return strings.Join(parts, "; ")
-}
-
-// gateFailure tags a quality-gate error with the code its caller reports,
-// because one gate can fail three different ways and each has its own name.
-type gateFailure struct {
-	code string
-	err  error
-}
-
-func (e *gateFailure) Error() string { return e.err.Error() }
-func (e *gateFailure) Unwrap() error { return e.err }
-
-func failGate(res *Result, started time.Time, err error) (*Result, error) {
-	code := "QUALITY_FAILED"
-	var gf *gateFailure
-	if errors.As(err, &gf) {
-		code = gf.code
-	}
-	return fail(res, started, code, "", err)
-}
-
-// runQualityGate evaluates a spec against a whole frame — a block's or a
-// target's — and enforces the spec's on-failure policy.
-//
-// The dead-letter is written first and always, whatever the policy. Even `fail`
-// stops *after* the evidence has landed: a run that halts because a rule failed
-// is exactly the run whose rejected rows someone needs to look at. A dry run
-// evaluates every rule and reports every violation but writes nothing — "dry"
-// would otherwise be a lie told only where rejected rows exist.
-//
-// It returns the rows that may continue downstream: everything under `warn`,
-// only the passing rows under quarantine.
-func runQualityGate(f *frame.Frame, spec *quality.Spec, node, runID string,
-	started time.Time, opt targets.Options, ro Options, res *Result, dryRun bool,
-) (*frame.Frame, error) {
-	q, err := quality.Apply(f, spec, node, runID, started)
-	if err != nil {
-		return nil, &gateFailure{"QUALITY_FAILED", err}
-	}
-	res.Violations = append(res.Violations, q.Violations...)
-
-	if q.Rejected.NumRows() > 0 && !dryRun {
-		dl, err := newDeadLetterWriter(spec.DeadLetter, opt, ro).writeFrame(q.Rejected)
-		if err != nil {
-			return nil, &gateFailure{"WRITE_FAILED", err}
-		}
-		res.DeadLetter = append(res.DeadLetter, *dl)
-	}
-
-	switch spec.OnFailure {
-	case "warn":
-		// Everything continues; the violations are recorded on the result.
-		return f, nil
-	case "fail", "":
-		if len(q.Violations) > 0 {
-			return nil, &gateFailure{"QUALITY_VIOLATION",
-				fmt.Errorf("%s: rejected rows are in %s",
-					violationList(q.Violations), spec.DeadLetter.Table)}
-		}
-		return f, nil
-	default: // quarantine
-		return q.Passing, nil
-	}
-}
-
 func fail(res *Result, started time.Time, code, pointer string, err error) (*Result, error) {
 	// A refused budget is its own outcome wherever the stream carrying it
 	// surfaced — a read, a write, a join — and is not worth a retry: the
@@ -998,72 +927,4 @@ func rowLimit(n *int) int {
 		return 0
 	}
 	return *n
-}
-
-// withDefaults is the launch's parameters over the document's declared
-// defaults. A supplied value always wins; a declared parameter with neither is
-// simply absent, and a placeholder naming it fails with MISSING_PARAMETER.
-func withDefaults(declared []contract.Parameter, supplied guards.Params) guards.Params {
-	out := guards.Params{}
-	for _, p := range declared {
-		if p.Default != nil {
-			out[p.Name] = *p.Default
-		}
-	}
-	for k, v := range supplied {
-		out[k] = v
-	}
-	return out
-}
-
-// expandDocument resolves every ${name} in block filters, source snapshot
-// ids and targets' overwrite filters from params. Blocks that change are copied, so the document the caller
-// holds still reads as it was written.
-func expandDocument(doc *contract.Document, params guards.Params) (*contract.Document, error) {
-	out := *doc
-	blocks := make([]contract.Block, len(doc.Pipeline.Blocks))
-	copy(blocks, doc.Pipeline.Blocks)
-	for i := range blocks {
-		b := &blocks[i]
-		if len(b.Filters) > 0 {
-			filters := make([]string, len(b.Filters))
-			for j, f := range b.Filters {
-				x, err := guards.Expand(f, params)
-				if err != nil {
-					return nil, fmt.Errorf("block %s: %w", b.Name, err)
-				}
-				filters[j] = x
-			}
-			b.Filters = filters
-		}
-		if b.Source.SnapshotID != "" {
-			x, err := guards.Expand(b.Source.SnapshotID, params)
-			if err != nil {
-				return nil, fmt.Errorf("block %s: %w", b.Name, err)
-			}
-			b.Source.SnapshotID = x
-		}
-	}
-	out.Pipeline.Blocks = blocks
-	// An overwriteFilter is written in either engine's spelling: a bare
-	// placeholder becomes a literal of the parameter's declared type, as the
-	// PySpark engine renders it, and a quoted one is substituted as text.
-	types := map[string]string{}
-	for _, p := range doc.Pipeline.Parameters {
-		types[p.Name] = p.Type
-	}
-	targetsOut := make([]contract.Target, len(doc.Pipeline.Targets))
-	copy(targetsOut, doc.Pipeline.Targets)
-	for i := range targetsOut {
-		t := &targetsOut[i]
-		if t.Load.OverwriteFilter != "" {
-			x, err := guards.ExpandFilter(t.Load.OverwriteFilter, params, types)
-			if err != nil {
-				return nil, fmt.Errorf("target %s: overwriteFilter: %w", t.Block, err)
-			}
-			t.Load.OverwriteFilter = x
-		}
-	}
-	out.Pipeline.Targets = targetsOut
-	return &out, nil
 }
