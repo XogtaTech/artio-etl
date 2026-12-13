@@ -307,7 +307,7 @@ func MergeIceberg(ctx context.Context, tbl *icetable.Table, f *frame.Frame, spec
 		return nil, err
 	}
 
-	capability := TargetCapability{FormatVersion: tbl.Metadata().Version()}
+	capability := TargetCapability{FormatVersion: tbl.Metadata().FormatVersion()}
 	encoding, err := SelectEncoding(spec.Strategy, capability)
 	if err != nil {
 		return nil, err

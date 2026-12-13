@@ -39,7 +39,7 @@ import (
 // Iceberg and a Parquet target (docs/COMPARISON-20261105.md).
 //
 // The statistics a reader prunes on are not computed here. The commit
-// (Transaction.AddFiles) reads each file's footer and builds the manifest entry
+// (Transaction.AddDataFilesByPath) reads each file's footer and builds the manifest entry
 // from the column chunks' own min, max and null counts, which is also what
 // iceberg-go does at the end of its own writer; nothing is computed per cell.
 //
@@ -68,6 +68,11 @@ type fastPlan struct {
 	targetSize int64
 	prov       icetable.LocationProvider
 	fs         iceio.WriteFileIO
+	// ctx is the context fs was loaded with. iceberg-go v0.8.0 takes a context
+	// on every FileIO call where v0.7.0 used the one the FileIO was loaded
+	// with; passing that same one keeps the writes and the cleanup bound as
+	// they were.
+	ctx context.Context
 }
 
 // planFast decides whether f's columns can be written straight into tbl's data
@@ -131,7 +136,7 @@ func planFast(ctx context.Context, tbl *icetable.Table, fields []frame.Field) (*
 	if limit > 0 && limit < rowGroup {
 		rowGroup = max(limit, 1)
 	}
-	return &fastPlan{rgBytes: rgBytes, rgLimit: max(limit, 0),
+	return &fastPlan{ctx: ctx, rgBytes: rgBytes, rgLimit: max(limit, 0),
 		tbl: tbl, fields: fields, schema: arrowSchema, props: props, rowGroup: rowGroup,
 		targetSize: int64(tp.GetInt(icetable.WriteTargetFileSizeBytesKey, icetable.WriteTargetFileSizeBytesDefault)),
 		prov:       prov, fs: wfs,
@@ -220,10 +225,10 @@ type fileWorker struct {
 func (w *fileWorker) open() error {
 	w.n++
 	name := fmt.Sprintf("%05d-%d-%s-%05d.parquet", w.id, w.n, w.run, w.n)
-	path := w.p.prov.NewDataLocation(name)
+	path := w.p.prov.NewDataLocation(name, "")
 	cur, err := openWriterSpec(w.p.fields, "", "", "append", Options{Format: "parquet"}, &parquetSpec{
 		schema: w.p.schema, props: w.p.props, rowGroup: w.p.rgLimit, rowGroupBytes: w.p.rgBytes, path: path,
-		create: func(p string) (io.WriteCloser, error) { return w.p.fs.Create(p) },
+		create: func(p string) (io.WriteCloser, error) { return w.p.fs.Create(w.p.ctx, p) },
 	})
 	if err != nil {
 		return err
@@ -382,7 +387,7 @@ func (p *fastPlan) writeFiles(ctx context.Context, batches frame.Stream, writers
 // remove deletes files a failed write or commit left, best effort.
 func (p *fastPlan) remove(paths []string) {
 	for _, f := range paths {
-		_ = p.fs.Remove(f)
+		_ = p.fs.Remove(p.ctx, f)
 	}
 }
 
@@ -403,12 +408,12 @@ func (p *fastPlan) commitFiles(ctx context.Context, txn *icetable.Transaction, f
 			}
 		}
 		if len(old) > 0 {
-			return txn.ReplaceDataFiles(ctx, old, files, props)
+			return txn.ReplaceDataFilesByPath(ctx, old, files, props)
 		}
 	}
 	// The files carry fresh names, so the duplicate check, which reads every
 	// manifest of the table, has nothing to find.
-	return txn.AddFiles(ctx, files, props, true)
+	return txn.AddDataFilesByPath(ctx, files, props, true)
 }
 
 // writeIcebergFast is the append and whole-table overwrite of WriteIcebergStream

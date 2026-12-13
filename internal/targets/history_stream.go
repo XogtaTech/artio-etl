@@ -269,7 +269,7 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 	if err := keysExist(frame.New(fields), spec.Keys); err != nil {
 		return nil, err
 	}
-	capability := TargetCapability{FormatVersion: tbl.Metadata().Version()}
+	capability := TargetCapability{FormatVersion: tbl.Metadata().FormatVersion()}
 	encoding, err := SelectEncoding(spec.Strategy, capability)
 	if err != nil {
 		return nil, err

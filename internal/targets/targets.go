@@ -2,9 +2,10 @@
 //
 // The Go engine deliberately stops at landed files plus a manifest. Committing
 // those files into a governed Iceberg or Delta table is `pushparq`'s job, which
-// already does it without a JVM: an Iceberg AddFiles snapshot for an append, or
-// a copy-on-write ReplaceDataFiles update for an upsert. Reimplementing that
-// here would duplicate a component that exists and is already trusted.
+// already does it without a JVM: an Iceberg AddDataFilesByPath snapshot for an
+// append, or a copy-on-write ReplaceDataFilesByPath update for an upsert.
+// Reimplementing that here would duplicate a component that exists and is
+// already trusted.
 //
 // So a target in this engine means: write the data where the table can reach it,
 // and emit a manifest precise enough for the commit step to be mechanical.

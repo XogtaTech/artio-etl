@@ -36,7 +36,7 @@ func writeDecimalTable(t *testing.T, precision, scale int32, unscaled []int64) C
 		iceberg.NestedField{ID: 1, Name: "payment_id", Type: iceberg.PrimitiveTypes.Int64},
 		iceberg.NestedField{
 			ID: 2, Name: "amount",
-			Type: iceberg.DecimalTypeOf(int(precision), int(scale)),
+			Type: iceberg.MustDecimalTypeOf(int(precision), int(scale)),
 		},
 	)
 	if err := cat.CreateNamespace(ctx, icetable.Identifier{"ledger"}, nil); err != nil {

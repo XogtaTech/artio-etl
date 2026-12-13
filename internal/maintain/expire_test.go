@@ -62,13 +62,13 @@ func referencedBy(t *testing.T, cat icecatalog.Catalog, table string, keep func(
 			continue
 		}
 		out[norm(s.ManifestList)] = true
-		mans, err := s.Manifests(fsys)
+		mans, err := s.Manifests(t.Context(), fsys)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, m := range mans {
 			out[norm(m.FilePath())] = true
-			for e, err := range m.Entries(fsys, true) {
+			for e, err := range m.Entries(t.Context(), fsys, true) {
 				if err != nil {
 					t.Fatal(err)
 				}

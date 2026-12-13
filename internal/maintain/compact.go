@@ -191,7 +191,7 @@ func compactOnce(ctx context.Context, cat icecatalog.Catalog, ident icetable.Ide
 	}
 
 	var added []iceberg.DataFile
-	remove := func() { removeFiles(fs, added) }
+	remove := func() { removeFiles(ctx, fs, added) }
 	rep.FilesWritten, rep.BytesWritten, rep.RowsWritten = 0, 0, 0
 	for _, g := range groups {
 		tg := icetable.CompactionTaskGroup{PartitionKey: g.Key, TotalSizeBytes: g.Size}
@@ -383,12 +383,12 @@ func (s singleShot) CommitTable(ctx context.Context, id icetable.Identifier, req
 	return m, loc, err
 }
 
-func removeFiles(fs iceio.IO, files []iceberg.DataFile) {
+func removeFiles(ctx context.Context, fs iceio.IO, files []iceberg.DataFile) {
 	w, ok := fs.(iceio.WriteFileIO)
 	if !ok {
 		return
 	}
 	for _, f := range files {
-		_ = w.Remove(f.FilePath())
+		_ = w.Remove(ctx, f.FilePath())
 	}
 }

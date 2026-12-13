@@ -77,7 +77,7 @@ func genSCD2(t *testing.T, dir string, n int) {
 		iceberg.NestedField{ID: 1, Name: "cust_id", Type: pf.Int64},
 		iceberg.NestedField{ID: 2, Name: "name", Type: pf.String},
 		iceberg.NestedField{ID: 3, Name: "city", Type: pf.String},
-		iceberg.NestedField{ID: 4, Name: "balance", Type: iceberg.DecimalTypeOf(12, 2)},
+		iceberg.NestedField{ID: 4, Name: "balance", Type: iceberg.MustDecimalTypeOf(12, 2)},
 		iceberg.NestedField{ID: 5, Name: "updated_at", Type: pf.TimestampTz},
 		iceberg.NestedField{ID: 6, Name: "op", Type: pf.String},
 	)

@@ -56,7 +56,7 @@ func refOf(e iceberg.ManifestEntry) *fileRef {
 	df := e.DataFile()
 	r := &fileRef{
 		Path: df.FilePath(), Size: df.FileSizeBytes(), Records: df.Count(), SpecID: df.SpecID(),
-		Partition: df.Partition(), Seq: e.SequenceNum(), Content: df.ContentType(), File: df,
+		Partition: df.Partition(), Seq: e.DataSequenceNumber(), Content: df.ContentType(), File: df,
 		Puffin: df.FileFormat() == iceberg.PuffinFile,
 	}
 	if p := df.ReferencedDataFile(); p != nil {
@@ -75,7 +75,7 @@ func loadLive(ctx context.Context, fs iceio.IO, snap *icetable.Snapshot) (*live,
 		return l, nil
 	}
 	l.SnapshotID = snap.SnapshotID
-	mans, err := snap.Manifests(fs)
+	mans, err := snap.Manifests(ctx, fs)
 	if err != nil {
 		return nil, fmt.Errorf("MAINTENANCE_READ_FAILED: manifest list of snapshot %d: %w", snap.SnapshotID, err)
 	}
@@ -83,7 +83,7 @@ func loadLive(ctx context.Context, fs iceio.IO, snap *icetable.Snapshot) (*live,
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		for e, err := range m.Entries(fs, true) {
+		for e, err := range m.Entries(ctx, fs, true) {
 			if err != nil {
 				return nil, fmt.Errorf("MAINTENANCE_READ_FAILED: manifest %s: %w", m.FilePath(), err)
 			}

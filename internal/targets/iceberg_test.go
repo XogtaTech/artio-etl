@@ -51,7 +51,7 @@ func customerFixture(t *testing.T, formatVersion int) (icecatalog.Catalog, *icet
 	if err != nil {
 		t.Fatalf("create table: %v", err)
 	}
-	if got := tbl.Metadata().Version(); got != formatVersion {
+	if got := tbl.Metadata().FormatVersion(); got != formatVersion {
 		t.Fatalf("table is v%d, wanted v%d", got, formatVersion)
 	}
 

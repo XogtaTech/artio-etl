@@ -628,7 +628,7 @@ func (s *CDCSink) AppendSnapshot(ctx context.Context, driver string, f *frame.Fr
 		if err != nil {
 			return err
 		}
-		if err := txn.AddFiles(ctx, files.paths, snapProps, true); err != nil {
+		if err := txn.AddDataFilesByPath(ctx, files.paths, snapProps, true); err != nil {
 			plan.remove(files.paths)
 			return fmt.Errorf("WRITE_FAILED: snapshot append: %v", err)
 		}

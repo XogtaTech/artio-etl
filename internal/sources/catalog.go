@@ -261,7 +261,7 @@ func openCatalog(ctx context.Context, name string, def CatalogDef) (icecatalog.C
 // It is written only when it changes. Every open used to write it, and a CDC
 // stream reads it at each commit while the readers of its target open the
 // same catalog: the race detector reported that write racing the read in
-// Transaction.AddFiles on every live CDC suite. A process whose catalogs
+// Transaction.AddDataFilesByPath on every live CDC suite. A process whose catalogs
 // agree on the mapping now never writes it after the first open, so nothing
 // races. One that opens Unity and another kind concurrently still flips a
 // variable the other's commits read; the client offers nothing per table.

@@ -144,8 +144,8 @@ func TestIcebergTargetOverwriteAppendAndHistorizedMerge(t *testing.T) {
 		t.Fatalf("unchanged and untouched keys should keep one version: 2=%v 3=%v", byKey[2], byKey[3])
 	}
 	tbl, _ := cat.LoadTable(ctx, icetable.Identifier{"gold", "customer_dim"})
-	if tbl.Metadata().Version() != 2 {
-		t.Fatalf("created table is format v%d, want 2", tbl.Metadata().Version())
+	if tbl.Metadata().FormatVersion() != 2 {
+		t.Fatalf("created table is format v%d, want 2", tbl.Metadata().FormatVersion())
 	}
 }
 

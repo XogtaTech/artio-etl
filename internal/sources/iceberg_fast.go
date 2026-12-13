@@ -512,7 +512,7 @@ func (s *fastScan) plan(ctx context.Context, t icetable.FileScanTask) (*taskUnit
 		len(t.DeletionVectorFiles) > 0 || t.Start != 0 {
 		return nil, false, nil
 	}
-	f, err := s.fs.Open(t.File.FilePath())
+	f, err := s.fs.Open(ctx, t.File.FilePath())
 	if err != nil {
 		return nil, false, nil
 	}

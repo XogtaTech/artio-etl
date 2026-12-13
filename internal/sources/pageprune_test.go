@@ -131,7 +131,7 @@ func pageFixture(t *testing.T, index bool) (Catalogs, *icetable.Table) {
 		paths = append(paths, p)
 	}
 	txn := tbl.NewTransaction()
-	if err := txn.AddFiles(ctx, paths, nil, false); err != nil {
+	if err := txn.AddDataFilesByPath(ctx, paths, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if tbl, err = txn.Commit(ctx); err != nil {

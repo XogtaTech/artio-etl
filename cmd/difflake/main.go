@@ -174,7 +174,11 @@ func kindOf(name string) (kind, error) {
 		if e1 != nil || e2 != nil {
 			break
 		}
-		return kind{iceberg.DecimalTypeOf(p, sc), &arrow.Decimal128Type{Precision: int32(p), Scale: int32(sc)}}, nil
+		dt, err := iceberg.DecimalTypeOf(p, sc)
+		if err != nil {
+			return kind{}, err
+		}
+		return kind{dt, &arrow.Decimal128Type{Precision: int32(p), Scale: int32(sc)}}, nil
 	}
 	return kind{}, fmt.Errorf("unsupported type %q", name)
 }

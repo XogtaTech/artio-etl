@@ -224,14 +224,14 @@ func commitMergeFast(ctx context.Context, tbl *icetable.Table, plan *fastPlan, p
 				}
 			}
 		}
-		if err := txn.AddFiles(ctx, files.paths, spec.SnapshotProps, true); err != nil {
+		if err := txn.AddDataFilesByPath(ctx, files.paths, spec.SnapshotProps, true); err != nil {
 			return fail(fmt.Errorf("WRITE_FAILED: %v", err))
 		}
 	default:
 		if len(old) > 0 {
-			err = txn.ReplaceDataFiles(ctx, old, files.paths, spec.SnapshotProps)
+			err = txn.ReplaceDataFilesByPath(ctx, old, files.paths, spec.SnapshotProps)
 		} else {
-			err = txn.AddFiles(ctx, files.paths, spec.SnapshotProps, true)
+			err = txn.AddDataFilesByPath(ctx, files.paths, spec.SnapshotProps, true)
 		}
 		if err != nil {
 			return fail(fmt.Errorf("WRITE_FAILED: copy-on-write overwrite: %v", err))

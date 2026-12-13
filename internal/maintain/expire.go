@@ -76,7 +76,7 @@ func chooseExpired(meta icetable.Metadata, now time.Time, retention time.Duratio
 			continue
 		}
 		keepSet[ref.SnapshotID] = true
-		if ref.SnapshotRefType != icetable.BranchRef {
+		if ref.Type != icetable.BranchRef {
 			continue
 		}
 		maxAge, minKeep := retention.Milliseconds(), keep
@@ -143,12 +143,12 @@ type manifestFiles struct {
 
 type manifestCache map[string]*manifestFiles
 
-func (c manifestCache) of(fs iceio.IO, m iceberg.ManifestFile) (*manifestFiles, error) {
+func (c manifestCache) of(ctx context.Context, fs iceio.IO, m iceberg.ManifestFile) (*manifestFiles, error) {
 	if mf, ok := c[m.FilePath()]; ok {
 		return mf, nil
 	}
 	mf := &manifestFiles{data: map[string]int64{}, deletes: map[string]int64{}}
-	for e, err := range m.Entries(fs, true) {
+	for e, err := range m.Entries(ctx, fs, true) {
 		if err != nil {
 			return nil, fmt.Errorf("MAINTENANCE_READ_FAILED: manifest %s: %w", m.FilePath(), err)
 		}
@@ -171,7 +171,7 @@ func (c manifestCache) of(fs iceio.IO, m iceberg.ManifestFile) (*manifestFiles, 
 // referenced is everything the given snapshots of meta need to exist: their
 // manifest lists, the manifests those list, the files those manifests make
 // live, and the statistics files written for them.
-func referenced(fs iceio.IO, meta icetable.Metadata, ids []int64, cache manifestCache) (*fileSet, error) {
+func referenced(ctx context.Context, fs iceio.IO, meta icetable.Metadata, ids []int64, cache manifestCache) (*fileSet, error) {
 	fsx := newFileSet()
 	want := map[int64]bool{}
 	for _, id := range ids {
@@ -183,13 +183,13 @@ func referenced(fs iceio.IO, meta icetable.Metadata, ids []int64, cache manifest
 		if s.ManifestList != "" {
 			fsx.lists[s.ManifestList] = 0
 		}
-		mans, err := s.Manifests(fs)
+		mans, err := s.Manifests(ctx, fs)
 		if err != nil {
 			return nil, fmt.Errorf("MAINTENANCE_READ_FAILED: manifest list of snapshot %d: %w", id, err)
 		}
 		for _, m := range mans {
 			fsx.manifests[m.FilePath()] = m.Length()
-			mf, err := cache.of(fs, m)
+			mf, err := cache.of(ctx, fs, m)
 			if err != nil {
 				return nil, err
 			}
@@ -287,11 +287,11 @@ func Expire(ctx context.Context, cat icecatalog.Catalog, ident icetable.Identifi
 			}
 		}
 		cache := manifestCache{}
-		exp, err := referenced(fs, meta, ids, cache)
+		exp, err := referenced(ctx, fs, meta, ids, cache)
 		if err != nil {
 			return rep, err
 		}
-		keep, err := referenced(fs, meta, retained, cache)
+		keep, err := referenced(ctx, fs, meta, retained, cache)
 		if err != nil {
 			return rep, err
 		}
@@ -314,7 +314,7 @@ func Expire(ctx context.Context, cat icecatalog.Catalog, ident icetable.Identifi
 			}
 			continue // a writer committed: look again
 		}
-		removeAll(fs, rep.Files)
+		removeAll(ctx, fs, rep.Files)
 		return rep, nil
 	}
 	return rep, fmt.Errorf("%w: expiry looked at the table %d times and it changed each time", ErrTooManyConflicts, o.attempts())
@@ -349,12 +349,12 @@ func (r *ExpireReport) fill(o *fileSet) {
 	sort.Strings(r.Files)
 }
 
-func removeAll(fs iceio.IO, paths []string) {
+func removeAll(ctx context.Context, fs iceio.IO, paths []string) {
 	w, ok := fs.(iceio.WriteFileIO)
 	if !ok {
 		return
 	}
 	for _, p := range paths {
-		_ = w.Remove(p)
+		_ = w.Remove(ctx, p)
 	}
 }

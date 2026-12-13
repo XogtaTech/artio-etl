@@ -72,7 +72,7 @@ func TestRivals5mRegister(t *testing.T) {
 		t.Fatal(err)
 	}
 	txn := tbl.NewTransaction()
-	if err := txn.AddFiles(ctx, files, iceberg.Properties{}, false); err != nil {
+	if err := txn.AddDataFilesByPath(ctx, files, iceberg.Properties{}, false); err != nil {
 		t.Fatalf("add files: %v", err)
 	}
 	if _, err := txn.Commit(ctx); err != nil {

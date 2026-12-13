@@ -48,7 +48,7 @@ func writePushdownTable(t *testing.T) Catalogs {
 		iceberg.NestedField{ID: 3, Name: "f", Type: iceberg.PrimitiveTypes.Float64},
 		iceberg.NestedField{ID: 4, Name: "s", Type: iceberg.PrimitiveTypes.String},
 		iceberg.NestedField{ID: 5, Name: "b", Type: iceberg.PrimitiveTypes.Bool},
-		iceberg.NestedField{ID: 6, Name: "d", Type: iceberg.DecimalTypeOf(18, 2)},
+		iceberg.NestedField{ID: 6, Name: "d", Type: iceberg.MustDecimalTypeOf(18, 2)},
 		iceberg.NestedField{ID: 7, Name: "ts", Type: iceberg.PrimitiveTypes.TimestampTz},
 	)
 	tbl, err := cat.CreateTable(ctx, icetable.Identifier{"p", "t"}, schema)
