@@ -52,8 +52,9 @@ const (
 	// KindMap is a dictionary: offsets like a list, but two child columns —
 	// keys and values — aligned entry for entry.
 	KindMap
-	// KindDecimal is an exact base-ten number: an unscaled int64 in Value.I,
-	// read at the column's Scale. 12345 at scale 2 is 123.45.
+	// KindDecimal is an exact base-ten number: an unscaled integer in Value.I
+	// (and Value.Hi, for one wider than an int64), read at the column's
+	// Scale. 12345 at scale 2 is 123.45.
 	//
 	// Appended rather than inserted beside KindFloat because Kind is an iota
 	// and its numbers are compared; renumbering the existing kinds to put
@@ -277,6 +278,40 @@ func Decimal(unscaled int64, scale int32) Value {
 	return Value{Kind: KindDecimal, I: unscaled, Scale: scale}
 }
 
+// DecimalOf builds a decimal value from a 128-bit unscaled integer, a scale
+// and the precision of its type (zero when it is not known).
+func DecimalOf(u decimal.Int128, scale, precision int32) Value {
+	hi, lo := u.Parts()
+	return Value{Kind: KindDecimal, I: lo, Hi: hi, Scale: scale, Prec: precision}
+}
+
+// Unscaled is a decimal's unscaled value at its full width.
+func (v Value) Unscaled() decimal.Int128 { return decimal.FromParts(v.Hi, v.I) }
+
+// Wide reports whether a decimal's unscaled value needs more than an int64,
+// so that I alone is not the value. Every decimal of 18 digits or fewer is
+// narrow, and the code that reads I directly is right for all of them.
+func (v Value) Wide() bool { return v.Hi != 0 }
+
+// DecimalNumber is an exact operand for decimal arithmetic: a decimal with
+// its precision (or, when the value does not carry one, the precision its
+// digits make, as a literal's is), or an integer as Spark's int or bigint
+// would take part.
+func (v Value) DecimalNumber() decimal.Number {
+	if v.Kind == KindInt {
+		return decimal.Number{U: decimal.I128(v.I), Prec: decimal.IntPrecision(v.I)}
+	}
+	u := v.Unscaled()
+	p := v.Prec
+	if p == 0 {
+		p = decimal.PrecisionOf(u, v.Scale)
+	}
+	return decimal.Number{U: u, Scale: v.Scale, Prec: p}
+}
+
+// FromNumber is the decimal value of an exact arithmetic result.
+func FromNumber(n decimal.Number) Value { return DecimalOf(n.U, n.Scale, n.Prec) }
+
 // KindFromContract maps a declared column type onto a Kind.
 //
 // Decimals lose their scale here, so this is for callers that only need to
@@ -329,18 +364,32 @@ func kindOnly(t string) Kind {
 // its column's Kind so an all-null column still has a type to write out.
 type Value struct {
 	Null bool
+	// B sits beside Null so the two bools share one word: Hi made the value
+	// a word longer, and this gives the word back (unsafe.Sizeof is 96 bytes,
+	// as it was before wide decimals).
+	B    bool
 	Kind Kind
 	// I is the integer for KindInt and the unscaled value for KindDecimal.
 	I int64
+	// Hi is a wide decimal's high word: the unscaled value is Hi*2^64 + I,
+	// with I read as signed. It is zero exactly when the value fits an int64,
+	// which is every decimal of up to 18 digits — so code that reads I alone
+	// is right for those and Wide says when it is not. See DecimalOf.
+	Hi int64
 	// Scale reads I as a decimal. Carried on the value as well as the field
 	// because a value travels through comparisons and transforms that never
 	// see its column, and an unscaled integer without its scale is not a
 	// number — it is a number and a guess.
 	Scale int32
-	F     float64
-	S     string
-	B     bool
-	T     time.Time
+	// Prec is a decimal's type precision where it is known: from the column
+	// it was read from, the cast that made it, or the arithmetic that
+	// produced it. Zero means unknown, and the digits stand in for it, as a
+	// literal's do. Spark's result types depend on it: decimal(38,10) times
+	// decimal(38,10) is decimal(38,6), whatever the two values hold.
+	Prec int32
+	F    float64
+	S    string
+	T    time.Time
 	// nv carries a container cell as a view over its column — elements,
 	// fields and entries stay in the child columns and are read on demand,
 	// never copied into the value. Built only by Column.At; nil means the
@@ -486,9 +535,15 @@ func compareKey(a, b Value) bool {
 		// Compared through the scale, so 1.5 and 1.50 are the same number.
 		// Without this case a decimal fell to the string branch below, where
 		// every decimal has the same empty S and every pair was equal.
+		if a.Hi != 0 || b.Hi != 0 {
+			return decimal.CompareWide(a.Unscaled(), a.Scale, b.Unscaled(), b.Scale) == 0
+		}
 		same, err := decimal.Compare(a.I, a.Scale, b.I, b.Scale)
+		if err != nil {
+			return decimal.CompareWide(a.Unscaled(), a.Scale, b.Unscaled(), b.Scale) == 0
+		}
 
-		return err == nil && same == 0
+		return same == 0
 	case KindFloat:
 		return a.F == b.F
 	case KindBool:
@@ -540,7 +595,7 @@ func (v Value) Key() (string, bool) {
 	// reads them straight from columns, and if the two ever disagreed a join
 	// would find different matches depending on how much memory it was given.
 	var b strings.Builder
-	writeKey(&b, v.Kind, packed(v), v.S, v.Scale)
+	writeKeyWide(&b, v.Kind, packed(v), v.Hi, v.S, v.Scale)
 	return b.String(), true
 }
 
@@ -559,6 +614,9 @@ func (v Value) String() string {
 	case KindInt:
 		return strconv.FormatInt(v.I, 10)
 	case KindDecimal:
+		if v.Hi != 0 {
+			return decimal.FormatWide(v.Unscaled(), v.Scale)
+		}
 		return decimal.Format(v.I, v.Scale)
 	case KindFloat:
 		return strconv.FormatFloat(v.F, 'f', -1, 64)
@@ -621,6 +679,9 @@ func (v Value) AsFloat() (float64, bool) {
 // rediscovered.
 func (v Value) AsApproximate() (float64, bool) {
 	if !v.Null && v.Kind == KindDecimal {
+		if v.Hi != 0 {
+			return decimal.FloatWide(v.Unscaled(), v.Scale), true
+		}
 		return decimal.Float(v.I, v.Scale), true
 	}
 
@@ -666,7 +727,7 @@ func (f Field) Scale() int32 { return f.scale }
 // it against the data they are about to read and refuse with a message naming
 // the table, which is more useful than a panic in a constructor.
 func DecimalField(name string, precision, scale int32) Field {
-	if precision < 1 || scale < 0 || scale > precision {
+	if precision < 1 || precision > decimal.MaxPrecision || scale < 0 || scale > precision {
 		panic(fmt.Sprintf(
 			"frame: decimal(%d,%d) is not a type: precision must be at least 1 "+
 				"and scale between 0 and the precision", precision, scale))
@@ -888,6 +949,7 @@ func FromData(fields []Field, data []ColumnData) (*Frame, error) {
 		// spilled join stopped matching its own keys.
 		if fields[i].Kind == KindDecimal {
 			c.scale = fields[i].scale
+			c.prec = fields[i].precision
 		}
 		f.cols[i] = c
 	}

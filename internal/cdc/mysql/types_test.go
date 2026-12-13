@@ -109,7 +109,7 @@ func TestFieldMapping(t *testing.T) {
 		want frame.Kind
 	}{
 		{colDesc{Kind: "int"}, frame.KindInt}, {colDesc{Kind: "decimal", Prec: 10, Scale: 2}, frame.KindDecimal},
-		{colDesc{Kind: "decimal", Prec: 30, Scale: 5}, frame.KindString}, {colDesc{Kind: "float"}, frame.KindFloat},
+		{colDesc{Kind: "decimal", Prec: 30, Scale: 5}, frame.KindDecimal}, {colDesc{Kind: "float"}, frame.KindFloat},
 		{colDesc{Kind: "timestamp"}, frame.KindTimestamp}, {colDesc{Kind: "datetime"}, frame.KindTimestamp},
 		{colDesc{Kind: "date"}, frame.KindDate}, {colDesc{Kind: "time"}, frame.KindString}, {colDesc{Kind: "json"}, frame.KindString},
 		{colDesc{Kind: "binary"}, frame.KindString}, {colDesc{Kind: "bit", Prec: 8}, frame.KindInt}, {colDesc{Kind: "year"}, frame.KindInt},

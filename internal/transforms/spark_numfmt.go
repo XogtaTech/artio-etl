@@ -245,7 +245,7 @@ func numberToDigits(v frame.Value) (n fmtNum, null bool, err error) {
 	case frame.KindInt:
 		return mkFmtNum(v.I < 0, strings.TrimPrefix(strings.TrimPrefix(strconv.FormatInt(v.I, 10), "-"), "+"), 0, 0), false, nil
 	case frame.KindDecimal:
-		s := strconv.FormatInt(v.I, 10)
+		s := v.Unscaled().String()
 		neg := strings.HasPrefix(s, "-")
 		return mkFmtNum(neg, strings.TrimPrefix(s, "-"), -int(v.Scale), int(v.Scale)), false, nil
 	case frame.KindFloat:
@@ -655,18 +655,15 @@ func toNumber(name string, lenient bool) Fn {
 			}
 			return frame.Value{}, err
 		}
-		if nf.nInt+nf.nFrac > decimal.MaxPrecision {
-			return frame.Value{}, fmt.Errorf("DECIMAL_PRECISION_EXCEEDS_ENGINE: %s needs decimal(%d,%d) and this engine's decimals hold %d digits",
-				name, nf.nInt+nf.nFrac, nf.nFrac, decimal.MaxPrecision)
-		}
-		unscaled, perr := strconv.ParseInt("0"+d+f, 10, 64)
-		if perr != nil {
+		p := int32(max(nf.nInt+nf.nFrac, 1))
+		unscaled, perr := decimal.ParseWide("0"+d+f, 0)
+		if perr != nil || !unscaled.FitsPrecision(p) {
 			return frame.Value{}, outOfRange(d+"."+f, nf.nInt+nf.nFrac, nf.nFrac)
 		}
 		if neg {
-			unscaled = -unscaled
+			unscaled = unscaled.Neg()
 		}
-		return frame.Decimal(unscaled, int32(nf.nFrac)), nil
+		return frame.DecimalOf(unscaled, int32(nf.nFrac), p), nil
 	}
 }
 

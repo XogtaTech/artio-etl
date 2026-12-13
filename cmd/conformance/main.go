@@ -176,8 +176,8 @@ func argLiteral(v any) any {
 	// case that handed this side 0.5 as an approximate would be comparing a
 	// decimal answer against a double one for no reason but the harness.
 	if scale, ok := decimalScale(n.String()); ok {
-		if unscaled, err := decimal.Parse(n.String(), scale); err == nil {
-			return frame.Decimal(unscaled, scale)
+		if unscaled, err := decimal.ParseWide(n.String(), scale); err == nil {
+			return frame.DecimalOf(unscaled, scale, decimal.PrecisionOf(unscaled, scale))
 		}
 	}
 	f, err := n.Float64()
@@ -198,8 +198,8 @@ func numberValue(n json.Number) frame.Value {
 		}
 	}
 	if scale, ok := decimalScale(text); ok {
-		if unscaled, err := decimal.Parse(text, scale); err == nil {
-			return frame.Decimal(unscaled, scale)
+		if unscaled, err := decimal.ParseWide(text, scale); err == nil {
+			return frame.DecimalOf(unscaled, scale, decimal.PrecisionOf(unscaled, scale))
 		}
 	}
 	f, err := n.Float64()

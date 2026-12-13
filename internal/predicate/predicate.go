@@ -51,7 +51,6 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 
-	"github.com/xogtatech/artio-etl/internal/decimal"
 	"github.com/xogtatech/artio-etl/internal/frame"
 	"github.com/xogtatech/artio-etl/internal/transforms"
 )
@@ -597,7 +596,8 @@ func (n *funcNode) value(row []frame.Value, index map[string]int) (frame.Value, 
 		(values[1].S == "double" || values[1].S == "float") {
 		// The registry's numeric functions refuse a decimal on purpose; a cast
 		// to a double is the deliberate way across, and is approximate by name.
-		values[0] = frame.Float(decimal.Float(values[0].I, values[0].Scale))
+		f, _ := values[0].AsApproximate()
+		values[0] = frame.Float(f)
 	}
 	call := transforms.Call{Fn: n.fn}
 	for _, v := range values[1:] {

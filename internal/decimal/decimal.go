@@ -12,11 +12,13 @@
 // multi-cloud claim: the same engine makes the same error in all three
 // clouds, so three matching answers look like corroboration and are not.
 //
-// The unscaled value is an int64, which holds 18 significant digits. That is
-// the limit, and it is enforced rather than exceeded quietly: DECIMAL(38,s),
-// which Iceberg permits, is refused at contract validation with a message
-// saying so. An operator who is told "this engine does 18 digits" can decide
-// what to do; one whose 19th digit silently changed cannot.
+// Two widths, one meaning. A decimal of up to 18 digits keeps its unscaled
+// value in an int64, which is what keeps the common case — money — as fast as
+// integer arithmetic: the functions in this file. A wider one, up to the 38
+// digits Spark, Parquet and Iceberg allow, keeps it in an Int128 (int128.go),
+// and its arithmetic follows Spark's result-type rules (spark.go). Neither is
+// ever rounded or wrapped silently: a result that does not fit its type is an
+// error, or a null where Spark's try_ forms answer one.
 package decimal
 
 import (
@@ -26,15 +28,23 @@ import (
 	"strings"
 )
 
-// MaxPrecision is the number of significant digits an int64 unscaled value
-// holds. 10^18 fits; 10^19 does not.
-const MaxPrecision = 18
+// MaxPrecision is the widest decimal this engine carries: 38 digits, as in
+// Spark, Parquet and Iceberg.
+const MaxPrecision = 38
 
-// ErrOverflow is returned when a result needs more than MaxPrecision digits.
+// NarrowPrecision is the number of significant digits an int64 unscaled value
+// holds: 10^18 fits, 10^19 does not. A decimal declared this narrow, or whose
+// value happens to be, takes the int64 path; the functions in this file work
+// on that path and refuse anything wider with ErrOverflow.
+const NarrowPrecision = 18
+
+// ErrOverflow is returned when a result does not fit the digits it is
+// allowed: 18 for the int64 functions in this file, the result type's
+// precision for the Spark arithmetic in spark.go.
 //
 // Returned rather than wrapped around silently: a sum of money that overflowed
 // is not a smaller number, it is an unanswered question.
-var ErrOverflow = errors.New("decimal: more than 18 significant digits")
+var ErrOverflow = errors.New("decimal: the result does not fit its precision")
 
 var pow10 = [...]int64{
 	1, 10, 100, 1000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000,
@@ -295,26 +305,23 @@ func Float(unscaled int64, scale int32) float64 {
 }
 
 func fits(v int64) bool {
-	return v > -pow10[MaxPrecision] && v < pow10[MaxPrecision]
+	return v > -pow10[NarrowPrecision] && v < pow10[NarrowPrecision]
 }
 
 // ParseType reads "decimal(11, 2)" or "numeric(9,2)" into precision and scale.
 //
-// A bare "decimal" is refused. Postgres allows an unconstrained numeric and
-// this engine cannot carry one: without a declared scale there is no exact
-// representation to choose, and picking one silently is how a column of
-// pennies quietly becomes a column of tenths.
+// A bare "decimal" is decimal(10,0), which is what Spark makes of it, and
+// "decimal(5)" is decimal(5,0). Up to 38 digits are carried exactly; a wider
+// declaration is refused, because there is no exact representation to give it.
 func ParseType(t string) (precision, scale int32, ok bool, err error) {
 	s := strings.ToLower(strings.TrimSpace(t))
 	name, rest, found := strings.Cut(s, "(")
 	name = strings.TrimSpace(name)
-	if name != "decimal" && name != "numeric" {
+	if name != "decimal" && name != "numeric" && name != "dec" {
 		return 0, 0, false, nil
 	}
 	if !found {
-		return 0, 0, true, fmt.Errorf(
-			"%s must declare precision and scale, as decimal(11,2): this engine "+
-				"carries exact decimals and cannot choose a scale for you", name)
+		return 10, 0, true, nil
 	}
 	args, closed := strings.CutSuffix(strings.TrimSpace(rest), ")")
 	if !closed {
@@ -334,8 +341,8 @@ func ParseType(t string) (precision, scale int32, ok bool, err error) {
 		return 0, 0, true, fmt.Errorf("%q: precision must be at least 1", t)
 	case precision > MaxPrecision:
 		return 0, 0, true, fmt.Errorf(
-			"%q: this engine carries %d significant digits exactly, in an int64. "+
-				"A wider decimal is refused rather than rounded", t, MaxPrecision)
+			"%q: decimal precision %d exceeds the maximum of %d. A wider decimal "+
+				"is refused rather than rounded", t, precision, MaxPrecision)
 	case scale < 0 || scale > precision:
 		return 0, 0, true, fmt.Errorf("%q: scale must be between 0 and the precision", t)
 	}

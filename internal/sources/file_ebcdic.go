@@ -780,7 +780,7 @@ func (p *ebcdicPlan) frameOf(rec arrow.RecordBatch) (*frame.Frame, error) {
 // scales differ, so the general conversion rescales instead.
 func fixedDecimal(dst *frame.Column, a *array.Decimal128, want frame.Field) bool {
 	dt := a.DataType().(*arrow.Decimal128Type)
-	if dt.Scale != want.Scale() || dt.Precision > decimal.MaxPrecision {
+	if dt.Scale != want.Scale() || dt.Precision > decimal.NarrowPrecision {
 		return false
 	}
 	vals := make([]int64, a.Len())

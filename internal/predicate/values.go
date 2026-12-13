@@ -22,6 +22,7 @@ package predicate
 // UNKNOWN rather than false: NOT over it must not resurrect the row.
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -164,7 +165,8 @@ func floatOf(v frame.Value) float64 {
 	case frame.KindInt:
 		return float64(v.I)
 	case frame.KindDecimal:
-		return decimal.Float(v.I, v.Scale)
+		f, _ := v.AsApproximate()
+		return f
 	case frame.KindBool:
 		if v.B {
 			return 1
@@ -203,11 +205,31 @@ func compareNumbers(a, b frame.Value) (int, bool) {
 	if b.Kind == frame.KindDecimal {
 		sb = b.Scale
 	}
+	if a.Hi != 0 || b.Hi != 0 || max(precBound(a)-sa, precBound(b)-sb)+max(sa, sb) > decimal.MaxPrecision {
+		// Wide: at Spark's comparison type (decimal.WiderType), which can
+		// give up places when the two need more than 38 digits together.
+		// Two narrow values whose wider type fits 38 digits never need it.
+		return decimal.CompareSpark(a.DecimalNumber(), b.DecimalNumber()), true
+	}
 	c, err := decimal.Compare(a.I, sa, b.I, sb)
 	if err != nil {
 		c = cmpBig(a.I, sa, b.I, sb)
 	}
 	return c, true
+}
+
+// precBound is at least the precision an exact operand takes part in a
+// comparison with: its own where it carries one, and otherwise the most an
+// int64 can be (a decimal of unknown precision that fits a word has at most
+// 19 digits; an integer is Spark's bigint, decimal(20,0)).
+func precBound(v frame.Value) int32 {
+	switch {
+	case v.Kind == frame.KindInt:
+		return 20
+	case v.Prec > 0:
+		return v.Prec
+	}
+	return 19
 }
 
 // numberOfString reads a string operand as the number it is compared with.
@@ -391,27 +413,23 @@ func compareTruth(a, b frame.Value, op string, af, bf *strForms) truth {
 // ---- literals ---------------------------------------------------------------
 
 // numberLiteral types a numeric literal the way Spark does: an integer that
-// fits is a bigint, a number with a point and no exponent is an exact decimal,
-// and anything else (an exponent, more than eighteen digits) is a double.
+// fits is a bigint, a number with a point and no exponent — or an integer too
+// large for a bigint — is an exact decimal of up to 38 digits, and anything
+// else (an exponent, more than 38 digits) is a double.
 func numberLiteral(text string) frame.Value {
 	text = strings.TrimSpace(text)
 	if i, err := strconv.ParseInt(text, 10, 64); err == nil {
 		return frame.Int(i)
 	}
 	if !strings.ContainsAny(text, "eE") {
-		neg := strings.HasPrefix(text, "-")
 		body := strings.TrimPrefix(strings.TrimPrefix(text, "-"), "+")
-		intPart, frac, hasPoint := strings.Cut(body, ".")
-		digits := intPart + frac
-		if (hasPoint || len(digits) > 0) && len(strings.TrimLeft(digits, "0")) <= decimal.MaxPrecision && len(digits) > 0 {
-			if u, err := strconv.ParseInt(digits, 10, 64); err == nil {
-				if neg {
-					u = -u
-				}
-				if hasPoint {
-					return frame.Decimal(u, int32(len(frac)))
-				}
-				return frame.Decimal(u, 0)
+		_, frac, _ := strings.Cut(body, ".")
+		scale := int32(len(frac))
+		if scale <= decimal.MaxPrecision && body != "" && body != "." {
+			if u, err := decimal.ParseWide(text, scale); err == nil {
+				// A literal's precision is its digit count, as Spark types it:
+				// 1.50 is decimal(3,2), 0.05 is decimal(2,2).
+				return frame.DecimalOf(u, scale, decimal.PrecisionOf(u, scale))
 			}
 		}
 	}
@@ -423,22 +441,14 @@ func numberLiteral(text string) frame.Value {
 
 // ---- arithmetic -------------------------------------------------------------
 
-// exactOperand is an integer or decimal as (unscaled, scale).
-func exactOperand(v frame.Value) (int64, int32, bool) {
-	switch v.Kind {
-	case frame.KindInt:
-		return v.I, 0, true
-	case frame.KindDecimal:
-		return v.I, v.Scale, true
-	}
-	return 0, 0, false
-}
-
 // arith applies + - * / % to two non-null values. Integers stay integers
 // (and a quotient is a double, as in Spark); integers and decimals in any mix
 // stay exact; a double or a string (read as a double) anywhere makes the
 // result a double. Division and remainder by zero, and integer overflow, are typed errors (Spark's ANSI mode raises on all three).
 func arith(op string, a, b frame.Value) (frame.Value, error) {
+	if v, ok := narrowDecimalArith(op, &a, &b); ok {
+		return v, nil
+	}
 	for _, v := range []frame.Value{a, b} {
 		if !isNumKind(v.Kind) && v.Kind != frame.KindString {
 			return frame.Value{}, fmt.Errorf(
@@ -516,51 +526,82 @@ func arith(op string, a, b frame.Value) (frame.Value, error) {
 			return frame.Int(a.I % b.I), nil
 		}
 	}
-	ua, sa, _ := exactOperand(a)
-	ub, sb, _ := exactOperand(b)
+	// Integers and decimals in any mix: Spark's decimal arithmetic, with its
+	// result types, one rounding and an overflow error.
+	var bop byte
 	switch op {
-	case "+", "-":
-		s := max(sa, sb)
-		x, err1 := decimal.Rescale(ua, sa, s)
-		y, err2 := decimal.Rescale(ub, sb, s)
-		if err1 != nil || err2 != nil {
-			return frame.Value{}, overflow(op, a, b)
-		}
-		var r int64
-		var err error
-		if op == "+" {
-			r, err = decimal.Add(x, y)
-		} else {
-			r, err = decimal.Sub(x, y)
-		}
-		if err != nil {
-			return frame.Value{}, overflow(op, a, b)
-		}
-		return frame.Decimal(r, s), nil
-	case "*":
-		r, err := decimal.Mul(ua, ub)
-		if err != nil || sa+sb > decimal.MaxPrecision {
-			return frame.Value{}, overflow(op, a, b)
-		}
-		return frame.Decimal(r, sa+sb), nil
-	case "%":
-		if ub == 0 {
+	case "+", "-", "*", "/", "%":
+		bop = op[0]
+	default:
+		return frame.Value{}, fmt.Errorf("UNSUPPORTED_FILTER: operator %q", op)
+	}
+	n, err := decimal.Arith(bop, a.DecimalNumber(), b.DecimalNumber())
+	if err != nil {
+		if errors.Is(err, decimal.ErrDivideByZero) {
 			return frame.Value{}, divideByZero(op, a, b)
 		}
-		s := max(sa, sb)
-		x, err1 := decimal.Rescale(ua, sa, s)
-		y, err2 := decimal.Rescale(ub, sb, s)
-		if err1 != nil || err2 != nil {
-			return frame.Value{}, overflow(op, a, b)
-		}
-		if y == -1 {
-			return frame.Decimal(0, s), nil
-		}
-		return frame.Decimal(x%y, s), nil
-	case "/":
-		return decimalQuotient(a, b, ua, sa, ub, sb)
+		return frame.Value{}, overflow(op, a, b, err)
 	}
-	return frame.Value{}, fmt.Errorf("UNSUPPORTED_FILTER: operator %q", op)
+	return frame.FromNumber(n), nil
+}
+
+// narrowDecimalArith is + - * of two decimal columns' cells of up to 18
+// digits at one scale, in a word: the shape money arithmetic takes in a
+// filter, answered without building the general operands. Its answer is the
+// one decimal.Arith gives — same type rules, same value — and it declines
+// anything else, including an int64 overflow, which the general path takes.
+func narrowDecimalArith(op string, a, b *frame.Value) (frame.Value, bool) {
+	if a.Null || b.Null || a.Kind != frame.KindDecimal || b.Kind != frame.KindDecimal ||
+		a.Hi != 0 || b.Hi != 0 || a.Scale != b.Scale ||
+		a.Prec < 1 || b.Prec < 1 || a.Prec > decimal.NarrowPrecision || b.Prec > decimal.NarrowPrecision {
+		return frame.Value{}, false
+	}
+	x, y := a.I, b.I
+	switch op {
+	case "+", "-":
+		if op == "-" {
+			if y == math.MinInt64 {
+				return frame.Value{}, false
+			}
+			y = -y
+		}
+		r := x + y
+		if (x >= 0) == (y >= 0) && (r >= 0) != (x >= 0) {
+			return frame.Value{}, false
+		}
+		// decimal.AddType at one scale: one more digit than the wider.
+		p := max(a.Prec, b.Prec) + 1
+		if p <= decimal.NarrowPrecision {
+			return frame.Value{}, false
+		}
+		return frame.Value{Kind: frame.KindDecimal, I: r, Scale: a.Scale, Prec: p}, true
+	case "*":
+		hi, lo := bits.Mul64(uint64(absInt(x)), uint64(absInt(y)))
+		if hi != 0 || lo > math.MaxInt64 || a.Scale+b.Scale > decimal.MaxPrecision {
+			return frame.Value{}, false
+		}
+		r := int64(lo)
+		if (x < 0) != (y < 0) {
+			r = -r
+		}
+		p := a.Prec + b.Prec + 1
+		if p <= decimal.NarrowPrecision {
+			return frame.Value{}, false
+		}
+		return frame.Value{Kind: frame.KindDecimal, I: r, Scale: a.Scale + b.Scale, Prec: p}, true
+	case "%":
+		if y == 0 {
+			return frame.Value{}, false // the general path raises DIVIDE_BY_ZERO
+		}
+		r := int64(0)
+		if y != -1 {
+			r = x % y // the dividend's sign, as Spark's
+		}
+		// decimal.RemType at one scale: the narrower integer part.
+		p := min(a.Prec, b.Prec)
+		return frame.Value{Kind: frame.KindDecimal, I: r, Scale: a.Scale, Prec: p}, true
+	}
+	return frame.Value{}, false
 }
 
 // absInt is |x| as the unsigned magnitude's int64 pattern; for MinInt64 the
@@ -587,56 +628,28 @@ func intOverflow(op string, a, b frame.Value) error {
 		"integer overflow in %s %s %s; Spark (ANSI) raises here too", a.String(), op, b.String())}
 }
 
-func overflow(op string, a, b frame.Value) error {
-	return fmt.Errorf(
-		"DECIMAL_OVERFLOW: %s %s %s needs more than %d significant digits; "+
-			"this engine carries decimals exactly or not at all",
-		a.String(), op, b.String(), decimal.MaxPrecision)
+func overflow(op string, a, b frame.Value, cause error) error {
+	detail := cause.Error()
+	if oe := (*decimal.OverflowError)(nil); errors.As(cause, &oe) {
+		detail = fmt.Sprintf("%s cannot be represented as Decimal(%d, %d)", oe.Value, oe.Precision, oe.Scale)
+	}
+	return &EvalError{Code: "NUMERIC_VALUE_OUT_OF_RANGE", Row: -1, Detail: fmt.Sprintf(
+		"%s %s %s: %s; Spark (ANSI) raises here too, use try_%s to answer NULL instead",
+		a.String(), op, b.String(), detail, arithName(op))}
 }
 
-// decimalQuotient divides exactly-typed operands. Spark gives a quotient the
-// scale max(6, s1 + p2 + 1); this follows it, then gives up scale, rounding
-// half up, only as far as the engine's eighteen digits require — which is what
-// Spark's own precision adjustment does at thirty-eight. A quotient that is
-// exact at fewer places (a total divided by 100) is therefore still exact.
-func decimalQuotient(a, b frame.Value, ua int64, sa int32, ub int64, sb int32) (frame.Value, error) {
-	if ub == 0 {
-		return frame.Value{}, divideByZero("/", a, b)
+func arithName(op string) string {
+	switch op {
+	case "+":
+		return "add"
+	case "-":
+		return "subtract"
+	case "*":
+		return "multiply"
+	case "/":
+		return "divide"
 	}
-	pb := int32(decimal.MaxPrecision)
-	if b.Kind == frame.KindInt {
-		pb = 20
-		if b.I >= math.MinInt32 && b.I <= math.MaxInt32 {
-			pb = 10
-		}
-	}
-	target := min(max(6, sa+pb+1), decimal.MaxPrecision)
-	for scale := target; scale >= 0; scale-- {
-		shift := scale - sa + sb
-		num, den := big.NewInt(ua), big.NewInt(ub)
-		if shift >= 0 {
-			num.Mul(num, pow10Big(shift))
-		} else {
-			den.Mul(den, pow10Big(-shift))
-		}
-		q, r := new(big.Int).QuoRem(num, den, new(big.Int))
-		twice := new(big.Int).Abs(r)
-		twice.Lsh(twice, 1)
-		if twice.Cmp(new(big.Int).Abs(den)) >= 0 {
-			if num.Sign()*den.Sign() < 0 {
-				q.Sub(q, big.NewInt(1))
-			} else {
-				q.Add(q, big.NewInt(1))
-			}
-		}
-		if q.IsInt64() {
-			u := q.Int64()
-			if u > -1_000_000_000_000_000_000 && u < 1_000_000_000_000_000_000 {
-				return frame.Decimal(u, scale), nil
-			}
-		}
-	}
-	return frame.Value{}, overflow("/", a, b)
+	return "mod"
 }
 
 func negateValue(v frame.Value) (frame.Value, error) {
@@ -650,7 +663,7 @@ func negateValue(v frame.Value) (frame.Value, error) {
 	case frame.KindFloat:
 		return frame.Float(-v.F), nil
 	case frame.KindDecimal:
-		return frame.Decimal(-v.I, v.Scale), nil
+		return frame.DecimalOf(v.Unscaled().Neg(), v.Scale, v.Prec), nil
 	case frame.KindString:
 		f, ok := parseFloatText(v.S)
 		if !ok {

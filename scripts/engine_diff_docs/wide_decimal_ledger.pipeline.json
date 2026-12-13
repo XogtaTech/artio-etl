@@ -1,0 +1,77 @@
+{
+  "version": "1.4",
+  "pipeline": {
+    "name": "wide_decimal_ledger",
+    "description": "decimal(38,10) amounts through Spark's arithmetic result types, casts and rounding, then grouped: sum is decimal(38,10), avg decimal(38,14)",
+    "blocks": [
+      {
+        "name": "df_ledger",
+        "source": {"kind": "iceberg", "catalog": "lake", "table": "ex.df_ledger"},
+        "columns": [
+          {"name": "entry_id", "type": "bigint", "keep": true},
+          {"name": "region_cd", "type": "string", "keep": true},
+          {"name": "amount", "type": "decimal(38,10)", "keep": true},
+          {"name": "rate", "type": "decimal(12,4)", "keep": true},
+          {"name": "qty", "type": "decimal(10,2)", "keep": true},
+          {"name": "amount", "type": "decimal(38,10)", "keep": true, "alias": "amount_x_rate",
+           "transform": {"fn": "try_multiply", "args": [{"kind": "column", "value": "rate"}]}},
+          {"name": "amount", "type": "decimal(38,10)", "keep": true, "alias": "amount_plus_qty",
+           "transform": {"fn": "try_add", "args": [{"kind": "column", "value": "qty"}]}},
+          {"name": "amount", "type": "decimal(38,10)", "keep": true, "alias": "amount_less_qty",
+           "transform": {"fn": "try_subtract", "args": [{"kind": "column", "value": "qty"}]}},
+          {"name": "amount", "type": "decimal(38,10)", "keep": true, "alias": "amount_mod_rate",
+           "transform": {"fn": "try_mod", "args": [{"kind": "column", "value": "rate"}]}},
+          {"name": "amount", "type": "decimal(38,10)", "keep": true, "alias": "amount_div_rate",
+           "transform": {"fn": "try_divide", "args": [{"kind": "column", "value": "rate"}]}},
+          {"name": "amount", "type": "decimal(38,10)", "keep": true, "alias": "amount_round2",
+           "transform": {"fn": "round", "args": [{"kind": "literal", "value": 2}]}},
+          {"name": "amount", "type": "decimal(38,10)", "keep": true, "alias": "amount_bround_neg3",
+           "transform": {"fn": "bround", "args": [{"kind": "literal", "value": -3}]}},
+          {"name": "amount", "type": "decimal(38,10)", "keep": true, "alias": "amount_as_30_2",
+           "transform": {"fn": "cast", "args": [{"kind": "literal", "value": "decimal(30,2)"}]}},
+          {"name": "amount", "type": "decimal(38,10)", "keep": true, "alias": "amount_abs",
+           "transform": {"fn": "abs"}},
+          {"name": "amount", "type": "decimal(38,10)", "keep": true, "alias": "amount_text",
+           "transform": {"fn": "cast", "args": [{"kind": "literal", "value": "string"}]}},
+          {"name": "qty", "type": "decimal(10,2)", "keep": true, "alias": "qty_wide",
+           "transform": {"fn": "cast", "args": [{"kind": "literal", "value": "decimal(38,20)"}]}}
+        ],
+        "filters": ["amount > -100000000000000000000000.5 AND qty IS NOT NULL"]
+      },
+      {
+        "name": "df_regions",
+        "source": {"kind": "iceberg", "catalog": "lake", "table": "ex.df_regions"},
+        "columns": [
+          {"name": "region_cd", "type": "string", "keep": true},
+          {"name": "region_name", "type": "string", "keep": true}
+        ]
+      }
+    ],
+    "joins": [
+      {
+        "name": "df_by_region",
+        "left": "df_ledger",
+        "right": "df_regions",
+        "type": "inner",
+        "using": ["region_cd"],
+        "groupBy": ["region_cd"],
+        "aggregates": [
+          {"column": "amount", "fn": "sum", "alias": "amount_total"},
+          {"column": "amount", "fn": "avg", "alias": "amount_mean"},
+          {"column": "amount", "fn": "min", "alias": "amount_min"},
+          {"column": "amount", "fn": "max", "alias": "amount_max"},
+          {"column": "amount_x_rate", "fn": "sum", "alias": "weighted_total"},
+          {"column": "qty", "fn": "sum", "alias": "qty_total"},
+          {"column": "qty", "fn": "avg", "alias": "qty_mean"},
+          {"column": "entry_id", "fn": "count", "alias": "entries"}
+        ]
+      }
+    ],
+    "targets": [
+      {"block": "df_ledger", "format": "iceberg", "catalog": "out", "table": "gold.ledger_wide",
+       "load": {"mode": "overwrite", "strategy": "table"}},
+      {"block": "df_by_region", "format": "iceberg", "catalog": "out", "table": "gold.ledger_by_region",
+       "load": {"mode": "overwrite", "strategy": "table"}}
+    ]
+  }
+}

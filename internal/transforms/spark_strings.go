@@ -500,11 +500,11 @@ func roundedPlain(o frame.Value, d int) (string, error) {
 		}
 		return s, nil
 	case frame.KindDecimal:
-		u, err := decimal.Round(o.I, o.Scale, int32(d), decimal.HalfEven)
+		u, err := decimal.RoundWide(o.Unscaled(), o.Scale, int32(d), decimal.HalfEven)
 		if err != nil {
 			return "", err
 		}
-		return decimal.Format(u, int32(d)), nil
+		return decimal.FormatWide(u, int32(d)), nil
 	}
 	x, ok := o.AsApproximate()
 	if !ok {

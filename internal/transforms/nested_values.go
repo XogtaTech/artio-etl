@@ -26,6 +26,9 @@ func fieldOfValue(name string, v frame.Value) frame.Field {
 	case frame.KindDecimal:
 		scale := v.Scale
 		prec := int32(decimal.MaxPrecision)
+		if v.Prec >= scale && v.Prec > 0 {
+			prec = v.Prec
+		}
 		if scale > prec {
 			scale = prec
 		}
@@ -402,19 +405,20 @@ func widenMapSide(vals []frame.Value) ([]frame.Value, error) {
 		}
 		switch {
 		case hasFloat && v.Kind == frame.KindDecimal:
-			out[i] = frame.Float(decimal.Float(v.I, v.Scale))
+			f, _ := v.AsApproximate()
+			out[i] = frame.Float(f)
 		case v.Kind == frame.KindInt && hasInt && !hasFloat:
-			u, err := decimal.Rescale(v.I, 0, scale)
+			u, err := decimal.RescaleWide(decimal.I128(v.I), 0, scale)
 			if err != nil {
 				return nil, fmt.Errorf("ARITHMETIC_OVERFLOW: %d does not fit decimal scale %d", v.I, scale)
 			}
-			out[i] = frame.Decimal(u, scale)
+			out[i] = frame.DecimalOf(u, scale, 0)
 		case v.Kind == frame.KindDecimal && v.Scale != scale && !hasFloat:
-			u, err := decimal.Rescale(v.I, v.Scale, scale)
+			u, err := decimal.RescaleWide(v.Unscaled(), v.Scale, scale)
 			if err != nil {
 				return nil, fmt.Errorf("ARITHMETIC_OVERFLOW: decimal rescale overflow")
 			}
-			out[i] = frame.Decimal(u, scale)
+			out[i] = frame.DecimalOf(u, scale, 0)
 		}
 	}
 	return out, nil

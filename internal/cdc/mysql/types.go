@@ -22,7 +22,8 @@ import (
 //	                                              a value above 2^63-1 is REFUSED (CDC_VALUE_OUT_OF_RANGE)
 //	                                              rather than wrapped; declare the column string or
 //	                                              double to carry it
-//	DECIMAL(p<=18,s)                     decimal(p,s), exact; wider than 18 digits is a string (every digit kept)
+//	DECIMAL(p<=38,s)                     decimal(p,s), exact (MySQL's DECIMAL stops at 65 digits;
+//	                                              wider than 38 is a string, every digit kept)
 //	FLOAT, DOUBLE                        double (a FLOAT is widened exactly)
 //	DATE                                 date            ('0000-00-00' is null)
 //	DATETIME, TIMESTAMP                  timestamp       (see below; zero dates are null)
@@ -565,13 +566,13 @@ func coerce(v any, f frame.Field, d colDesc, table string) (frame.Value, error) 
 	case frame.KindDecimal:
 		switch x := v.(type) {
 		case string:
-			if u, err := decimal.Parse(x, f.Scale()); err == nil {
-				return frame.Decimal(u, f.Scale()), nil
+			if u, err := decimal.ParseWide(x, f.Scale()); err == nil {
+				return frame.DecimalOf(u, f.Scale(), 0), nil
 			}
 			return frame.NullOf(f.Kind), nil
 		case int64:
-			if u, err := decimal.Rescale(x, 0, f.Scale()); err == nil {
-				return frame.Decimal(u, f.Scale()), nil
+			if u, err := decimal.RescaleWide(decimal.I128(x), 0, f.Scale()); err == nil {
+				return frame.DecimalOf(u, f.Scale(), 0), nil
 			}
 			return frame.NullOf(f.Kind), nil
 		}

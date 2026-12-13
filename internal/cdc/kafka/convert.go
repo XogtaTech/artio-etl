@@ -97,13 +97,13 @@ func verr(format string, a ...any) error { return &valueError{fmt.Sprintf(format
 
 // bytesToUnscaled reads a Connect Decimal's two's-complement big-endian
 // unscaled value from its base64 form.
-func bytesToUnscaled(b64 string) (int64, error) {
+func bytesToUnscaled(b64 string) (decimal.Int128, error) {
 	raw, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
-		return 0, verr("a decimal's bytes are not base64: %v", err)
+		return decimal.Int128{}, verr("a decimal's bytes are not base64: %v", err)
 	}
 	if len(raw) == 0 {
-		return 0, nil
+		return decimal.Int128{}, nil
 	}
 	if len(raw) <= 8 {
 		// The common case, without allocating a big.Int: sign-extend.
@@ -114,26 +114,27 @@ func bytesToUnscaled(b64 string) (int64, error) {
 		for _, c := range raw {
 			u = u<<8 | uint64(c)
 		}
-		return int64(u), nil
+		return decimal.I128(int64(u)), nil
 	}
 	n := new(big.Int).SetBytes(raw)
 	if raw[0]&0x80 != 0 {
 		n.Sub(n, new(big.Int).Lsh(big.NewInt(1), uint(8*len(raw))))
 	}
-	if !n.IsInt64() {
-		return 0, verr("a decimal of more than 18 digits does not fit this engine's exact decimal")
+	u, ok := decimal.FromBig(n)
+	if !ok || !u.FitsPrecision(decimal.MaxPrecision) {
+		return decimal.Int128{}, verr("a decimal of more than 38 digits does not fit an exact decimal")
 	}
-	return n.Int64(), nil
+	return u, nil
 }
 
 // decimalOf reads raw as a Connect Decimal or a VariableScaleDecimal, when it
 // is one: a base64 string under a Decimal schema, or the struct
 // {"scale":s,"value":"base64"}.
-func decimalOf(raw any, ci colInfo) (unscaled int64, scale int32, ok bool, err error) {
+func decimalOf(raw any, ci colInfo) (unscaled decimal.Int128, scale int32, ok bool, err error) {
 	switch t := raw.(type) {
 	case string:
 		if ci.logical != ltDecimal {
-			return 0, 0, false, nil
+			return decimal.Int128{}, 0, false, nil
 		}
 		u, err := bytesToUnscaled(t)
 		return u, ci.scale, true, err
@@ -141,16 +142,16 @@ func decimalOf(raw any, ci colInfo) (unscaled int64, scale int32, ok bool, err e
 		v, hasV := t["value"].(string)
 		sc, hasS := t["scale"].(json.Number)
 		if !hasV || !hasS {
-			return 0, 0, false, nil
+			return decimal.Int128{}, 0, false, nil
 		}
 		s, perr := strconv.ParseInt(string(sc), 10, 32)
 		if perr != nil {
-			return 0, 0, true, verr("a variable-scale decimal's scale %q is not an integer", sc)
+			return decimal.Int128{}, 0, true, verr("a variable-scale decimal's scale %q is not an integer", sc)
 		}
 		u, err := bytesToUnscaled(v)
 		return u, int32(s), true, err
 	}
-	return 0, 0, false, nil
+	return decimal.Int128{}, 0, false, nil
 }
 
 func number(raw any) (json.Number, bool) {
@@ -186,11 +187,14 @@ func toValue(raw any, f frame.Field, ci colInfo) (frame.Value, error) {
 			if err != nil {
 				return frame.Value{}, err
 			}
-			r, err := decimal.Rescale(u, s, 0)
+			r, err := decimal.RescaleWide(u, s, 0)
 			if err != nil {
 				return frame.Value{}, verr("%v", err)
 			}
-			return frame.Int(r), nil
+			if !r.IsInt64() {
+				return frame.Value{}, verr("%s does not fit a bigint", decimal.FormatWide(u, s))
+			}
+			return frame.Int(r.Int64()), nil
 		}
 		switch t := raw.(type) {
 		case json.Number:
@@ -208,7 +212,7 @@ func toValue(raw any, f frame.Field, ci colInfo) (frame.Value, error) {
 			if err != nil {
 				return frame.Value{}, err
 			}
-			return frame.Float(decimal.Float(u, s)), nil
+			return frame.Float(decimal.FloatWide(u, s)), nil
 		}
 		switch t := raw.(type) {
 		case json.Number:
@@ -248,11 +252,11 @@ func toValue(raw any, f frame.Field, ci colInfo) (frame.Value, error) {
 			if err != nil {
 				return frame.Value{}, err
 			}
-			r, err := decimal.Rescale(u, s, f.Scale())
+			r, err := decimal.RescaleWide(u, s, f.Scale())
 			if err != nil {
 				return frame.Value{}, verr("%v", err)
 			}
-			return frame.Decimal(r, f.Scale()), nil
+			return frame.DecimalOf(r, f.Scale(), 0), nil
 		}
 		var text string
 		switch t := raw.(type) {
@@ -263,11 +267,11 @@ func toValue(raw any, f frame.Field, ci colInfo) (frame.Value, error) {
 		default:
 			return frame.Value{}, verr("%v is not a decimal", raw)
 		}
-		u, err := decimal.Parse(text, f.Scale())
+		u, err := decimal.ParseWide(text, f.Scale())
 		if err != nil {
 			return frame.Value{}, verr("%v", err)
 		}
-		return frame.Decimal(u, f.Scale()), nil
+		return frame.DecimalOf(u, f.Scale(), 0), nil
 	case frame.KindDate, frame.KindTimestamp:
 		return toTemporal(raw, f, ci)
 	}
@@ -279,7 +283,7 @@ func toString(raw any, ci colInfo) (frame.Value, error) {
 		if err != nil {
 			return frame.Value{}, err
 		}
-		return frame.Str(decimal.Format(u, s)), nil
+		return frame.Str(decimal.FormatWide(u, s)), nil
 	}
 	switch t := raw.(type) {
 	case string:

@@ -63,7 +63,7 @@ func Canonical(v frame.Value) string {
 		// Exact, and rendered at its own scale: decimal(10,2) holding 1.50 is
 		// not decimal(10,1) holding 1.5, and a harness that cannot tell them
 		// apart cannot check the scale arithmetic either.
-		return decimal.Format(v.I, v.Scale)
+		return decimal.FormatWide(v.Unscaled(), v.Scale)
 
 	case frame.KindFloat:
 		switch {

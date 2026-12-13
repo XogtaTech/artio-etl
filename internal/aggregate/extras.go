@@ -319,13 +319,14 @@ func (a *accumulator) covResult(fn string) frame.Value {
 // does), and DIVIDE_BY_ZERO when corr meets a column with no spread.
 func (a *accumulator) failure(s Spec) error {
 	switch s.Fn {
-	case "sum":
-		if a.iover || (a.dec && a.decLost) {
+	case "sum", "avg":
+		if s.Fn == "sum" && a.iover {
 			return overflowError(s.Fn, s.Column)
 		}
-	case "avg":
-		if a.dec && a.decLost {
-			return overflowError(s.Fn, s.Column)
+		if a.dec && a.n > 0 {
+			if _, ok := a.decimalAnswer(s.Fn); !ok {
+				return overflowError(s.Fn, s.Column)
+			}
 		}
 	case "corr":
 		if a.cn >= 2 && a.cxm*a.cym == 0 {

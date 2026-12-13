@@ -17,7 +17,6 @@ import (
 	"context"
 	"fmt"
 	"iter"
-	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -164,7 +163,7 @@ func openIceberg(src contract.Source, cols []contract.Column, cats Catalogs, opt
 		if k == frame.KindDecimal && precision > decimal.MaxPrecision {
 			return nil, fmt.Errorf(
 				"column %q is decimal(%d,%d): this engine carries %d significant "+
-					"digits exactly, and will not read a wider one as a float",
+					"digits exactly, as Spark and Iceberg do, and will not read a wider one as a float",
 				f.Name, precision, scale, decimal.MaxPrecision)
 		}
 		if k == frame.KindDecimal {
@@ -307,14 +306,20 @@ func valueFromArrow(col arrow.Array, i int, want frame.Field) frame.Value {
 	case *array.Decimal128:
 		dt := a.DataType().(*arrow.Decimal128Type)
 		if k == frame.KindDecimal {
-			return decimalAt(a.Value(i).BigInt(), dt.Scale, want.Scale())
+			// Arrow's 128 bits are the engine's: no big.Int on the way.
+			n := a.Value(i)
+			return decimalAt(decimal.Int128{Hi: n.HighBits(), Lo: n.LowBits()}, dt.Scale, want.Scale())
 		}
 		// The column was declared double, so the operator asked for a float.
 		return frame.Float(a.Value(i).ToFloat64(dt.Scale))
 	case *array.Decimal256:
 		dt := a.DataType().(*arrow.Decimal256Type)
 		if k == frame.KindDecimal {
-			return decimalAt(a.Value(i).BigInt(), dt.Scale, want.Scale())
+			u, ok := decimal.FromBig(a.Value(i).BigInt())
+			if !ok || !u.FitsPrecision(decimal.MaxPrecision) {
+				return frame.NullOf(frame.KindDecimal)
+			}
+			return decimalAt(u, dt.Scale, want.Scale())
 		}
 
 		return frame.Float(a.Value(i).ToFloat64(dt.Scale))
@@ -458,6 +463,12 @@ func fieldsFromArrowSchema(schema *arrow.Schema) []frame.Field {
 		kind := kindFromArrow(f.Type)
 		if kind == frame.KindDecimal {
 			precision, scale := arrowDecimalType(f.Type)
+			if precision > decimal.MaxPrecision {
+				// A Decimal256 past 38 digits has no exact form here; its
+				// text keeps every digit.
+				fields[i] = frame.Field{Name: f.Name, Kind: frame.KindString}
+				continue
+			}
 			fields[i] = frame.DecimalField(f.Name, precision, scale)
 
 			continue
@@ -512,22 +523,6 @@ func arrowDecimalType(t arrow.DataType) (int32, int32) {
 	return 0, 0
 }
 
-// decimalFromBig narrows Arrow's 128- or 256-bit unscaled integer to the
-// int64 this engine carries.
-//
-// A value too wide is a null rather than a truncation. It should not arrive —
-// the schema is checked when the read opens and a wider decimal is refused
-// there — but a table whose declared precision understates its data would
-// otherwise silently produce a wrong number, which is the failure this whole
-// type exists to prevent.
-func decimalFromBig(unscaled *big.Int, scale int32) frame.Value {
-	if !unscaled.IsInt64() {
-		return frame.NullOf(frame.KindDecimal)
-	}
-
-	return frame.Decimal(unscaled.Int64(), scale)
-}
-
 // decimalAt reads a stored value at the scale the column was declared with.
 //
 // The two are usually the same and were assumed to be: the declared scale was
@@ -536,15 +531,14 @@ func decimalFromBig(unscaled *big.Int, scale int32) frame.Value {
 // scale 4 — 1.2345, a hundredth of the real figure. Rescaling is exact or it
 // is a null; there is no rounding here, because a declaration that cannot hold
 // the data is a contract error rather than a rounding instruction.
-func decimalAt(unscaled *big.Int, stored, declared int32) frame.Value {
-	v := decimalFromBig(unscaled, stored)
-	if v.Null || declared == stored {
-		return v
+func decimalAt(unscaled decimal.Int128, stored, declared int32) frame.Value {
+	if declared == stored {
+		return frame.DecimalOf(unscaled, stored, 0)
 	}
-	moved, err := decimal.Rescale(v.I, stored, declared)
+	moved, err := decimal.RescaleWide(unscaled, stored, declared)
 	if err != nil {
 		return frame.NullOf(frame.KindDecimal)
 	}
 
-	return frame.Decimal(moved, declared)
+	return frame.DecimalOf(moved, declared, 0)
 }

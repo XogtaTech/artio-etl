@@ -8,7 +8,7 @@ number.
 140. The Go registry holds **312** scalar functions: the 282, plus 30 that
 Spark 4.2's catalog does not list under those names (`mod`, `now`, `sha256`,
 `shiftleft`, `uuid` and their kin). **254 of the 312 are conformance-tested**
-against answers Spark 4.2.0 produced (`testdata/conformance/cases.json`, 1,995
+against answers Spark 4.2.0 produced (`testdata/conformance/cases.json`, 2,092
 cases); 235 of those 254 are among the 282. The other 58 have unit tests only.
 (This line once said every implemented function was differentially verified.
 They are not: 47 of the 282 have no conformance case.) Window functions are counted
@@ -177,10 +177,10 @@ The harness compares scalar results for literal inputs. It does not yet cover:
   decimal behaviour *against Spark* — the harness feeds literals through scalar
   transforms, and arithmetic transforms on a decimal are refused rather than
   computed, so there is nothing yet to compare. *(Superseded: the arithmetic
-  and rounding functions now compute exactly on decimals, within 18 digits,
-  and the conformance cases include decimal operands. See
-  `docs/SPARK-DIFFERENCES.md`.)* See "What decimal covers" in
-  the README.
+  and rounding functions now compute exactly on decimals, up to 38 digits
+  with Spark's result types since 2026-12-13, and 97 conformance cases are
+  decimal(19..38). See `docs/design/decimal38.md` and
+  `docs/SPARK-DIFFERENCES.md`.)*
 - **The 41 aggregates** — covered by `internal/aggregate` and swept separately
   in §8, not by this harness.
 - **Window functions** — 16 of them, not by this harness, because a window
@@ -324,6 +324,9 @@ one, so this is evidence of a faithful port and not merely of a valid sketch.
 41 aggregates now (`aggregate.Supported`). The sweep grew to 61 cases against
 live Spark 4.2.0 (ANSI on): **48 agree, 0 differ**, and 13 more are queries
 Spark accepts that this engine refuses on purpose, each with a typed error.
+(2026-12-13: 66 cases, **53 agree, 0 differ**, the five new ones decimal sums,
+averages, minima and maxima over decimal(38,10), decimal(18,2) totals past an
+int64, and the overflow of sum past decimal(38,0).)
 
 **New names**: `any_value` (optional `ignoreNulls`), `max_by`, `min_by`,
 `count_if`, `array_agg` (= `collect_list`), `listagg` and `string_agg`,

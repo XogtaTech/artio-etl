@@ -1,6 +1,7 @@
 package aggregate
 
 import (
+	"github.com/xogtatech/artio-etl/internal/decimal"
 	"testing"
 
 	"github.com/xogtatech/artio-etl/internal/frame"
@@ -47,16 +48,40 @@ func TestMixedScalesLiftRatherThanTruncate(t *testing.T) {
 	}
 }
 
-// A total past eighteen digits has no exact answer, and a wrapped one would be
-// a smaller number reported as the truth. Null is the honest reading.
+// A total past its type has no exact answer, and a wrapped one would be a
+// smaller number reported as the truth. Null is the honest reading (and plain
+// sum raises; see failure).
 func TestATotalThatOverflowsIsNullNotWrapped(t *testing.T) {
+	nines, _ := decimal.Sub128(decimal.Pow10(38), decimal.I128(1))
 	a := &accumulator{fn: "sum"}
-	a.add(frame.Decimal(999_999_999_999_999_999, 2))
-	a.add(frame.Decimal(999_999_999_999_999_999, 2))
+	a.add(frame.DecimalOf(nines, 2, 38))
+	a.add(frame.DecimalOf(nines, 2, 38))
 
 	got := a.result(Spec{Fn: "sum"}, frame.KindDecimal)
 	if !got.Null {
 		t.Fatalf("an overflowed total must be null, got %s", got.String())
+	}
+	if err := a.failure(Spec{Fn: "sum", Column: "amount"}); err == nil {
+		t.Fatal("plain sum past its type must raise, as Spark does under ANSI")
+	}
+}
+
+// Eighteen digits is no longer the edge. Spark sums decimal(18,2) as
+// decimal(28,2), and so does this: two totals past an int64 are exact.
+func TestATotalPastEighteenDigitsIsExact(t *testing.T) {
+	a := &accumulator{fn: "sum"}
+	a.add(frame.Value{Kind: frame.KindDecimal, I: 999_999_999_999_999_999, Scale: 2, Prec: 18})
+	a.add(frame.Value{Kind: frame.KindDecimal, I: 999_999_999_999_999_999, Scale: 2, Prec: 18})
+
+	got := a.result(Spec{Fn: "sum"}, frame.KindDecimal)
+	if got.Null || got.String() != "19999999999999999.98" || got.Prec != 28 {
+		t.Fatalf("sum = %s (precision %d), want 19999999999999999.98 as decimal(28,2)", got.String(), got.Prec)
+	}
+	b := &accumulator{fn: "avg"}
+	b.add(frame.Value{Kind: frame.KindDecimal, I: 999_999_999_999_999_999, Scale: 2, Prec: 18})
+	b.add(frame.Value{Kind: frame.KindDecimal, I: 999_999_999_999_999_998, Scale: 2, Prec: 18})
+	if got := b.result(Spec{Fn: "avg"}, frame.KindDecimal); got.String() != "9999999999999999.985000" || got.Prec != 22 {
+		t.Fatalf("avg = %s (precision %d), want 9999999999999999.985000 as decimal(22,6)", got.String(), got.Prec)
 	}
 }
 

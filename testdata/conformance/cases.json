@@ -31,6 +31,14 @@
   "args": []
  },
  {
+  "fn": "abs",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "-12345678901234567890.0123456789"
+  },
+  "args": []
+ },
+ {
   "fn": "acos",
   "owner": 0.5,
   "args": []
@@ -1900,6 +1908,22 @@
   "args": []
  },
  {
+  "fn": "bigint",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "12345678901234567890123"
+  },
+  "args": []
+ },
+ {
+  "fn": "bigint",
+  "owner": {
+   "cast": "decimal(25,3)",
+   "value": "-12345678901234.999"
+  },
+  "args": []
+ },
+ {
   "fn": "bin",
   "owner": 5,
   "args": []
@@ -2145,6 +2169,26 @@
   ]
  },
  {
+  "fn": "bround",
+  "owner": {
+   "cast": "decimal(30,2)",
+   "value": "123456789012345678901234567.25"
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "bround",
+  "owner": {
+   "cast": "decimal(30,2)",
+   "value": "123456789012345678901234567.35"
+  },
+  "args": [
+   1
+  ]
+ },
+ {
   "fn": "btrim",
   "owner": "xxabcxx",
   "args": [
@@ -2309,6 +2353,224 @@
   "sql": "CAST({0} AS STRING)"
  },
  {
+  "fn": "cast",
+  "owner": "12345678901234567890.0123456789",
+  "args": [
+   "decimal(38,10)"
+  ],
+  "sql": "CAST({0} AS DECIMAL(38,10))"
+ },
+ {
+  "fn": "cast",
+  "owner": "12345678901234567890.0123456789",
+  "args": [
+   "decimal(30,2)"
+  ],
+  "sql": "CAST({0} AS DECIMAL(30,2))"
+ },
+ {
+  "fn": "cast",
+  "owner": "123456789012345678901234567890",
+  "args": [
+   "decimal(20,2)"
+  ],
+  "sql": "CAST({0} AS DECIMAL(20,2))"
+ },
+ {
+  "fn": "cast",
+  "owner": "99999999999999999999999999999999999999",
+  "args": [
+   "decimal(38,0)"
+  ],
+  "sql": "CAST({0} AS DECIMAL(38,0))"
+ },
+ {
+  "fn": "cast",
+  "owner": "100000000000000000000000000000000000000",
+  "args": [
+   "decimal(38,0)"
+  ],
+  "sql": "CAST({0} AS DECIMAL(38,0))"
+ },
+ {
+  "fn": "cast",
+  "owner": "-0.12345678901234567890123456789012345678",
+  "args": [
+   "decimal(38,38)"
+  ],
+  "sql": "CAST({0} AS DECIMAL(38,38))"
+ },
+ {
+  "fn": "cast",
+  "owner": "123.456",
+  "args": [
+   "decimal"
+  ],
+  "sql": "CAST({0} AS DECIMAL)"
+ },
+ {
+  "fn": "cast",
+  "owner": "123.5",
+  "args": [
+   "decimal"
+  ],
+  "sql": "CAST({0} AS DECIMAL)"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567.8950000000"
+  },
+  "args": [
+   "decimal(20,2)"
+  ],
+  "sql": "CAST({0} AS DECIMAL(20,2))"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "-12345678901234567.8950000000"
+  },
+  "args": [
+   "decimal(20,2)"
+  ],
+  "sql": "CAST({0} AS DECIMAL(20,2))"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   "decimal(18,2)"
+  ],
+  "sql": "CAST({0} AS DECIMAL(18,2))"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "decimal(30,2)",
+   "value": "-98765432109876543210.98"
+  },
+  "args": [
+   "bigint"
+  ],
+  "sql": "CAST({0} AS BIGINT)"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "decimal(30,2)",
+   "value": "922337203685477580.79"
+  },
+  "args": [
+   "bigint"
+  ],
+  "sql": "CAST({0} AS BIGINT)"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "decimal(30,2)",
+   "value": "-2147483648.99"
+  },
+  "args": [
+   "int"
+  ],
+  "sql": "CAST({0} AS INT)"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   "double"
+  ],
+  "sql": "CAST({0} AS DOUBLE)"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   "string"
+  ],
+  "sql": "CAST({0} AS STRING)"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "decimal(38,2)",
+   "value": "0.00"
+  },
+  "args": [
+   "boolean"
+  ],
+  "sql": "CAST({0} AS BOOLEAN)"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "decimal(38,2)",
+   "value": "-0.01"
+  },
+  "args": [
+   "boolean"
+  ],
+  "sql": "CAST({0} AS BOOLEAN)"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "bigint",
+   "value": -9223372036854775808
+  },
+  "args": [
+   "decimal(38,10)"
+  ],
+  "sql": "CAST({0} AS DECIMAL(38,10))"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "double",
+   "value": 1.5e+20
+  },
+  "args": [
+   "decimal(38,4)"
+  ],
+  "sql": "CAST({0} AS DECIMAL(38,4))"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "double",
+   "value": 1e+40
+  },
+  "args": [
+   "decimal(38,0)"
+  ],
+  "sql": "CAST({0} AS DECIMAL(38,0))"
+ },
+ {
+  "fn": "cast",
+  "owner": {
+   "cast": "decimal(18,2)",
+   "value": "9999999999999999.99"
+  },
+  "args": [
+   "decimal(38,20)"
+  ],
+  "sql": "CAST({0} AS DECIMAL(38,20))"
+ },
+ {
   "fn": "cbrt",
   "owner": 27,
   "args": []
@@ -2362,6 +2624,24 @@
   "fn": "ceil",
   "owner": 5,
   "args": []
+ },
+ {
+  "fn": "ceil",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": []
+ },
+ {
+  "fn": "ceil",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "-12345678901234567890.0123456789"
+  },
+  "args": [
+   2
+  ]
  },
  {
   "fn": "ceiling",
@@ -3828,6 +4108,16 @@
   "args": []
  },
  {
+  "fn": "decimal",
+  "owner": "12345678901234567890.0123456789",
+  "args": []
+ },
+ {
+  "fn": "decimal",
+  "owner": "1234567890.4",
+  "args": []
+ },
+ {
   "fn": "decode",
   "owner": "hello",
   "args": [
@@ -3940,6 +4230,20 @@
   "sql": "{0} div {1}"
  },
  {
+  "fn": "div",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "12345678901234567890123"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,0)",
+    "value": "1000000"
+   }
+  ],
+  "sql": "{0} div {1}"
+ },
+ {
   "fn": "double",
   "owner": "4.5",
   "args": []
@@ -3982,6 +4286,22 @@
  {
   "fn": "double",
   "owner": 1.25,
+  "args": []
+ },
+ {
+  "fn": "double",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": []
+ },
+ {
+  "fn": "double",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "99999999999999999999999999999999999999"
+  },
   "args": []
  },
  {
@@ -4422,6 +4742,19 @@
   ]
  },
  {
+  "fn": "equal_null",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,2)",
+    "value": "12345678901234567890.01"
+   }
+  ]
+ },
+ {
   "fn": "exists",
   "owner": {
    "array": [
@@ -4838,6 +5171,34 @@
   "args": []
  },
  {
+  "fn": "floor",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "-12345678901234567890.0123456789"
+  },
+  "args": []
+ },
+ {
+  "fn": "floor",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   3
+  ]
+ },
+ {
+  "fn": "floor",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   -5
+  ]
+ },
+ {
   "fn": "forall",
   "owner": {
    "array": [
@@ -5063,6 +5424,36 @@
   "owner": 12,
   "args": [
    -1
+  ]
+ },
+ {
+  "fn": "format_number",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "format_number",
+  "owner": {
+   "cast": "decimal(30,2)",
+   "value": "-98765432109876543210.98"
+  },
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "format_number",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0050000000"
+  },
+  "args": [
+   2
   ]
  },
  {
@@ -6074,6 +6465,32 @@
   ]
  },
  {
+  "fn": "greatest",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   {
+    "cast": "decimal(30,2)",
+    "value": "-98765432109876543210.98"
+   }
+  ]
+ },
+ {
+  "fn": "greatest",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "99999999999999999999999999999999999999"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,0)",
+    "value": "-1"
+   }
+  ]
+ },
+ {
   "fn": "hash",
   "owner": "abc",
   "args": []
@@ -6169,6 +6586,46 @@
  {
   "fn": "hash",
   "owner": "abcdefgh",
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": {
+   "cast": "decimal(38,2)",
+   "value": "1.50"
+  },
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": {
+   "cast": "decimal(18,2)",
+   "value": "1.50"
+  },
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": {
+   "cast": "decimal(19,0)",
+   "value": "-1"
+  },
+  "args": []
+ },
+ {
+  "fn": "hash",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "-99999999999999999999999999999999999999"
+  },
   "args": []
  },
  {
@@ -6890,6 +7347,19 @@
   "owner": 2,
   "args": [
    1.5
+  ]
+ },
+ {
+  "fn": "least",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   {
+    "cast": "decimal(30,2)",
+    "value": "-98765432109876543210.98"
+   }
   ]
  },
  {
@@ -8361,6 +8831,45 @@
   ]
  },
  {
+  "fn": "mod",
+  "owner": {
+   "cast": "decimal(30,3)",
+   "value": "12345678901234567890.123"
+  },
+  "args": [
+   {
+    "cast": "decimal(5,2)",
+    "value": "7"
+   }
+  ]
+ },
+ {
+  "fn": "mod",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "4769461607219884961467770034034042745"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,0)",
+    "value": "62073146653233991571256108407748"
+   }
+  ]
+ },
+ {
+  "fn": "mod",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "-12345678901234567890.0123456789"
+  },
+  "args": [
+   {
+    "cast": "decimal(20,1)",
+    "value": "123456789.5"
+   }
+  ]
+ },
+ {
   "fn": "month",
   "owner": "2026-08-31",
   "args": []
@@ -8533,6 +9042,14 @@
   "args": []
  },
  {
+  "fn": "negative",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "9999999999999999999999999999999999"
+  },
+  "args": []
+ },
+ {
   "fn": "next_day",
   "owner": "2026-08-24",
   "args": [
@@ -8593,6 +9110,19 @@
   "owner": 5,
   "args": [
    6
+  ]
+ },
+ {
+  "fn": "nullif",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   {
+    "cast": "decimal(30,10)",
+    "value": "12345678901234567890.0123456789"
+   }
   ]
  },
  {
@@ -8863,6 +9393,32 @@
   ]
  },
  {
+  "fn": "pmod",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "-12345678901234567890123"
+  },
+  "args": [
+   {
+    "cast": "decimal(10,0)",
+    "value": "7"
+   }
+  ]
+ },
+ {
+  "fn": "pmod",
+  "owner": {
+   "cast": "decimal(30,5)",
+   "value": "-1234567890123456789.12345"
+  },
+  "args": [
+   {
+    "cast": "decimal(30,5)",
+    "value": "-0.00007"
+   }
+  ]
+ },
+ {
   "fn": "position",
   "owner": "hello",
   "args": [
@@ -8873,6 +9429,14 @@
  {
   "fn": "positive",
   "owner": -5,
+  "args": []
+ },
+ {
+  "fn": "positive",
+  "owner": {
+   "cast": "decimal(30,2)",
+   "value": "-98765432109876543210.98"
+  },
   "args": []
  },
  {
@@ -9595,6 +10159,56 @@
   "fn": "round",
   "owner": 5,
   "args": []
+ },
+ {
+  "fn": "round",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   4
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   -3
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   12
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": {
+   "cast": "decimal(30,2)",
+   "value": "-123456789012345678901234567.85"
+  },
+  "args": [
+   1
+  ]
+ },
+ {
+  "fn": "round",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "99999999999999999999999999999999999999"
+  },
+  "args": [
+   -1
+  ]
  },
  {
   "fn": "rpad",
@@ -10422,6 +11036,14 @@
   "args": []
  },
  {
+  "fn": "sign",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "-12345678901234567890.0123456789"
+  },
+  "args": []
+ },
+ {
   "fn": "signum",
   "owner": -5,
   "args": []
@@ -10726,6 +11348,14 @@
  {
   "fn": "string",
   "owner": false,
+  "args": []
+ },
+ {
+  "fn": "string",
+  "owner": {
+   "cast": "decimal(38,38)",
+   "value": "0.12345678901234567890123456789012345678"
+  },
   "args": []
  },
  {
@@ -12761,6 +13391,26 @@
   ]
  },
  {
+  "fn": "to_char",
+  "owner": {
+   "cast": "decimal(30,2)",
+   "value": "1234567890123456789012345678.91"
+  },
+  "args": [
+   "9999999999999999999999999999.99"
+  ]
+ },
+ {
+  "fn": "to_char",
+  "owner": {
+   "cast": "decimal(30,2)",
+   "value": "-98765432109876543210.98"
+  },
+  "args": [
+   "S99999999999999999999999.99"
+  ]
+ },
+ {
   "fn": "to_csv",
   "owner": {
    "struct": [
@@ -14575,6 +15225,20 @@
   ]
  },
  {
+  "fn": "to_number",
+  "owner": "1234567890123456789012.34",
+  "args": [
+   "9999999999999999999999.99"
+  ]
+ },
+ {
+  "fn": "to_number",
+  "owner": "-12345678901234567890123456789012345678",
+  "args": [
+   "S99999999999999999999999999999999999999"
+  ]
+ },
+ {
   "fn": "to_timestamp",
   "owner": "2026-08-31 10:11:12",
   "args": []
@@ -15113,6 +15777,81 @@
   ]
  },
  {
+  "fn": "try_add",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "1.5"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,10)",
+    "value": "2.5"
+   }
+  ]
+ },
+ {
+  "fn": "try_add",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "99999999999999999999999999999999999999"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,0)",
+    "value": "1"
+   }
+  ]
+ },
+ {
+  "fn": "try_add",
+  "owner": {
+   "cast": "decimal(18,2)",
+   "value": "9999999999999999.99"
+  },
+  "args": [
+   {
+    "cast": "decimal(18,2)",
+    "value": "0.01"
+   }
+  ]
+ },
+ {
+  "fn": "try_add",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   {
+    "cast": "decimal(30,2)",
+    "value": "-98765432109876543210.98"
+   }
+  ]
+ },
+ {
+  "fn": "try_add",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "10000000000000000000000000000000000000"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,38)",
+    "value": "0.5"
+   }
+  ]
+ },
+ {
+  "fn": "try_add",
+  "owner": {
+   "cast": "decimal(20,0)",
+   "value": "99999999999999999999"
+  },
+  "args": [
+   1
+  ]
+ },
+ {
   "fn": "try_cast",
   "owner": "abc",
   "args": [
@@ -15151,6 +15890,22 @@
    "boolean"
   ],
   "sql": "TRY_CAST({0} AS BOOLEAN)"
+ },
+ {
+  "fn": "try_cast",
+  "owner": "123456789012345678901234567890",
+  "args": [
+   "decimal(20,2)"
+  ],
+  "sql": "TRY_CAST({0} AS DECIMAL(20,2))"
+ },
+ {
+  "fn": "try_cast",
+  "owner": "12345678901234567890.0123456789",
+  "args": [
+   "decimal(38,10)"
+  ],
+  "sql": "TRY_CAST({0} AS DECIMAL(38,10))"
  },
  {
   "fn": "try_divide",
@@ -15195,6 +15950,110 @@
   "owner": 0,
   "args": [
    0
+  ]
+ },
+ {
+  "fn": "try_divide",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "1"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,0)",
+    "value": "3"
+   }
+  ]
+ },
+ {
+  "fn": "try_divide",
+  "owner": {
+   "cast": "decimal(10,2)",
+   "value": "2"
+  },
+  "args": [
+   {
+    "cast": "decimal(10,2)",
+    "value": "3"
+   }
+  ]
+ },
+ {
+  "fn": "try_divide",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,10)",
+    "value": "0"
+   }
+  ]
+ },
+ {
+  "fn": "try_divide",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "4769461607219884961467770034034042745"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,0)",
+    "value": "6207314665323399157125610840774873214"
+   }
+  ]
+ },
+ {
+  "fn": "try_divide",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "1464709211237378152563735819666056194"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,0)",
+    "value": "2187708627836282326546708367841103771"
+   }
+  ]
+ },
+ {
+  "fn": "try_divide",
+  "owner": {
+   "cast": "decimal(38,35)",
+   "value": "1.00000000000000000000000000000000000"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,0)",
+    "value": "3"
+   }
+  ]
+ },
+ {
+  "fn": "try_divide",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "99999999999999999999999999999999999999"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,0)",
+    "value": "100"
+   }
+  ]
+ },
+ {
+  "fn": "try_divide",
+  "owner": {
+   "cast": "decimal(20,4)",
+   "value": "-12345678901234.5678"
+  },
+  "args": [
+   {
+    "cast": "decimal(5,1)",
+    "value": "-0.7"
+   }
   ]
  },
  {
@@ -15567,6 +16426,19 @@
   ]
  },
  {
+  "fn": "try_mod",
+  "owner": {
+   "cast": "decimal(38,2)",
+   "value": "1234567890123456789012.34"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,2)",
+    "value": "0"
+   }
+  ]
+ },
+ {
   "fn": "try_multiply",
   "owner": 3,
   "args": [
@@ -15601,6 +16473,84 @@
   ]
  },
  {
+  "fn": "try_multiply",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "1.0000005"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,10)",
+    "value": "1"
+   }
+  ]
+ },
+ {
+  "fn": "try_multiply",
+  "owner": {
+   "cast": "decimal(20,2)",
+   "value": "12345678901234567.89"
+  },
+  "args": [
+   {
+    "cast": "decimal(20,2)",
+    "value": "98765.43"
+   }
+  ]
+ },
+ {
+  "fn": "try_multiply",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "10000000000000000000000000000000000000"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,0)",
+    "value": "10"
+   }
+  ]
+ },
+ {
+  "fn": "try_multiply",
+  "owner": {
+   "cast": "decimal(10,2)",
+   "value": "12345678.91"
+  },
+  "args": [
+   {
+    "cast": "decimal(10,2)",
+    "value": "98765432.19"
+   }
+  ]
+ },
+ {
+  "fn": "try_multiply",
+  "owner": {
+   "cast": "decimal(38,36)",
+   "value": "0.333333333333333333333333333333333333"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,37)",
+    "value": "3.0000000000000000000000000000000000015"
+   }
+  ]
+ },
+ {
+  "fn": "try_multiply",
+  "owner": {
+   "cast": "decimal(30,10)",
+   "value": "-12345678901234567890.0123456789"
+  },
+  "args": [
+   {
+    "cast": "int",
+    "value": 3
+   }
+  ]
+ },
+ {
   "fn": "try_subtract",
   "owner": -9223372036854775808,
   "args": [
@@ -15619,6 +16569,32 @@
   "owner": 1.5,
   "args": [
    2.25
+  ]
+ },
+ {
+  "fn": "try_subtract",
+  "owner": {
+   "cast": "decimal(30,2)",
+   "value": "-98765432109876543210.98"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,10)",
+    "value": "12345678901234567890.0123456789"
+   }
+  ]
+ },
+ {
+  "fn": "try_subtract",
+  "owner": {
+   "cast": "decimal(38,0)",
+   "value": "-99999999999999999999999999999999999999"
+  },
+  "args": [
+   {
+    "cast": "decimal(38,0)",
+    "value": "1"
+   }
   ]
  },
  {
@@ -15975,6 +16951,22 @@
   "args": []
  },
  {
+  "fn": "typeof",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": []
+ },
+ {
+  "fn": "typeof",
+  "owner": {
+   "cast": "decimal(19,0)",
+   "value": "1"
+  },
+  "args": []
+ },
+ {
   "fn": "ucase",
   "owner": "abc",
   "args": []
@@ -16268,6 +17260,22 @@
  {
   "fn": "xxhash64",
   "owner": "abcdefgh",
+  "args": []
+ },
+ {
+  "fn": "xxhash64",
+  "owner": {
+   "cast": "decimal(38,10)",
+   "value": "12345678901234567890.0123456789"
+  },
+  "args": []
+ },
+ {
+  "fn": "xxhash64",
+  "owner": {
+   "cast": "decimal(38,2)",
+   "value": "1.50"
+  },
   "args": []
  },
  {

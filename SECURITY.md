@@ -54,7 +54,7 @@ given, and writes Iceberg tables and files. In scope:
 - **Catalog access.** A write through a catalog declared `access: read`, or a
   write landing in a table other than the target named.
 - **Wrong data presented as right.** A refusal the engine documents (an
-  unsupported feature, a decimal wider than 18 digits, a failed quality gate)
+  unsupported feature, a decimal wider than 38 digits, a failed quality gate)
   that can be bypassed so the run succeeds with different data. The engine's
   guarantees (`exact-numbers`, `replayable`, `no-delete-files`) are in scope
   in the same way.

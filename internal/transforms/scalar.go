@@ -217,6 +217,9 @@ func init() {
 		if o.Null || other.isNull() {
 			return frame.Bool(o.Null && other.isNull()), nil
 		}
+		if eq, ok := exactEqual(o, other.asValue()); ok {
+			return frame.Bool(eq), nil
+		}
 		return frame.Bool(o.String() == other.asString()), nil
 	})
 

@@ -3,6 +3,7 @@ package mongo
 import (
 	"encoding/binary"
 	"encoding/hex"
+	"github.com/xogtatech/artio-etl/internal/decimal"
 	"math"
 	"strings"
 	"testing"
@@ -167,9 +168,14 @@ func TestDecimalRepresentations(t *testing.T) {
 		{"0.001", 2, 0, false}, {"NaN", 2, 0, false}, {"Infinity", 2, 0, false},
 	} {
 		u, err := decimalUnscaled(mustDec(t, tc.in), tc.scale, 18)
-		if (err == nil) != tc.ok || (tc.ok && u != tc.want) {
-			t.Errorf("%s at %d: %d %v", tc.in, tc.scale, u, err)
+		if (err == nil) != tc.ok || (tc.ok && u != decimal.I128(tc.want)) {
+			t.Errorf("%s at %d: %v %v", tc.in, tc.scale, u, err)
 		}
+	}
+	// A Decimal128 carries 34 digits; a decimal(38,2) column takes them all.
+	u, err := decimalUnscaled(mustDec(t, "1234567890123456789012345678901.23"), 2, 38)
+	if err != nil || decimal.FormatWide(u, 2) != "1234567890123456789012345678901.23" {
+		t.Errorf("34 digits: %v %v", u, err)
 	}
 }
 

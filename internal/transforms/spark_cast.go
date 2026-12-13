@@ -150,7 +150,7 @@ func parseSparkDouble(s string) (float64, bool) {
 }
 
 // ratToDecimal rounds an exact rational to the target decimal, half up, and
-// refuses what does not fit its precision or this engine's 18 digits.
+// refuses what does not fit its precision.
 func ratToDecimal(r *big.Rat, t castTarget) (frame.Value, bool) {
 	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(t.scale)), nil)
 	num := new(big.Int).Mul(r.Num(), scale)
@@ -164,11 +164,11 @@ func ratToDecimal(r *big.Rat, t castTarget) (frame.Value, bool) {
 			q.Add(q, big.NewInt(1))
 		}
 	}
-	limit := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(t.prec)), nil)
-	if new(big.Int).Abs(q).Cmp(limit) >= 0 || !q.IsInt64() {
+	u, ok := decimal.FromBig(q)
+	if !ok || !u.FitsPrecision(t.prec) {
 		return frame.Value{}, false
 	}
-	return frame.Decimal(q.Int64(), t.scale), true
+	return frame.DecimalOf(u, t.scale, t.prec), true
 }
 
 func ratOf(o frame.Value) (*big.Rat, bool) {
@@ -177,7 +177,7 @@ func ratOf(o frame.Value) (*big.Rat, bool) {
 		return new(big.Rat).SetInt64(o.I), true
 	case frame.KindDecimal:
 		den := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(o.Scale)), nil)
-		return new(big.Rat).SetFrac(big.NewInt(o.I), den), true
+		return new(big.Rat).SetFrac(o.Unscaled().Big(), den), true
 	case frame.KindFloat:
 		if math.IsNaN(o.F) || math.IsInf(o.F, 0) {
 			return nil, false
@@ -452,7 +452,7 @@ func castToBool(o frame.Value, t castTarget) (frame.Value, error) {
 	case frame.KindInt:
 		return frame.Bool(o.I != 0), nil
 	case frame.KindDecimal:
-		return frame.Bool(o.I != 0), nil
+		return frame.Bool(!o.Unscaled().IsZero()), nil
 	case frame.KindFloat:
 		return frame.Bool(o.F != 0), nil
 	case frame.KindString:
@@ -484,11 +484,12 @@ func castToInt(o frame.Value, t castTarget) (frame.Value, error) {
 		}
 		return frame.Int(0), nil
 	case frame.KindDecimal:
-		div := int64(1)
-		for i := int32(0); i < o.Scale; i++ {
-			div *= 10
+		// Toward zero, as Spark truncates.
+		q, _ := decimal.QuoRem128(o.Unscaled(), decimal.Pow10(o.Scale))
+		if !q.IsInt64() {
+			return frame.Value{}, castOverflow(o, t)
 		}
-		return check(o.I / div)
+		return check(q.Int64())
 	case frame.KindFloat:
 		if math.IsNaN(o.F) || math.IsInf(o.F, 0) {
 			return frame.Value{}, castInvalid(o, t)
@@ -521,7 +522,10 @@ func castToFloat(o frame.Value, t castTarget) (frame.Value, error) {
 	case frame.KindInt:
 		return frame.Float(float64(o.I)), nil
 	case frame.KindDecimal:
-		return frame.Float(decimal.Float(o.I, o.Scale)), nil
+		if o.Hi == 0 {
+			return frame.Float(decimal.Float(o.I, o.Scale)), nil
+		}
+		return frame.Float(decimal.FloatWide(o.Unscaled(), o.Scale)), nil
 	case frame.KindBool:
 		if o.B {
 			return frame.Float(1), nil
@@ -540,6 +544,18 @@ func castToFloat(o frame.Value, t castTarget) (frame.Value, error) {
 }
 
 func castToDecimal(o frame.Value, t castTarget) (frame.Value, error) {
+	// Exact operands move between scales without a rational: a decimal is
+	// rounded half up to the target scale, an integer widened, and either is
+	// then held to the target's precision.
+	switch o.Kind {
+	case frame.KindDecimal, frame.KindInt:
+		n := o.DecimalNumber()
+		u, err := decimal.RoundWide(n.U, n.Scale, t.scale, decimal.HalfUp)
+		if err != nil || !u.FitsPrecision(t.prec) {
+			return frame.Value{}, castOverflow(o, t)
+		}
+		return frame.DecimalOf(u, t.scale, t.prec), nil
+	}
 	var r *big.Rat
 	switch o.Kind {
 	case frame.KindString:
@@ -663,7 +679,9 @@ func init() {
 		}
 		v, err := castValue(o, t)
 		if err != nil {
-			return frame.NullOf(t.kind), nil
+			null := frame.NullOf(t.kind)
+			null.Scale, null.Prec = t.scale, t.prec
+			return null, nil
 		}
 		return v, nil
 	})

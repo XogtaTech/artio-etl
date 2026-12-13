@@ -186,9 +186,10 @@ func TestParseTypeReadsPrecisionAndScale(t *testing.T) {
 		{"numeric(9,2)", 9, 2, true, false},
 		{"DECIMAL(5)", 5, 0, true, false},
 		{"bigint", 0, 0, false, false},
-		{"decimal", 0, 0, true, true}, // no scale to choose
-		{"numeric", 0, 0, true, true},
-		{"decimal(38,2)", 0, 0, true, true}, // wider than an int64 holds
+		{"decimal", 10, 0, true, false}, // Spark's bare decimal is decimal(10,0)
+		{"numeric", 10, 0, true, false},
+		{"decimal(38,2)", 38, 2, true, false}, // the widest Spark allows
+		{"decimal(39,2)", 0, 0, true, true},   // wider than any decimal carries
 		{"decimal(0,0)", 0, 0, true, true},
 		{"decimal(4,9)", 0, 0, true, true}, // scale beyond precision
 	} {
@@ -207,11 +208,11 @@ func TestParseTypeReadsPrecisionAndScale(t *testing.T) {
 // The message an operator sees for a decimal this engine cannot carry has to
 // say what the limit is, or they cannot decide what to do about it.
 func TestTheRefusalExplainsItself(t *testing.T) {
-	_, _, _, err := ParseType("decimal(38,10)")
+	_, _, _, err := ParseType("decimal(39,10)")
 	if err == nil {
-		t.Fatal("decimal(38,10) must be refused")
+		t.Fatal("decimal(39,10) must be refused")
 	}
-	for _, want := range []string{"18", "int64", "refused rather than rounded"} {
+	for _, want := range []string{"39", "38", "refused rather than rounded"} {
 		if !contains(err.Error(), want) {
 			t.Errorf("the message is missing %q: %s", want, err)
 		}

@@ -15,7 +15,9 @@ package transforms
 //     microsecond count;
 //   - doubles go through float64bits with NaN canonicalised and -0.0 as 0.0;
 //   - booleans are the integer 1 or 0, decimals of up to 18 digits their
-//     unscaled long, strings their raw UTF-8 bytes;
+//     unscaled long and wider ones the big-endian two's-complement bytes of
+//     their unscaled value (Java's BigInteger.toByteArray), strings their raw
+//     UTF-8 bytes;
 //   - nulls are skipped, and hashing nothing answers the bare seed (42),
 //     which is what Spark's own accumulator does.
 
@@ -27,6 +29,7 @@ import (
 
 	"github.com/cespare/xxhash/v2"
 
+	"github.com/xogtatech/artio-etl/internal/decimal"
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
@@ -61,8 +64,14 @@ func sparkEncode(v frame.Value) ([]byte, int, error) {
 	case frame.KindInt:
 		return le64(uint64(v.I))
 	case frame.KindDecimal:
-		// A decimal of up to 18 digits hashes as its unscaled long.
-		return le64(uint64(v.I))
+		// The type decides, not the value: a decimal(38,2) holding 1.50
+		// hashes as bytes. A value whose type is not known stands in with
+		// its digits, as a literal's precision is.
+		n := v.DecimalNumber()
+		if n.Prec <= decimal.NarrowPrecision {
+			return le64(uint64(v.I))
+		}
+		return twosComplementBytes(n.U), encBytes, nil
 	case frame.KindFloat:
 		bits := math.Float64bits(v.F)
 		switch {
@@ -86,6 +95,20 @@ func sparkEncode(v frame.Value) ([]byte, int, error) {
 	default:
 		return []byte(v.S), encBytes, nil
 	}
+}
+
+// twosComplementBytes is the shortest big-endian two's-complement form of u,
+// which is what java.math.BigInteger.toByteArray documents returning.
+func twosComplementBytes(u decimal.Int128) []byte {
+	var b [16]byte
+	binary.BigEndian.PutUint64(b[:8], uint64(u.Hi))
+	binary.BigEndian.PutUint64(b[8:], u.Lo)
+	i := 0
+	// Drop a leading byte while the next one carries the same sign.
+	for i < 15 && ((b[i] == 0 && b[i+1]&0x80 == 0) || (b[i] == 0xff && b[i+1]&0x80 != 0)) {
+		i++
+	}
+	return append([]byte(nil), b[i:]...)
 }
 
 // sparkHashValues collects the owning column followed by the declared

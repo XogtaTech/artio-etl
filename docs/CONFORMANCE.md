@@ -167,7 +167,7 @@ message:
 | difference | why it is acceptable |
 |---|---|
 | Float rendering | Go prints the shortest round-trip form; Spark may pad. Compare parsed numbers, not strings. |
-| Decimal precision | The Go engine holds `decimal(p,s)` exactly, as an unscaled int64, so it carries at most 18 significant digits where Spark carries 38. A wider decimal is refused, never rounded. (Until 2026-09-08 it held `numeric` as float64.) See `docs/SPARK-DIFFERENCES.md`. |
+| Decimal precision | The Go engine holds `decimal(p,s)` exactly up to Spark's 38 digits: an unscaled int64 to 18 digits, a 128-bit integer past them (`docs/design/decimal38.md`). Only the scale is compared (`conform.DecimalPrecisionIsNotCompared`). (Until 2026-09-08 it held `numeric` as float64; until 2026-12-13 it refused a decimal wider than 18 digits.) |
 | File layout | Spark writes many part files; the Go engine writes one. The committed table is what should be compared, not the directory. |
 
 ## What is not yet covered

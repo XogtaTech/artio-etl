@@ -35,7 +35,7 @@ func TestFieldMapping(t *testing.T) {
 		"boolean": frame.KindBool, "string": frame.KindString, "varchar(9)": frame.KindString,
 		"date": frame.KindDate, "timestamp": frame.KindTimestamp, "timestamp_ntz": frame.KindTimestamp,
 		"decimal(10,2)": frame.KindDecimal, "decimal(18,0)": frame.KindDecimal,
-		"decimal(19,2)": frame.KindString, "decimal(38,10)": frame.KindString, // precision above 18 keeps every digit as text
+		"decimal(19,2)": frame.KindDecimal, "decimal(38,10)": frame.KindDecimal, // up to 38 digits, exactly
 	} {
 		f, err := kind(typ, "")
 		if err != nil || f.Kind != want {
@@ -100,7 +100,9 @@ func TestToValue(t *testing.T) {
 		{"string", "", []byte("raw"), func(v frame.Value) bool { return v.S == "raw" }},
 		{"decimal(10,2)", "", "12.30", func(v frame.Value) bool { return v.I == 1230 && v.Scale == 2 }},
 		{"decimal(10,2)", "", "-0.05", func(v frame.Value) bool { return v.I == -5 }},
-		{"decimal(38,10)", "", "12345678901234567890.0123456789", func(v frame.Value) bool { return v.S == "12345678901234567890.0123456789" }},
+		{"decimal(38,10)", "", "12345678901234567890.0123456789", func(v frame.Value) bool {
+			return v.Kind == frame.KindDecimal && v.String() == "12345678901234567890.0123456789"
+		}},
 		{"timestamp", "", ts, func(v frame.Value) bool { return v.T.Equal(ts) && v.T.Location() == time.UTC }},
 		{"timestamp_ntz", "", "2026-11-03 12:30:05.123456", func(v frame.Value) bool {
 			return v.T.Equal(time.Date(2026, 11, 3, 12, 30, 5, 123456000, time.UTC))

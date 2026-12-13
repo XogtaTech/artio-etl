@@ -1,6 +1,11 @@
 package frame
 
-import "testing"
+import (
+	"testing"
+	"unsafe"
+
+	"github.com/xogtatech/artio-etl/internal/decimal"
+)
 
 // A decimal is an unscaled integer and a scale, and the scale is part of the
 // type rather than decoration on it. Every place that rebuilds a field has to
@@ -31,14 +36,65 @@ func TestTheContractCarriesPrecisionAndScale(t *testing.T) {
 	if err != nil || kind != KindDecimal || precision != 11 || scale != 2 {
 		t.Fatalf("= %v,%d,%d,%v", kind, precision, scale, err)
 	}
-	// A decimal wider than an int64 carries is refused, not rounded.
-	if _, _, _, err := TypeFromContract("decimal(38,4)"); err == nil {
-		t.Error("decimal(38,4) must be refused")
+	// Up to Spark's 38 digits is carried exactly; past it is refused, not
+	// rounded.
+	if _, p, s, err := TypeFromContract("decimal(38,4)"); err != nil || p != 38 || s != 4 {
+		t.Errorf("decimal(38,4) = %d,%d,%v", p, s, err)
 	}
-	// A bare decimal has no scale to choose, and choosing one silently is how
-	// pennies become tenths.
-	if _, _, _, err := TypeFromContract("numeric"); err == nil {
-		t.Error("a bare numeric must be refused")
+	if _, _, _, err := TypeFromContract("decimal(39,4)"); err == nil {
+		t.Error("decimal(39,4) must be refused")
+	}
+	// A bare decimal is Spark's decimal(10,0).
+	if _, p, s, err := TypeFromContract("numeric"); err != nil || p != 10 || s != 0 {
+		t.Errorf("a bare numeric = %d,%d,%v, want decimal(10,0)", p, s, err)
+	}
+}
+
+// A wide decimal stored in a column keeps both words, and a column that holds
+// one stops reporting itself uniform so no fast path reads half of it.
+func TestAWideDecimalColumnKeepsBothWords(t *testing.T) {
+	c := NewColumnFor(DecimalField("amount", 38, 2), 4)
+	c.Append(Decimal(12345, 2))
+	if !c.Uniform() || c.Wide() {
+		t.Fatal("a column of narrow values is uniform")
+	}
+	big, err := decimal.ParseWide("-123456789012345678901234567890.12", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Append(DecimalOf(big, 2, 38))
+	c.AppendNull()
+	c.Append(Decimal(-1, 2))
+	if c.Uniform() || !c.Wide() {
+		t.Fatal("a column holding a wide value must not be uniform")
+	}
+	for i, want := range []string{"123.45", "-123456789012345678901234567890.12", "", "-0.01"} {
+		if got := c.At(i).String(); got != want {
+			t.Errorf("cell %d = %q, want %q", i, got, want)
+		}
+	}
+	if c.At(1).Prec != 38 {
+		t.Errorf("a cell read from a decimal(38,2) column has precision %d", c.At(1).Prec)
+	}
+	f := New([]Field{DecimalField("amount", 38, 2)})
+	f.cols[0] = c
+	f.n = c.Len()
+	for _, g := range []*Frame{f.Slice(1, 3), f.Slice(0, 4)} {
+		if got := g.Col(0).At(0).String(); got != g.Col(0).At(0).String() || g.Col(0).Len() == 0 {
+			t.Fatal("slice")
+		}
+	}
+	if got := f.Slice(1, 3).Col(0).At(0).String(); got != "-123456789012345678901234567890.12" {
+		t.Errorf("a slice dropped the high word: %s", got)
+	}
+	back, err := ColumnFromData(c.Data())
+	if err != nil || back.At(1).String() != c.At(1).String() || back.At(3).String() != "-0.01" {
+		t.Errorf("through ColumnData: %v %s", err, back.At(1).String())
+	}
+	cp := NewColumnFor(DecimalField("amount", 38, 2), 0)
+	cp.AppendColumn(c)
+	if cp.At(1).String() != c.At(1).String() {
+		t.Errorf("AppendColumn dropped the high word")
 	}
 }
 
@@ -59,5 +115,14 @@ func TestDecimalsCompareByValueNotByEmptyString(t *testing.T) {
 func TestADecimalRefusesToBecomeAFloat(t *testing.T) {
 	if _, ok := Decimal(12345, 2).AsFloat(); ok {
 		t.Fatal("a decimal must not coerce to float64")
+	}
+}
+
+// Hi made a Value a word longer; keeping the two bools side by side gives the
+// word back. A Value is copied on every row of the row path, so its size is
+// part of the budget the narrow decimals must not lose (docs/design/decimal38.md).
+func TestAValueIsNoLargerThanBeforeWideDecimals(t *testing.T) {
+	if got := unsafe.Sizeof(Value{}); got > 96 {
+		t.Fatalf("frame.Value is %d bytes, was 96 before wide decimals", got)
 	}
 }

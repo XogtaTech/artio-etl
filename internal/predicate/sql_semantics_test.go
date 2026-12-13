@@ -1,6 +1,8 @@
 package predicate
 
 import (
+	"github.com/xogtatech/artio-etl/internal/decimal"
+
 	"strings"
 	"testing"
 	"time"
@@ -176,12 +178,58 @@ func TestColumnToColumnAndArithmetic(t *testing.T) {
 
 func TestDecimalArithmeticOverflowIsLoud(t *testing.T) {
 	cols := []string{"d"}
-	huge := frame.Decimal(999999999999999999, 0)
-	if _, err := evalOn(t, "d + d > 0", cols, huge); err == nil || !strings.Contains(err.Error(), "DECIMAL_OVERFLOW") {
-		t.Errorf("a sum past eighteen digits must say so, got %v", err)
+	// Eighteen nines is no longer the edge: the sum is a 19-digit decimal.
+	eighteen := frame.Decimal(999999999999999999, 0)
+	mustKeep(t, true, "d + d = 1999999999999999998", cols, eighteen)
+	// Thirty-eight is. Spark raises NUMERIC_VALUE_OUT_OF_RANGE under ANSI.
+	nines, err := decimal.ParseWide(strings.Repeat("9", 38), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	huge := frame.DecimalOf(nines, 0, 38)
+	if _, err := evalOn(t, "d + d > 0", cols, huge); err == nil || !strings.Contains(err.Error(), "NUMERIC_VALUE_OUT_OF_RANGE") {
+		t.Errorf("a sum past thirty-eight digits must say so, got %v", err)
 	}
 	// A big money total divided down still fits: the quotient gives up scale, not digits.
-	mustKeep(t, true, "d / 100 > 9000000000000000", cols, huge)
+	mustKeep(t, true, "d / 100 > 9000000000000000", cols, eighteen)
+	// decimal(38,0) / 100 is decimal(38,6) in Spark, and 36 integer digits
+	// plus six places do not fit it: Spark raises, and so does this.
+	if _, err := evalOn(t, "d / 100 > 0", cols, huge); err == nil || !strings.Contains(err.Error(), "Decimal(38, 6)") {
+		t.Errorf("the quotient does not fit decimal(38,6), got %v", err)
+	}
+}
+
+// Wide decimals through + - * / %, comparisons and casts, with the result
+// types Spark gives them (answers pinned from Spark 4.2).
+func TestWideDecimalArithmetic(t *testing.T) {
+	wide := func(text string, p, s int32) frame.Value {
+		u, err := decimal.ParseWide(text, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return frame.DecimalOf(u, s, p)
+	}
+	cols := []string{"a", "b"}
+	row := []frame.Value{wide("12345678901234567890.12", 38, 2), wide("98765432109876543210.98", 30, 2)}
+	mustKeep(t, true, "a + b = 111111111011111111101.10", cols, row...)
+	mustKeep(t, true, "b - a = 86419753208641975320.86", cols, row...)
+	mustKeep(t, true, "a * 2 = 24691357802469135780.24", cols, row...)
+	mustKeep(t, true, "a > 0", cols, row...)
+	mustKeep(t, true, "a < b", cols, row...)
+	mustKeep(t, true, "a = 12345678901234567890.120", cols, row...)
+	mustKeep(t, true, "a % 7 = 1.12", cols, row...)
+	mustKeep(t, true, "CAST(a AS DECIMAL(38,0)) = 12345678901234567890", cols, row...)
+	mustKeep(t, true, "CAST(a AS BIGINT) = 0", cols, frame.Decimal(5, 1), frame.Decimal(0, 0))
+	mustKeep(t, true, "CAST('123456789012345678901234567890' AS DECIMAL(30,0)) > 1", cols, row...)
+	mustKeep(t, true, "a > 1234567890123456789012345678", []string{"x", "a"}, frame.Int(0),
+		wide("1234567890123456789012345678.5", 38, 1))
+	if _, err := evalOn(t, "CAST(a AS BIGINT) > 0", cols, row...); err == nil {
+		t.Error("a 20-digit decimal does not fit a bigint")
+	}
+	// decimal(38,10) * decimal(38,10) is decimal(38,6) in Spark: the product
+	// is rounded to six places.
+	r := []frame.Value{wide("1.0000005", 38, 10), wide("1", 38, 10)}
+	mustKeep(t, true, "a * b = 1.000001", cols, r...)
 }
 
 func TestCaseCastAndFunctionsInPredicates(t *testing.T) {

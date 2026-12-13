@@ -1379,6 +1379,137 @@ CASES["sentences"] = [
     # Divergence: the Devanagari danda ends a sentence under UAX #29.
     ("\u0928\u092e\u0938\u094d\u0924\u0947 \u0926\u0941\u0928\u093f\u092f\u093e\u0964 \u0915\u0948\u0938\u0947 \u0939\u094b?", []),
 ]
+# --- decimals wider than 18 digits: decimal(19..38, s) -----------------------
+# The 128-bit path end to end: casts in and out, Spark's result types for the
+# arithmetic (allowPrecisionLoss, the six-place floor), one HALF_UP rounding, a
+# null from the try_ forms past 38 digits, rounding functions, comparisons,
+# rendering and hashing. Every operand is typed, so Spark and this engine agree
+# on the precision as well as the scale.
+def D(p, s, value):
+    return T("decimal(%d,%d)" % (p, s), value)
+
+
+NINES38 = "9" * 38
+WIDE = "12345678901234567890.0123456789"     # 30 digits at scale 10
+NEG_WIDE = "-98765432109876543210.98"        # 22 digits at scale 2
+
+
+def wide_cases():
+    c = {}
+    c["cast"] = [
+        (WIDE, ["decimal(38,10)"], "CAST({0} AS DECIMAL(38,10))"),
+        (WIDE, ["decimal(30,2)"], "CAST({0} AS DECIMAL(30,2))"),
+        ("123456789012345678901234567890", ["decimal(20,2)"], "CAST({0} AS DECIMAL(20,2))"),
+        (NINES38, ["decimal(38,0)"], "CAST({0} AS DECIMAL(38,0))"),
+        ("1" + "0" * 38, ["decimal(38,0)"], "CAST({0} AS DECIMAL(38,0))"),
+        # A value below 1e-37 is not here: pyspark hands it to Python as
+        # 1.0E-38-style text with one extra place, an artefact of the bridge.
+        ("-0.12345678901234567890123456789012345678", ["decimal(38,38)"], "CAST({0} AS DECIMAL(38,38))"),
+        ("123.456", ["decimal"], "CAST({0} AS DECIMAL)"),
+        ("123.5", ["decimal"], "CAST({0} AS DECIMAL)"),
+        (D(38, 10, "12345678901234567.8950000000"), ["decimal(20,2)"], "CAST({0} AS DECIMAL(20,2))"),
+        (D(38, 10, "-12345678901234567.8950000000"), ["decimal(20,2)"], "CAST({0} AS DECIMAL(20,2))"),
+        (D(38, 10, WIDE), ["decimal(18,2)"], "CAST({0} AS DECIMAL(18,2))"),
+        (D(30, 2, NEG_WIDE[:-3] + ".98"), ["bigint"], "CAST({0} AS BIGINT)"),
+        (D(30, 2, "922337203685477580.79"), ["bigint"], "CAST({0} AS BIGINT)"),
+        (D(30, 2, "-2147483648.99"), ["int"], "CAST({0} AS INT)"),
+        (D(38, 10, WIDE), ["double"], "CAST({0} AS DOUBLE)"),
+        (D(38, 10, WIDE), ["string"], "CAST({0} AS STRING)"),
+        (D(38, 2, "0.00"), ["boolean"], "CAST({0} AS BOOLEAN)"),
+        (D(38, 2, "-0.01"), ["boolean"], "CAST({0} AS BOOLEAN)"),
+        (T("bigint", -9223372036854775808), ["decimal(38,10)"], "CAST({0} AS DECIMAL(38,10))"),
+        (T("double", 1.5e20), ["decimal(38,4)"], "CAST({0} AS DECIMAL(38,4))"),
+        (T("double", 1e40), ["decimal(38,0)"], "CAST({0} AS DECIMAL(38,0))"),
+        (D(18, 2, "9999999999999999.99"), ["decimal(38,20)"], "CAST({0} AS DECIMAL(38,20))"),
+    ]
+    c["try_cast"] = [
+        ("123456789012345678901234567890", ["decimal(20,2)"], "TRY_CAST({0} AS DECIMAL(20,2))"),
+        (WIDE, ["decimal(38,10)"], "TRY_CAST({0} AS DECIMAL(38,10))"),
+    ]
+    c["decimal"] = [(WIDE, []), ("1234567890.4", [])]
+    c["typeof"] = [(D(38, 10, WIDE), []), (D(19, 0, "1"), [])]
+    c["string"] = [(D(38, 38, "0.12345678901234567890123456789012345678"), [])]
+    c["bigint"] = [(D(38, 0, "12345678901234567890123"), []), (D(25, 3, "-12345678901234.999"), [])]
+    c["double"] = [(D(38, 10, WIDE), []), (D(38, 0, NINES38), [])]
+    # Arithmetic: the result type and the one rounding into it.
+    c["try_add"] = [
+        (D(38, 10, "1.5"), [D(38, 10, "2.5")]),
+        (D(38, 0, NINES38), [D(38, 0, "1")]),
+        (D(18, 2, "9999999999999999.99"), [D(18, 2, "0.01")]),
+        (D(38, 10, WIDE), [D(30, 2, NEG_WIDE)]),
+        (D(38, 0, "1" + "0" * 37), [D(38, 38, "0.5")]),
+        (D(20, 0, "99999999999999999999"), [1]),
+    ]
+    c["try_subtract"] = [
+        (D(30, 2, NEG_WIDE), [D(38, 10, WIDE)]),
+        (D(38, 0, "-" + NINES38), [D(38, 0, "1")]),
+    ]
+    c["try_multiply"] = [
+        (D(38, 10, "1.0000005"), [D(38, 10, "1")]),
+        (D(20, 2, "12345678901234567.89"), [D(20, 2, "98765.43")]),
+        (D(38, 0, "1" + "0" * 37), [D(38, 0, "10")]),
+        (D(10, 2, "12345678.91"), [D(10, 2, "98765432.19")]),
+        (D(38, 36, "0.333333333333333333333333333333333333"), [D(38, 37, "3.0000000000000000000000000000000000015")]),
+        # An INT operand is decimal(10,0) in Spark's rules. A BIGINT one is
+        # decimal(20,0), which this engine (one integer width) cannot tell
+        # from a value: see SPARK-DIFFERENCES, "Integers have one width".
+        (D(30, 10, "-12345678901234567890.0123456789"), [T("int", 3)]),
+    ]
+    c["try_divide"] = [
+        (D(38, 0, "1"), [D(38, 0, "3")]),
+        (D(10, 2, "2"), [D(10, 2, "3")]),
+        (D(38, 10, WIDE), [D(38, 10, "0")]),
+        (D(38, 0, "4769461607219884961467770034034042745"), [D(38, 0, "6207314665323399157125610840774873214")]),
+        (D(38, 0, "1464709211237378152563735819666056194"), [D(38, 0, "2187708627836282326546708367841103771")]),
+        (D(38, 35, "1.00000000000000000000000000000000000"), [D(38, 0, "3")]),
+        (D(38, 0, NINES38), [D(38, 0, "100")]),
+        (D(20, 4, "-12345678901234.5678"), [D(5, 1, "-0.7")]),
+    ]
+    c["mod"] = [
+        (D(30, 3, "12345678901234567890.123"), [D(5, 2, "7")]),
+        (D(38, 0, "4769461607219884961467770034034042745"), [D(38, 0, "62073146653233991571256108407748")]),
+        (D(38, 10, "-" + WIDE), [D(20, 1, "123456789.5")]),
+    ]
+    c["try_mod"] = [(D(38, 2, "1234567890123456789012.34"), [D(38, 2, "0")])]
+    c["pmod"] = [(D(38, 0, "-12345678901234567890123"), [D(10, 0, "7")]),
+                 (D(30, 5, "-1234567890123456789.12345"), [D(30, 5, "-0.00007")])]
+    c["div"] = [(D(38, 0, "12345678901234567890123"), [D(38, 0, "1000000")], "{0} div {1}")]
+    # Sign changes and rounding functions.
+    c["abs"] = [(D(38, 10, "-" + WIDE), [])]
+    # Spark negates through a 34-digit MathContext, so -x of a value with more
+    # than 34 significant digits is rounded (or raises); this engine negates
+    # exactly. See SPARK-DIFFERENCES. The cases stay within 34 digits.
+    c["negative"] = [(D(38, 0, "9" * 34), [])]
+    c["positive"] = [(D(30, 2, NEG_WIDE), [])]
+    c["round"] = [(D(38, 10, WIDE), [4]), (D(38, 10, WIDE), [-3]), (D(38, 10, WIDE), [12]),
+                  (D(30, 2, "-123456789012345678901234567.85"), [1]), (D(38, 0, NINES38), [-1])]
+    c["bround"] = [(D(30, 2, "123456789012345678901234567.25"), [1]),
+                   (D(30, 2, "123456789012345678901234567.35"), [1])]
+    c["floor"] = [(D(38, 10, "-" + WIDE), []), (D(38, 10, WIDE), [3]), (D(38, 10, WIDE), [-5])]
+    c["ceil"] = [(D(38, 10, WIDE), []), (D(38, 10, "-" + WIDE), [2])]
+    c["sign"] = [(D(38, 10, "-" + WIDE), [])]
+    # Comparisons: the ones Spark spells as functions.
+    c["greatest"] = [(D(38, 10, WIDE), [D(30, 2, NEG_WIDE)]), (D(38, 0, NINES38), [D(38, 0, "-1")])]
+    c["least"] = [(D(38, 10, WIDE), [D(30, 2, NEG_WIDE)])]
+    c["nullif"] = [(D(38, 10, WIDE), [D(30, 10, WIDE)])]
+    c["equal_null"] = [(D(38, 10, WIDE), [D(38, 2, "12345678901234567890.01")])]
+    # Rendering and hashing: the type decides, not the value.
+    c["format_number"] = [(D(38, 10, WIDE), [2]), (D(30, 2, NEG_WIDE), [0]),
+                          (D(38, 10, "12345678901234567890.0050000000"), [2])]
+    c["to_char"] = [(D(30, 2, "1234567890123456789012345678.91"), ["9999999999999999999999999999.99"]),
+                    (D(30, 2, NEG_WIDE), ["S99999999999999999999999.99"])]
+    c["to_number"] = [("1234567890123456789012.34", ["9999999999999999999999.99"]),
+                      ("-12345678901234567890123456789012345678", ["S99999999999999999999999999999999999999"])]
+    c["hash"] = [(D(38, 10, WIDE), []), (D(38, 2, "1.50"), []), (D(18, 2, "1.50"), []),
+                 (D(19, 0, "-1"), []), (D(38, 0, "-" + NINES38), [])]
+    c["xxhash64"] = [(D(38, 10, WIDE), []), (D(38, 2, "1.50"), [])]
+    return c
+
+
+for _fn, _variants in wide_cases().items():
+    CASES.setdefault(_fn, [])
+    CASES[_fn] = CASES[_fn] + _variants
+
 NOT_IN_SPARK = ["convert_tz", "sha256", "now_utc"]
 
 def main():

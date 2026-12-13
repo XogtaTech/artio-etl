@@ -55,8 +55,9 @@ func TestConvertTakesEveryDriverIntegerWidth(t *testing.T) {
 		}
 		got := convert(c.v, frame.KindDecimal, 2)
 		if c.want > math.MaxInt64/100 {
-			if !got.Null { // 2^63-1 at scale 2 does not fit the unscaled int64
-				t.Errorf("%T %v as decimal(_,2) does not fit and landed as %+v", c.v, c.v, got)
+			// 2^63-1 at scale 2 needs more than an int64: both words.
+			if got.Null || got.String() != "9223372036854775807.00" {
+				t.Errorf("%T %v as decimal(_,2) landed as %+v", c.v, c.v, got)
 			}
 		} else if got.Null || got.I != c.want*100 {
 			t.Errorf("%T %v as decimal(_,2): %+v", c.v, c.v, got)

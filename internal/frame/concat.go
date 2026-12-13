@@ -1,6 +1,10 @@
 package frame
 
-import "math"
+import (
+	"math"
+
+	"github.com/xogtatech/artio-etl/internal/decimal"
+)
 
 // AppendFrame appends every row of src to f, column by column and in bulk
 // where the storage allows: a uniform scalar column of the same kind is one
@@ -22,7 +26,7 @@ func (c *Column) AppendColumn(src *Column) {
 	if n == 0 {
 		return
 	}
-	bulk := c.kinds == nil && src.kinds == nil && c.kind == src.kind && c.scale == src.scale &&
+	bulk := c.kinds == nil && src.kinds == nil && src.hi == nil && c.kind == src.kind && c.scale == src.scale &&
 		c.children == nil && c.child == nil
 	if bulk {
 		var null func(i int) bool
@@ -93,6 +97,9 @@ func (c *Column) slice(lo, hi int) *Column {
 	if flat && c.kind != KindString && len(c.fixed) < hi {
 		flat = false
 	}
+	if flat && c.hi != nil && len(c.hi) < hi {
+		flat = false
+	}
 	if !flat {
 		out := NewColumnFor(c.field(), n)
 		for i := lo; i < hi; i++ {
@@ -100,11 +107,14 @@ func (c *Column) slice(lo, hi int) *Column {
 		}
 		return out
 	}
-	v := &Column{kind: c.kind, scale: c.scale, n: n}
+	v := &Column{kind: c.kind, scale: c.scale, prec: c.prec, n: n}
 	if c.kind == KindString {
 		v.text = c.text[lo:hi:hi]
 	} else {
 		v.fixed = c.fixed[lo:hi:hi]
+		if c.hi != nil {
+			v.hi = c.hi[lo:hi:hi]
+		}
 	}
 	if len(c.nulls) > lo>>6 {
 		words := (n + 63) / 64
@@ -122,9 +132,9 @@ func (c *Column) slice(lo, hi int) *Column {
 // field reconstructs a Field that NewColumnFor accepts for a column of this
 // shape, for the paths that must copy rather than window.
 func (c *Column) field() Field {
-	f := Field{Kind: c.kind, Elem: c.elem, Child: c.sfields, scale: c.scale}
-	if c.kind == KindDecimal {
-		f.precision = 18
+	f := Field{Kind: c.kind, Elem: c.elem, Child: c.sfields, scale: c.scale, precision: c.prec}
+	if c.kind == KindDecimal && f.precision == 0 {
+		f.precision = decimal.MaxPrecision
 	}
 	if c.kind == KindMap && c.elem != nil {
 		f.Elem = &Field{Kind: KindStruct, Child: c.sfields}
@@ -168,7 +178,7 @@ func (c *Column) bulkFill(srcs []*Column, total, workers int, spread func(n int,
 		if s.n == 0 {
 			continue
 		}
-		if s.kinds != nil || s.kind != c.kind || s.scale != c.scale || s.children != nil || s.child != nil {
+		if s.kinds != nil || s.hi != nil || s.kind != c.kind || s.scale != c.scale || s.children != nil || s.child != nil {
 			return false
 		}
 		if text && len(s.text) != s.n || !text && len(s.fixed) != s.n {

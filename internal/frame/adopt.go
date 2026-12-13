@@ -16,7 +16,7 @@ func AdoptFixed(f Field, vals []int64, nulls []uint64) *Column {
 	if vals == nil {
 		vals = []int64{}
 	}
-	return &Column{kind: f.Kind, scale: f.scale, n: len(vals), fixed: vals, nulls: nulls}
+	return &Column{kind: f.Kind, scale: f.scale, prec: f.precision, n: len(vals), fixed: vals, nulls: nulls}
 }
 
 // AdoptText is a column of a string field over its cells.

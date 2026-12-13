@@ -72,10 +72,10 @@ func TestPropertyASumOfDecimalsIsExact(t *testing.T) {
 // figure that looks plausible is the one failure mode money cannot have.
 func TestPropertyAnOverflowingSumIsNullNotWrapped(t *testing.T) {
 	rnd := rand.New(rand.NewSource(20260912))
+	nines, _ := decimal.Sub128(decimal.Pow10(38), decimal.I128(1))
 	for round := 0; round < 200; round++ {
-		big := int64(999_999_999_999_999_999)
 		a := &accumulator{fn: "sum"}
-		a.add(frame.Decimal(big, 2))
+		a.add(frame.DecimalOf(nines, 2, 38))
 		a.add(frame.Decimal(1+rnd.Int63n(1000), 2))
 
 		got := a.result(Spec{Fn: "sum"}, frame.KindDecimal)

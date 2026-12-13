@@ -126,7 +126,7 @@ func FieldForOwner(fn, ownerName string, in frame.Field, args []Arg, schema func
 				if p > decimal.MaxPrecision {
 					p = decimal.MaxPrecision
 				}
-				return frame.DecimalField("", p, int32(nf.nFrac)), nil
+				return frame.DecimalField("", p, min(int32(nf.nFrac), p)), nil
 			}
 		}
 		return frame.DecimalField("", decimal.MaxPrecision, 0), nil
@@ -175,6 +175,22 @@ func FieldForOwner(fn, ownerName string, in frame.Field, args []Arg, schema func
 		if len(args) >= 1 && in.Kind == frame.KindFloat {
 			return frame.Field{Kind: frame.KindFloat}, nil
 		}
+		if in.Kind == frame.KindDecimal {
+			return roundedDecimalField(in, args)
+		}
+	case "round", "bround":
+		if in.Kind == frame.KindDecimal {
+			return roundedDecimalField(in, args)
+		}
+	case "try_divide":
+		// Two exact operands with a decimal among them divide as a decimal,
+		// at Spark's result type; anything else is a double, as before.
+		if len(args) == 1 && (in.Kind == frame.KindDecimal || in.Kind == frame.KindInt) {
+			if f, ok := argField(args[0]); ok && (f.Kind == frame.KindDecimal || f.Kind == frame.KindInt) &&
+				(f.Kind == frame.KindDecimal || in.Kind == frame.KindDecimal) {
+				return decimalArithField(fn, in, f, args[0]), nil
+			}
+		}
 	case "mod", "try_mod", "pmod", "try_add", "try_subtract", "try_multiply":
 		// Arithmetic answers the common type of its operands: an integer
 		// modulo a double is a double.
@@ -198,6 +214,11 @@ func FieldForOwner(fn, ownerName string, in frame.Field, args []Arg, schema func
 				c = commonField(c, f)
 			}
 			if numeric {
+				if c.Kind == frame.KindDecimal && len(args) == 1 {
+					if f, ok := argField(args[0]); ok {
+						return decimalArithField(fn, in, f, args[0]), nil
+					}
+				}
 				return c, nil
 			}
 		}
@@ -335,6 +356,71 @@ func FieldForOwner(fn, ownerName string, in frame.Field, args []Arg, schema func
 	return out, nil
 }
 
+// roundedDecimalField is the type round, bround, floor and ceil give a
+// decimal(p,s) rounded to d places (0 when there is no argument): scale
+// min(s, d), with one more integer digit for the carry, and scale 0 with
+// enough digits for the power of ten when d is negative — Spark's RoundBase
+// and RoundCeil/RoundFloor types, capped at 38.
+func roundedDecimalField(in frame.Field, args []Arg) (frame.Field, error) {
+	d := 0
+	if len(args) > 0 {
+		v, ok := litInt(args[0])
+		if !ok {
+			return frame.Field{}, fmt.Errorf("SHAPE_UNKNOWN: the scale of a decimal rounding must be a literal")
+		}
+		d = v
+	}
+	p, s := in.Precision(), in.Scale()
+	intDigits := p - s + 1
+	if d < 0 {
+		return frame.DecimalField("", min(max(intDigits, int32(-d)+1), decimal.MaxPrecision), 0), nil
+	}
+	ns := min(s, int32(d))
+	return frame.DecimalField("", min(intDigits+ns, decimal.MaxPrecision), ns), nil
+}
+
+// decimalArithField is the result type Spark gives a decimal arithmetic
+// function (internal/decimal/spark.go): the same rules the values are
+// computed under, so a column's declared type and its cells agree.
+func decimalArithField(fn string, a, b frame.Field, arg Arg) frame.Field {
+	ps := func(f frame.Field, lit any) (int32, int32) {
+		if f.Kind == frame.KindDecimal {
+			return f.Precision(), f.Scale()
+		}
+		// An integer: a literal by its value (Spark types 2 as an int), a
+		// column as Spark's bigint.
+		switch v := lit.(type) {
+		case int64:
+			return decimal.IntPrecision(v), 0
+		case int:
+			return decimal.IntPrecision(int64(v)), 0
+		}
+		return 20, 0
+	}
+	p1, s1 := ps(a, nil)
+	var lit any
+	if arg.Kind == ArgLiteral {
+		lit = arg.Value
+		if v, ok := arg.Value.(frame.Value); ok && v.Kind == frame.KindDecimal {
+			n := v.DecimalNumber()
+			b = frame.DecimalField("", n.Prec, n.Scale)
+		}
+	}
+	p2, s2 := ps(b, lit)
+	var p, s int32
+	switch fn {
+	case "try_add", "try_subtract":
+		p, s = decimal.AddType(p1, s1, p2, s2)
+	case "try_multiply":
+		p, s = decimal.MulType(p1, s1, p2, s2)
+	case "try_divide":
+		p, s = decimal.DivType(p1, s1, p2, s2)
+	default: // mod, try_mod, pmod
+		p, s = decimal.RemType(p1, s1, p2, s2)
+	}
+	return frame.DecimalField("", p, s)
+}
+
 func mapOf(k, v frame.Field) frame.Field {
 	k.Name, v.Name = "key", "value"
 	return frame.Field{Kind: frame.KindMap, Elem: &frame.Field{Kind: frame.KindStruct, Child: []frame.Field{k, v}}}
@@ -376,7 +462,8 @@ func literalField(v any) (frame.Field, bool) {
 			return frame.Field{}, false
 		}
 		if t.Kind == frame.KindDecimal {
-			return frame.DecimalField("", decimal.MaxPrecision, t.Scale), true
+			n := t.DecimalNumber()
+			return frame.DecimalField("", n.Prec, n.Scale), true
 		}
 		return frame.Field{Kind: t.Kind}, true
 	}

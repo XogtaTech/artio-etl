@@ -484,9 +484,16 @@ type colAcc struct {
 	sumI []int64   // int and decimal sums
 	sumF []float64 // an int sum past int64, as a float
 	sumB []binned  // float sums: the same bits whatever the order or the division (binned.go)
-	big  []bool    // int: sumI overflowed and sumF holds the total; decimal: no exact answer
-	minI []int64
-	maxI []int64
+	big  []bool    // int: sumI overflowed and sumF holds the total; decimal: wide holds it
+	// wide is a decimal group's total once it has left int64: 128 bits,
+	// enough for any decimal(38,s) total, so a sum of decimal(18,2) amounts
+	// past 9.2e16 keeps its exact answer. Keyed by group because a total
+	// that large is rare, and the int64 loop stays as it was for the rest.
+	// wideLost marks a total that left even 38 digits.
+	wide     map[int32]decimal.Int128
+	wideLost map[int32]bool
+	minI     []int64
+	maxI     []int64
 	// Float min and max are kept over the non-NaN values, with nanFirst
 	// recording that the group's first value was a NaN. That is the row
 	// path's behaviour exactly: a NaN first makes both answers NaN for good,
@@ -589,17 +596,24 @@ func (a *colAcc) accumulateInt(col frame.ColumnData, rows, gids []int32) {
 	// stays small; it is reached once per row only on the sum shapes.
 	addSum := func(g int32, v int64) {
 		if a.big[g] {
-			if !exact {
+			if exact {
+				a.addWide(g, decimal.I128(v))
+			} else {
 				a.sumF[g] += float64(v)
 			}
 			return
 		}
 		s, err := a.add(a.sumI[g], v)
 		if err != nil {
-			// Past int64. A decimal has no exact answer and says so; an
-			// int continues approximately, which is what the row path's
-			// float accumulator did from the start.
+			// Past int64. A decimal carries on exactly in 128 bits; an int
+			// continues approximately, which is what the row path's float
+			// accumulator did from the start.
 			a.big[g] = true
+			if exact {
+				a.addWide(g, decimal.I128(a.sumI[g]))
+				a.addWide(g, decimal.I128(v))
+				return
+			}
 			a.sumF[g] = float64(a.sumI[g]) + float64(v)
 			return
 		}
@@ -724,18 +738,31 @@ func (a *colAcc) merge(d int, src *colAcc, s int) {
 		switch {
 		case a.kind == frame.KindFloat:
 			a.sumB[d].merge(&src.sumB[s])
-		case a.big[d] || src.big[s]:
-			if a.kind != frame.KindDecimal {
-				a.sumF[d] = a.total(d) + src.total(s)
+		case a.kind == frame.KindDecimal && (a.big[d] || src.big[s]):
+			from := src.wideTotal(int32(s))
+			if !a.big[d] {
+				a.big[d] = true
+				a.addWide(int32(d), decimal.I128(a.sumI[d]))
 			}
+			if src.wideLost[int32(s)] {
+				a.loseWide(int32(d))
+			}
+			a.addWide(int32(d), from)
+		case a.big[d] || src.big[s]:
+			a.sumF[d] = a.total(d) + src.total(s)
 			a.big[d] = true
 		default:
 			sum, err := a.add(a.sumI[d], src.sumI[s])
-			if err != nil {
+			switch {
+			case err == nil:
+				a.sumI[d] = sum
+			case a.kind == frame.KindDecimal:
+				a.big[d] = true
+				a.addWide(int32(d), decimal.I128(a.sumI[d]))
+				a.addWide(int32(d), decimal.I128(src.sumI[s]))
+			default:
 				a.big[d] = true
 				a.sumF[d] = float64(a.sumI[d]) + float64(src.sumI[s])
-			} else {
-				a.sumI[d] = sum
 			}
 		}
 	}
@@ -765,17 +792,63 @@ func (a *colAcc) merge(d int, src *colAcc, s int) {
 	}
 }
 
-// add sums two stored integers: a decimal's within its eighteen digits, an
-// integer column's within int64. The two limits are different, and using the
-// decimal one for integers turned every total past 1e18 into an overflow.
+// add sums two stored integers within int64. A decimal total that leaves
+// int64 moves to 128 bits (addWide); whether it fits its result type is
+// decided once, at the end (decimalResult).
 func (a *colAcc) add(x, y int64) (int64, error) {
-	if a.kind == frame.KindDecimal {
-		return decimal.Add(x, y)
-	}
 	if s := x + y; (s > x) == (y > 0) {
 		return s, nil
 	}
 	return 0, decimal.ErrOverflow
+}
+
+// addWide adds to group g's 128-bit decimal total.
+func (a *colAcc) addWide(g int32, v decimal.Int128) {
+	if a.wide == nil {
+		a.wide = map[int32]decimal.Int128{}
+	}
+	s, ok := decimal.Add128(a.wide[g], v)
+	if !ok || !s.FitsPrecision(decimal.MaxPrecision) {
+		a.loseWide(g)
+		return
+	}
+	a.wide[g] = s
+}
+
+func (a *colAcc) loseWide(g int32) {
+	if a.wideLost == nil {
+		a.wideLost = map[int32]bool{}
+	}
+	a.wideLost[g] = true
+}
+
+// wideTotal is a decimal group's total at full width, whichever store holds it.
+func (a *colAcc) wideTotal(g int32) decimal.Int128 {
+	if a.big[g] {
+		return a.wide[g]
+	}
+	return decimal.I128(a.sumI[g])
+}
+
+// decimalResult is group g's decimal sum or avg in its Spark type, and false
+// when there is none: no rows, or a total that does not fit the type.
+func (a *colAcc) decimalResult(fn string, g int, inScale, outPrec, outScale int32) (frame.Value, bool) {
+	if a.n[g] == 0 || a.wideLost[int32(g)] {
+		return frame.Value{}, false
+	}
+	total := a.wideTotal(int32(g))
+	if fn == "sum" || fn == "try_sum" {
+		if !total.FitsPrecision(outPrec) {
+			return frame.Value{}, false
+		}
+		return frame.DecimalOf(total, outScale, outPrec), true
+	}
+	avg, err := decimal.ArithTo('/', decimal.Number{U: total, Scale: inScale, Prec: decimal.MaxPrecision},
+		decimal.Number{U: decimal.I128(a.n[g]), Prec: 20}, outScale)
+	if err != nil || !avg.FitsPrecision(outPrec) {
+		return frame.Value{}, false
+	}
+	return frame.DecimalOf(avg, outScale, outPrec), true
 }
 
 // total is an int sum as a float, whichever array holds it.
@@ -787,7 +860,7 @@ func (a *colAcc) total(g int) float64 {
 }
 
 // result is group g's answer to fn as a packed cell, and whether it is null.
-func (a *colAcc) result(fn string, g int, inScale, outScale int32) (int64, bool) {
+func (a *colAcc) result(fn string, g int, inScale, outPrec, outScale int32) (int64, bool) {
 	n := a.n[g]
 	switch fn {
 	case "count":
@@ -818,17 +891,12 @@ func (a *colAcc) result(fn string, g int, inScale, outScale int32) (int64, bool)
 	sum := fn == "sum" || fn == "try_sum"
 	switch a.kind {
 	case frame.KindDecimal:
-		if a.big[g] {
+		// Only reached for an answer that fits a word; see emitSpecs.
+		v, ok := a.decimalResult(fn, g, inScale, outPrec, outScale)
+		if !ok || v.Wide() {
 			return 0, true
 		}
-		if sum {
-			return a.sumI[g], false
-		}
-		avg, err := decimal.Div(a.sumI[g], n, inScale, 0, outScale, decimal.HalfUp)
-		if err != nil {
-			return 0, true
-		}
-		return avg, false
+		return v.I, false
 	case frame.KindFloat:
 		if sum {
 			return frame.PackFloat(a.sumB[g].float()), false
@@ -848,17 +916,22 @@ func (a *colAcc) result(fn string, g int, inScale, outScale int32) (int64, bool)
 }
 
 // overflowed reports whether group g's plain sum or avg has no answer: the
-// total left int64 (or a decimal's exact range). Spark in ANSI mode raises
-// there, and try_sum / try_avg answer NULL, which result already does.
-func (a *colAcc) overflowed(fn string, g int) bool {
+// total left int64, or a decimal's left its result type. Spark in ANSI mode
+// raises there, and try_sum / try_avg answer NULL, which result already does.
+func (a *colAcc) overflowed(fn string, g int, inScale, outPrec, outScale int32) bool {
 	if !a.sum || a.n[g] == 0 || a.kind == frame.KindFloat {
 		return false
+	}
+	if a.kind == frame.KindDecimal {
+		if fn != "sum" && fn != "avg" {
+			return false
+		}
+		_, ok := a.decimalResult(fn, g, inScale, outPrec, outScale)
+		return !ok
 	}
 	switch fn {
 	case "sum":
 		return a.big[g]
-	case "avg":
-		return a.big[g] && a.kind == frame.KindDecimal
 	}
 	return false
 }
@@ -1206,15 +1279,22 @@ func emitSpecs(out *frame.Frame, parts []*partition, order []ref, plan *vecPlan,
 	for s := range specs {
 		inScale := inFields[specIdx[s]].Scale()
 		outScale := fields[nkeys+s].Scale()
+		outPrec := fields[nkeys+s].Precision()
 		ref := plan.specs[s]
 		col := out.Col(nkeys + s)
 		if ref.acc >= 0 {
+			if parts[0].accs[ref.acc].kind == frame.KindDecimal && isSumOrAvg(ref.fn) {
+				if err := emitDecimal(col, parts, order, ref, specs[s], inScale, outPrec, outScale, vals, nulls); err != nil {
+					return err
+				}
+				continue
+			}
 			for i, r := range order {
 				acc := parts[r.part].accs[ref.acc]
-				if acc.overflowed(ref.fn, int(r.gid)) {
+				if acc.overflowed(ref.fn, int(r.gid), inScale, outPrec, outScale) {
 					return overflowError(ref.fn, specs[s].Column)
 				}
-				vals[i], nulls[i] = acc.result(ref.fn, int(r.gid), inScale, outScale)
+				vals[i], nulls[i] = acc.result(ref.fn, int(r.gid), inScale, outPrec, outScale)
 			}
 			col.AppendFixed(vals, nullAt)
 			continue
@@ -1242,6 +1322,57 @@ func emitSpecs(out *frame.Frame, parts []*partition, order []ref, plan *vecPlan,
 			}
 		}
 	}
+	return nil
+}
+
+func isSumOrAvg(fn string) bool {
+	switch fn {
+	case "sum", "avg", "try_sum", "try_avg":
+		return true
+	}
+	return false
+}
+
+// emitDecimal writes a decimal sum or avg column: each group's answer once,
+// as one packed array while every answer fits a word, and cell by cell from
+// the first that does not.
+func emitDecimal(col *frame.Column, parts []*partition, order []ref, ref specRef, spec Spec,
+	inScale, outPrec, outScale int32, vals []int64, nulls []bool) error {
+	answers := make([]frame.Value, 0)
+	wide := false
+	for i, r := range order {
+		acc := parts[r.part].accs[ref.acc]
+		v, ok := acc.decimalResult(ref.fn, int(r.gid), inScale, outPrec, outScale)
+		if !ok && acc.n[r.gid] > 0 && (ref.fn == "sum" || ref.fn == "avg") {
+			return overflowError(ref.fn, spec.Column)
+		}
+		if !ok {
+			v = frame.NullOf(frame.KindDecimal)
+		}
+		if !wide && v.Wide() {
+			wide = true
+			answers = make([]frame.Value, i, len(order))
+			for j := 0; j < i; j++ {
+				if nulls[j] {
+					answers[j] = frame.NullOf(frame.KindDecimal)
+				} else {
+					answers[j] = frame.Decimal(vals[j], outScale)
+				}
+			}
+		}
+		if wide {
+			answers = append(answers, v)
+			continue
+		}
+		vals[i], nulls[i] = v.I, v.Null
+	}
+	if wide {
+		for _, v := range answers {
+			col.Append(v)
+		}
+		return nil
+	}
+	col.AppendFixed(vals[:len(order)], func(i int) bool { return nulls[i] })
 	return nil
 }
 

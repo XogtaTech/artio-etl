@@ -32,16 +32,17 @@ func TestNumberKind(t *testing.T) {
 		{18, 0, frame.KindInt, [2]int32{}},
 		{10, noValue, frame.KindInt, [2]int32{}}, // NUMBER(10): scale defaults to 0
 		{1, 0, frame.KindInt, [2]int32{}},
-		{19, 0, frame.KindString, [2]int32{}},            // more than an int64 holds exactly: text
-		{38, 0, frame.KindString, [2]int32{}},            // INTEGER
+		{19, 0, frame.KindDecimal, [2]int32{19, 0}},      // more than an int64 holds: an exact decimal
+		{38, 0, frame.KindDecimal, [2]int32{38, 0}},      // INTEGER
 		{noValue, 0, frame.KindString, [2]int32{}},       // NUMBER(*,0)
 		{noValue, noValue, frame.KindString, [2]int32{}}, // NUMBER
 		{12, 2, frame.KindDecimal, [2]int32{12, 2}},
 		{18, 18, frame.KindDecimal, [2]int32{18, 18}},
-		{19, 2, frame.KindString, [2]int32{}}, // precision above 18: text, as the other drivers do
-		{3, 5, frame.KindString, [2]int32{}},  // scale larger than the precision
-		{5, -2, frame.KindInt, [2]int32{}},    // rounds to hundreds
-		{17, -3, frame.KindString, [2]int32{}},
+		{19, 2, frame.KindDecimal, [2]int32{19, 2}}, // up to 38 digits, exactly, as the other drivers do
+		{3, 5, frame.KindString, [2]int32{}},        // scale larger than the precision
+		{5, -2, frame.KindInt, [2]int32{}},          // rounds to hundreds
+		{17, -3, frame.KindDecimal, [2]int32{20, 0}},
+		{36, -3, frame.KindString, [2]int32{}},
 	} {
 		k, p, s := numberKind(tc.p, tc.s)
 		if k != tc.kind || p != tc.ps[0] || s != tc.ps[1] {
@@ -59,7 +60,7 @@ func TestFieldFor(t *testing.T) {
 	}{
 		"bigint":         {colInfo{Name: "ID", Type: "NUMBER", Precision: 10, Scale: 0}, "", frame.KindInt, ""},
 		"decimal":        {colInfo{Name: "AMT", Type: "NUMBER", Precision: 12, Scale: 2}, "", frame.KindDecimal, ""},
-		"wide number":    {colInfo{Name: "BIG", Type: "NUMBER", Precision: 30, Scale: 0}, "", frame.KindString, ""},
+		"wide number":    {colInfo{Name: "BIG", Type: "NUMBER", Precision: 30, Scale: 0}, "", frame.KindDecimal, ""},
 		"float":          {colInfo{Name: "F", Type: "BINARY_DOUBLE"}, "", frame.KindFloat, ""},
 		"date":           {colInfo{Name: "D", Type: "DATE"}, "", frame.KindTimestamp, ""},
 		"timestamp":      {colInfo{Name: "T", Type: "TIMESTAMP(6)"}, "", frame.KindTimestamp, ""},

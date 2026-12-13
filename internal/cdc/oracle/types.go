@@ -124,9 +124,10 @@ func baseOf(dataType string) base {
 
 // numberKind says how a NUMBER(p,s) is carried: the kind, and the decimal's
 // precision and scale for a decimal. An integer that fits 18 digits is a
-// bigint; a decimal that fits 18 digits is an exact decimal; everything else
-// (no declared precision, more than 18 digits, a scale larger than the
-// precision) is text, which keeps every digit.
+// bigint; a wider integer, up to 38 digits, is an exact decimal(p,0); a
+// decimal of up to 38 digits is an exact decimal; everything else (no
+// declared precision, more than 38 digits, a scale larger than the precision)
+// is text, which keeps every digit.
 func numberKind(p, s int) (frame.Kind, int32, int32) {
 	switch {
 	case p == noValue:
@@ -134,11 +135,17 @@ func numberKind(p, s int) (frame.Kind, int32, int32) {
 	case p < 1 || p > decimal.MaxPrecision:
 		return frame.KindString, 0, 0
 	case s == noValue || s == 0:
+		if p > decimal.NarrowPrecision {
+			return frame.KindDecimal, int32(p), 0
+		}
 		return frame.KindInt, 0, 0
 	case s < 0:
 		// NUMBER(5,-2) rounds to hundreds: integers, wider than p digits.
-		if p-s > decimal.MaxPrecision {
+		switch {
+		case p-s > decimal.MaxPrecision:
 			return frame.KindString, 0, 0
+		case p-s > decimal.NarrowPrecision:
+			return frame.KindDecimal, int32(p - s), 0
 		}
 		return frame.KindInt, 0, 0
 	case s > p:
@@ -343,11 +350,11 @@ func convert(v redoValue, f frame.Field, c colInfo) (frame.Value, error) {
 		}
 		return bad("not a boolean")
 	case frame.KindDecimal:
-		u, err := decimal.Parse(normNumber(s), f.Scale())
+		u, err := decimal.ParseWide(normNumber(s), f.Scale())
 		if err != nil {
 			return bad(err.Error())
 		}
-		return frame.Decimal(u, f.Scale()), nil
+		return frame.DecimalOf(u, f.Scale(), 0), nil
 	case frame.KindDate, frame.KindTimestamp:
 		t, _, err := parseOraTime(s)
 		if err != nil {
