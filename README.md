@@ -107,7 +107,7 @@ difference from Spark is in
 
 | Dependency | Upstream base | Why it is forked | Exit condition |
 |---|---|---|---|
-| `github.com/xogtatech/artio-ingest/third_party/iceberg-go` (pinned in `go.mod` at a pseudo-version) | apache/iceberg-go v0.8.0 (Apache-2.0) | Unity Catalog refuses the name-mapping property, and v0.8.0's opt-out (`WithoutAutoNameMapping`) does not reach the by-path appends and replaces or the deletes this engine commits with, so the fork's switch turns it off for a `unity` catalog; and upstream hides a REST catalog's endpoint list, which this engine reads to refuse a read-only catalog (Fabric OneLake) declared `readwrite` when it is opened rather than at the first commit. The fork's HDFS FileIO is not imported here | A release that lets the name mapping be turned off on those paths and exposes the endpoint list (HDFS does not bind this engine). Not yet proposed upstream; drafts are in the fork's [UPSTREAM-PROPOSALS.md](https://github.com/xogtatech/artio-ingest/blob/main/third_party/iceberg-go/UPSTREAM-PROPOSALS.md) |
+| `github.com/xogtatech/artio-ingest/third_party/iceberg-go` (pinned in `go.mod` at its tag, v0.8.0-artio.1) | apache/iceberg-go v0.8.0 (Apache-2.0) | Unity Catalog refuses the name-mapping property, and v0.8.0's opt-out (`WithoutAutoNameMapping`) does not reach the by-path appends and replaces or the deletes this engine commits with, so the fork's switch turns it off for a `unity` catalog; and upstream hides a REST catalog's endpoint list, which this engine reads to refuse a read-only catalog (Fabric OneLake) declared `readwrite` when it is opened rather than at the first commit. The fork's HDFS FileIO is not imported here | A release that lets the name mapping be turned off on those paths and exposes the endpoint list (HDFS does not bind this engine). Not yet proposed upstream; drafts are in the fork's [UPSTREAM-PROPOSALS.md](https://github.com/xogtatech/artio-ingest/blob/main/third_party/iceberg-go/UPSTREAM-PROPOSALS.md) |
 
 The fork lives in artio-ingest, which owns it:
 [PATCHES.md](https://github.com/xogtatech/artio-ingest/blob/main/third_party/iceberg-go/PATCHES.md)
@@ -118,10 +118,12 @@ repository carries no fork of its own; moving the pin is
 ## Install
 
 ```bash
-go install github.com/xogtatech/artio-etl/cmd/artio-etl@v1.1.0
+go install github.com/xogtatech/artio-etl/cmd/artio-etl@v1.3.1
 ```
 
-This needs Go 1.26.12 or later; an older `go` downloads that toolchain itself.
+This needs Go 1.26.3 or later (the `go` line in go.mod, set by the
+iceberg-go fork's own floor); an older `go` downloads a toolchain itself.
+Builds in this repository use go1.26.12, the `toolchain` line.
 From a checkout:
 
 ```bash

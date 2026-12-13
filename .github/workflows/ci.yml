@@ -2,11 +2,14 @@
 # ci/check.sh is the gate; this workflow gives it what it needs and runs it.
 #
 # Siblings: none. go.mod has no replace directive: artio-ingest's libraries
-# (artio-secrets, artio-catalog) and its iceberg-go fork are required at
-# pseudo-versions of pushed commits, github.com/xogtatech/gomainframe at its
-# v1.3.0 release, and github.com/xogtatech/mainframeconv at a pseudo-version of
-# main (6ccb19d, which requires gomainframe v1.3.0; no newer tag yet), all from
-# the module proxy and pinned by go.sum.
+# (artio-secrets, artio-catalog) are required at their v1.1.1 module tags, its
+# iceberg-go fork at v0.8.0-artio.1, github.com/xogtatech/gomainframe at
+# v1.3.0 and github.com/xogtatech/mainframeconv at v1.1.1, all tagged
+# releases from the module proxy, pinned by go.sum.
+#
+# Go: the newest 1.26 patch release, not go.mod's `go` line (the floor that
+# `go install` users need), so the gate and govulncheck see every
+# standard-library fix.
 #
 # The rest is what check.sh would otherwise print as SKIPPED: unixODBC headers
 # for the odbcsql vet, a JDK and a pyspark venv for the PySpark tests and the
@@ -36,7 +39,8 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
+          check-latest: true
           cache-dependency-path: go.sum
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -97,7 +101,8 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
+          check-latest: true
           cache-dependency-path: go.sum
 
       - name: Vulnerability scan
