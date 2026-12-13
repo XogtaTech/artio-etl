@@ -462,7 +462,7 @@ func init() {
 	}, math.Abs)
 	roundTo("round", decimal.HalfUp)
 	register("sqrt", "math", frame.KindFloat, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		f, ok := o.AsFloat()
+		f, ok := o.AsApproximate()
 		if !ok {
 			return frame.NullOf(frame.KindFloat), nil
 		}

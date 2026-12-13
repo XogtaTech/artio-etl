@@ -103,20 +103,6 @@ the PySpark engine.
 
 ## Differences in a function's answer
 
-### `sqrt` of a decimal answers NULL (defect)
-
-**What differs.** `sqrt(x)` over a decimal value answers NULL. Spark answers
-the square root as a double. `sqrt` reads its input through `AsFloat`
-(`internal/transforms/transforms.go`), which refuses a decimal on purpose; the
-column kernel (`kernels_math.go`, `numArg`) takes only integer and double
-columns, so a decimal column falls back to that row path. The other
-double-valued math functions (`cbrt`, `ln`, `log10`, the trigonometric
-family) go through `AsApproximate` and answer as Spark does. The conformance
-cases feed `sqrt` integers and doubles only, which is why the gate has not
-caught it.
-
-**Workaround.** `cast(x, 'double')` first, then `sqrt`.
-
 ### Integers have one width
 
 **What differs.** artio-etl has one 64-bit integer kind. Spark has `tinyint`,
@@ -215,9 +201,9 @@ statements can be recognised.
   `bround`, `floor`, `ceil`, `abs`, `negative` and `positive` compute exactly
   on decimals and return a decimal at Spark's result scale (`div`, as in Spark,
   returns the integer quotient), within the 18-digit limit above (`internal/transforms/spark_math.go`, `exact.go`). Functions
-  whose result is a double, such as `ln`, `cbrt` and `power`, convert the
-  decimal to a double as Spark does. The exception is `sqrt`, a defect
-  described above.
+  whose result is a double, such as `sqrt`, `ln`, `cbrt` and `power`, convert
+  the decimal to a double as Spark does (`AsApproximate`; the conformance
+  cases feed each of them a decimal).
 
 ## Not differences, but limits of the contract
 

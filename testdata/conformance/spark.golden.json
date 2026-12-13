@@ -1431,6 +1431,13 @@
   "isNull": false
  },
  {
+  "fn": "cbrt",
+  "expr": "cbrt(CAST('27.0' AS decimal(5,1)))",
+  "type": "double",
+  "value": "3",
+  "isNull": false
+ },
+ {
   "fn": "ceil",
   "expr": "ceil(2.1)",
   "type": "decimal(*,0)",
@@ -3289,6 +3296,13 @@
   "expr": "exp(710)",
   "type": "double",
   "value": "Infinity",
+  "isNull": false
+ },
+ {
+  "fn": "exp",
+  "expr": "exp(CAST('1.50' AS decimal(5,2)))",
+  "type": "double",
+  "value": "4.48168907",
   "isNull": false
  },
  {
@@ -5441,6 +5455,13 @@
   "isNull": false
  },
  {
+  "fn": "ln",
+  "expr": "ln(CAST('2.50' AS decimal(5,2)))",
+  "type": "double",
+  "value": "0.916290732",
+  "isNull": false
+ },
+ {
   "fn": "locate",
   "expr": "locate('ll', 'hello')",
   "type": "int",
@@ -5511,6 +5532,13 @@
   "isNull": true
  },
  {
+  "fn": "log",
+  "expr": "log(CAST('10.0' AS decimal(5,1)), CAST('100.0' AS decimal(6,1)))",
+  "type": "double",
+  "value": "2",
+  "isNull": false
+ },
+ {
   "fn": "log10",
   "expr": "log10(100)",
   "type": "double",
@@ -5537,6 +5565,13 @@
   "type": "double",
   "value": "",
   "isNull": true
+ },
+ {
+  "fn": "log10",
+  "expr": "log10(CAST('1000.0' AS decimal(6,1)))",
+  "type": "double",
+  "value": "3",
+  "isNull": false
  },
  {
   "fn": "log1p",
@@ -6773,6 +6808,20 @@
   "expr": "pow(-8, 0.333)",
   "type": "double",
   "value": "NaN",
+  "isNull": false
+ },
+ {
+  "fn": "pow",
+  "expr": "pow(CAST('2.50' AS decimal(5,2)), 2)",
+  "type": "double",
+  "value": "6.25",
+  "isNull": false
+ },
+ {
+  "fn": "pow",
+  "expr": "pow(2, CAST('0.50' AS decimal(5,2)))",
+  "type": "double",
+  "value": "1.41421356",
   "isNull": false
  },
  {
@@ -8767,6 +8816,20 @@
   "expr": "sqrt(0)",
   "type": "double",
   "value": "0",
+  "isNull": false
+ },
+ {
+  "fn": "sqrt",
+  "expr": "sqrt(2.25)",
+  "type": "double",
+  "value": "1.5",
+  "isNull": false
+ },
+ {
+  "fn": "sqrt",
+  "expr": "sqrt(CAST('6.25' AS decimal(5,2)))",
+  "type": "double",
+  "value": "2.5",
   "isNull": false
  },
  {

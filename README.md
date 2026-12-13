@@ -47,7 +47,7 @@ file, not from a list kept by hand.
 | **410** | Functions in Spark 4.2's catalogue: the reference list, not something this engine implements | `schemas/transform-registry.spark.json` |
 | **312** | Scalar functions this engine implements | `transforms.Names()`; `go test ./internal/transforms -run TestDumpNames` with `DUMP_TRANSFORMS=<file>` |
 | **282** | Of those 312, the ones Spark's catalogue lists under the same name, so 282 of Spark's 410. The other 30 are spellings the catalogue lists differently or not at all (`mod`, `div`, `like`, `try_cast`, `now`, `uuid`, `sha256` and their kin) | `scripts/coverage_transforms.py` |
-| **254** | Scalar functions that are **conformance-tested**: differential against answers a real Spark 4.2.0 produced, in 1,999 cases. 235 of them are in Spark's catalogue under the same name; the other 19 are aliases and SQL forms | `testdata/conformance/cases.json`, `spark.golden.json`; the gate is `internal/conform` |
+| **254** | Scalar functions that are **conformance-tested**: differential against answers a real Spark 4.2.0 produced, in 2,008 cases. 235 of them are in Spark's catalogue under the same name; the other 19 are aliases and SQL forms | `testdata/conformance/cases.json`, `spark.golden.json`; the gate is `internal/conform` |
 | **58** | Scalar functions with unit tests only: the array, map and higher-order forms, the Avro and JSON codecs, the clock and UUID functions and a few aliases. That is 312 − 254 | as above |
 | **16** | Window functions, all differential against Spark 4.2.0: 180 cases over 12 datasets, 2,160 answers | `transforms.WindowNames()`; `internal/transforms/testdata/window_spark_oracle.json` |
 | **41** | Aggregates (with their Spark aliases), each swept against Spark 4.2. CI checks that every one has a case in the sweep; the sweep itself (`cmd/aggconform` against `scripts/spark_agg_eval.py`) is run by hand | `aggregate.Supported`; `scripts/gen_agg_cases.py`; `docs/PARITY.md` §8 |
@@ -92,8 +92,8 @@ enforces it, is [`docs/SUPPORTED.md`](docs/SUPPORTED.md).
   to carry it through untouched.
 - **Differences from Spark.** These are listed in
   [`docs/SPARK-DIFFERENCES.md`](docs/SPARK-DIFFERENCES.md): one integer width,
-  no binary type, the `overwriteFilter` quoting, `_cdc_seq` in a cdc table,
-  and one known defect (`sqrt` of a decimal).
+  no binary type, the `overwriteFilter` quoting and `_cdc_seq` in a cdc
+  table.
 - **Not every Spark function.** 282 of Spark's 410 scalar functions are
   implemented. A function this engine does not have is refused at plan time
   by name.

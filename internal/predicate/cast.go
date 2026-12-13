@@ -3,9 +3,9 @@ package predicate
 // CAST in a filter, to Spark's type names and (as far as the engine can hold
 // them) Spark's ANSI semantics: a value that cannot be read as the target type,
 // or does not fit it, raises CAST_INVALID_INPUT / CAST_OVERFLOW /
-// NUMERIC_VALUE_OUT_OF_RANGE rather than becoming NULL. The registry's own
-// cast (and try_cast) answers NULL on bad input; that is the place for it, not
-// a filter that must run identically on Spark.
+// NUMERIC_VALUE_OUT_OF_RANGE rather than becoming NULL. The transform
+// registry's cast is ANSI in the same way; only try_cast answers NULL on bad
+// input.
 //
 // Accepted target names, each checked against Spark 4.2 through the oracle:
 // STRING, BOOLEAN, INT/INTEGER, BIGINT/LONG, SMALLINT/SHORT, TINYINT/BYTE,

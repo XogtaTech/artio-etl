@@ -90,3 +90,32 @@ func TestThePlannerAgreesAboutTheseKinds(t *testing.T) {
 		}
 	}
 }
+
+// A function whose answer is a double whatever it is given casts a decimal to
+// one, as Spark does, rather than answering NULL. sqrt read its input through
+// AsFloat, which refuses a decimal, and so returned NULL for a money column.
+func TestApproximateFunctionsAcceptADecimal(t *testing.T) {
+	for _, tc := range []struct {
+		fn   string
+		args []Arg
+		in   frame.Value
+		want string
+	}{
+		{"sqrt", nil, frame.Decimal(225, 2), "1.5"},
+		{"cbrt", nil, frame.Decimal(270, 1), "3"},
+		{"ln", nil, frame.Decimal(100, 2), "0"},
+		{"log10", nil, frame.Decimal(10000, 1), "3"},
+		{"exp", nil, frame.Decimal(0, 2), "1"},
+		{"pow", []Arg{lit(2)}, frame.Decimal(250, 2), "6.25"},
+		{"log", []Arg{lit(100)}, frame.Decimal(100, 1), "2"},
+	} {
+		got, err := Apply(Call{Fn: tc.fn, Args: tc.args}, tc.in, nil, map[string]int{})
+		if err != nil {
+			t.Errorf("%s: %v", tc.fn, err)
+			continue
+		}
+		if got.Null || got.Kind != frame.KindFloat || got.String() != tc.want {
+			t.Errorf("%s(%s) = %v %q (null %v), want double %s", tc.fn, tc.in.String(), got.Kind, got.String(), got.Null, tc.want)
+		}
+	}
+}

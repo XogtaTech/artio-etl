@@ -2319,6 +2319,14 @@
   "args": []
  },
  {
+  "fn": "cbrt",
+  "owner": {
+   "cast": "decimal(5,1)",
+   "value": "27.0"
+  },
+  "args": []
+ },
+ {
   "fn": "ceil",
   "owner": 2.1,
   "args": []
@@ -4659,6 +4667,14 @@
  {
   "fn": "exp",
   "owner": 710,
+  "args": []
+ },
+ {
+  "fn": "exp",
+  "owner": {
+   "cast": "decimal(5,2)",
+   "value": "1.50"
+  },
   "args": []
  },
  {
@@ -7043,6 +7059,14 @@
   "args": []
  },
  {
+  "fn": "ln",
+  "owner": {
+   "cast": "decimal(5,2)",
+   "value": "2.50"
+  },
+  "args": []
+ },
+ {
   "fn": "locate",
   "owner": "hello",
   "args": [
@@ -7120,6 +7144,19 @@
   ]
  },
  {
+  "fn": "log",
+  "owner": {
+   "cast": "decimal(5,1)",
+   "value": "10.0"
+  },
+  "args": [
+   {
+    "cast": "decimal(6,1)",
+    "value": "100.0"
+   }
+  ]
+ },
+ {
   "fn": "log10",
   "owner": 100,
   "args": []
@@ -7137,6 +7174,14 @@
  {
   "fn": "log10",
   "owner": -1,
+  "args": []
+ },
+ {
+  "fn": "log10",
+  "owner": {
+   "cast": "decimal(6,1)",
+   "value": "1000.0"
+  },
   "args": []
  },
  {
@@ -8866,6 +8911,26 @@
   "owner": -8,
   "args": [
    0.333
+  ]
+ },
+ {
+  "fn": "pow",
+  "owner": {
+   "cast": "decimal(5,2)",
+   "value": "2.50"
+  },
+  "args": [
+   2
+  ]
+ },
+ {
+  "fn": "pow",
+  "owner": 2,
+  "args": [
+   {
+    "cast": "decimal(5,2)",
+    "value": "0.50"
+   }
   ]
  },
  {
@@ -10625,6 +10690,19 @@
  {
   "fn": "sqrt",
   "owner": 0,
+  "args": []
+ },
+ {
+  "fn": "sqrt",
+  "owner": 2.25,
+  "args": []
+ },
+ {
+  "fn": "sqrt",
+  "owner": {
+   "cast": "decimal(5,2)",
+   "value": "6.25"
+  },
   "args": []
  },
  {
