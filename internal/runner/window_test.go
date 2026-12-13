@@ -164,14 +164,16 @@ func TestValidBlockFiltersPlan(t *testing.T) {
 
 func pushdownDoc(mutate func(*contract.Document)) *contract.Document {
 	return doc(func(d *contract.Document) {
-		// A passthrough on the orders block: its filters can reach the
-		// orders read.
-		d.Pipeline.Joins = append(d.Pipeline.Joins, contract.Join{
+		// A passthrough that is the orders block's only reader: its filters
+		// can reach the orders read. (Were the inner join still reading
+		// orders too, nothing could be pushed: the scan's rows would belong
+		// to both.)
+		d.Pipeline.Joins = []contract.Join{{
 			Name: "filtered", Left: "orders", Type: "passthrough",
 			Filters: []string{"order_id > 100"},
-		})
-		d.Pipeline.Targets = append(d.Pipeline.Targets,
-			contract.Target{Block: "filtered", Table: "out2", Load: contract.Load{Mode: "append"}})
+		}}
+		d.Pipeline.Targets = []contract.Target{
+			{Block: "filtered", Table: "out2", Load: contract.Load{Mode: "append"}}}
 		if mutate != nil {
 			mutate(d)
 		}
