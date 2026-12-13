@@ -680,7 +680,6 @@ func init() {
 	}
 	named("double", "double", frame.KindFloat)
 	named("float", "double", frame.KindFloat)
-	named("decimal", "decimal", frame.KindDecimal)
 	// decimal(x, p, s) is cast(x as decimal(p,s)): the declared output field
 	// (FieldFor) carries p and s, and so must the conversion.
 	register("decimal", "conversion", frame.KindDecimal, false, func(o frame.Value, args []resolved) (frame.Value, error) {

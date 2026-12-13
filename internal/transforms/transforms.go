@@ -19,11 +19,12 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	"github.com/xogtatech/artio-etl/internal/decimal"
@@ -32,18 +33,15 @@ import (
 
 // patternCache holds compiled regexes keyed by the literal pattern. The
 // transform runs per row, and recompiling a pattern a million times costs more
-// than the replacements do; patterns come from documents, so the set is small.
-var (
-	patternCacheMu sync.RWMutex
-	patternCache   = map[string]*regexp.Regexp{}
-)
+// than the replacements do. Patterns from documents are few, but a pattern
+// read from a column is one key per distinct value, so the cache is bounded.
+const patternCacheMax = 1024
+
+var patternCache = newBoundedCache[*regexp.Regexp](patternCacheMax)
 
 // compilePattern compiles once, then reuses.
 func compilePattern(p string) (*regexp.Regexp, error) {
-	patternCacheMu.RLock()
-	re, ok := patternCache[p]
-	patternCacheMu.RUnlock()
-	if ok {
+	if re, ok := patternCache.get(p); ok {
 		return re, nil
 	}
 	re, err := regexp.Compile(p)
@@ -51,9 +49,7 @@ func compilePattern(p string) (*regexp.Regexp, error) {
 		// A bad pattern is a document error, not a row error.
 		return nil, fmt.Errorf("INVALID_PATTERN: %q: %v", p, err)
 	}
-	patternCacheMu.Lock()
-	patternCache[p] = re
-	patternCacheMu.Unlock()
+	patternCache.put(p, re)
 	return re, nil
 }
 
@@ -173,9 +169,101 @@ func (r resolved) asFloat() (float64, bool) {
 	return r.val.AsFloat()
 }
 
+// asInt reads an integer argument. An integer, an integral decimal or a
+// string of digits converts exactly; going through float64 rounded anything
+// above 2^53 (9007199254740993 read as ...992). A float, or a string that is
+// not plain digits, keeps the old reading: parsed as a double and truncated
+// toward zero. A value outside the int range, NaN or a non-number is not an
+// integer.
 func (r resolved) asInt() (int, bool) {
+	if r.lit {
+		switch v := r.raw.(type) {
+		case int:
+			return v, true
+		case int64:
+			return int(v), true
+		case int32:
+			return int(v), true
+		case int16:
+			return int(v), true
+		case int8:
+			return int(v), true
+		case uint:
+			return uintToInt(uint64(v))
+		case uint64:
+			return uintToInt(v)
+		case uint32:
+			return int(v), true
+		case uint16:
+			return int(v), true
+		case uint8:
+			return int(v), true
+		case json.Number:
+			if n, err := strconv.ParseInt(string(v), 10, 64); err == nil {
+				return int(n), true
+			}
+		case string:
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+				return int(n), true
+			}
+		case frame.Value:
+			if n, ok, done := valueAsInt(v); done {
+				return n, ok
+			}
+		}
+	} else if n, ok, done := valueAsInt(r.val); done {
+		return n, ok
+	}
 	f, ok := r.asFloat()
-	return int(f), ok
+	return floatToInt(f, ok)
+}
+
+// valueAsInt is the exact integer reading of a frame value; done is false when
+// the value has none and the caller should fall back to the float reading.
+func valueAsInt(v frame.Value) (n int, ok, done bool) {
+	if v.Null {
+		return 0, false, true
+	}
+	switch v.Kind {
+	case frame.KindInt:
+		return int(v.I), true, true
+	case frame.KindDecimal:
+		// Truncated toward zero, as a double was: 2.50 reads as 2.
+		i := v.I
+		if v.Scale >= 0 {
+			for s := int32(0); s < v.Scale && i != 0; s++ {
+				i /= 10
+			}
+			return int(i), true, true
+		}
+		for s := v.Scale; s < 0; s++ {
+			if i > math.MaxInt64/10 || i < math.MinInt64/10 {
+				return 0, false, true
+			}
+			i *= 10
+		}
+		return int(i), true, true
+	case frame.KindString:
+		if n, err := strconv.ParseInt(v.S, 10, 64); err == nil {
+			return int(n), true, true
+		}
+	}
+	return 0, false, false
+}
+
+func uintToInt(u uint64) (int, bool) {
+	if u > math.MaxInt64 {
+		return 0, false
+	}
+	return int(u), true
+}
+
+// floatToInt truncates toward zero, refusing what int cannot hold.
+func floatToInt(f float64, ok bool) (int, bool) {
+	if !ok || math.IsNaN(f) || f >= 0x1p63 || f < -0x1p63 {
+		return 0, false
+	}
+	return int(f), true
 }
 
 // isNull covers both shapes a null can arrive in: an unset column value, and a
@@ -246,12 +334,24 @@ var registry = map[string]entry{}
 // operands came from.
 func registerNamed(name, group string, kind frame.Kind, nullSafe bool,
 	fn func(owner frame.Value, args []resolved, names []string) (frame.Value, error)) {
+	claim(name)
 	registry[name] = entry{kind: kind, nullSafe: nullSafe, group: group, named: fn,
 		fn: func(o frame.Value, a []resolved) (frame.Value, error) { return fn(o, a, make([]string, 1+len(a))) }}
 }
 
+// register adds a function under a name that must not already be taken. A
+// second registration used to replace the first silently, so the winner was
+// whichever file's init ran last; a name meant to share an implementation is
+// declared with alias() (tier_one.go), which is resolved in zz_aliases.go.
 func register(name, group string, kind frame.Kind, nullSafe bool, fn Fn) {
+	claim(name)
 	registry[name] = entry{fn: fn, kind: kind, nullSafe: nullSafe, group: group}
+}
+
+func claim(name string) {
+	if _, dup := registry[name]; dup {
+		panic("transforms: function " + name + " registered twice")
+	}
 }
 
 // Names lists the registered functions.

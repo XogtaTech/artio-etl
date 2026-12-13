@@ -224,7 +224,6 @@ func init() {
 		return "'" + strings.ReplaceAll(s, "'", "\\'") + "'"
 	})
 	strUnary("url_encode", url.QueryEscape)
-	strUnary("space", func(string) string { return "" }) // replaced below
 
 	intUnary("char_length", "string", func(v frame.Value) int64 { return int64(len([]rune(v.String()))) })
 	intUnary("character_length", "string", func(v frame.Value) int64 { return int64(len([]rune(v.String()))) })

@@ -27,7 +27,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 // contextSensitive matches the constructs whose meaning depends on what comes
@@ -41,14 +40,15 @@ var contextSensitive = regexp.MustCompile(`\^|\\[bBAG]|\(\?[a-zA-Z]*m`)
 // the empty string a million times for one answer.
 type patternTraits struct{ contextual, matchesEmpty bool }
 
-var patternTraitCache sync.Map // pattern -> patternTraits
+// Bounded like patternCache, and for the same reason.
+var patternTraitCache = newBoundedCache[patternTraits](patternCacheMax)
 
 func traitsOf(re *regexp.Regexp, pattern string) patternTraits {
-	if v, ok := patternTraitCache.Load(pattern); ok {
-		return v.(patternTraits)
+	if tr, ok := patternTraitCache.get(pattern); ok {
+		return tr
 	}
 	tr := patternTraits{contextual: contextSensitive.MatchString(pattern), matchesEmpty: re.MatchString("")}
-	patternTraitCache.Store(pattern, tr)
+	patternTraitCache.put(pattern, tr)
 	return tr
 }
 
