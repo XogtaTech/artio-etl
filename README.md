@@ -101,6 +101,18 @@ difference from Spark is in
   reasons are in
   [What is deliberately not here](#what-is-deliberately-not-here).
 
+## Forked dependencies
+
+| Dependency | Upstream base | Why it is forked | Exit condition |
+|---|---|---|---|
+| `github.com/xogtatech/artio-ingest/third_party/iceberg-go` (pinned in `go.mod` at a pseudo-version) | apache/iceberg-go v0.7.0 (Apache-2.0) | Unity Catalog refuses the name-mapping property upstream always writes, so this engine turns it off for a `unity` catalog; and upstream hides a REST catalog's endpoint list, which this engine reads to refuse a read-only catalog (Fabric OneLake) declared `readwrite` when it is opened rather than at the first commit. The fork's HDFS FileIO is not imported here | A release that lets the name mapping be turned off, exposes the endpoint list and reads/writes `hdfs://`. Not yet proposed upstream |
+
+The fork lives in artio-ingest, which owns it:
+[PATCHES.md](https://github.com/xogtatech/artio-ingest/blob/main/third_party/iceberg-go/PATCHES.md)
+lists every change with its upstream status and how to re-sync. This
+repository carries no fork of its own; moving the pin is
+`go get github.com/xogtatech/artio-ingest/third_party/iceberg-go@<commit>`.
+
 ## Install
 
 ```bash
