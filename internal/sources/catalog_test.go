@@ -200,7 +200,7 @@ func TestFileIOConfigurationSurvivesIntoTheProperties(t *testing.T) {
 }
 
 func TestCatalogPropertiesResolveFromReferences(t *testing.T) {
-	t.Setenv("LAKE_KEY", "minioadmin")
+	secretFile(t, "LAKE_KEY", "minioadmin")
 	cats := Catalogs{"lake": {Kind: "rest", Warehouse: "s3://warehouse/",
 		Properties:    map[string]string{"uri": "http://localhost:8182"},
 		PropertiesRef: map[string]string{"s3.secret-access-key": "env:LAKE_KEY"}}}

@@ -15,6 +15,8 @@ import (
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/maintain"
 	"github.com/xogtatech/artio-etl/internal/sources"
+
+	"github.com/xogtatech/artio-ingest/artio-secrets/secretenv"
 )
 
 const maintainUsage = `artio-etl maintain <document | catalog table> --catalogs-file catalogs.json
@@ -46,6 +48,7 @@ func runMaintain(args []string) {
 	dry := fs.Bool("dry-run", false, "report what would happen and change nothing")
 	asJSON := fs.Bool("json", false, "print the reports as JSON")
 	attempts := fs.Int("max-attempts", 5, "how many times a rewrite starts over after a conflict")
+	applySecretMode := secretenv.AddFlags(fs)
 	var pos []string
 	rest := args
 	for {
@@ -57,6 +60,10 @@ func runMaintain(args []string) {
 		}
 		pos = append(pos, fs.Arg(0))
 		rest = fs.Args()[1:]
+	}
+	if err := applySecretMode(); err != nil {
+		fmt.Fprintln(os.Stderr, "maintain:", err)
+		os.Exit(2)
 	}
 	if len(pos) == 0 || len(pos) > 2 || *catFile == "" {
 		fmt.Fprintln(os.Stderr, maintainUsage)

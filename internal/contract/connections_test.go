@@ -8,8 +8,8 @@ import (
 )
 
 func TestConnectionsResolveReferencesInsteadOfHoldingValues(t *testing.T) {
-	t.Setenv("CLAIMS_URL", "jdbc:postgresql://db/claims?user=app&password=new")
-	t.Setenv("CLAIMS_PW", "new")
+	secretFile(t, "CLAIMS_URL", "jdbc:postgresql://db/claims?user=app&password=new")
+	secretFile(t, "CLAIMS_PW", "new")
 	c := &Connections{Connections: map[string]Connection{
 		"claims": {URLRef: "env:CLAIMS_URL", Driver: "postgresql",
 			Properties: map[string]string{"user": "app"}, PropertiesRef: map[string]string{"password": "env:CLAIMS_PW"}},
@@ -30,10 +30,10 @@ func TestConnectionsResolveReferencesInsteadOfHoldingValues(t *testing.T) {
 }
 
 func TestResolveKeepsThePreviousVersionForARetry(t *testing.T) {
-	t.Setenv("CLAIMS_URL", "postgres://app:new@db/claims")
-	t.Setenv("CLAIMS_URL_PREVIOUS", "postgres://app:old@db/claims")
-	t.Setenv("CLAIMS_PW", "new")
-	t.Setenv("CLAIMS_PW_PREVIOUS", "old")
+	secretFile(t, "CLAIMS_URL", "postgres://app:new@db/claims")
+	secretFile(t, "CLAIMS_URL_PREVIOUS", "postgres://app:old@db/claims")
+	secretFile(t, "CLAIMS_PW", "new")
+	secretFile(t, "CLAIMS_PW_PREVIOUS", "old")
 	c := &Connections{Connections: map[string]Connection{
 		"claims": {URLRef: "env:CLAIMS_URL", PropertiesRef: map[string]string{"password": "env:CLAIMS_PW"}},
 	}}
