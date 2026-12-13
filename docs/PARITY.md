@@ -4,13 +4,20 @@ The registry declares **410 functions** (harvested from Spark 4.2's catalog).
 This is the plan for matching them, and the reason the answer is not a single
 number.
 
-**Where it stands: 282 of 410 implemented, all differentially verified against
-Spark.** Up from 35, then 140. The Go registry holds **312** scalar functions —
-the 282 plus 30 that Spark 4.2's catalog does not list under those names
-(`mod`, `now`, `sha256`, `shiftleft`, `uuid` and their kin). Window functions
-are counted separately: 16 are implemented (`transforms.WindowNames()`), in the
-window engine rather than here, for the reason §1 gives. Aggregates are a
-separate family again — 41 of them (`aggregate.Supported`), swept in §8.
+**Where it stands: 282 of the 410 are implemented.** That is up from 35, then
+140. The Go registry holds **312** scalar functions: the 282, plus 30 that
+Spark 4.2's catalog does not list under those names (`mod`, `now`, `sha256`,
+`shiftleft`, `uuid` and their kin). **254 of the 312 are conformance-tested**
+against answers Spark 4.2.0 produced (`testdata/conformance/cases.json`, 1,999
+cases); 235 of those 254 are among the 282. The other 58 have unit tests only.
+(This line used to say all 282 were differentially verified. They are not: 47
+of the 282 have no conformance case.) Window functions are counted
+separately: 16 are implemented (`transforms.WindowNames()`), in the window
+engine rather than here, for the reason §1 gives. Aggregates are a separate
+family again, 41 of them (`aggregate.Supported`), swept in §8. The README's
+Status section has every count, says what each one measures, and is the one
+place they are stated; known differences from Spark are in
+`docs/SPARK-DIFFERENCES.md`.
 
 Regenerate every number on this page with `python3 scripts/coverage_transforms.py`.
 It asks the engine what it has registered rather than reading a list, which is
@@ -28,7 +35,7 @@ Counting them together produces a plan that is wrong for most of them. Sorted by
 
 | tier | count | what it needs |
 |---|---:|---|
-| **done** | **282** | implemented and verified |
+| **done** | **282** | implemented (235 of them conformance-tested against Spark) |
 | **A — mechanical** | 0 | a Go stdlib call + a conformance case |
 | **B — datetime dialect** | 20 | Spark's format/zone/interval semantics pinned by test |
 | **C — a codec, mostly** | 26 | see below — no longer the value model |
@@ -169,7 +176,10 @@ The harness compares scalar results for literal inputs. It does not yet cover:
   places, half-up, which is what Spark does. What is still not compared here is
   decimal behaviour *against Spark* — the harness feeds literals through scalar
   transforms, and arithmetic transforms on a decimal are refused rather than
-  computed, so there is nothing yet to compare. See "What decimal covers" in
+  computed, so there is nothing yet to compare. *(Superseded: the arithmetic
+  and rounding functions now compute exactly on decimals, within 18 digits,
+  and the conformance cases include decimal operands. See
+  `docs/SPARK-DIFFERENCES.md`.)* See "What decimal covers" in
   the README.
 - **The 41 aggregates** — covered by `internal/aggregate` and swept separately
   in §8, not by this harness.
@@ -443,6 +453,12 @@ that had not. It now honours it.
 
 
 ## 10. cast and try_cast, 2026-09-02
+
+> **Superseded on 2026-11-03 (`a956589`).** `cast` now follows Spark's ANSI
+> mode: it raises `CAST_INVALID_INPUT` and `CAST_OVERFLOW`, and only
+> `try_cast` answers NULL (`internal/transforms/spark_cast.go`). The table
+> below records the behaviour before that change. Current differences are in
+> `docs/SPARK-DIFFERENCES.md`.
 
 Spark 4.2 runs ANSI mode on by default, which splits the two:
 
@@ -792,8 +808,10 @@ repository's `schemas/pipeline.schema.json`, so the sentences about a decision
   settings, and with `preserveOrder` off between machines of different core
   counts, since the partitions' order follows the worker count. Spark has the
   same property. Exact types (integers, decimals) are not affected.
-- `scripts/engine_diff.py` is the proof that the two agree: 19 documents, run
-  through both, compared row for row. The divergences it found are written up in
+- `scripts/engine_diff.py` is the proof that the two agree: 20 documents (16
+  generated shapes and the 4 `examples/`; 19 until `window_filtered` was added
+  on 2026-11-13), run through both and compared row for row, plus 6
+  multi-batch merge scenarios. The divergences it found are written up in
   the findings section of `scripts/engine_diff_known.json`'s entries and below.
 
 ### What the differential run found

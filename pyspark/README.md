@@ -111,8 +111,10 @@ its types: the evidence file is Artio Orchestra's contract, not ours to guess.
 pyspark/.venv/bin/python scripts/engine_diff.py
 ```
 
-runs 19 documents through `artio-etl run` and through this engine and compares
-the output tables row for row. See the script's docstring and
+runs 20 documents (16 generated shapes and the 4 shared `examples/`) through
+`artio-etl run` and through this engine and compares the output tables row for
+row; with the Iceberg Spark 4.2 runtime it also runs 6 multi-batch merge
+scenarios. See the script's docstring and
 `scripts/engine_diff_known.json` for what is compared and what is listed.
 
 

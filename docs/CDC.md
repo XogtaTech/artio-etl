@@ -27,6 +27,12 @@ an answer and the SQL text it sends, not that the server sends that answer.
 found and fixed a defect that made a stream started right after
 `sp_cdc_enable_table` never deliver a change (see the SQL Server section).
 
+Every driver except `snowflake` and `databricks` now runs its live suite
+nightly in `.github/workflows/live.yml` (`ci/live.sh`), where a test that
+skips fails the job: `postgres` and `changetable` (both on PostgreSQL 16),
+`mysql`, `mongodb` (the oplog roll-over included), `kafka` (Redpanda),
+`sqlserver` (SQL Server 2022 with the Agent) and `oracle` (23ai Free).
+
 Contents: [What CDC is here](#what-cdc-is-here) ·
 [Declaring it](#declaring-it) · [Exactly-once](#exactly-once) ·
 [Ordering](#ordering-per-driver) · [Drivers](#drivers) ·
@@ -690,9 +696,9 @@ measurement below, not by the engine.
 ### SQL Server
 
 **Run live on SQL Server 2022** (`mcr.microsoft.com/mssql/server:2022-latest`,
-2022 CU27-GDR, 16.0.4315.2, Developer Edition, Agent enabled), in Docker under
-WSL2 on a Lenovo ThinkCentre m75q (AMD Ryzen 5 PRO 8500GE, 12 threads, 11 GB
-to WSL); the Macs this was built on are arm64 and the image is `linux/amd64`
+2022 CU27-GDR, 16.0.4315.2, Developer Edition, Agent enabled), first in Docker
+under WSL2 on an x86-64 machine (AMD Ryzen 5 PRO 8500GE, 12 threads, 11 GB
+to WSL) and nightly since in `.github/workflows/live.yml`; the Macs this was built on are arm64 and the image is `linux/amd64`
 only. The live suite (`internal/runner/cdc_mssql_live_test.go` and
 `cdc_mssql_more_live_test.go`, gated on `ARTIO_CDC_MSSQL_URL`) passes: 7 tests
 plus the bench. Its first run found that a stream started before the capture
@@ -1845,7 +1851,7 @@ Every `CDC_*` code is a constant in `internal/cdc/errors.go`, with its meaning, 
 | schema: a column added mid-stream flows | live | live | live | not run (n/a: schemaless) | live (`CDC_CAPTURE_STALE`, then flows through a second capture instance) | live | unit | unit | live |
 | schema: a type change is refused | live | live | live | live (`CDC_TYPE_MISMATCH`: schemaless) | live (at startup) | live | unit | unit | not run (n/a: declared types; an undecodable record stops or is skipped, live) |
 | historized (scd2) target keeps closed and open versions | live | live | live | unit (sink only) | live | live | not run (no account) | not run (no workspace) | unit (sink only) |
-| retention or position unavailable is refused, not skipped | not run (slot loss not tested) | live (purged binlog) | live (archived logs deleted) | not run (needs a 990 MB oplog roll, `ARTIO_CDC_MONGO_ROLL=1`) | live (change table cleaned past the offset) | live (rows pruned) | unit | unit | live (retention trim) |
+| retention or position unavailable is refused, not skipped | not run (slot loss not tested) | live (purged binlog) | live (archived logs deleted) | live (oplog rolled past the offset, `ARTIO_CDC_MONGO_ROLL=1`, nightly) | live (change table cleaned past the offset) | live (rows pruned) | unit | unit | live (retention trim) |
 | `cdc status` and resume from the table's own offset | live | live | live | live | live | live | unit (live test written) | unit | live |
 | throughput (changes/s, [Throughput](#throughput)) | live: 164k-180k | live: 181k | live: 58.8k burst | live: 3.3k-3.7k (capped by MongoDB) | live: 150k backlog | live: 316k-339k backlog | not run (no account) | not run (no workspace) | live: 80k-104k |
 
@@ -1870,6 +1876,12 @@ What each driver's own suite covers beyond those nine rows, with the same live /
 
 ### What the last full pass ran
 
+Since 2026-12-07 the live suites of every driver but `snowflake` and
+`databricks` run nightly in `.github/workflows/live.yml`, started by
+`ci/live.sh` and failing on any skip; the mongodb job sets
+`ARTIO_CDC_MONGO_ROLL=1`, so the oplog roll-over test runs there. The table
+below is the last full pass run by hand, kept for its commands.
+
 The first three rows were run in the consolidation that wrote this section, against their own containers, with `go test ./...` and `sh ci/check.sh` green with the live environments unset. The rest are the previous full pass (after the Options refactor), not re-run since.
 
 | suite | command | result |
@@ -1880,7 +1892,7 @@ The first three rows were run in the consolidation that wrote this section, agai
 | mysql | `ARTIO_CDC_MYSQL_URL=mysql://root:pw@127.0.0.1:3307/cdc go test ./internal/runner -run LiveMySQL` | 11 passed (previous pass) |
 | mongodb | `ARTIO_CDC_MONGO_URL='mongodb://127.0.0.1:37017/?directConnection=true' go test ./internal/cdc/mongo -run Live` | 8 passed, 1 skipped (oplog roll) (previous pass) |
 | kafka (Redpanda) | `ARTIO_CDC_KAFKA_BROKERS=127.0.0.1:19092 ARTIO_CDC_KAFKA_RPK=<container> go test ./internal/cdc/kafka -run Live` | 9 passed (previous pass) |
-| sqlserver | `ARTIO_CDC_MSSQL_URL='sqlserver://sa:...@127.0.0.1:51433?database=cdcdb&encrypt=disable' go test ./internal/runner -run LiveMSSQL` | 7 passed, 1 skipped (the bench; run separately with `ARTIO_CDC_MSSQL_BENCH=1`, passed); SQL Server 2022 CU27-GDR on a Lenovo m75q (x86-64, WSL2), 2026-12-07 |
+| sqlserver | `ARTIO_CDC_MSSQL_URL='sqlserver://sa:...@127.0.0.1:51433?database=cdcdb&encrypt=disable' go test ./internal/runner -run LiveMSSQL` | 7 passed, 1 skipped (the bench; run separately with `ARTIO_CDC_MSSQL_BENCH=1`, passed); SQL Server 2022 CU27-GDR on an x86-64 machine (WSL2), 2026-12-07 |
 | snowflake | `ARTIO_CDC_SNOWFLAKE_DSN=snowflake://... go test ./internal/runner -run LiveSnowflake -timeout 40m` | **not run** (no account) |
 | databricks | `ARTIO_CDC_DATABRICKS_DSN=... go test ./internal/runner -run LiveDatabricks` | **not run** (no workspace access) |
 
@@ -1966,7 +1978,7 @@ Caveats, all of which matter:
   (`IBMSNAP_LOGMARKER`), so its latency includes how long the row sat in the
   backlog (about 5 s); the generic journal here has none, so its latency counts
   from the poll that read the row.
-- **sqlserver was measured on another machine**: a Lenovo ThinkCentre m75q
+- **sqlserver was measured on another machine**: an x86-64 machine
   (AMD Ryzen 5 PRO 8500GE, 12 threads, 11 GB to WSL2), SQL Server 2022
   CU27-GDR in Docker inside WSL2 Ubuntu 24.04 and the engine as a subprocess in
   the same WSL2 instance, one run (`TestLiveMSSQLBench`). The capture job keeps

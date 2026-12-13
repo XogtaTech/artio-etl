@@ -3,7 +3,8 @@
 ## v1.0 — current
 
 The engine computes real pipelines end to end: eight join types, 312 scalar
-functions (254 of them verified against Spark 4.2) plus 16 window functions, nested types
+functions (254 of them conformance-tested against Spark 4.2; the README's Status
+section says what each count measures) plus 16 window functions, nested types
 (list/struct/map) through storage, reads, writes and declarations, container-
 capable filters via GoSQLX-parsed expressions, block-level quality gates,
 guards, memory budgets with honest spilling, staged overwrites, native
@@ -107,7 +108,9 @@ What is actually missing is catalog access and a merge strategy. See
   Postgres, MySQL, Oracle, MongoDB, SQL Server (2022) and Kafka (the
   change-feed suites, see the verification matrix in docs/CDC.md), SQL
   Server batch reads (the platform demo's 18 SQL Server pipelines, a42bce0),
-  and ClickHouse and Trino batch reads (2026-12-07, below). Not yet run
+  and ClickHouse and Trino batch reads (2026-12-07, below). All of these
+  except the SQL Server batch reads now run nightly in
+  `.github/workflows/live.yml`. Not yet run
   against a real endpoint: Snowflake and Databricks (no account or
   workspace).
 - ClickHouse and Trino batch reads, run live on an Apple M4 Pro (12 cores,

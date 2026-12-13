@@ -90,6 +90,9 @@ The one difference is type, not value: Spark carries `decimal(22,2)` where this
 engine carries float64. Anything depending on exact decimal arithmetic must stay
 on the PySpark engine until a decimal type exists here.
 
+*(Superseded on 2026-09-08: the engine carries `decimal(p,s)` exactly, up to 18
+significant digits. See `docs/SPARK-DIFFERENCES.md`.)*
+
 ## Still unverified
 
 The join row counts match the answer key, but their *values* have not been
