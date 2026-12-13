@@ -427,10 +427,7 @@ func KindFor(fn string, input frame.Kind, args ...Arg) (frame.Kind, bool) {
 // refused are Spark functions this engine does not register, with the reason,
 // so a document naming one is told why rather than only that the name is
 // unknown.
-var refused = map[string]string{
-	"sentences": "Spark's answer depends on the JDK's locale break rules, which this engine " +
-		"does not carry; an implementation based on Unicode UAX #29 is planned",
-}
+var refused = map[string]string{}
 
 // Refused reports why fn is refused when it is a Spark function this engine
 // deliberately does not implement.
@@ -470,6 +467,9 @@ var nullIntolerantGroups = map[string]bool{
 var nullTolerantFns = map[string]bool{
 	"concat_ws": true, "format_string": true, "printf": true,
 	"array_join": true,
+	// sentences ignores its locale arguments, and Spark answers for a null
+	// language or country exactly as for none.
+	"sentences": true,
 }
 
 // Apply evaluates a call against one row.

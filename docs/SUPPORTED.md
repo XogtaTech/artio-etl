@@ -23,7 +23,7 @@ already happened; it has not kept a promise about the next one.
 
 ### scalar functions
 
-- **Supported:** 311 functions, resolved through the same registry the planner uses
+- **Supported:** 312 functions, resolved through the same registry the planner uses
 - **Outside:** a function this engine does not implement is refused at plan time, naming what was available instead
 - **Held by:** refused
 

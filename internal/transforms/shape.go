@@ -157,6 +157,8 @@ func FieldForOwner(fn, ownerName string, in frame.Field, args []Arg, schema func
 		return listOf(frame.Field{Kind: frame.KindInt}), nil
 	case "regexp_extract_all":
 		return listOf(str), nil
+	case "sentences":
+		return listOf(listOf(str)), nil
 	case "reverse":
 		if in.Kind == frame.KindList || in.Kind == frame.KindString {
 			return in, nil

@@ -9991,6 +9991,311 @@
   "args": []
  },
  {
+  "fn": "sentences",
+  "owner": "Hi there! Good morning.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": null,
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "   ",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "...",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hi there",
+  "args": [
+   null
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hi there",
+  "args": [
+   null,
+   null
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hi there",
+  "args": [
+   "en",
+   null
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hi there",
+  "args": [
+   null,
+   "US"
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hi there",
+  "args": [
+   "en"
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hi there",
+  "args": [
+   "en",
+   "US"
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello world",
+  "args": [
+   "de",
+   "DE"
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello world",
+  "args": [
+   "xx",
+   "YY"
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello world",
+  "args": [
+   "",
+   ""
+  ]
+ },
+ {
+  "fn": "sentences",
+  "owner": 123,
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Mr. Smith went to Washington. He arrived at 3.30 p.m. today.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "He said \"Stop.\" Then he left.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "e.g. this is a test. And i.e. another.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "U.S.A. is big. Really.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "don't can't won't",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hello.World. hello. world",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "One.\nTwo",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hi.\r\nBye",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Is it? yes! no.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "  Hi.  ",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hi.  Bye",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hi... Bye",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "(Hi.) Bye",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "ok?!  Fine",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "x1 1x a1b2",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "3.5 4,5 1/2 -7 +8",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "O'Brien's dog",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "rock'n'roll",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "www.example.com is a site. Visit.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "foo...bar",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "caf\u00e9 na\u00efve r\u00e9sum\u00e9",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "\u0393\u03b5\u03b9\u03b1 \u03c3\u03bf\u03c5. \u039a\u03b1\u03bb\u03ac;",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "\u041f\u0440\u0438\u0432\u0435\u0442 \u043c\u0438\u0440. \u041a\u0430\u043a \u0434\u0435\u043b\u0430?",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "\u0645\u0631\u062d\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645. \u0643\u064a\u0641 \u062d\u0627\u0644\u0643\u061f",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "\uc548\ub155\ud558\uc138\uc694. \ubc18\uac11\uc2b5\ub2c8\ub2e4.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "\ud83d\ude00 smile \ud83d\ude00.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "He said, \u201cStop.\u201d Then left.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hi\u2029Bye",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "one\ttwo",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "first line\nsecond line",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Hi\n\nBye",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "baz-qux well-known",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "Wait\u2014what? OK",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "The price is $3.50, isn't it? Yes.",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "10% off",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "a;b:c",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "_foo bar",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "\u6211\u4eec\u5728\u8fd9\u91cc\u3002\u4f60\u597d\u5417\uff1f",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "\u30ab\u30bf\u30ab\u30ca \u3072\u3089\u304c\u306a \u6f22\u5b57",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35\u0e04\u0e23\u0e31\u0e1a \u0e1c\u0e21",
+  "args": []
+ },
+ {
+  "fn": "sentences",
+  "owner": "\u0928\u092e\u0938\u094d\u0924\u0947 \u0926\u0941\u0928\u093f\u092f\u093e\u0964 \u0915\u0948\u0938\u0947 \u0939\u094b?",
+  "args": []
+ },
+ {
   "fn": "sha",
   "owner": "abc",
   "args": []

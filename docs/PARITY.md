@@ -4,14 +4,14 @@ The registry declares **410 functions** (harvested from Spark 4.2's catalog).
 This is the plan for matching them, and the reason the answer is not a single
 number.
 
-**Where it stands: 281 of the 410 are implemented.** That is up from 35, then
-140. The Go registry holds **311** scalar functions: the 281, plus 30 that
+**Where it stands: 282 of the 410 are implemented.** That is up from 35, then
+140. The Go registry holds **312** scalar functions: the 282, plus 30 that
 Spark 4.2's catalog does not list under those names (`mod`, `now`, `sha256`,
-`shiftleft`, `uuid` and their kin). **253 of the 311 are conformance-tested**
-against answers Spark 4.2.0 produced (`testdata/conformance/cases.json`, 1,939
-cases); 234 of those 253 are among the 281. The other 58 have unit tests only.
-(This line used to say all 282 were differentially verified. They are not: 47
-of the 281 have no conformance case.) Window functions are counted
+`shiftleft`, `uuid` and their kin). **254 of the 312 are conformance-tested**
+against answers Spark 4.2.0 produced (`testdata/conformance/cases.json`, 1,995
+cases); 235 of those 254 are among the 282. The other 58 have unit tests only.
+(This line once said every implemented function was differentially verified.
+They are not: 47 of the 282 have no conformance case.) Window functions are counted
 separately: 16 are implemented (`transforms.WindowNames()`), in the window
 engine rather than here, for the reason §1 gives. Aggregates are a separate
 family again, 41 of them (`aggregate.Supported`), swept in §8. The README's
@@ -35,8 +35,8 @@ Counting them together produces a plan that is wrong for most of them. Sorted by
 
 | tier | count | what it needs |
 |---|---:|---|
-| **done** | **281** | implemented (234 of them conformance-tested against Spark) |
-| **A — mechanical** | 1 | a Go stdlib call + a conformance case; the one is `sentences`, removed and refused until an implementation based on Unicode UAX #29 lands |
+| **done** | **282** | implemented (235 of them conformance-tested against Spark) |
+| **A — mechanical** | 0 | a Go stdlib call + a conformance case; the last one, `sentences`, now follows Unicode UAX #29 (`docs/SPARK-DIFFERENCES.md` lists where that differs from Spark) |
 | **B — datetime dialect** | 20 | Spark's format/zone/interval semantics pinned by test |
 | **C — a codec, mostly** | 26 | see below — no longer the value model |
 | **D — not scalar** | 61 | a window or sketch engine — the wrong layer entirely |
@@ -46,7 +46,7 @@ Counting them together produces a plan that is wrong for most of them. Sorted by
 
 **C is no longer "needs complex types".** The frame has lists, structs and maps,
 so the value model stopped being the blocker — the array, map and struct
-functions that were waiting on it are in the 281. What is left under C is mostly
+functions that were waiting on it are in the 282. What is left under C is mostly
 **format codecs**: `from_xml`, `to_protobuf`, `schema_of_csv`, the `xpath_*` family
 and the whole `variant` family. Those need a codec or a type the engine has no
 reason to carry yet, not a change to how a row is stored.
@@ -60,8 +60,8 @@ the sketch, bitmap and `session_window` families — is genuinely absent.
 
 **What the ceiling actually is:**
 
-- **302 of 410 (74%)** is reachable with what the engine has today: the 281
-  done, plus A and B.
+- **302 of 410 (74%)** is reachable with what the engine has today: the 282
+  done, plus B.
 - **328 of 410 (80%)** with the codecs and the variant type in tier C.
 - **82 (20%) will never belong here.** Tier D's sketch and bitmap families are
   aggregate state, not values per row. Tier E is `current_path`,

@@ -86,7 +86,10 @@ what stops the list rotting into a place where problems go to be forgotten —
 fixing something forces you to strike it off. No value difference may be listed,
 only a type difference: a value difference means the engines computed different
 answers, and pinning that would be using the list to hide the thing it exists
-to surface.
+to surface. The one exception is the `uax29-segmentation` class, confined to
+`sentences()`, which follows Unicode UAX #29 where Spark follows the JVM's
+break rules: each such entry pins both answers (`goValue`, `sparkValue`), and
+either one changing fails the gate (`docs/SPARK-DIFFERENCES.md` lists them).
 
 ### The four classes on the list
 
@@ -101,6 +104,8 @@ to surface.
 - **integer-for-decimal** (4) — `ceil`/`floor` answer an exact integer where
   Spark answers decimal(n,0). Both exact, same value.
 - **binary-as-string** (2) — `unbase64`/`unhex`; Go has no binary kind.
+- **uax29-segmentation** (12) — `sentences()` on text where UAX #29 and the
+  JVM segment differently: line feeds, hyphens, `$` and `%`, CJK and Thai.
 
 
 ## Level 1 — unit, no databases

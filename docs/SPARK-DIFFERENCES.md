@@ -7,7 +7,7 @@ page, not taken from older notes. Each says what differs, where the code
 decides it, and what to do about it where something can be done.
 
 How the two engines are kept in agreement, and the counts behind it, are in
-the README's [Status](../README.md#status). In short: 253 scalar functions are
+the README's [Status](../README.md#status). In short: 254 scalar functions are
 compared with answers Spark 4.2.0 produced (`testdata/conformance/`), the 16
 window functions and the 41 aggregates have their own Spark oracles, and 20
 whole documents plus 6 multi-batch merge scenarios run through both engines
@@ -87,7 +87,7 @@ name differs: `abs(-5)` is `int` in Spark and `bigint` here. Arithmetic that
 would overflow a 32-bit `INT` in Spark answers the larger exact number here.
 `cast(x, 'int')` still range-checks to 32 bits and raises `CAST_OVERFLOW`
 (`internal/transforms/spark_cast.go`). The conformance gate pins this
-difference as the `integer-width` class (180 of the 251 entries in
+difference as the `integer-width` class (180 of the 263 entries in
 `known-divergences.json`).
 
 **Where the value differs as well: `hash` and `xxhash64` of an `INT`.** Spark
@@ -156,15 +156,48 @@ runs on machines with different core counts, because it adds the same values
 in a different order. Spark has the same property. Exact types (integers and
 decimals) are not affected.
 
-### `sentences()` is not supported
+### `sentences()` follows Unicode UAX #29
 
-**What differs.** Spark's `sentences()` answers; artio-etl refuses it. The
-name is not registered, so a document that uses it is refused before any data
-is read, with the message `sentences is not supported: ...` and the reason
-(`internal/transforms/transforms.go`, `refused`). The PySpark engine runs
-Spark's own function and answers. An implementation based on Unicode UAX #29
-is planned; until it lands, run a document that needs `sentences()` on the
-PySpark engine.
+**What differs.** `sentences(str[, lang[, country]])` splits text into
+sentences and each sentence into words by the rules of Unicode Standard Annex
+#29, Unicode Text Segmentation (Unicode 17), through
+`github.com/clipperhouse/uax29` (`internal/transforms/sentences_uax29.go`).
+Spark uses the JVM's locale break iterators, whose rules are the JDK's own.
+The two agree on ordinary prose, and on everything around it that Spark
+decides itself: a null string is null, an empty string is `[]`, a string with
+no words is `[[]]`, a null `lang` or `country` is ignored, the result is
+`array<array<string>>`. `Mr.` before a capital ends a sentence under both;
+`3.30`, `p.m`, `U.S.A`, `e.g`, `don't` and `www.example.com` are one word under
+both. 44 of the 56 conformance cases agree. A word is a word-boundary segment
+holding a letter or a decimal digit; whitespace and punctuation are dropped.
+
+UAX #29 has no locales, so `lang` and `country` are accepted and do not change
+the answer. Spark's answer did not change with the locales tried either (`en`,
+`de`, `th`, an unknown one, an empty one).
+
+Where the answers differ, each pinned with both values in
+`testdata/conformance/known-divergences.json` (class `uax29-segmentation`):
+
+| input | Spark | artio-etl (UAX #29) | why |
+|---|---|---|---|
+| `first line\nsecond line` | `[[first,line,second,line]]` | `[[first,line],[second,line]]` | a line feed ends a sentence (SB4); the JVM reads a lone one as a space |
+| `Hi\n\nBye` | `[[Hi,Bye]]` | `[[Hi],[],[Bye]]` | as above; the blank line is an empty sentence |
+| `baz-qux well-known` | `[[baz-qux,well-known]]` | `[[baz,qux,well,known]]` | a hyphen ends a word |
+| `Wait—what? OK` | `[[Wait—what],[OK]]` | `[[Wait,what],[OK]]` | a dash ends a word |
+| `The price is $3.50, isn't it? Yes.` | `[[The,price,is,isn't,it],[Yes]]` | `[[The,price,is,3.50,isn't,it],[Yes]]` | the JVM makes `$3.50` one word and drops it for not starting with a letter or digit; UAX #29 splits off `$` |
+| `10% off` | `[[10%,off]]` | `[[10,off]]` | `%` is not part of a number |
+| `_foo bar` | `[[foo,bar]]` | `[[_foo,bar]]` | `_` is ExtendNumLet and joins the word |
+| `a;b:c` | `[[a,b,c]]` | `[[a,b:c]]` | `:` between letters is MidLetter (WB6/WB7) |
+| `我们在这里。你好吗？` | `[[我们在这里],[你好吗]]` | `[[我,们,在,这,里],[你,好,吗]]` | each Han character is a word |
+| `カタカナ ひらがな 漢字` | `[[カタカナ,ひらがな,漢字]]` | `[[カタカナ,ひ,ら,が,な,漢,字]]` | each Hiragana and Han character is a word; Katakana runs stay whole |
+| `สวัสดีครับ ผม` | `[[สวัสดีครับ,ผม]]` | `[[ส,วั,ส,ดี,ค,รั,บ,ผ,ม]]` | Thai, Lao, Khmer and Myanmar need a word dictionary, which UAX #29 does not have |
+| `नमस्ते दुनिया। कैसे हो?` | `[[नमस्ते,दुनिया।],[कैसे,हो]]` | `[[नमस्ते,दुनिया],[कैसे,हो]]` | the danda `।` is a sentence terminator (STerm) |
+
+**What to do.** Where line feeds fall inside sentences, replace them with
+spaces first (`replace(text, '\n', ' ')`). For CJK and South-East Asian text, or
+where Spark's exact segmentation matters, run the document on the PySpark
+engine, which calls Spark's own function. How this implementation was written
+is recorded in `internal/transforms/CLEANROOM.md`.
 
 ## Listed as differences elsewhere, no longer true
 

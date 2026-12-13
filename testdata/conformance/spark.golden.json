@@ -7983,6 +7983,398 @@
   "isNull": false
  },
  {
+  "fn": "sentences",
+  "expr": "sentences('Hi there! Good morning.')",
+  "type": "array",
+  "value": "[[Hi,there],[Good,morning]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences(NULL)",
+  "type": "array",
+  "value": "",
+  "isNull": true
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('')",
+  "type": "array",
+  "value": "[]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('   ')",
+  "type": "array",
+  "value": "[[]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('...')",
+  "type": "array",
+  "value": "[[]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hi there', NULL)",
+  "type": "array",
+  "value": "[[Hi,there]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hi there', NULL, NULL)",
+  "type": "array",
+  "value": "[[Hi,there]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hi there', 'en', NULL)",
+  "type": "array",
+  "value": "[[Hi,there]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hi there', NULL, 'US')",
+  "type": "array",
+  "value": "[[Hi,there]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hi there', 'en')",
+  "type": "array",
+  "value": "[[Hi,there]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hi there', 'en', 'US')",
+  "type": "array",
+  "value": "[[Hi,there]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hello world', 'de', 'DE')",
+  "type": "array",
+  "value": "[[Hello,world]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hello world', 'xx', 'YY')",
+  "type": "array",
+  "value": "[[Hello,world]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hello world', '', '')",
+  "type": "array",
+  "value": "[[Hello,world]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences(123)",
+  "type": "array",
+  "value": "[[123]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Mr. Smith went to Washington. He arrived at 3.30 p.m. today.')",
+  "type": "array",
+  "value": "[[Mr],[Smith,went,to,Washington],[He,arrived,at,3.30,p.m,today]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('He said \"Stop.\" Then he left.')",
+  "type": "array",
+  "value": "[[He,said,Stop],[Then,he,left]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('e.g. this is a test. And i.e. another.')",
+  "type": "array",
+  "value": "[[e.g,this,is,a,test],[And,i.e,another]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('U.S.A. is big. Really.')",
+  "type": "array",
+  "value": "[[U.S.A,is,big],[Really]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('don''t can''t won''t')",
+  "type": "array",
+  "value": "[[don't,can't,won't]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hello.World. hello. world')",
+  "type": "array",
+  "value": "[[Hello.World,hello,world]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('One.\nTwo')",
+  "type": "array",
+  "value": "[[One],[Two]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hi.\r\nBye')",
+  "type": "array",
+  "value": "[[Hi],[Bye]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Is it? yes! no.')",
+  "type": "array",
+  "value": "[[Is,it],[yes],[no]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('  Hi.  ')",
+  "type": "array",
+  "value": "[[Hi]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hi.  Bye')",
+  "type": "array",
+  "value": "[[Hi],[Bye]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hi... Bye')",
+  "type": "array",
+  "value": "[[Hi],[Bye]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('(Hi.) Bye')",
+  "type": "array",
+  "value": "[[Hi],[Bye]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('ok?!  Fine')",
+  "type": "array",
+  "value": "[[ok],[Fine]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('x1 1x a1b2')",
+  "type": "array",
+  "value": "[[x1,1x,a1b2]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('3.5 4,5 1/2 -7 +8')",
+  "type": "array",
+  "value": "[[3.5,4,5,1,2,7,8]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('O''Brien''s dog')",
+  "type": "array",
+  "value": "[[O'Brien's,dog]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('rock''n''roll')",
+  "type": "array",
+  "value": "[[rock'n'roll]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('www.example.com is a site. Visit.')",
+  "type": "array",
+  "value": "[[www.example.com,is,a,site],[Visit]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('foo...bar')",
+  "type": "array",
+  "value": "[[foo,bar]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('caf\u00e9 na\u00efve r\u00e9sum\u00e9')",
+  "type": "array",
+  "value": "[[caf\u00e9,na\u00efve,r\u00e9sum\u00e9]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('\u0393\u03b5\u03b9\u03b1 \u03c3\u03bf\u03c5. \u039a\u03b1\u03bb\u03ac;')",
+  "type": "array",
+  "value": "[[\u0393\u03b5\u03b9\u03b1,\u03c3\u03bf\u03c5],[\u039a\u03b1\u03bb\u03ac]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('\u041f\u0440\u0438\u0432\u0435\u0442 \u043c\u0438\u0440. \u041a\u0430\u043a \u0434\u0435\u043b\u0430?')",
+  "type": "array",
+  "value": "[[\u041f\u0440\u0438\u0432\u0435\u0442,\u043c\u0438\u0440],[\u041a\u0430\u043a,\u0434\u0435\u043b\u0430]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('\u0645\u0631\u062d\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645. \u0643\u064a\u0641 \u062d\u0627\u0644\u0643\u061f')",
+  "type": "array",
+  "value": "[[\u0645\u0631\u062d\u0628\u0627,\u0628\u0627\u0644\u0639\u0627\u0644\u0645],[\u0643\u064a\u0641,\u062d\u0627\u0644\u0643]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('\uc548\ub155\ud558\uc138\uc694. \ubc18\uac11\uc2b5\ub2c8\ub2e4.')",
+  "type": "array",
+  "value": "[[\uc548\ub155\ud558\uc138\uc694],[\ubc18\uac11\uc2b5\ub2c8\ub2e4]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('\ud83d\ude00 smile \ud83d\ude00.')",
+  "type": "array",
+  "value": "[[smile]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('He said, \u201cStop.\u201d Then left.')",
+  "type": "array",
+  "value": "[[He,said,Stop],[Then,left]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hi\u2029Bye')",
+  "type": "array",
+  "value": "[[Hi],[Bye]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('one\ttwo')",
+  "type": "array",
+  "value": "[[one,two]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('first line\nsecond line')",
+  "type": "array",
+  "value": "[[first,line,second,line]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Hi\n\nBye')",
+  "type": "array",
+  "value": "[[Hi,Bye]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('baz-qux well-known')",
+  "type": "array",
+  "value": "[[baz-qux,well-known]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('Wait\u2014what? OK')",
+  "type": "array",
+  "value": "[[Wait\u2014what],[OK]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('The price is $3.50, isn''t it? Yes.')",
+  "type": "array",
+  "value": "[[The,price,is,isn't,it],[Yes]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('10% off')",
+  "type": "array",
+  "value": "[[10%,off]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('a;b:c')",
+  "type": "array",
+  "value": "[[a,b,c]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('_foo bar')",
+  "type": "array",
+  "value": "[[foo,bar]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('\u6211\u4eec\u5728\u8fd9\u91cc\u3002\u4f60\u597d\u5417\uff1f')",
+  "type": "array",
+  "value": "[[\u6211\u4eec\u5728\u8fd9\u91cc],[\u4f60\u597d\u5417]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('\u30ab\u30bf\u30ab\u30ca \u3072\u3089\u304c\u306a \u6f22\u5b57')",
+  "type": "array",
+  "value": "[[\u30ab\u30bf\u30ab\u30ca,\u3072\u3089\u304c\u306a,\u6f22\u5b57]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35\u0e04\u0e23\u0e31\u0e1a \u0e1c\u0e21')",
+  "type": "array",
+  "value": "[[\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35\u0e04\u0e23\u0e31\u0e1a,\u0e1c\u0e21]]",
+  "isNull": false
+ },
+ {
+  "fn": "sentences",
+  "expr": "sentences('\u0928\u092e\u0938\u094d\u0924\u0947 \u0926\u0941\u0928\u093f\u092f\u093e\u0964 \u0915\u0948\u0938\u0947 \u0939\u094b?')",
+  "type": "array",
+  "value": "[[\u0928\u092e\u0938\u094d\u0924\u0947,\u0926\u0941\u0928\u093f\u092f\u093e\u0964],[\u0915\u0948\u0938\u0947,\u0939\u094b]]",
+  "isNull": false
+ },
+ {
   "fn": "sha",
   "expr": "sha('abc')",
   "type": "string",

@@ -141,7 +141,16 @@ func TestGoMatchesPinnedSpark(t *testing.T) {
 				t.Errorf("%s: the listed divergence changed shape — was go=%s spark=%s, "+
 					"now go=%s spark=%s", got.Expr, d.GoType, d.SparkType, got.Type, want.Type)
 			}
-			// And the list permits a difference of *type*, never of value. That
+			// A segmentation difference is pinned value for value: both
+			// answers are written down, and either one moving is a failure.
+			if fn, ok := valueClasses[d.Class]; ok && fn == got.Fn {
+				if got.Value != d.GoValue || want.Value != d.SparkValue || got.IsNull != want.IsNull {
+					t.Errorf("%s: the listed %s difference changed — was go=%q spark=%q, now go=%q spark=%q",
+						got.Expr, d.Class, d.GoValue, d.SparkValue, got.Value, want.Value)
+				}
+				continue
+			}
+			// Otherwise the list permits a difference of *type*, never of value. That
 			// was not enforced, and the hole was exactly the size of the thing
 			// the list exists to prevent: abs(-5) could answer 999 instead of 5,
 			// keep its listed bigint-against-int difference, and pass. A wrong
@@ -176,12 +185,26 @@ func TestGoMatchesPinnedSpark(t *testing.T) {
 	}
 }
 
-// Nothing on the known list may be a difference in a value.
+// valueClasses are the only classes of known divergence that may differ in
+// value, each confined to the one function it describes. sentences() follows
+// Unicode UAX #29 where Spark follows the JVM's locale break iterators: the
+// two are different specifications of where words and sentences end, both
+// deterministic, and the differences are documented one by one in
+// docs/SPARK-DIFFERENCES.md. Each such entry pins both answers (goValue and
+// sparkValue), so it cannot become a place where a wrong answer hides.
+var valueClasses = map[string]string{
+	"uax29-segmentation": "sentences",
+}
+
+// Nothing on the known list may be a difference in a value, outside the
+// segmentation class above.
 //
 // A type difference can be benign — Go has one integer width where Spark has
 // four, and both answer the same exact integer. A value difference never is:
 // it means the two engines computed different answers, and pinning that as
-// "known" would be using the list to hide the thing it exists to surface.
+// "known" would be using the list to hide the thing it exists to surface. The
+// one exception is a documented difference of specification, and it is held
+// to more than a type difference is: both values are pinned and compared.
 func TestNoKnownDivergenceIsAValueDifference(t *testing.T) {
 	dir := filepath.Join("..", "..", "testdata", "conformance")
 	golden := load[[]outcome](t, filepath.Join(dir, "spark.golden.json"))
@@ -195,8 +218,20 @@ func TestNoKnownDivergenceIsAValueDifference(t *testing.T) {
 		if d.Class == "" || d.Why == "" {
 			t.Errorf("%s is on the known list with no class or no reason", d.Expr)
 		}
-		if _, ok := spark[d.Expr]; !ok {
+		want, ok := spark[d.Expr]
+		if !ok {
 			t.Errorf("%s is on the known list but has no pinned Spark answer", d.Expr)
+			continue
+		}
+		if fn, ok := valueClasses[d.Class]; ok {
+			if d.Fn != fn {
+				t.Errorf("%s: class %s is only for %s", d.Expr, d.Class, fn)
+			}
+			if d.SparkValue != want.Value || d.GoValue == "" || d.GoValue == d.SparkValue {
+				t.Errorf("%s: a %s entry must pin both answers, and Spark's must be the golden one", d.Expr, d.Class)
+			}
+		} else if d.GoValue != "" || d.SparkValue != "" {
+			t.Errorf("%s: only a %v class may pin values", d.Expr, valueClasses)
 		}
 	}
 }
@@ -216,7 +251,10 @@ type divergence struct {
 	Class     string `json:"class"`
 	GoType    string `json:"goType"`
 	SparkType string `json:"sparkType"`
-	Why       string `json:"why"`
+	// GoValue and SparkValue are set only for a class in valueClasses.
+	GoValue    string `json:"goValue,omitempty"`
+	SparkValue string `json:"sparkValue,omitempty"`
+	Why        string `json:"why"`
 }
 
 func load[T any](t *testing.T, path string) T {

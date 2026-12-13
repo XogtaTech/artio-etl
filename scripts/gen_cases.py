@@ -1298,8 +1298,82 @@ DESIGN_REFUSALS = {
     "regexp_replace": [("foobar", ["foo(?=bar)", "X"]), ("aa", ["(a)\\1", "X"])],
 }
 DESIGN_REFUSALS["randstr"] = [(10, [])]  # no seed: refused, like rand(), because it cannot be reproduced
-# Not implemented until a Unicode UAX #29 version lands; every call is refused.
-DESIGN_REFUSALS["sentences"] = [("Hi there! Good morning.", [])]
+
+# sentences() follows Unicode UAX #29, where Spark follows the JVM's locale
+# break iterators. Most text segments the same way under both; the cases that
+# do not are kept here on purpose, each pinned in known-divergences.json with
+# both answers (class "uax29-segmentation") and listed in
+# docs/SPARK-DIFFERENCES.md, so a change on either side is noticed.
+CASES["sentences"] = [
+    # Agreement: plain prose, nulls, empties, locales, apostrophes, numbers.
+    ("Hi there! Good morning.", []),
+    (None, []),
+    ("", []),
+    ("   ", []),
+    ("...", []),
+    ("Hi there", [None]),
+    ("Hi there", [None, None]),
+    ("Hi there", ["en", None]),
+    ("Hi there", [None, "US"]),
+    ("Hi there", ["en"]),
+    ("Hi there", ["en", "US"]),
+    ("Hello world", ["de", "DE"]),
+    ("Hello world", ["xx", "YY"]),
+    ("Hello world", ["", ""]),
+    (123, []),
+    ("Mr. Smith went to Washington. He arrived at 3.30 p.m. today.", []),
+    ("He said \"Stop.\" Then he left.", []),
+    ("e.g. this is a test. And i.e. another.", []),
+    ("U.S.A. is big. Really.", []),
+    ("don't can't won't", []),
+    ("Hello.World. hello. world", []),
+    ("One.\nTwo", []),
+    ("Hi.\r\nBye", []),
+    ("Is it? yes! no.", []),
+    ("  Hi.  ", []),
+    ("Hi.  Bye", []),
+    ("Hi... Bye", []),
+    ("(Hi.) Bye", []),
+    ("ok?!  Fine", []),
+    ("x1 1x a1b2", []),
+    ("3.5 4,5 1/2 -7 +8", []),
+    ("O'Brien's dog", []),
+    ("rock'n'roll", []),
+    ("www.example.com is a site. Visit.", []),
+    ("foo...bar", []),
+    ("caf\u00e9 na\u00efve r\u00e9sum\u00e9", []),
+    ("\u0393\u03b5\u03b9\u03b1 \u03c3\u03bf\u03c5. \u039a\u03b1\u03bb\u03ac;", []),
+    ("\u041f\u0440\u0438\u0432\u0435\u0442 \u043c\u0438\u0440. \u041a\u0430\u043a \u0434\u0435\u043b\u0430?", []),
+    ("\u0645\u0631\u062d\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645. \u0643\u064a\u0641 \u062d\u0627\u0644\u0643\u061f", []),
+    ("\uc548\ub155\ud558\uc138\uc694. \ubc18\uac11\uc2b5\ub2c8\ub2e4.", []),
+    ("\U0001F600 smile \U0001F600.", []),
+    ("He said, \u201cStop.\u201d Then left.", []),
+    ("Hi\u2029Bye", []),
+    ("one\ttwo", []),
+    # Divergence: UAX #29 breaks a sentence after every line feed, where the
+    # JVM reads a lone line feed as a space.
+    ("first line\nsecond line", []),
+    ("Hi\n\nBye", []),
+    # Divergence: hyphen and dash split a word under UAX #29.
+    ("baz-qux well-known", []),
+    ("Wait\u2014what? OK", []),
+    # Divergence: the JVM folds a currency or percent sign into the number,
+    # then drops the "$3.50" word for not starting with a letter or digit.
+    ("The price is $3.50, isn't it? Yes.", []),
+    ("10% off", []),
+    # Divergence: a colon between letters is MidLetter under UAX #29.
+    ("a;b:c", []),
+    # Divergence: a leading underscore is part of the word under UAX #29.
+    ("_foo bar", []),
+    # Divergence: Han and Hiragana are one word per character under UAX #29;
+    # the JVM keeps a run of them together.
+    ("\u6211\u4eec\u5728\u8fd9\u91cc\u3002\u4f60\u597d\u5417\uff1f", []),
+    ("\u30ab\u30bf\u30ab\u30ca \u3072\u3089\u304c\u306a \u6f22\u5b57", []),
+    # Divergence: Thai needs a dictionary UAX #29 does not have.
+    ("\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35\u0e04\u0e23\u0e31\u0e1a \u0e1c\u0e21", []),
+    # Divergence: the Devanagari danda ends a sentence under UAX #29.
+    ("\u0928\u092e\u0938\u094d\u0924\u0947 \u0926\u0941\u0928\u093f\u092f\u093e\u0964 \u0915\u0948\u0938\u0947 \u0939\u094b?", []),
+]
 NOT_IN_SPARK = ["convert_tz", "sha256", "now_utc"]
 
 def main():

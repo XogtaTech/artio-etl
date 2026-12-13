@@ -2,7 +2,6 @@ package transforms
 
 import (
 	"math"
-	"strings"
 	"testing"
 	"time"
 
@@ -151,22 +150,6 @@ func TestRandstrMatchesSpark(t *testing.T) {
 	}
 	if got, err := applyFn(t, "randstr", frame.NullOf(frame.KindInt), int64(42)); err != nil || got.Null || got.S != "" {
 		t.Errorf("a null length is an empty string in Spark, got %v, %v", got, err)
-	}
-}
-
-// sentences is refused, by name and with the reason, everywhere a call is
-// resolved: it is not registered, so it cannot be offered or counted.
-func TestSentencesIsRefused(t *testing.T) {
-	if Known("sentences") {
-		t.Fatal("sentences must not be registered")
-	}
-	if _, err := applyFn(t, "sentences", frame.Str("Hi there. Bye.")); err == nil ||
-		!strings.Contains(err.Error(), "sentences is not supported: ") {
-		t.Errorf("Apply: want a not-supported refusal, got %v", err)
-	}
-	if _, err := FieldFor("sentences", frame.Field{Kind: frame.KindString}, nil, nil); err == nil ||
-		!strings.Contains(err.Error(), "sentences is not supported: ") {
-		t.Errorf("FieldFor: want a not-supported refusal, got %v", err)
 	}
 }
 

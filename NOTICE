@@ -46,3 +46,20 @@ BSD license. Its copyright notice, conditions and disclaimer are reproduced in
 full in THIRD_PARTY_NOTICES.md.
 
 Source: https://github.com/willow-ahrens/ReproBLAS
+
+Unicode
+Copyright © 1991-2026 Unicode, Inc.
+
+sentences() follows Unicode Standard Annex #29 (Unicode Text Segmentation).
+internal/transforms/testdata/uax29/ holds subsets of the Unicode Character
+Database test files SentenceBreakTest.txt and WordBreakTest.txt (Unicode
+17.0.0), distributed under the Unicode License V3, reproduced in full in
+THIRD_PARTY_NOTICES.md.
+
+Source: https://www.unicode.org/Public/17.0.0/ucd/auxiliary/
+
+uax29
+Copyright (c) 2020 Matt Sherman
+
+sentences() uses github.com/clipperhouse/uax29, distributed under the MIT
+License, reproduced in THIRD_PARTY_NOTICES.md.
