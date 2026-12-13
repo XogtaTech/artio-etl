@@ -1,4 +1,4 @@
-package runner
+package cdcserve
 
 // Live Oracle change-data-capture tests. They skip unless ARTIO_CDC_ORACLE_DSN
 // names the service of a container database's CDB$ROOT and a common user, and
@@ -28,7 +28,7 @@ package runner
 //
 //	ARTIO_CDC_ORACLE_DSN='oracle://c%23%23artiocdc:Artio_Cdc_2026@127.0.0.1:52176/FREE' \
 //	    ARTIO_CDC_ORACLE_CONTAINER=artio-cdc-oracle \
-//	    go test ./internal/runner -run LiveOracle -v -timeout 40m
+//	    go test ./internal/cdcserve -run LiveOracle -v -timeout 40m
 //
 // The user is common, so it mines from CDB$ROOT and, with ALTER SESSION SET
 // CONTAINER, also owns the test tables in FREEPDB1 (schema C##ARTIOCDC); the
@@ -53,6 +53,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/xogtatech/artio-etl/internal/runner"
 
 	_ "github.com/sijms/go-ora/v2"
 
@@ -168,7 +170,7 @@ func (e *oraLive) serve(doc *contract.Document, tune func(*CDCOptions)) *served 
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan struct{})
 	opts := CDCOptions{
-		Options: Options{Connections: e.conns, Catalogs: e.cats},
+		Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
 		Batch:   cdc.BatchOptions{MaxRows: 10_000, MaxWait: 200 * time.Millisecond},
 		Listen:  addr, Ready: ready,
 	}
@@ -544,7 +546,7 @@ func TestLiveOracleSupplementalLoggingIsCheckedAtStartup(t *testing.T) {
 		if err := doc.Validate(); err != nil {
 			t.Fatal(err)
 		}
-		return Serve(ctx, doc, CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}})
+		return Serve(ctx, doc, CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	}
 	err := run()
 	if cdc.CodeOf(err) != cdc.ErrSupplementalLogging || !strings.Contains(err.Error(), "ADD SUPPLEMENTAL LOG DATA (ALL) COLUMNS") {
@@ -597,7 +599,7 @@ GRANT CREATE SESSION TO c##artionopriv CONTAINER = ALL;`)
 	defer cancel()
 	doc := e.doc(replaceLoad(""))
 	_ = doc.Validate()
-	err := Serve(ctx, doc, CDCOptions{Options: Options{Connections: conns, Catalogs: e.cats}})
+	err := Serve(ctx, doc, CDCOptions{Options: runner.Options{Connections: conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrPrivilege || !strings.Contains(err.Error(), "GRANT LOGMINING TO C##ARTIONOPRIV") || !strings.Contains(err.Error(), "GRANT EXECUTE ON SYS.DBMS_LOGMNR") {
 		t.Fatalf("no privileges: %v", err)
 	}
@@ -607,7 +609,7 @@ GRANT CREATE SESSION TO c##artionopriv CONTAINER = ALL;`)
 	u, _ = url.Parse(dsn)
 	u.Path = "/" + e.pdb
 	conns.Connections["ora"] = contract.Connection{URL: u.String(), Driver: "oracle"}
-	err = Serve(ctx, doc, CDCOptions{Options: Options{Connections: conns, Catalogs: e.cats}})
+	err = Serve(ctx, doc, CDCOptions{Options: runner.Options{Connections: conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrContainer {
 		t.Fatalf("pdb connection: %v", err)
 	}
@@ -622,7 +624,7 @@ func TestLiveOracleUnavailablePositionIsRefused(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	opts := func(from string) CDCOptions {
-		return CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}, From: from}
+		return CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}, From: from}
 	}
 	doc := e.doc(replaceLoad(""))
 	_ = doc.Validate()
@@ -664,7 +666,7 @@ func TestLiveOracleUnavailablePositionIsRefused(t *testing.T) {
 	run("", "sh", "-c", "rm -f $ORACLE_HOME/dbs/arch*.dbf")
 	s2doc := e.doc(replaceLoad(""))
 	_ = s2doc.Validate()
-	err = Serve(ctx, s2doc, CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}})
+	err = Serve(ctx, s2doc, CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrPositionUnavailable {
 		t.Fatalf("after the purge (committed %s): %v", committed, err)
 	}
@@ -703,7 +705,7 @@ func TestLiveOracleStatusAndReplay(t *testing.T) {
 	defer cancel()
 	doc := e.doc(replaceLoad(""))
 	_ = doc.Validate()
-	err := Serve(ctx, doc, CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats},
+	err := Serve(ctx, doc, CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
 		From: strings.TrimPrefix(committed, "oracle:"), ExitWhenCaughtUp: true, Batch: cdc.BatchOptions{MaxWait: 100 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("replay: %v", err)
@@ -714,7 +716,7 @@ func TestLiveOracleStatusAndReplay(t *testing.T) {
 func (e *oraLive) committedOffset(t *testing.T) string {
 	doc := e.doc(replaceLoad(""))
 	_ = doc.Validate()
-	st, err := CDCStatus(context.Background(), doc, Options{Catalogs: e.cats})
+	st, err := CDCStatus(context.Background(), doc, runner.Options{Catalogs: e.cats})
 	if err != nil || len(st) == 0 {
 		t.Fatalf("status: %v", err)
 	}

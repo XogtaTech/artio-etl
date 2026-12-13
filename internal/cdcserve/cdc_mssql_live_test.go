@@ -1,4 +1,4 @@
-package runner
+package cdcserve
 
 // Live SQL Server change-data-capture tests. They skip unless
 // ARTIO_CDC_MSSQL_URL names a database on a SQL Server with the Agent running:
@@ -6,7 +6,7 @@ package runner
 //	docker run -d -p 51433:1433 -e ACCEPT_EULA=Y -e 'MSSQL_SA_PASSWORD=Artio_Cdc#2026' \
 //	    -e MSSQL_AGENT_ENABLED=true mcr.microsoft.com/mssql/server:2022-latest
 //	ARTIO_CDC_MSSQL_URL='sqlserver://sa:Artio_Cdc%232026@127.0.0.1:51433?database=cdcdb&encrypt=disable' \
-//	    go test ./internal/runner -run LiveMSSQL -v
+//	    go test ./internal/cdcserve -run LiveMSSQL -v
 //
 // The database must exist (CREATE DATABASE cdcdb); the tests enable CDC and
 // snapshot isolation on it. Each test makes its own table and capture
@@ -27,6 +27,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/xogtatech/artio-etl/internal/runner"
 
 	_ "github.com/microsoft/go-mssqldb"
 
@@ -138,7 +140,7 @@ func (e *msLive) serve(doc *contract.Document, tune func(*CDCOptions)) *served {
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan struct{})
 	opts := CDCOptions{
-		Options: Options{Connections: e.conns, Catalogs: e.cats},
+		Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
 		Batch:   cdc.BatchOptions{MaxRows: 10_000, MaxWait: 200 * time.Millisecond},
 		Listen:  addr, Ready: ready,
 	}
@@ -332,7 +334,7 @@ func TestLiveMSSQLSchemaChanges(t *testing.T) {
 	defer cancel()
 	doc := e.doc(replaceLoad(""))
 	_ = doc.Validate()
-	if err := Serve(ctx, doc, CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}}); cdc.CodeOf(err) != cdc.ErrCaptureStale {
+	if err := Serve(ctx, doc, CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}}); cdc.CodeOf(err) != cdc.ErrCaptureStale {
 		t.Fatalf("restart without the new instance: %v", err)
 	}
 	e.enableCDC(fmt.Sprintf("dbo_%s_v2", e.table))
@@ -348,7 +350,7 @@ func TestLiveMSSQLSchemaChanges(t *testing.T) {
 	_ = doc.Validate()
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel2()
-	err := Serve(ctx2, doc, CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}})
+	err := Serve(ctx2, doc, CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrTypeChanged {
 		t.Fatalf("a type change: %v, want the typed code", err)
 	}
@@ -456,7 +458,7 @@ func TestLiveMSSQLRetentionExpiredOffsetIsRefused(t *testing.T) {
 	_ = doc.Validate()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	err := Serve(ctx, doc, CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}})
+	err := Serve(ctx, doc, CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrPositionUnavailable {
 		t.Fatalf("%v", err)
 	}

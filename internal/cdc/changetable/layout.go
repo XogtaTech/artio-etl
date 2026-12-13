@@ -43,7 +43,7 @@ const DriverName = "changetable"
 
 // The option keys this driver reads, in cdc.Options beside the shared
 // cdc.OptPollInterval and cdc.OptOnNewColumn. The runner fills them from the
-// block's typed fields (runner.CDCSourceOptions).
+// block's typed fields (cdcserve.CDCSourceOptions).
 const (
 	OptChangeTable  = "changeTable"
 	OptLayout       = "layout"

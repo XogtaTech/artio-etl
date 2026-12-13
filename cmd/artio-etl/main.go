@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/cdcserve"
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/guards"
 	"github.com/xogtatech/artio-etl/internal/lineage"
@@ -195,7 +196,7 @@ func main() {
 		if err := plan.Check(doc); err != nil {
 			fatalErr(err)
 		}
-		if err := runner.CheckCDC(doc); err != nil {
+		if err := cdcserve.CheckCDC(doc); err != nil {
 			fatalErr(err)
 		}
 		fmt.Printf("%s is valid\n", doc.Pipeline.Name)

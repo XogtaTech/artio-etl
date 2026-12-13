@@ -1,7 +1,9 @@
-package runner
+package cdcserve
 
 import (
 	"context"
+
+	"github.com/xogtatech/artio-etl/internal/runner"
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
 	"github.com/xogtatech/artio-etl/internal/contract"
@@ -29,7 +31,7 @@ type BlockStatus struct {
 }
 
 // CDCStatus reads each cdc block's committed offset from its target table.
-func CDCStatus(ctx context.Context, doc *contract.Document, o Options) ([]BlockStatus, error) {
+func CDCStatus(ctx context.Context, doc *contract.Document, o runner.Options) ([]BlockStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}

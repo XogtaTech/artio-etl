@@ -1,4 +1,4 @@
-package runner
+package cdcserve
 
 import (
 	"context"
@@ -20,7 +20,7 @@ import (
 // runs the real binary as a subprocess so its resident memory is the
 // process's, and is off unless ARTIO_CDC_BENCH=1:
 //
-//	ARTIO_CDC_BENCH=1 ARTIO_CDC_PG_URL=... go test ./internal/runner -run LiveBench -v
+//	ARTIO_CDC_BENCH=1 ARTIO_CDC_PG_URL=... go test ./internal/cdcserve -run LiveBench -v
 func TestLiveBenchThroughputAndLatency(t *testing.T) {
 	if os.Getenv("ARTIO_CDC_BENCH") != "1" {
 		t.Skip("ARTIO_CDC_BENCH is not 1")

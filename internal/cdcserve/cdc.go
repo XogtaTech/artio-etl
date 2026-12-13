@@ -1,4 +1,4 @@
-package runner
+package cdcserve
 
 // The resident side of the engine: a document with cdc blocks, run until it is
 // stopped.
@@ -27,6 +27,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/xogtatech/artio-etl/internal/runner"
 
 	"github.com/xogtatech/artio-etl/internal/plan"
 
@@ -68,7 +70,7 @@ const (
 
 // CDCOptions configures a resident run.
 type CDCOptions struct {
-	Options
+	runner.Options
 	// Batch bounds a batch by rows and time; the defaults are 10k and 1s.
 	Batch cdc.BatchOptions
 	// QueueDepth is how many batches wait between the connector and the sink.

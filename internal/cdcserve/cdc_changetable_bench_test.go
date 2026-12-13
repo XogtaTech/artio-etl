@@ -1,4 +1,4 @@
-package runner
+package cdcserve
 
 import (
 	"context"
@@ -18,7 +18,7 @@ import (
 // with the real binary as a subprocess so the resident memory is its own. Off
 // unless ARTIO_CDC_CT_BENCH=1 (and ARTIO_CDC_CT_URL is set):
 //
-//	ARTIO_CDC_CT_BENCH=1 ARTIO_CDC_CT_URL=... go test ./internal/runner -run LiveCTBench -v
+//	ARTIO_CDC_CT_BENCH=1 ARTIO_CDC_CT_URL=... go test ./internal/cdcserve -run LiveCTBench -v
 //
 // Two phases per layout. "backlog" writes 1M change rows (the journal's, made
 // by the trigger as the base table is changed) while the engine is stopped,

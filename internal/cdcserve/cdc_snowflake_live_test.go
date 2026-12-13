@@ -1,4 +1,4 @@
-package runner
+package cdcserve
 
 // Live Snowflake change-data-capture tests.
 //
@@ -24,7 +24,7 @@ package runner
 // minutes. Expect a few credits at most; a trial account's credit covers
 // hundreds of runs.
 //
-//	ARTIO_CDC_SNOWFLAKE_DSN='snowflake://...' go test ./internal/runner -run LiveSnowflake -v -timeout 40m
+//	ARTIO_CDC_SNOWFLAKE_DSN='snowflake://...' go test ./internal/cdcserve -run LiveSnowflake -v -timeout 40m
 //
 // The tests that use a separate process (kill -9) build the artio-etl binary.
 // The Iceberg catalog is written under t.TempDir().
@@ -44,6 +44,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/xogtatech/artio-etl/internal/runner"
 
 	_ "github.com/snowflakedb/gosnowflake"
 
@@ -144,7 +146,7 @@ func (e *sfLive) serve(doc *contract.Document, tune func(*CDCOptions)) *served {
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan struct{})
 	opts := CDCOptions{
-		Options: Options{Connections: e.conns, Catalogs: e.cats},
+		Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
 		Batch:   cdc.BatchOptions{MaxRows: 10_000, MaxWait: 500 * time.Millisecond},
 		Listen:  addr, Ready: ready,
 	}
@@ -473,7 +475,7 @@ func TestLiveSnowflakeRetentionAndChangeTrackingAreRefused(t *testing.T) {
 		_ = doc.Validate()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		return Serve(ctx, doc, CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}, From: from})
+		return Serve(ctx, doc, CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}, From: from})
 	}
 	// A replay from a point three days back, on a table that keeps one day.
 	old := "snowflake:" + time.Now().Add(-72*time.Hour).UTC().Format(time.RFC3339Nano)
@@ -506,7 +508,7 @@ func TestLiveSnowflakeStatusReadsTheTablesOwnOffset(t *testing.T) {
 		t.Errorf("lag unit = %q, want %q", r.LagUnit, cdc.LagSeconds)
 	}
 	_ = s.stop()
-	st, err := CDCStatus(context.Background(), e.doc(replaceLoad("")), Options{Catalogs: e.cats})
+	st, err := CDCStatus(context.Background(), e.doc(replaceLoad("")), runner.Options{Catalogs: e.cats})
 	if err != nil || len(st) == 0 {
 		t.Fatalf("status: %v", err)
 	}

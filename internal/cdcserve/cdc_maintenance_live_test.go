@@ -1,4 +1,4 @@
-package runner
+package cdcserve
 
 // Maintenance against a live Postgres stream. Skips unless ARTIO_CDC_PG_URL
 // names a Postgres with wal_level=logical (see cdc_live_test.go).
@@ -20,6 +20,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/xogtatech/artio-etl/internal/runner"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/xogtatech/artio-ingest/third_party/iceberg-go"
@@ -421,7 +423,7 @@ func TestLiveServeRunsMaintenanceBetweenBatches(t *testing.T) {
 	if err := s.stop(); err != nil {
 		t.Fatal(err)
 	}
-	before, err := CDCStatus(context.Background(), doc, Options{Catalogs: e.cats})
+	before, err := CDCStatus(context.Background(), doc, runner.Options{Catalogs: e.cats})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +434,7 @@ func TestLiveServeRunsMaintenanceBetweenBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("offline expiry: %d snapshots, %d files", rep.SnapshotsExpired, len(rep.Files))
-	after, err := CDCStatus(context.Background(), doc, Options{Catalogs: e.cats})
+	after, err := CDCStatus(context.Background(), doc, runner.Options{Catalogs: e.cats})
 	if err != nil {
 		t.Fatal(err)
 	}

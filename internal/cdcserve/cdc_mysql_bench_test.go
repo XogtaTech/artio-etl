@@ -1,4 +1,4 @@
-package runner
+package cdcserve
 
 import (
 	"context"
@@ -16,7 +16,7 @@ import (
 // transactions (400 inserts, 400 updates, 200 deletes), the real binary as a
 // subprocess for its resident memory. Off unless ARTIO_CDC_BENCH=1:
 //
-//	ARTIO_CDC_BENCH=1 ARTIO_CDC_MYSQL_URL=... go test ./internal/runner -run LiveMySQLBench -v
+//	ARTIO_CDC_BENCH=1 ARTIO_CDC_MYSQL_URL=... go test ./internal/cdcserve -run LiveMySQLBench -v
 func TestLiveMySQLBenchThroughputAndLatency(t *testing.T) {
 	if os.Getenv("ARTIO_CDC_BENCH") != "1" {
 		t.Skip("ARTIO_CDC_BENCH is not 1")

@@ -1,4 +1,4 @@
-package runner
+package cdcserve
 
 import (
 	"context"
@@ -16,7 +16,7 @@ import (
 // docs/CDC.md. It runs the real binary as a subprocess, so its resident memory
 // is the process's, and is off unless ARTIO_CDC_ORACLE_BENCH=1:
 //
-//	ARTIO_CDC_ORACLE_BENCH=1 ARTIO_CDC_ORACLE_DSN=... go test ./internal/runner -run LiveOracleBench -v -timeout 60m
+//	ARTIO_CDC_ORACLE_BENCH=1 ARTIO_CDC_ORACLE_DSN=... go test ./internal/cdcserve -run LiveOracleBench -v -timeout 60m
 //
 // Redo logs of 512 MB (ALTER DATABASE ADD LOGFILE GROUP 3 ('.../redo03.log')
 // SIZE 512M, three groups, the 10 MB ones dropped) are what the published

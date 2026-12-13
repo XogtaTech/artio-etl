@@ -1,4 +1,4 @@
-package runner
+package cdcserve
 
 // Live tests of the changetable cdc driver. The driver is source-agnostic, so
 // they prove it on Postgres 16 with change tables that triggers fill, in the
@@ -13,7 +13,7 @@ package runner
 // They skip unless ARTIO_CDC_CT_URL names a Postgres database:
 //
 //	docker run -d -p 55471:5432 -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=ct postgres:16
-//	ARTIO_CDC_CT_URL=postgresql://postgres:pw@127.0.0.1:55471/ct go test ./internal/runner -run LiveCT -v
+//	ARTIO_CDC_CT_URL=postgresql://postgres:pw@127.0.0.1:55471/ct go test ./internal/cdcserve -run LiveCT -v
 //
 // DB2 and Teradata themselves are not run here (no arm64 images). Each test
 // makes its own tables and drops them; the Iceberg catalog is under t.TempDir().
@@ -31,6 +31,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/xogtatech/artio-etl/internal/runner"
 
 	"github.com/jackc/pgx/v5"
 
@@ -322,10 +324,10 @@ func (e *ctLive) doc(load contract.Load) *contract.Document {
 
 func (e *ctLive) serve(doc *contract.Document, tune func(*CDCOptions)) *served {
 	e.t.Helper()
-	return serveDoc(e.t, doc, Options{Connections: e.conns, Catalogs: e.cats}, tune)
+	return serveDoc(e.t, doc, runner.Options{Connections: e.conns, Catalogs: e.cats}, tune)
 }
 
-func serveDoc(t *testing.T, doc *contract.Document, o Options, tune func(*CDCOptions)) *served {
+func serveDoc(t *testing.T, doc *contract.Document, o runner.Options, tune func(*CDCOptions)) *served {
 	t.Helper()
 	addr := ctFreeAddr()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -698,7 +700,7 @@ func TestLiveCTPrunedOffsetIsRefused(t *testing.T) {
 	e.exec(fmt.Sprintf(`DELETE FROM %s WHERE seq <= (SELECT max(seq) - 50 FROM %s)`, e.change(), e.change()))
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	err := Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}})
+	err := Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrPositionUnavailable {
 		t.Fatalf("%v", err)
 	}
@@ -756,7 +758,7 @@ func TestLiveCTStatus(t *testing.T) {
 	e.waitEqual(60 * time.Second)
 	eventually(t, 30*time.Second, "caught up", func() bool { return s.report(t).CaughtUp })
 	_ = s.stop()
-	st, err := CDCStatus(context.Background(), e.doc(replaceLoad("")), Options{Catalogs: e.cats})
+	st, err := CDCStatus(context.Background(), e.doc(replaceLoad("")), runner.Options{Catalogs: e.cats})
 	if err != nil || len(st) != 1 {
 		t.Fatalf("status: %v %v", st, err)
 	}
@@ -773,7 +775,7 @@ func TestLiveCTDB2RegisterRefusals(t *testing.T) {
 	run := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		return Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}})
+		return Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	}
 	close(e.stopHB)
 	e.stopHB = nil
@@ -799,7 +801,7 @@ func TestLiveCTDB2RegisterRefusals(t *testing.T) {
 	doc.Pipeline.Blocks[0].Columns = append(doc.Pipeline.Blocks[0].Columns, contract.Column{Name: "nosuch", Type: "string", Keep: true})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := Serve(ctx, doc, CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}}); cdc.CodeOf(err) != cdc.ErrColumnNotFound {
+	if err := Serve(ctx, doc, CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}}); cdc.CodeOf(err) != cdc.ErrColumnNotFound {
 		t.Fatalf("missing column: %v", err)
 	} else {
 		t.Logf("refused: %v", err)

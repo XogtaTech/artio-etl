@@ -1,11 +1,11 @@
-package runner
+package cdcserve
 
 // Live change-data-capture tests. They need a Postgres with wal_level=logical
 // and skip unless ARTIO_CDC_PG_URL names one:
 //
 //	docker run -d -p 55433:5432 -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=cdc postgres:16 \
 //	    -c wal_level=logical -c max_replication_slots=8 -c max_wal_senders=8
-//	ARTIO_CDC_PG_URL=postgresql://postgres:pw@127.0.0.1:55433/cdc go test ./internal/runner -run Live
+//	ARTIO_CDC_PG_URL=postgresql://postgres:pw@127.0.0.1:55433/cdc go test ./internal/cdcserve -run Live
 //
 // Each test makes its own tables, slot and publication and drops them, and
 // writes its Iceberg catalog under t.TempDir().
@@ -26,6 +26,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/xogtatech/artio-etl/internal/runner"
 
 	"github.com/jackc/pgx/v5"
 
@@ -142,7 +144,7 @@ func (e *live) serve(doc *contract.Document, tune func(*CDCOptions)) *served {
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan struct{})
 	opts := CDCOptions{
-		Options: Options{Connections: e.conns, Catalogs: e.cats},
+		Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
 		Batch:   cdc.BatchOptions{MaxRows: 10_000, MaxWait: 200 * time.Millisecond},
 		Listen:  addr, Ready: ready,
 	}
@@ -528,7 +530,7 @@ func TestLiveReplicaIdentityIsCheckedAtStartup(t *testing.T) {
 	e.exec(fmt.Sprintf(`INSERT INTO %s VALUES (1, 'a', 1)`, e.table))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	err := Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}})
+	err := Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrReplicaIdentity {
 		t.Fatalf("no key, default identity: %v", err)
 	}
@@ -552,7 +554,7 @@ func TestLiveAKeyTheIdentityDoesNotCarryIsRefused(t *testing.T) {
 	doc.Pipeline.Targets[0].Load.Keys = []string{"customer"} // not the primary key
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	err := Serve(ctx, doc, CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}})
+	err := Serve(ctx, doc, CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrReplicaIdentity {
 		t.Fatalf("%v", err)
 	}
@@ -585,7 +587,7 @@ func TestLiveReplayAndResumeFromTheTablesOwnOffset(t *testing.T) {
 	// says so.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	err := Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}, From: "0/1"})
+	err := Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}, From: "0/1"})
 	if cdc.CodeOf(err) != cdc.ErrPositionUnavailable {
 		t.Fatalf("replay from before the slot: %v", err)
 	}
@@ -593,7 +595,7 @@ func TestLiveReplayAndResumeFromTheTablesOwnOffset(t *testing.T) {
 
 	// From the committed offset, it works: a replay that re-applies and stops.
 	e.exec(fmt.Sprintf(`INSERT INTO %s VALUES (5000, 'after', 1)`, e.table))
-	err = Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats},
+	err = Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
 		From: strings.TrimPrefix(committed, "postgres:"), ExitWhenCaughtUp: true, Batch: cdc.BatchOptions{MaxWait: 100 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("replay: %v", err)
@@ -684,7 +686,7 @@ func TestLiveKill9ResumesFromTheCommittedOffset(t *testing.T) {
 }
 
 func (e *live) committedOffset(t *testing.T) string {
-	st, err := CDCStatus(context.Background(), e.doc(replaceLoad("")), Options{Catalogs: e.cats})
+	st, err := CDCStatus(context.Background(), e.doc(replaceLoad("")), runner.Options{Catalogs: e.cats})
 	if err != nil || len(st) == 0 {
 		t.Fatalf("status: %v", err)
 	}

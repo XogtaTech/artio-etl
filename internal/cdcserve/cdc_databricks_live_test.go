@@ -1,4 +1,4 @@
-package runner
+package cdcserve
 
 // Live Databricks (Delta change data feed) change-data-capture tests.
 //
@@ -15,7 +15,7 @@ package runner
 //
 //	ARTIO_CDC_DATABRICKS_DSN='databricks://token:<access token>@<workspace host>:443?httpPath=/sql/1.0/warehouses/<warehouse id>' \
 //	ARTIO_CDC_DATABRICKS_SCHEMA='<catalog>.<schema>' \
-//	    go test ./internal/runner -run LiveDatabricks -v -timeout 60m
+//	    go test ./internal/cdcserve -run LiveDatabricks -v -timeout 60m
 //
 // ARTIO_CDC_DATABRICKS_DSN is the connection URL the engine's databricks
 // connection takes (a personal access token, or an Entra access token for the
@@ -51,6 +51,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/xogtatech/artio-etl/internal/runner"
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
 	"github.com/xogtatech/artio-etl/internal/contract"
@@ -148,7 +150,7 @@ func (e *dbxLive) serve(doc *contract.Document, tune func(*CDCOptions)) *served 
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan struct{})
 	opts := CDCOptions{
-		Options: Options{Connections: e.conns, Catalogs: e.cats},
+		Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
 		Batch:   cdc.BatchOptions{MaxRows: 10_000, MaxWait: 500 * time.Millisecond},
 		Listen:  addr, Ready: ready,
 	}
@@ -386,7 +388,7 @@ func TestLiveDatabricksStartupRefusals(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	err := Serve(ctx, doc, CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}})
+	err := Serve(ctx, doc, CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrCDFDisabled || !strings.Contains(err.Error(), "ALTER TABLE") {
 		t.Fatalf("feed off: %v", err)
 	}
@@ -394,7 +396,7 @@ func TestLiveDatabricksStartupRefusals(t *testing.T) {
 	// no warehouse in the connection
 	noWH := *e.conns
 	noWH.Connections = map[string]contract.Connection{"dbx": {URL: strings.SplitN(e.url, "?", 2)[0]}}
-	err = Serve(ctx, doc, CDCOptions{Options: Options{Connections: &noWH, Catalogs: e.cats}})
+	err = Serve(ctx, doc, CDCOptions{Options: runner.Options{Connections: &noWH, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrNoWarehouse {
 		t.Fatalf("no warehouse: %v", err)
 	}
@@ -429,7 +431,7 @@ func TestLiveDatabricksARecreatedTableIsRefused(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	err := Serve(ctx, doc, CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}})
+	err := Serve(ctx, doc, CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrPositionUnavailable {
 		t.Fatalf("%v", err)
 	}
@@ -462,7 +464,7 @@ func TestLiveDatabricksVacuumedChangesAreRefused(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	err := Serve(ctx, doc, CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}})
+	err := Serve(ctx, doc, CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrPositionUnavailable || !strings.Contains(err.Error(), "VACUUM") {
 		t.Fatalf("%v", err)
 	}

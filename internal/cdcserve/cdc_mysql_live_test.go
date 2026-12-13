@@ -1,4 +1,4 @@
-package runner
+package cdcserve
 
 // Live change-data-capture tests for the MySQL driver. They skip unless
 // ARTIO_CDC_MYSQL_URL names a server running with
@@ -6,7 +6,7 @@ package runner
 //	docker run -d -p 3307:3306 -e MYSQL_ROOT_PASSWORD=pw -e MYSQL_DATABASE=cdc mysql:8.4 \
 //	    --binlog-format=ROW --binlog-row-image=FULL --gtid-mode=ON --enforce-gtid-consistency=ON \
 //	    --binlog-row-metadata=FULL --server-id=1
-//	ARTIO_CDC_MYSQL_URL=mysql://root:pw@127.0.0.1:3307/cdc go test ./internal/runner -run LiveMySQL
+//	ARTIO_CDC_MYSQL_URL=mysql://root:pw@127.0.0.1:3307/cdc go test ./internal/cdcserve -run LiveMySQL
 //
 // The user needs ALL on the database (SUPER/SYSTEM_VARIABLES_ADMIN for the
 // tests that flip binlog_row_metadata, and RELOAD/BINLOG_ADMIN for the one that
@@ -27,6 +27,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/xogtatech/artio-etl/internal/runner"
 
 	_ "github.com/go-sql-driver/mysql"
 
@@ -145,7 +147,7 @@ func (e *mlive) serve(doc *contract.Document, tune func(*CDCOptions)) *served {
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan struct{})
 	opts := CDCOptions{
-		Options: Options{Connections: e.conns, Catalogs: e.cats},
+		Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
 		Batch:   cdc.BatchOptions{MaxRows: 10_000, MaxWait: 200 * time.Millisecond},
 		Listen:  addr, Ready: ready,
 	}
@@ -230,7 +232,7 @@ func (e *mlive) waitEqual(timeout time.Duration) {
 }
 
 func (e *mlive) committedOffset(t *testing.T) string {
-	st, err := CDCStatus(context.Background(), e.doc(replaceLoad("")), Options{Catalogs: e.cats})
+	st, err := CDCStatus(context.Background(), e.doc(replaceLoad("")), runner.Options{Catalogs: e.cats})
 	if err != nil || len(st) == 0 {
 		t.Fatalf("status: %v", err)
 	}
@@ -497,7 +499,7 @@ func TestLiveMySQLTheRowImageIsCheckedAtStartup(t *testing.T) {
 	defer func() { _, _ = e.db.Exec(`SET GLOBAL binlog_row_image = 'FULL'`) }()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	err := Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}})
+	err := Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrRowImage || !strings.Contains(err.Error(), "SET GLOBAL binlog_row_image = 'FULL'") {
 		t.Fatalf("%v", err)
 	}
@@ -534,7 +536,7 @@ func TestLiveMySQLAPurgedPositionIsRefusedOrResnapshotted(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	err := Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: Options{Connections: e.conns, Catalogs: e.cats}})
+	err := Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrPositionUnavailable {
 		t.Fatalf("a purged position: %v", err)
 	}

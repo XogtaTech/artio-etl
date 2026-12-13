@@ -23,7 +23,7 @@ disappears as well as when a new one appears.
 **What differs.** For a `cdc` load, artio-etl removes only the operation column,
 and only from a hard-delete table (`internal/targets/cdcsink.go`, `applyOnce`).
 The sequence column the load orders by, usually `_cdc_seq`
-(`internal/runner/cdc.go`), is written to the table. The PySpark cdc writer
+(`internal/cdcserve/cdc.go`), is written to the table. The PySpark cdc writer
 writes only payload columns and drops both the operation and the sequence
 (`pyspark/engine/src/etl_engine/targets/cdc.py`, `payload_columns`). Its tests
 assert that.

@@ -32,6 +32,7 @@ import (
 	kg "github.com/segmentio/kafka-go"
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdcserve"
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/runner"
 	"github.com/xogtatech/artio-etl/internal/sources"
@@ -245,18 +246,18 @@ func freeAddr() string {
 	return l.Addr().String()
 }
 
-func (e *kenv) serve(doc *contract.Document, tune func(*runner.CDCOptions)) *served {
+func (e *kenv) serve(doc *contract.Document, tune func(*cdcserve.CDCOptions)) *served {
 	e.t.Helper()
 	addr := freeAddr()
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan struct{})
-	opts := runner.CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
+	opts := cdcserve.CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
 		Batch: cdc.BatchOptions{MaxRows: 10_000, MaxWait: 200 * time.Millisecond}, Listen: addr, Ready: ready}
 	if tune != nil {
 		tune(&opts)
 	}
 	s := &served{cancel: cancel, done: make(chan error, 1), addr: addr}
-	go func() { s.done <- runner.Serve(ctx, doc, opts) }()
+	go func() { s.done <- cdcserve.Serve(ctx, doc, opts) }()
 	select {
 	case <-ready:
 	case err := <-s.done:
@@ -278,15 +279,15 @@ func (s *served) stop() error {
 	}
 }
 
-func metrics(addr string) (runner.BlockReport, bool) {
+func metrics(addr string) (cdcserve.BlockReport, bool) {
 	resp, err := http.Get("http://" + addr + "/metrics")
 	if err != nil {
-		return runner.BlockReport{}, false
+		return cdcserve.BlockReport{}, false
 	}
 	defer resp.Body.Close()
-	var r runner.Report
+	var r cdcserve.Report
 	if json.NewDecoder(resp.Body).Decode(&r) != nil || len(r.Blocks) == 0 {
-		return runner.BlockReport{}, false
+		return cdcserve.BlockReport{}, false
 	}
 	return r.Blocks[0], true
 }
@@ -365,8 +366,8 @@ func (e *kenv) waitEqual(want map[int64]string, timeout time.Duration) {
 	}
 }
 
-func (e *kenv) status() runner.BlockStatus {
-	st, err := runner.CDCStatus(context.Background(), e.doc("debezium", nil), runner.Options{Catalogs: e.cats})
+func (e *kenv) status() cdcserve.BlockStatus {
+	st, err := cdcserve.CDCStatus(context.Background(), e.doc("debezium", nil), runner.Options{Catalogs: e.cats})
 	if err != nil || len(st) == 0 {
 		e.t.Fatalf("status: %v", err)
 	}
@@ -416,7 +417,7 @@ func TestLiveConnectorResumeHasNoGapAndNoDuplicate(t *testing.T) {
 	doc := e.doc("debezium", nil)
 	b := doc.Pipeline.Blocks[0]
 	d, _ := cdc.Lookup("kafka")
-	cfg := runner.CDCConfig("src", b.Source, e.conns.Connections["k"])
+	cfg := cdcserve.CDCConfig("src", b.Source, e.conns.Connections["k"])
 	cfg.Keys, cfg.Batch = []string{"id"}, cdc.BatchOptions{MaxRows: 777, MaxWait: 50 * time.Millisecond}
 	cfg.Declared = map[string]string{"id": "bigint", "customer": "string", "amount": "bigint"}
 
@@ -633,8 +634,8 @@ func TestLiveRetentionExpiredStartIsRefused(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	opts := runner.CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats, Ctx: ctx}, Log: nil}
-	serr := runner.Serve(ctx, e.doc("debezium", nil), opts)
+	opts := cdcserve.CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats, Ctx: ctx}, Log: nil}
+	serr := cdcserve.Serve(ctx, e.doc("debezium", nil), opts)
 	if cdc.CodeOf(serr) != cdc.ErrPositionUnavailable || !strings.Contains(serr.Error(), "retention") {
 		t.Fatalf("committed %s; serve returned %v", committed, serr)
 	}
@@ -657,7 +658,7 @@ func TestLiveBadRecord(t *testing.T) {
 	e.produce(msgs)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	serr := runner.Serve(ctx, e.doc("debezium", nil), runner.CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats, Ctx: ctx}})
+	serr := cdcserve.Serve(ctx, e.doc("debezium", nil), cdcserve.CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats, Ctx: ctx}})
 	if cdc.CodeOf(serr) != cdc.ErrBadRecord || !strings.Contains(serr.Error(), "partition 0 offset 100") {
 		t.Fatalf("serve returned %v", serr)
 	}
@@ -743,7 +744,7 @@ func TestLiveBenchThroughputAndLatency(t *testing.T) {
 				}
 			}
 			wrote := time.Since(t0)
-			var rep runner.BlockReport
+			var rep cdcserve.BlockReport
 			eventually(t, 20*time.Minute, "the stream to drain", func() bool {
 				rep, _ = metrics(f.addr)
 				return rep.Changes >= int64(changes) && rep.CaughtUp

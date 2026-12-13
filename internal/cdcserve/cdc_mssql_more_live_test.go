@@ -1,4 +1,4 @@
-package runner
+package cdcserve
 
 import (
 	"context"
@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/xogtatech/artio-etl/internal/runner"
 
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/sources"
@@ -88,7 +90,7 @@ func TestLiveMSSQLStatusAndResume(t *testing.T) {
 	if err := s.stop(); err != nil {
 		t.Fatal(err)
 	}
-	st, err := CDCStatus(context.Background(), e.doc(replaceLoad("")), Options{Catalogs: e.cats})
+	st, err := CDCStatus(context.Background(), e.doc(replaceLoad("")), runner.Options{Catalogs: e.cats})
 	if err != nil || len(st) != 1 {
 		t.Fatalf("status: %v %v", st, err)
 	}
@@ -112,7 +114,7 @@ func TestLiveMSSQLStatusAndResume(t *testing.T) {
 // binary as a subprocess so the resident memory is its own. Off unless
 // ARTIO_CDC_MSSQL_BENCH=1:
 //
-//	ARTIO_CDC_MSSQL_BENCH=1 ARTIO_CDC_MSSQL_URL=... go test ./internal/runner -run LiveMSSQLBench -v -timeout 60m
+//	ARTIO_CDC_MSSQL_BENCH=1 ARTIO_CDC_MSSQL_URL=... go test ./internal/cdcserve -run LiveMSSQLBench -v -timeout 60m
 //
 // "backlog" writes 999,400 changes (1000 transactions of 400 inserts, 400
 // updates and 200 deletes) while the engine is stopped, then starts it and
