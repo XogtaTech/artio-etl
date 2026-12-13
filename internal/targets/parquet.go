@@ -16,6 +16,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/decimal128"
+	"github.com/xogtatech/artio-etl/internal/decimal"
 	"math"
 
 	"github.com/xogtatech/artio-etl/internal/frame"
@@ -91,6 +92,11 @@ func arrowTypeOf(f frame.Field) arrow.DataType {
 		// values stored are the unscaled integers the frame already holds, so
 		// nothing is converted on the way out — writing a decimal as a double
 		// here would have undone the exactness at the last step.
+		//
+		// In the file a decimal of up to 9 digits is an INT32, up to 18 an
+		// INT64 and a wider one a FIXED_LEN_BYTE_ARRAY of the fewest bytes
+		// its precision needs — what Spark and Iceberg's own writers produce
+		// (parquet.WithStoreDecimalAsInteger, set in decimalProps).
 		return &arrow.Decimal128Type{Precision: f.Precision(), Scale: f.Scale()}
 	default:
 		return arrowType(f.Kind)
@@ -109,7 +115,8 @@ func appendValue(bld array.Builder, v frame.Value, k frame.Kind) {
 	case frame.KindInt:
 		bld.(*array.Int64Builder).Append(v.I)
 	case frame.KindDecimal:
-		bld.(*array.Decimal128Builder).Append(decimal128.FromI64(v.I))
+		u := v.Unscaled()
+		bld.(*array.Decimal128Builder).Append(decimal128.New(u.Hi, u.Lo))
 	case frame.KindFloat:
 		bld.(*array.Float64Builder).Append(v.F)
 	case frame.KindBool:
@@ -233,8 +240,16 @@ func appendColumnRange(bld array.Builder, c *frame.Column, k frame.Kind, from, t
 		bld.(*array.TimestampBuilder).AppendValues(ts, valid)
 	case frame.KindDecimal:
 		vs := make([]decimal128.Num, n)
-		for i := range vs {
-			vs[i] = decimal128.FromI64(d.Fixed[from+i])
+		if d.Hi != nil {
+			// A column holding wide values: both words of each.
+			for i := range vs {
+				u := decimal.FromParts(d.Hi[from+i], d.Fixed[from+i])
+				vs[i] = decimal128.New(u.Hi, u.Lo)
+			}
+		} else {
+			for i := range vs {
+				vs[i] = decimal128.FromI64(d.Fixed[from+i])
+			}
 		}
 		bld.(*array.Decimal128Builder).AppendValues(vs, valid)
 	case frame.KindFloat:

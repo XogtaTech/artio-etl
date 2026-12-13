@@ -149,7 +149,7 @@ func TestDecodeEveryTypeFamilyFromTheLog(t *testing.T) {
 			for _, f := range ins.Schema.Fields {
 				kinds[f.Name] = f.Kind
 			}
-			for name, want := range map[string]frame.Kind{"ti": frame.KindInt, "bu": frame.KindString, "d": frame.KindDecimal, "dw": frame.KindString,
+			for name, want := range map[string]frame.Kind{"ti": frame.KindInt, "bu": frame.KindString, "d": frame.KindDecimal, "dw": frame.KindDecimal,
 				"f": frame.KindFloat, "b": frame.KindInt, "dt": frame.KindTimestamp, "ts": frame.KindTimestamp, "t": frame.KindString,
 				"dte": frame.KindDate, "y": frame.KindInt, "j": frame.KindString, "e": frame.KindString, "s": frame.KindString} {
 				if kinds[name] != want {

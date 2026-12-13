@@ -216,15 +216,15 @@ func aggField(name, fn string, in frame.Field) frame.Field {
 		// scale zero and the unscaled integer is what a reader sees: a total
 		// of 1000.00 rendered as 100000, which is not a rounding error but a
 		// hundredfold one.
+		//
+		// The types are Spark's: sum widens by ten integer digits and avg by
+		// four on each side, both capped at 38 (decimal.SumType, AvgType).
 		precision, scale := in.Precision(), in.Scale()
-		if fn == "avg" || fn == "try_avg" {
-			// avg divides to four more places; see decimalResult.
-			if scale+4 <= decimal.MaxPrecision {
-				scale += 4
-			} else {
-				scale = decimal.MaxPrecision
-			}
-			precision = decimal.MaxPrecision
+		switch fn {
+		case "sum", "try_sum":
+			precision, scale = decimal.SumType(precision, scale)
+		case "avg", "try_avg":
+			precision, scale = decimal.AvgType(precision, scale)
 		}
 
 		return frame.DecimalField(name, precision, scale)
@@ -436,10 +436,11 @@ type accumulator struct {
 	// count of its smallest unit, never through float64: adding a column of
 	// pennies as floats drifts, and drifts identically everywhere, so three
 	// clouds agreeing on the wrong total proves nothing.
-	dec      bool  // a decimal was seen
-	decSum   int64 // unscaled, at decScale
+	dec      bool           // a decimal was seen
+	decSum   decimal.Int128 // unscaled, at decScale
 	decScale int32
-	decLost  bool // the exact sum overflowed, so there is no answer to give
+	decPrec  int32 // the column's precision, from the values it holds
+	decLost  bool  // the exact sum overflowed, so there is no answer to give
 
 	// median's values, kept sorted at result time. This is a memory-bound
 	// aggregate: every non-null value in the group is resident until Apply
@@ -857,10 +858,7 @@ func less(a, b frame.Value) bool {
 		// column were wrong whenever the digit counts differed. Two decimals
 		// that cannot be brought to one scale without overflow are compared
 		// approximately, which is the only answer left.
-		if c, err := decimal.Compare(a.I, a.Scale, b.I, b.Scale); err == nil {
-			return c < 0
-		}
-		return decimal.Float(a.I, a.Scale) < decimal.Float(b.I, b.Scale)
+		return decimal.CompareWide(a.Unscaled(), a.Scale, b.Unscaled(), b.Scale) < 0
 	}
 	if af, ok := a.AsFloat(); ok {
 		if bf, ok2 := b.AsFloat(); ok2 {
@@ -884,15 +882,17 @@ func (a *accumulator) addDecimal(v frame.Value) {
 	if a.decLost {
 		return
 	}
+	n := v.DecimalNumber()
 	if !a.dec {
-		a.dec, a.decScale, a.decSum = true, v.Scale, v.I
+		a.dec, a.decScale, a.decSum, a.decPrec = true, n.Scale, n.U, n.Prec
 
 		return
 	}
-	unscaled, scale := v.I, v.Scale
+	a.decPrec = max(a.decPrec, n.Prec)
+	unscaled, scale := n.U, n.Scale
 	if scale != a.decScale {
 		if scale > a.decScale {
-			lifted, err := decimal.Rescale(a.decSum, a.decScale, scale)
+			lifted, err := decimal.RescaleWide(a.decSum, a.decScale, scale)
 			if err != nil {
 				a.decLost = true
 
@@ -900,7 +900,7 @@ func (a *accumulator) addDecimal(v frame.Value) {
 			}
 			a.decSum, a.decScale = lifted, scale
 		} else {
-			lifted, err := decimal.Rescale(unscaled, scale, a.decScale)
+			lifted, err := decimal.RescaleWide(unscaled, scale, a.decScale)
 			if err != nil {
 				a.decLost = true
 
@@ -909,9 +909,9 @@ func (a *accumulator) addDecimal(v frame.Value) {
 			unscaled = lifted
 		}
 	}
-	sum, err := decimal.Add(a.decSum, unscaled)
-	if err != nil {
-		// A total past eighteen digits has no exact answer here, and a
+	sum, ok := decimal.Add128(a.decSum, unscaled)
+	if !ok || !sum.FitsPrecision(decimal.MaxPrecision) {
+		// A total past thirty-eight digits has no exact answer, and a
 		// wrapped one would be a smaller number reported as the truth.
 		a.decLost = true
 
@@ -930,20 +930,33 @@ func (a *accumulator) decimalResult(fn string) frame.Value {
 	// Guarded on the non-null count, not the numeric-float count: AsFloat
 	// refuses decimals by design, so nf is zero for a decimal column and
 	// using it here made every exact total report as null.
-	if a.decLost || a.n == 0 {
+	v, ok := a.decimalAnswer(fn)
+	if !ok {
 		return frame.NullOf(frame.KindDecimal)
+	}
+	return v
+}
+
+// decimalAnswer is sum's or avg's exact answer in its Spark type, and false
+// when there is none: no rows, or a total that does not fit the type (which
+// failure turns into an error for plain sum and avg).
+func (a *accumulator) decimalAnswer(fn string) (frame.Value, bool) {
+	if a.decLost || a.n == 0 {
+		return frame.Value{}, false
 	}
 	if fn == "sum" || fn == "try_sum" {
-		return frame.Decimal(a.decSum, a.decScale)
+		p, s := decimal.SumType(a.decPrec, a.decScale)
+		if !a.decSum.FitsPrecision(p) {
+			return frame.Value{}, false
+		}
+		return frame.DecimalOf(a.decSum, s, p), true
 	}
-	target := a.decScale + 4
-	if target > decimal.MaxPrecision {
-		target = decimal.MaxPrecision
-	}
-	avg, err := decimal.Div(a.decSum, a.n, a.decScale, 0, target, decimal.HalfUp)
-	if err != nil {
-		return frame.NullOf(frame.KindDecimal)
+	p, s := decimal.AvgType(a.decPrec, a.decScale)
+	avg, err := decimal.ArithTo('/', decimal.Number{U: a.decSum, Scale: a.decScale, Prec: decimal.MaxPrecision},
+		decimal.Number{U: decimal.I128(a.n), Prec: 20}, s)
+	if err != nil || !avg.FitsPrecision(p) {
+		return frame.Value{}, false
 	}
 
-	return frame.Decimal(avg, target)
+	return frame.DecimalOf(avg, s, p), true
 }

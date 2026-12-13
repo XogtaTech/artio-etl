@@ -768,6 +768,7 @@ func parquetProps(fields []frame.Field) *parquet.WriterProperties {
 	opts := []parquet.WriterProperty{
 		parquet.WithCompression(compress.Codecs.Snappy),
 		parquet.WithDictionaryDefault(false),
+		decimalProps(),
 	}
 	opts = append(opts, pageIndexOpts(0)...)
 	for _, fl := range fields {
@@ -777,6 +778,14 @@ func parquetProps(fields []frame.Field) *parquet.WriterProperties {
 	}
 	return parquet.NewWriterProperties(opts...)
 }
+
+// decimalProps stores a decimal the way Spark and Iceberg's Java writer do:
+// INT32 up to 9 digits, INT64 up to 18, and a FIXED_LEN_BYTE_ARRAY sized to
+// the precision past that. The Parquet spec allows all three for DECIMAL, and
+// Iceberg's spec names them; without this every decimal was a 16-byte-or-less
+// fixed array, which readers accept but which is not what the reference
+// engines write, and is larger and slower for the narrow ones.
+func decimalProps() parquet.WriterProperty { return parquet.WithStoreDecimalAsInteger(true) }
 
 // defaultPageBytes is the data-page size the writers cut at when the page
 // index is on. arrow-go cuts a page when its encoded (pre-compression) bytes

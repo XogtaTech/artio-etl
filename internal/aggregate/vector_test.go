@@ -263,21 +263,22 @@ func TestGroupTableGrowsAndKeepsIds(t *testing.T) {
 // A sum past int64 does not wrap and does not carry on approximately: plain
 // sum raises ARITHMETIC_OVERFLOW, as Spark does in ANSI mode, on both paths,
 // and try_sum answers NULL. avg of an integer column is a double in Spark and
-// never overflows, so it continues approximately. A decimal total past
-// eighteen digits behaves like the integer one.
+// never overflows, so it continues approximately. A decimal total past int64
+// carries on exactly in 128 bits, as Spark's decimal(28,0) sum of a
+// decimal(18,0) column does.
 func TestVectorSumPastInt64Overflows(t *testing.T) {
 	f := frame.New([]frame.Field{
 		{Name: "k", Kind: frame.KindInt},
 		{Name: "vi", Kind: frame.KindInt},
 		frame.DecimalField("vd", 18, 0),
 	})
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 20; i++ {
 		f.Col(0).Append(frame.Int(1))
 		f.Col(1).Append(frame.Int(math.MaxInt64 / 2))
-		f.Col(2).Append(frame.Decimal(999_999_999_999_999_999/2, 0))
+		f.Col(2).Append(frame.Decimal(999_999_999_999_999_999, 0))
 	}
 	for _, fn := range []string{"sum"} {
-		for _, col := range []string{"vi", "vd"} {
+		for _, col := range []string{"vi"} {
 			specs := []Spec{{Column: col, Fn: fn}}
 			withRowPath(t, func() {
 				if _, err := Apply(f, []string{"k"}, specs); err == nil ||
@@ -313,9 +314,25 @@ func TestVectorSumPastInt64Overflows(t *testing.T) {
 	if v := got.At(0, 2); v.Null || v.F < 4e18 {
 		t.Errorf("avg of an int column past int64 is %v, want about 4.6e18", v)
 	}
-	if !got.At(0, 4).Null || !got.At(0, 5).Null {
-		t.Errorf("decimal try_sum/try_avg past eighteen digits are %v, %v, want null",
+	if got.At(0, 4).String() != "19999999999999999980" || got.At(0, 5).String() != "999999999999999999.0000" {
+		t.Errorf("decimal try_sum/try_avg past int64 are %v, %v, want 19999999999999999980, 999999999999999999.0000",
 			got.At(0, 4), got.At(0, 5))
+	}
+	plain := []Spec{{Column: "vd", Fn: "sum"}, {Column: "vd", Fn: "avg"}}
+	var wantPlain *frame.Frame
+	withRowPath(t, func() {
+		var err error
+		if wantPlain, err = Apply(f, []string{"k"}, plain); err != nil {
+			t.Fatal(err)
+		}
+	})
+	gotPlain, err := Apply(f, []string{"k"}, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameFrames(t, gotPlain, wantPlain, "decimal sum past int64")
+	if gotPlain.At(0, 1).String() != "19999999999999999980" {
+		t.Errorf("sum(vd) = %v", gotPlain.At(0, 1))
 	}
 }
 

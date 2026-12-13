@@ -864,7 +864,8 @@ func (st *staging) put(c int, v frame.Value) {
 		return
 	}
 	k := st.kinds[c]
-	if !v.Null && v.Kind != k {
+	if !v.Null && (v.Kind != k || v.Wide()) {
+		// A wide decimal does not fit the one-word stage either.
 		// Replay what this column has so far as values and continue that
 		// way for the rest of the batch.
 		st.mixed[c] = true
@@ -1256,8 +1257,8 @@ func convert(v any, k frame.Kind, scale int32) frame.Value {
 			case frame.KindBool:
 				return frame.Bool(i != 0)
 			}
-			if unscaled, err := decimal.Rescale(i, 0, scale); err == nil {
-				return frame.Decimal(unscaled, scale)
+			if unscaled, err := decimal.RescaleWide(decimal.I128(i), 0, scale); err == nil {
+				return frame.DecimalOf(unscaled, scale, 0)
 			}
 			return frame.NullOf(k)
 		}
@@ -1276,8 +1277,8 @@ func convert(v any, k frame.Kind, scale int32) frame.Value {
 		case string:
 			return decimalFrom(t, scale)
 		case int64:
-			if unscaled, err := decimal.Rescale(t, 0, scale); err == nil {
-				return frame.Decimal(unscaled, scale)
+			if unscaled, err := decimal.RescaleWide(decimal.I128(t), 0, scale); err == nil {
+				return frame.DecimalOf(unscaled, scale, 0)
 			}
 
 			return frame.NullOf(k)
@@ -1518,12 +1519,12 @@ func parseIntoField(s string, f frame.Field) frame.Value {
 		// At the column's own scale, so the value that lands is the value the
 		// schema promised. A string that is not a number stays null, as it
 		// does for every other kind here.
-		unscaled, err := decimal.Parse(s, f.Scale())
-		if err != nil {
+		unscaled, err := decimal.ParseWide(s, f.Scale())
+		if err != nil || !unscaled.FitsPrecision(f.Precision()) {
 			return frame.NullOf(k)
 		}
 
-		return frame.Decimal(unscaled, f.Scale())
+		return frame.DecimalOf(unscaled, f.Scale(), f.Precision())
 	case frame.KindInt:
 		var i int64
 		if _, err := fmt.Sscanf(s, "%d", &i); err == nil {
@@ -1708,12 +1709,16 @@ func isAuthError(err error) bool {
 // a payment to fit is the failure this type exists to prevent. The read
 // reports it as a null the quality gate can catch.
 func decimalFrom(text string, scale int32) frame.Value {
-	unscaled, err := decimal.Parse(text, scale)
+	if unscaled, err := decimal.Parse(text, scale); err == nil {
+		return frame.Decimal(unscaled, scale)
+	}
+	// Past eighteen digits: the same parse at 128 bits.
+	unscaled, err := decimal.ParseWide(text, scale)
 	if err != nil {
 		return frame.NullOf(frame.KindDecimal)
 	}
 
-	return frame.Decimal(unscaled, scale)
+	return frame.DecimalOf(unscaled, scale, 0)
 }
 
 // FiltersApplied reports whether the source evaluated every filter it was

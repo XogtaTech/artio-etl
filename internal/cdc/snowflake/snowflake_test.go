@@ -297,10 +297,10 @@ func TestTypeMapping(t *testing.T) {
 		sel      string
 	}{
 		{colType{"NUMBER", 18, 0}, "", frame.KindInt, 0, `"C"`},
-		{colType{"NUMBER", 38, 0}, "", frame.KindString, 0, `TO_VARCHAR("C")`},
+		{colType{"NUMBER", 38, 0}, "", frame.KindDecimal, 0, `TO_VARCHAR("C")`},
 		{colType{"NUMBER", 38, 0}, "bigint", frame.KindInt, 0, `TO_VARCHAR("C")`},
 		{colType{"NUMBER", 10, 2}, "", frame.KindDecimal, 2, `TO_VARCHAR("C")`},
-		{colType{"NUMBER", 19, 2}, "", frame.KindString, 0, `TO_VARCHAR("C")`},
+		{colType{"NUMBER", 19, 2}, "", frame.KindDecimal, 2, `TO_VARCHAR("C")`},
 		{colType{"TEXT", 0, 0}, "", frame.KindString, 0, `"C"`},
 		{colType{"BOOLEAN", 0, 0}, "", frame.KindBool, 0, `"C"`},
 		{colType{"DATE", 0, 0}, "", frame.KindDate, 0, `"C"`},

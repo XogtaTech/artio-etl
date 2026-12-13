@@ -374,27 +374,9 @@ func cell(v frame.Value) any {
 	case frame.KindTimestamp:
 		return v.T.UTC().Format("2006-01-02T15:04:05.999999Z")
 	case frame.KindDecimal:
-		return decimalText(v.I, int(v.Scale))
+		return v.String()
 	}
 	return nil
-}
-
-func decimalText(unscaled int64, scale int) string {
-	neg := unscaled < 0
-	digits := strconv.FormatInt(unscaled, 10)
-	if neg {
-		digits = digits[1:]
-	}
-	if scale > 0 {
-		for len(digits) <= scale {
-			digits = "0" + digits
-		}
-		digits = digits[:len(digits)-scale] + "." + digits[len(digits)-scale:]
-	}
-	if neg {
-		digits = "-" + digits
-	}
-	return digits
 }
 
 // seqOffset is the stream position of a batch: its number. The sink wants an

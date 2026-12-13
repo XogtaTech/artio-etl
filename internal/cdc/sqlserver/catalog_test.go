@@ -204,7 +204,7 @@ func TestTypeMapping(t *testing.T) {
 		{colType{Name: "int"}, "", frame.KindInt, ""}, {colType{Name: "tinyint"}, "", frame.KindInt, ""},
 		{colType{Name: "bit"}, "", frame.KindBool, ""}, {colType{Name: "real"}, "", frame.KindFloat, ""},
 		{colType{Name: "decimal", Precision: 12, Scale: 2}, "", frame.KindDecimal, ""},
-		{colType{Name: "decimal", Precision: 30, Scale: 2}, "", frame.KindString, ""},
+		{colType{Name: "decimal", Precision: 30, Scale: 2}, "", frame.KindDecimal, ""},
 		{colType{Name: "money"}, "", frame.KindDecimal, ""}, {colType{Name: "smallmoney"}, "", frame.KindDecimal, ""},
 		{colType{Name: "date"}, "", frame.KindDate, ""}, {colType{Name: "datetimeoffset", Scale: 7}, "", frame.KindTimestamp, ""},
 		{colType{Name: "uniqueidentifier"}, "", frame.KindString, ""}, {colType{Name: "xml"}, "", frame.KindString, ""},

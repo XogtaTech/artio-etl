@@ -565,13 +565,13 @@ func coerce(v any, f frame.Field, d colDesc, table string) (frame.Value, error) 
 	case frame.KindDecimal:
 		switch x := v.(type) {
 		case string:
-			if u, err := decimal.Parse(x, f.Scale()); err == nil {
-				return frame.Decimal(u, f.Scale()), nil
+			if u, err := decimal.ParseWide(x, f.Scale()); err == nil {
+				return frame.DecimalOf(u, f.Scale(), 0), nil
 			}
 			return frame.NullOf(f.Kind), nil
 		case int64:
-			if u, err := decimal.Rescale(x, 0, f.Scale()); err == nil {
-				return frame.Decimal(u, f.Scale()), nil
+			if u, err := decimal.RescaleWide(decimal.I128(x), 0, f.Scale()); err == nil {
+				return frame.DecimalOf(u, f.Scale(), 0), nil
 			}
 			return frame.NullOf(f.Kind), nil
 		}

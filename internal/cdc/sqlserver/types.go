@@ -79,7 +79,8 @@ func fieldFor(table, name string, t colType, declared string) (frame.Field, erro
 		}
 		return frame.Field{Name: name, Kind: frame.KindString}, nil // text keeps every digit
 	case "money":
-		return frame.DecimalField(name, decimal.MaxPrecision, 4), nil
+		// ±922,337,203,685,477.5807: nineteen digits, four of them places.
+		return frame.DecimalField(name, 19, 4), nil
 	case "smallmoney":
 		return frame.DecimalField(name, 10, 4), nil
 	case "date":
@@ -206,15 +207,15 @@ func toValue(raw any, f frame.Field, t colType) (frame.Value, error) {
 		case []byte:
 			text = string(v)
 		case int64:
-			if u, err := decimal.Rescale(v, 0, f.Scale()); err == nil {
-				return frame.Decimal(u, f.Scale()), nil
+			if u, err := decimal.RescaleWide(decimal.I128(v), 0, f.Scale()); err == nil {
+				return frame.DecimalOf(u, f.Scale(), 0), nil
 			}
 			return bad()
 		default:
 			return bad()
 		}
-		if u, err := decimal.Parse(text, f.Scale()); err == nil {
-			return frame.Decimal(u, f.Scale()), nil
+		if u, err := decimal.ParseWide(text, f.Scale()); err == nil {
+			return frame.DecimalOf(u, f.Scale(), 0), nil
 		}
 	}
 	return bad()

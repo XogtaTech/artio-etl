@@ -171,6 +171,7 @@ func icebergParquetProps(fields []frame.Field, tp iceberg.Properties) (*parquet.
 		parquet.WithCompression(codec),
 		parquet.WithCompressionLevel(tp.GetInt(icetable.ParquetCompressionLevelKey, icetable.ParquetCompressionLevelDefault)),
 		parquet.WithDictionaryDefault(false),
+		decimalProps(),
 	}
 	// Only a page size the table sets itself overrides ours: iceberg's own
 	// default (1 MiB) is the size the page index is there to improve on.

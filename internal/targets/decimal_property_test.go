@@ -33,28 +33,33 @@ func TestPropertyADecimalSurvivesTheIcebergRoundTrip(t *testing.T) {
 		field := frame.DecimalField("amount", precision, scale)
 		f := frame.New([]frame.Field{{Name: "id", Kind: frame.KindInt}, field})
 		want := make([]string, 0, rows)
-		limit := pow10(precision)
+		// Up to 38 digits: values past an int64 take both words through the
+		// writer and back through the reader.
+		limit := decimal.Pow10(precision)
+		top, _ := decimal.Sub128(limit, decimal.I128(1))
 		for i := 0; i < rows; i++ {
-			var unscaled int64
+			var unscaled decimal.Int128
 			switch rnd.Intn(6) {
 			case 0:
-				unscaled = 0
+				unscaled = decimal.I128(0)
 			case 1:
-				unscaled = limit - 1 // the largest this precision holds
+				unscaled = top // the largest this precision holds
 			case 2:
-				unscaled = -(limit - 1)
+				unscaled = top.Neg()
 			case 3:
-				unscaled = int64(rnd.Intn(1000)) * 100 // trailing zeros
+				unscaled = decimal.I128(int64(rnd.Intn(1000)) * 100) // trailing zeros
 			default:
-				unscaled = rnd.Int63n(limit)
+				hi, _ := decimal.I128(rnd.Int63()).MulPow10(18)
+				v, _ := decimal.Add128(hi, decimal.I128(rnd.Int63n(1_000_000_000_000_000_000)))
+				_, unscaled = decimal.QuoRem128(v, limit)
 				if rnd.Intn(3) == 0 {
-					unscaled = -unscaled
+					unscaled = unscaled.Neg()
 				}
 			}
-			if err := f.Append([]frame.Value{frame.Int(int64(i)), frame.Decimal(unscaled, scale)}); err != nil {
+			if err := f.Append([]frame.Value{frame.Int(int64(i)), frame.DecimalOf(unscaled, scale, 0)}); err != nil {
 				t.Fatal(err)
 			}
-			want = append(want, decimal.Format(unscaled, scale))
+			want = append(want, decimal.FormatWide(unscaled, scale))
 		}
 
 		ctx := context.Background()
@@ -98,13 +103,4 @@ func TestPropertyADecimalSurvivesTheIcebergRoundTrip(t *testing.T) {
 			}
 		}
 	}
-}
-
-func pow10(n int32) int64 {
-	out := int64(1)
-	for i := int32(0); i < n; i++ {
-		out *= 10
-	}
-
-	return out
 }

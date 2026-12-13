@@ -241,8 +241,8 @@ func toValue(raw any, f frame.Field, typ string) (frame.Value, error) {
 		case []byte:
 			text = string(v)
 		case int64:
-			if u, err := decimal.Rescale(v, 0, f.Scale()); err == nil {
-				return frame.Decimal(u, f.Scale()), nil
+			if u, err := decimal.RescaleWide(decimal.I128(v), 0, f.Scale()); err == nil {
+				return frame.DecimalOf(u, f.Scale(), 0), nil
 			}
 			return bad()
 		case float64:
@@ -250,8 +250,8 @@ func toValue(raw any, f frame.Field, typ string) (frame.Value, error) {
 		default:
 			return bad()
 		}
-		if u, err := decimal.Parse(strings.TrimSpace(text), f.Scale()); err == nil {
-			return frame.Decimal(u, f.Scale()), nil
+		if u, err := decimal.ParseWide(strings.TrimSpace(text), f.Scale()); err == nil {
+			return frame.DecimalOf(u, f.Scale(), 0), nil
 		}
 	}
 	return bad()

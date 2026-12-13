@@ -2,7 +2,6 @@ package sources
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -24,6 +23,15 @@ import (
 // declaring a column decimal in the document changed nothing — the values had
 // already been through a float by the time the declaration was consulted.
 func writeDecimalTable(t *testing.T, precision, scale int32, unscaled []int64) Catalogs {
+	t.Helper()
+	nums := make([]decimal128.Num, len(unscaled))
+	for i, u := range unscaled {
+		nums[i] = decimal128.FromI64(u)
+	}
+	return writeDecimalTableNums(t, precision, scale, nums)
+}
+
+func writeDecimalTableNums(t *testing.T, precision, scale int32, unscaled []decimal128.Num) Catalogs {
 	t.Helper()
 	ctx := context.Background()
 	cats := Catalogs{"lake": {Kind: "hadoop", Warehouse: t.TempDir()}}
@@ -58,7 +66,7 @@ func writeDecimalTable(t *testing.T, precision, scale int32, unscaled []int64) C
 	amounts := make([]decimal128.Num, len(unscaled))
 	for i, u := range unscaled {
 		ids[i] = int64(i + 1)
-		amounts[i] = decimal128.FromI64(u)
+		amounts[i] = u
 	}
 	b.Field(0).(*array.Int64Builder).AppendValues(ids, nil)
 	b.Field(1).(*array.Decimal128Builder).AppendValues(amounts, nil)
@@ -153,19 +161,24 @@ func TestAnUndeclaredIcebergDecimalIsNotSilentlyAFloat(t *testing.T) {
 	}
 }
 
-// A table wider than an int64 carries is refused when the read opens, naming
-// the limit — not read as a float and not truncated per row.
-func TestAWiderIcebergDecimalIsRefusedAtTheDoor(t *testing.T) {
-	cats := writeDecimalTable(t, 30, 2, []int64{100})
+// A table wider than an int64 carries is read exactly, every digit: Iceberg's
+// decimal(38,s) is this engine's too. It used to be refused at the door.
+func TestAWideIcebergDecimalReadsExactly(t *testing.T) {
+	wide, _ := decimal128.FromString("-1234567890123456789012345678.91", 30, 2)
+	cats := writeDecimalTableNums(t, 30, 2, []decimal128.Num{decimal128.FromI64(100), wide})
 
-	_, _, err := Read(contract.Source{Kind: "iceberg", Catalog: "lake", Table: "ledger.payments"},
+	f, _, err := Read(contract.Source{Kind: "iceberg", Catalog: "lake", Table: "ledger.payments"},
 		nil, nil, cats)
-	if err == nil {
-		t.Fatal("decimal(30,2) must be refused rather than read as a float")
+	if err != nil {
+		t.Fatalf("decimal(30,2) must be read: %v", err)
 	}
-	for _, want := range []string{"decimal(30,2)", "18"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the message is missing %q: %v", want, err)
+	col := f.Col(1)
+	if fl := f.Fields[1]; fl.Kind != frame.KindDecimal || fl.Precision() != 30 || fl.Scale() != 2 {
+		t.Fatalf("amount = %v(%d,%d), want decimal(30,2)", fl.Kind, fl.Precision(), fl.Scale())
+	}
+	for i, want := range []string{"1.00", "-1234567890123456789012345678.91"} {
+		if got := col.At(i).String(); got != want {
+			t.Errorf("row %d = %s, want %s", i, got, want)
 		}
 	}
 }
@@ -185,10 +198,9 @@ func TestTheScanPathKeepsTheStoredScale(t *testing.T) {
 		t.Fatalf("amount = %v(%d,%d), want decimal(11,2)",
 			fields[0].Kind, fields[0].Precision(), fields[0].Scale())
 	}
-	// And the same width check the read path applies, since this path would
-	// otherwise truncate per row instead of refusing once.
-	if err := UnsupportedDecimals(fields); err == nil {
-		t.Error("a decimal(30,2) on the scan path must be refused")
+	// Thirty digits is within the 38 this engine carries.
+	if err := UnsupportedDecimals(fields); err != nil || fields[1].Precision() != 30 {
+		t.Errorf("a decimal(30,2) on the scan path: %v, precision %d", err, fields[1].Precision())
 	}
 }
 

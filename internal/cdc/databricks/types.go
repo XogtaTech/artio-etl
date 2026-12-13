@@ -242,15 +242,15 @@ func toValue(raw any, f frame.Field, t colType) (frame.Value, error) {
 		case []byte:
 			text = string(v)
 		case int64:
-			if u, err := decimal.Rescale(v, 0, f.Scale()); err == nil {
-				return frame.Decimal(u, f.Scale()), nil
+			if u, err := decimal.RescaleWide(decimal.I128(v), 0, f.Scale()); err == nil {
+				return frame.DecimalOf(u, f.Scale(), 0), nil
 			}
 			return bad()
 		default:
 			return bad()
 		}
-		if u, err := decimal.Parse(text, f.Scale()); err == nil {
-			return frame.Decimal(u, f.Scale()), nil
+		if u, err := decimal.ParseWide(text, f.Scale()); err == nil {
+			return frame.DecimalOf(u, f.Scale(), 0), nil
 		}
 	}
 	return bad()

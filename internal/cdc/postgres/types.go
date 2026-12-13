@@ -97,8 +97,8 @@ func parseValue(text string, f frame.Field) frame.Value {
 			}
 		}
 	case frame.KindDecimal:
-		if u, err := decimal.Parse(text, f.Scale()); err == nil {
-			return frame.Decimal(u, f.Scale())
+		if u, err := decimal.ParseWide(text, f.Scale()); err == nil {
+			return frame.DecimalOf(u, f.Scale(), 0)
 		}
 	}
 	// What the table read can parse that this did not anticipate.

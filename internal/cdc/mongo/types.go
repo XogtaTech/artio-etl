@@ -237,7 +237,7 @@ func convert(v bson.RawValue, c column) (frame.Value, error) {
 			if err != nil {
 				return frame.Value{}, err
 			}
-			return frame.Decimal(u, f.Scale()), nil
+			return frame.DecimalOf(u, f.Scale(), 0), nil
 		case bson.TypeInt32, bson.TypeInt64:
 			n := int64(0)
 			if v.Type == bson.TypeInt32 {
@@ -245,11 +245,11 @@ func convert(v bson.RawValue, c column) (frame.Value, error) {
 			} else {
 				n = v.Int64()
 			}
-			u, err := decimal.Rescale(n, 0, f.Scale())
-			if err != nil {
+			u, err := decimal.RescaleWide(decimal.I128(n), 0, f.Scale())
+			if err != nil || !u.FitsPrecision(f.Precision()) {
 				return frame.Value{}, fmt.Errorf("an integer too large for the declared scale")
 			}
-			return frame.Decimal(u, f.Scale()), nil
+			return frame.DecimalOf(u, f.Scale(), 0), nil
 		}
 	}
 	return frame.Value{}, fmt.Errorf("%s", typeName(v.Type))
@@ -288,43 +288,37 @@ func typeName(t bson.Type) string {
 // decimalUnscaled is a Decimal128 as the unscaled integer at scale, exact or
 // an error: more fractional digits than the scale holds, more digits than the
 // precision, or NaN and infinity.
-func decimalUnscaled(d bson.Decimal128, scale, precision int32) (int64, error) {
+func decimalUnscaled(d bson.Decimal128, scale, precision int32) (decimal.Int128, error) {
 	coef, exp, err := d.BigInt()
 	if err != nil {
-		return 0, fmt.Errorf("a decimal128 that is not a finite number")
+		return decimal.Int128{}, fmt.Errorf("a decimal128 that is not a finite number")
 	}
 	shift := int64(exp) + int64(scale)
 	ten := big.NewInt(10)
 	switch {
 	case coef.Sign() == 0:
-		return 0, nil
+		return decimal.Int128{}, nil
 	case shift >= 0:
 		if shift > 40 {
-			return 0, fmt.Errorf("a decimal128 too large for the declared precision")
+			return decimal.Int128{}, fmt.Errorf("a decimal128 too large for the declared precision")
 		}
 		coef.Mul(coef, new(big.Int).Exp(ten, big.NewInt(shift), nil))
 	default:
 		if -shift > 40 {
-			return 0, fmt.Errorf("a decimal128 with more fractional digits than scale %d", scale)
+			return decimal.Int128{}, fmt.Errorf("a decimal128 with more fractional digits than scale %d", scale)
 		}
 		q, r := new(big.Int).QuoRem(coef, new(big.Int).Exp(ten, big.NewInt(-shift), nil), new(big.Int))
 		if r.Sign() != 0 {
-			return 0, fmt.Errorf("a decimal128 with more fractional digits than scale %d", scale)
+			return decimal.Int128{}, fmt.Errorf("a decimal128 with more fractional digits than scale %d", scale)
 		}
 		coef = q
 	}
-	if !coef.IsInt64() {
-		return 0, fmt.Errorf("a decimal128 too large for the declared precision")
+	u, ok := decimal.FromBig(coef)
+	if !ok || !u.FitsPrecision(decimal.MaxPrecision) {
+		return decimal.Int128{}, fmt.Errorf("a decimal128 too large for the declared precision")
 	}
-	u := coef.Int64()
-	if precision > 0 && precision < 19 {
-		limit := int64(1)
-		for i := int32(0); i < precision; i++ {
-			limit *= 10
-		}
-		if u >= limit || u <= -limit {
-			return 0, fmt.Errorf("a decimal128 wider than precision %d", precision)
-		}
+	if precision > 0 && !u.FitsPrecision(precision) {
+		return decimal.Int128{}, fmt.Errorf("a decimal128 wider than precision %d", precision)
 	}
 	return u, nil
 }
