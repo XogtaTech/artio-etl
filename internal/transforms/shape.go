@@ -175,6 +175,13 @@ func FieldForOwner(fn, ownerName string, in frame.Field, args []Arg, schema func
 		if len(args) >= 1 && in.Kind == frame.KindFloat {
 			return frame.Field{Kind: frame.KindFloat}, nil
 		}
+		if in.Kind == frame.KindDecimal {
+			return roundedDecimalField(in, args)
+		}
+	case "round", "bround":
+		if in.Kind == frame.KindDecimal {
+			return roundedDecimalField(in, args)
+		}
 	case "mod", "try_mod", "pmod", "try_add", "try_subtract", "try_multiply":
 		// Arithmetic answers the common type of its operands: an integer
 		// modulo a double is a double.
@@ -338,6 +345,29 @@ func FieldForOwner(fn, ownerName string, in frame.Field, args []Arg, schema func
 		return frame.DecimalField("", decimal.MaxPrecision, 0), nil
 	}
 	return out, nil
+}
+
+// roundedDecimalField is the type round, bround, floor and ceil give a
+// decimal(p,s) rounded to d places (0 when there is no argument): scale
+// min(s, d), with one more integer digit for the carry, and scale 0 with
+// enough digits for the power of ten when d is negative — Spark's RoundBase
+// and RoundCeil/RoundFloor types, capped at 38.
+func roundedDecimalField(in frame.Field, args []Arg) (frame.Field, error) {
+	d := 0
+	if len(args) > 0 {
+		v, ok := litInt(args[0])
+		if !ok {
+			return frame.Field{}, fmt.Errorf("SHAPE_UNKNOWN: the scale of a decimal rounding must be a literal")
+		}
+		d = v
+	}
+	p, s := in.Precision(), in.Scale()
+	intDigits := p - s + 1
+	if d < 0 {
+		return frame.DecimalField("", min(max(intDigits, int32(-d)+1), decimal.MaxPrecision), 0), nil
+	}
+	ns := min(s, int32(d))
+	return frame.DecimalField("", min(intDigits+ns, decimal.MaxPrecision), ns), nil
 }
 
 // decimalArithField is the result type Spark gives a decimal arithmetic

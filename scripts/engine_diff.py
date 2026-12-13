@@ -19,6 +19,10 @@ What is run
   function-heavy shapes (gaps_functions_test.go), as documents, over the lakes
   those tests generate. A Go test (TestDumpDiffCorpus) writes the documents and
   the lakes, so the generators are the benchmarks' own and not a second copy.
+* The decimal documents (scripts/engine_diff_docs/*.pipeline.json): decimals
+  wider than 18 digits through arithmetic, casts, rounding, joins on a wide key
+  and grouped totals, prepared the same way as the examples below, with their
+  fixture rows in scripts/engine_diff_docs/fixtures.
 * The shared examples (examples/*.pipeline.json) that both engines can run once
   their sources are real tables: a JDBC source or an EBCDIC file is replaced by
   an Iceberg table of the declared columns (cmd/difflake writes it), filled from
@@ -178,14 +182,22 @@ def synth_value(name: str, type_: str, rnd: random.Random):
     if m:
         precision, scale = int(m.group(1)), int(m.group(2))
         digits = min(precision, 9)
+        if precision > 18:
+            # Every digit a wide decimal carries, less enough headroom that
+            # a grouped total over the generated rows stays inside its type;
+            # rendered as text, since Python's decimal context stops at 28.
+            text = str(rnd.randint(0, 10 ** (precision - 8) - 1)).rjust(scale + 1, "0")
+            sign = "-" if rnd.random() < 0.3 else ""
+            return sign + (text[:-scale] + "." + text[-scale:] if scale else text)
         return str(Decimal(rnd.randint(0, 10 ** digits - 1)).scaleb(-scale).quantize(Decimal(1).scaleb(-scale)))
     if key in VOCAB:
         return rnd.choice(VOCAB[key])
     return "%s%d" % (key[:4], rnd.randint(1, 12)) if not is_key else "K%d" % rnd.randint(1, 40)
 
 
-def fixture_rows(example: str, block: str, columns: List[Dict[str, str]]) -> List[List[Any]]:
-    path = ROOT / "examples" / "fixtures" / example / (block + ".rows.json")
+def fixture_rows(example: str, block: str, columns: List[Dict[str, str]],
+                 fixtures: Optional[Path] = None) -> List[List[Any]]:
+    path = (fixtures or ROOT / "examples" / "fixtures") / example / (block + ".rows.json")
     if not path.exists():
         return []
     return [[row.get(c["name"]) for c in columns] for row in json.loads(path.read_text())]
@@ -197,24 +209,33 @@ def example_parameters(document: Dict[str, Any]) -> Dict[str, str]:
     return {p["name"]: defaults.get(p["type"], "x") for p in document["pipeline"].get("parameters", [])}
 
 
-def prepare_example(path: Path, work: Path, difflake: str, extra_rows: int) -> Optional[Dict[str, Any]]:
+DOCS_DIR = ROOT / "scripts" / "engine_diff_docs"
+
+
+def prepare_example(path: Path, work: Path, difflake: str, extra_rows: int,
+                    fixtures: Optional[Path] = None, group: str = "examples") -> Optional[Dict[str, Any]]:
     """An example as a document both engines can run, with the lake it reads."""
     document = json.loads(path.read_text())
     name = path.name[: -len(".pipeline.json")]
-    root = work / "examples" / name
+    root = work / group / name
     shutil.rmtree(root, ignore_errors=True)
     (root / "lake").mkdir(parents=True)
-    rnd = random.Random("examples/" + name)
+    rnd = random.Random(group + "/" + name)
     tables = []
     notes = []
     for block in document["pipeline"]["blocks"]:
         source = block["source"]
-        declared = [{"name": c["name"], "type": c["type"]} for c in block.get("columns", [])]
+        declared = []
+        for c in block.get("columns", []):
+            # A column declared again under an alias (a derived column) is
+            # one column of the source table.
+            if all(d["name"] != c["name"] for d in declared):
+                declared.append({"name": c["name"], "type": c["type"]})
         shapes = {c["name"]: c for c in block.get("columns", [])}
         if not declared:
             return None
         table = "ex." + block["name"]
-        rows = fixture_rows(name, block["name"], declared)
+        rows = fixture_rows(name, block["name"], declared, fixtures)
         rows += [
             [parseable_string(shapes[c["name"]], rnd) or synth_value(c["name"], c["type"], rnd) for c in declared]
             for _ in range(extra_rows)
@@ -237,7 +258,7 @@ def prepare_example(path: Path, work: Path, difflake: str, extra_rows: int) -> O
     doc_path = root / (name + ".pipeline.json")
     doc_path.write_text(json.dumps(document, indent=2) + "\n")
     return {
-        "name": name, "group": "examples", "document": str(doc_path), "lake": str(root / "lake"),
+        "name": name, "group": group, "document": str(doc_path), "lake": str(root / "lake"),
         "params": example_parameters(document), "rows": extra_rows, "notes": notes,
     }
 
@@ -1003,6 +1024,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "lake": str(Path(shape["catalogs"]).parent / "lake"), "rows": shape["rows"],
                 "inprocess": shape.get("inProcess"),
             })
+        for path in sorted(DOCS_DIR.glob("*.pipeline.json")):
+            prepared = prepare_example(path, work, difflake, args.example_rows,
+                                       fixtures=DOCS_DIR / "fixtures", group="decimal")
+            if prepared is None:
+                continue
+            if "error" in prepared:
+                print("document %s: %s" % (prepared["name"], prepared["error"]), file=sys.stderr)
+                continue
+            entries.append(prepared)
         if not args.no_examples:
             for path in sorted((ROOT / "examples").glob("*.pipeline.json")):
                 prepared = prepare_example(path, work, difflake, args.example_rows)

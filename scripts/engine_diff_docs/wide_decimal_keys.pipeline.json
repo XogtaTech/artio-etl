@@ -1,0 +1,47 @@
+{
+  "version": "1.4",
+  "pipeline": {
+    "name": "wide_decimal_keys",
+    "description": "A decimal(38,0) join key and a decimal(30,4) group key: wide values hashed, matched and grouped exactly",
+    "blocks": [
+      {
+        "name": "df_accounts",
+        "source": {"kind": "iceberg", "catalog": "lake", "table": "ex.df_accounts"},
+        "columns": [
+          {"name": "account_key", "type": "decimal(38,0)", "keep": true},
+          {"name": "tier", "type": "decimal(30,4)", "keep": true},
+          {"name": "region", "type": "string", "keep": true}
+        ]
+      },
+      {
+        "name": "df_postings",
+        "source": {"kind": "iceberg", "catalog": "lake", "table": "ex.df_postings"},
+        "columns": [
+          {"name": "posting_id", "type": "bigint", "keep": true},
+          {"name": "account_key", "type": "decimal(38,0)", "keep": true},
+          {"name": "amount", "type": "decimal(28,6)", "keep": true}
+        ]
+      }
+    ],
+    "joins": [
+      {
+        "name": "df_postings_by_tier",
+        "left": "df_postings",
+        "right": "df_accounts",
+        "type": "inner",
+        "using": ["account_key"],
+        "groupBy": ["tier"],
+        "aggregates": [
+          {"column": "amount", "fn": "sum", "alias": "amount_total"},
+          {"column": "amount", "fn": "max", "alias": "amount_max"},
+          {"column": "account_key", "fn": "max", "alias": "top_key"},
+          {"column": "posting_id", "fn": "count", "alias": "postings"}
+        ]
+      }
+    ],
+    "targets": [
+      {"block": "df_postings_by_tier", "format": "iceberg", "catalog": "out", "table": "gold.postings_by_tier",
+       "load": {"mode": "overwrite", "strategy": "table"}}
+    ]
+  }
+}

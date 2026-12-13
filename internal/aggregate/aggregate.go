@@ -293,7 +293,13 @@ func resolve(
 	fields = make([]frame.Field, 0, len(groupBy)+len(specs))
 	seen := map[string]bool{}
 	for i, name := range groupBy {
-		fields = append(fields, frame.Field{Name: name, Kind: in[keyIdx[i]].Kind})
+		// The key's whole type, not its Kind: a decimal key rebuilt from a
+		// Kind has no precision or scale, and the column refuses to exist.
+		key := frame.Field{Name: name, Kind: in[keyIdx[i]].Kind}
+		if key.Kind == frame.KindDecimal {
+			key = frame.DecimalField(name, in[keyIdx[i]].Precision(), in[keyIdx[i]].Scale())
+		}
+		fields = append(fields, key)
 		seen[name] = true
 	}
 	for i, s := range specs {
