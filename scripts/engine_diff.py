@@ -377,13 +377,6 @@ def rename_catalogs(document: Dict[str, Any], names: Dict[str, str]) -> Dict[str
     for target in document["pipeline"]["targets"]:
         if target.get("catalog") in names:
             target["catalog"] = names[target["catalog"]]
-        load = target.get("load") or {}
-        if load.get("overwriteFilter"):
-            # artio-etl wants the placeholder quoted ("d = '${d}'") and refuses it bare;
-            # the PySpark renderer adds the quoting itself and refuses it quoted. The
-            # document the PySpark engine runs is the same filter in its own spelling
-            # (scripts/engine_diff_known.json, "findings").
-            load["overwriteFilter"] = re.sub(r"'(\$\{[A-Za-z_][A-Za-z0-9_]*\})'", r"\1", load["overwriteFilter"])
     return document
 
 

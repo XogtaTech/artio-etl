@@ -1031,12 +1031,19 @@ func expandDocument(doc *contract.Document, params guards.Params) (*contract.Doc
 		}
 	}
 	out.Pipeline.Blocks = blocks
+	// An overwriteFilter is written in either engine's spelling: a bare
+	// placeholder becomes a literal of the parameter's declared type, as the
+	// PySpark engine renders it, and a quoted one is substituted as text.
+	types := map[string]string{}
+	for _, p := range doc.Pipeline.Parameters {
+		types[p.Name] = p.Type
+	}
 	targetsOut := make([]contract.Target, len(doc.Pipeline.Targets))
 	copy(targetsOut, doc.Pipeline.Targets)
 	for i := range targetsOut {
 		t := &targetsOut[i]
 		if t.Load.OverwriteFilter != "" {
-			x, err := guards.Expand(t.Load.OverwriteFilter, params)
+			x, err := guards.ExpandFilter(t.Load.OverwriteFilter, params, types)
 			if err != nil {
 				return nil, fmt.Errorf("target %s: overwriteFilter: %w", t.Block, err)
 			}

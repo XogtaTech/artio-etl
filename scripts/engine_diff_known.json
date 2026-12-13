@@ -32,7 +32,6 @@
     },
     "findings": {
       "cdc _cdc_seq column": "artio-etl keeps the sequence column in a cdc target (only the operation column is dropped); the PySpark cdc writer writes payload columns only and drops both (targets/cdc.py payload_columns, asserted by its tests). Changing it would break existing PySpark target tables, so it is a documented design difference and the column is ignored in the comparison.",
-      "overwriteFilter placeholder": "artio-etl requires the placeholder quoted (d = '${d}') and rejects it bare (UNSUPPORTED_FILTER); the PySpark engine rejects it quoted (A placeholder inside a quoted string is not allowed). One document cannot run on both. The harness runs PySpark with the quotes removed. Needs a contract decision.",
       "cdc strictness": "PySpark fails an insert for an existing key and an update for a missing one; artio-etl's replace merge upserts both. The corpus feeds only valid streams."
     }
   }

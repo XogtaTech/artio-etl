@@ -475,7 +475,8 @@ func overwriteScenario(t *testing.T, dir string, filtered bool) mergeScenario {
 	params := noParams
 	if filtered {
 		name, table, kind = "overwrite_filter", "out.orders_by_day", "overwrite-filter"
-		load["overwriteFilter"] = "business_date = '${business_date}'"
+		// The bare placeholder is the spelling both engines accept.
+		load["overwriteFilter"] = "business_date = ${business_date}"
 		params = func(n int) ([]any, map[string]string) {
 			return []any{map[string]any{"name": "business_date", "type": "date"}}, map[string]string{"business_date": dates[n-1]}
 		}

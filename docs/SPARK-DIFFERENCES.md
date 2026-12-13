@@ -18,30 +18,6 @@ disappears as well as when a new one appears.
 
 ## Differences in what a document means
 
-### `overwriteFilter` placeholders: one quoting style per engine
-
-**What differs.** A parameter inside an `overwriteFilter` has to be written
-differently for each engine, so a document whose filter uses a string or date
-parameter cannot run unchanged on both.
-
-- artio-etl substitutes the value as text (`internal/guards/expand.go`, called
-  from `internal/runner/runner.go` for `load.overwriteFilter`), then parses the
-  result as a filter (`internal/targets/history_stream.go`). For a date
-  parameter, `business_date = '${business_date}'` is the form that works. The
-  bare `business_date = ${business_date}` becomes
-  `business_date = 2026-12-01`, which is refused as `UNSUPPORTED_FILTER`.
-- The PySpark engine renders a typed SQL literal and adds the quotes itself
-  (`pyspark/engine/src/etl_engine/parameters.py`, `render_sql`). It refuses a
-  placeholder inside a quoted string ("A placeholder inside a quoted string is
-  not allowed; the renderer adds quoting").
-
-**Workaround.** A numeric parameter (`int`, `bigint`, `decimal`) written bare,
-`day_no = ${day_no}`, runs on both, because the text and the typed literal are
-the same. For string, date and timestamp parameters there is no single
-spelling. Keep the quoted form for artio-etl and an unquoted copy for the
-PySpark engine; `scripts/engine_diff.py` strips the quotes for its PySpark run
-for this reason. A real fix needs a contract decision on who owns the quoting.
-
 ### `_cdc_seq` stays in a cdc table
 
 **What differs.** For a `cdc` load, artio-etl removes only the operation column,
@@ -182,7 +158,7 @@ decimals) are not affected.
 
 ## Listed as differences elsewhere, no longer true
 
-Earlier documents, and an external review that read them, list two
+Earlier documents, and an external review that read them, list three
 differences that the code no longer has. They are recorded here so the old
 statements can be recognised.
 
@@ -196,6 +172,16 @@ statements can be recognised.
   `'date'`, `'decimal(5,2)'` and `'boolean'`, which all raise, and with
   `cast(2^40, 'int')`, which raises `CAST_OVERFLOW`. `docs/PARITY.md` §10
   records the old behaviour.
+- **`overwriteFilter` placeholders needing a different spelling per engine.**
+  artio-etl used to take only the quoted form (`business_date =
+  '${business_date}'`) and refuse the bare one, which is the only form the
+  PySpark engine takes. artio-etl now accepts both: a bare placeholder is
+  rendered as a literal of the parameter's declared type (a `string`, `date`
+  or `timestamp` value is quoted, any other type is its text), and a quoted
+  one is substituted as text as before (`guards.ExpandFilter`, called from
+  `internal/runner/runner.go`). Write the bare form and the document runs on
+  both engines; the filtered-overwrite scenario in `scripts/engine_diff.py`
+  does, with no rewriting for either side.
 - **Arithmetic transforms on a decimal being refused.** `try_add`,
   `try_subtract`, `try_multiply`, `try_divide`, `mod`, `pmod`, `div`, `round`,
   `bround`, `floor`, `ceil`, `abs`, `negative` and `positive` compute exactly

@@ -92,8 +92,7 @@ enforces it, is [`docs/SUPPORTED.md`](docs/SUPPORTED.md).
   to carry it through untouched.
 - **Differences from Spark.** These are listed in
   [`docs/SPARK-DIFFERENCES.md`](docs/SPARK-DIFFERENCES.md): one integer width,
-  no binary type, the `overwriteFilter` quoting and `_cdc_seq` in a cdc
-  table.
+  no binary type and `_cdc_seq` in a cdc table.
 - **Not every Spark function.** 282 of Spark's 410 scalar functions are
   implemented. A function this engine does not have is refused at plan time
   by name.
@@ -169,7 +168,7 @@ opens.
 
 ```json
 { "block": "gold_balances", "table": "gold.balances", "format": "iceberg",
-  "load": { "mode": "overwrite", "overwriteFilter": "business_date = '${business_date}'" },
+  "load": { "mode": "overwrite", "overwriteFilter": "business_date = ${business_date}" },
   "guarantees": ["exact-numbers", "replayable", "no-delete-files"] }
 ```
 

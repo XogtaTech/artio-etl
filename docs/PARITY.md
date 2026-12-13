@@ -918,9 +918,10 @@ Differences left, written down and not fixed:
 - **`_cdc_seq`.** artio-etl keeps the sequence column in a cdc table, the PySpark
   writer drops it (its tests assert that, and changing it would break tables
   that already exist). The column is ignored in the comparison.
-- **`overwriteFilter` quoting.** artio-etl needs `d = '${d}'` and rejects the
-  bare placeholder; PySpark rejects the quoted form. No document runs on both;
-  the harness removes the quotes for the PySpark run. A contract decision.
+- **`overwriteFilter` quoting.** *Fixed since:* artio-etl needed `d = '${d}'`
+  and rejected the bare placeholder, which is the only form PySpark takes. It
+  now accepts both, rendering a bare placeholder by its declared type, and the
+  harness runs the bare form on both engines unchanged.
 - **cdc strictness.** PySpark fails an insert for an existing key and an update
   for a missing one; artio-etl upserts. The corpus feeds only valid streams.
 - **`artio-etl run` refuses a cdc load** (`CDC_REQUIRES_SERVE`), so the cdc
