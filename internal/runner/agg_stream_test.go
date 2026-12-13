@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/plan"
+
 	"github.com/xogtatech/artio-etl/internal/execute"
 
 	"github.com/xogtatech/artio-etl/internal/aggregate"
@@ -23,7 +25,7 @@ func init() {
 		execute.StreamAggregates = false
 	}
 	if os.Getenv("ARTIO_NO_STREAM_GATE") != "" {
-		streamGates = false
+		plan.StreamGates = false
 	}
 }
 

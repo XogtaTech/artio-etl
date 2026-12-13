@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/xogtatech/artio-etl/internal/plan"
+
 	"runtime"
 	"testing"
 
@@ -41,9 +43,9 @@ func doc(mutate func(*contract.Document)) *contract.Document {
 	return d
 }
 
-func mustPlan(t *testing.T, d *contract.Document, dryRun bool) plan {
+func mustPlan(t *testing.T, d *contract.Document, dryRun bool) plan.Plan {
 	t.Helper()
-	p, err := planRun(d, dryRun)
+	p, err := plan.Build(d, dryRun)
 	if err != nil {
 		t.Fatalf("planning: %v", err)
 	}
@@ -54,7 +56,7 @@ func mustPlan(t *testing.T, d *contract.Document, dryRun bool) plan {
 func TestTheOrdinaryPipelineStreamsThroughout(t *testing.T) {
 	p := mustPlan(t, doc(nil), false)
 	for _, n := range []string{"orders", "customers", "joined"} {
-		if p.materialise[n] {
+		if p.Materialise[n] {
 			t.Errorf("%q was materialised in a pipeline that has no reason to", n)
 		}
 	}
@@ -130,14 +132,14 @@ func TestWhatForcesANodeToBeMaterialised(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			p := mustPlan(t, doc(c.mutate), false)
-			if !p.materialise[c.want] {
+			if !p.Materialise[c.want] {
 				t.Errorf("%q streamed, but %s", c.want, c.name)
 			}
 		})
 	}
 
 	// A dry run reports row counts without writing, so it needs the whole thing.
-	if p := mustPlan(t, doc(nil), true); !p.materialise["joined"] {
+	if p := mustPlan(t, doc(nil), true); !p.Materialise["joined"] {
 		t.Error("a dry run streamed its target's input")
 	}
 }
@@ -166,7 +168,7 @@ func TestTheWholePipelineSchemaIsKnownBeforeReading(t *testing.T) {
 		},
 	}
 	for name, fields := range want {
-		got := p.schema[name]
+		got := p.Schema[name]
 		if len(got) != len(fields) {
 			t.Errorf("%s: %d columns, want %d (%v)", name, len(got), len(fields), got)
 			continue
@@ -184,7 +186,7 @@ func TestTheWholePipelineSchemaIsKnownBeforeReading(t *testing.T) {
 func TestASchemaErrorIsRefusedBeforeAnythingIsOpened(t *testing.T) {
 	// Both sides carry `email`, and the join key is `cust_id`, so `email`
 	// arrives twice with nothing to collapse it.
-	_, err := planRun(doc(func(d *contract.Document) {
+	_, err := plan.Build(doc(func(d *contract.Document) {
 		d.Pipeline.Blocks[0].Columns = append(d.Pipeline.Blocks[0].Columns,
 			contract.Column{Name: "email", Type: "string", Keep: true})
 		d.Pipeline.Blocks[1].Columns = append(d.Pipeline.Blocks[1].Columns,
@@ -195,7 +197,7 @@ func TestASchemaErrorIsRefusedBeforeAnythingIsOpened(t *testing.T) {
 	}
 
 	// And a join naming a key that neither side has.
-	if _, err := planRun(doc(func(d *contract.Document) {
+	if _, err := plan.Build(doc(func(d *contract.Document) {
 		d.Pipeline.Joins[0].Using = []string{"nope"}
 	}), false); err == nil {
 		t.Fatal("a join on a column that does not exist was planned without complaint")
@@ -219,7 +221,7 @@ func TestAGroupedJoinsSchemaIsDerivedToo(t *testing.T) {
 		}
 	}), false)
 
-	if !p.materialise["joined"] {
+	if !p.Materialise["joined"] {
 		t.Error("a grouped join streamed; an aggregate cannot emit before its last row")
 	}
 
@@ -229,7 +231,7 @@ func TestAGroupedJoinsSchemaIsDerivedToo(t *testing.T) {
 		{Name: "orders", Kind: frame.KindInt},       // count is a bigint, and aliased
 		{Name: "max_amount", Kind: frame.KindFloat}, // min and max keep the column's type
 	}
-	got := p.schema["joined"]
+	got := p.Schema["joined"]
 	if len(got) != len(want) {
 		t.Fatalf("grouped schema is %v, want %v", got, want)
 	}
@@ -266,7 +268,7 @@ func TestAGroupingThatCannotWorkIsRefusedAtPlanTime(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if _, err := planRun(doc(c.mutate), false); err == nil {
+			if _, err := plan.Build(doc(c.mutate), false); err == nil {
 				t.Errorf("%s was planned without complaint", c.name)
 			}
 		})
@@ -277,7 +279,7 @@ func TestAGroupingThatCannotWorkIsRefusedAtPlanTime(t *testing.T) {
 // rather than merely tidy: without the grouped node's schema, planning the node
 // that reads it has nothing to work from.
 func TestAGroupedJoinCanFeedAnotherJoin(t *testing.T) {
-	p, err := planRun(doc(func(d *contract.Document) {
+	p, err := plan.Build(doc(func(d *contract.Document) {
 		d.Pipeline.Blocks[0].Columns = append(d.Pipeline.Blocks[0].Columns,
 			contract.Column{Name: "amount", Type: "double", Keep: true})
 		d.Pipeline.Joins[0].GroupBy = []string{"cust_id"}
@@ -299,7 +301,7 @@ func TestAGroupedJoinCanFeedAnotherJoin(t *testing.T) {
 		{Name: "cust_id", Kind: frame.KindInt},
 		{Name: "sum_amount", Kind: frame.KindFloat},
 	}
-	got := p.schema["tiered"]
+	got := p.Schema["tiered"]
 	if len(got) != len(want) {
 		t.Fatalf("downstream schema is %v, want %v", got, want)
 	}
@@ -319,17 +321,17 @@ func TestTheJoinWorkerFloorHolds(t *testing.T) {
 		t.Skip("needs a few cores to tell the cases apart")
 	}
 	for _, stages := range []int{1, 2, cores, cores * 4} {
-		if got := workersPerJoin(stages); got < minJoinWorkers {
+		if got := plan.WorkersPerJoin(stages); got < plan.MinJoinWorkers {
 			t.Errorf("%d stages gave %d workers a join, below the floor of %d",
-				stages, got, minJoinWorkers)
+				stages, got, plan.MinJoinWorkers)
 		}
 	}
 	// A single streaming join gets the machine, not a share of it.
-	if got := workersPerJoin(1); got != cores {
+	if got := plan.WorkersPerJoin(1); got != cores {
 		t.Errorf("one stage gave %d workers, want all %d cores", got, cores)
 	}
 	// And nothing is ever provisioned more workers than the machine has cores.
-	if got := workersPerJoin(1); got > cores {
+	if got := plan.WorkersPerJoin(1); got > cores {
 		t.Errorf("one stage gave %d workers on a %d-core machine", got, cores)
 	}
 }
@@ -359,11 +361,11 @@ func TestAFilterOnADerivedColumnIsNotPushedToTheSource(t *testing.T) {
 		}}
 		d.Pipeline.Targets = []contract.Target{{Block: "latest", Table: "out.latest", Load: contract.Load{Mode: "overwrite"}}}
 	})
-	pl, err := planRun(d, false)
+	pl, err := plan.Build(d, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pushed := pl.pushed[d.Pipeline.Blocks[0].Name]
+	pushed := pl.Pushed[d.Pipeline.Blocks[0].Name]
 	for _, clause := range pushed {
 		if strings.Contains(clause, "recency_rank") || strings.Contains(clause, "cust_abs") ||
 			strings.Contains(clause, "order_id") {

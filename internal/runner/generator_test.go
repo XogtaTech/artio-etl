@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/plan"
+
 	"github.com/xogtatech/artio-etl/internal/execute"
 
 	"github.com/xogtatech/artio-etl/internal/contract"
@@ -43,19 +45,19 @@ func genDoc(b contract.Block, joinFilters ...string) *contract.Document {
 // the source's, the ones naming a generated column run after the expansion.
 func TestAGeneratorSplitsTheBlocksFilters(t *testing.T) {
 	b := genBlock(func(b *contract.Block) { b.Filters = []string{"id > 3", "tag = 'a'", "id < 9 AND tag <> 'b'"} })
-	pl, err := planRun(genDoc(b), false)
+	pl, err := plan.Build(genDoc(b), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gp := pl.gen["ev"]
+	gp := pl.Gen["ev"]
 	if fmt.Sprint(gp.SourceFilters) != "[id > 3]" {
 		t.Errorf("source filters %v, want only the one on id", gp.SourceFilters)
 	}
 	if len(gp.PostFilters) != 2 {
 		t.Errorf("post filters %v", gp.PostFilters)
 	}
-	if got := frame.Field(pl.schema["ev"][1]).Name; got != "tag" || len(pl.schema["ev"]) != 2 {
-		t.Errorf("schema %+v", pl.schema["ev"])
+	if got := frame.Field(pl.Schema["ev"][1]).Name; got != "tag" || len(pl.Schema["ev"]) != 2 {
+		t.Errorf("schema %+v", pl.Schema["ev"])
 	}
 }
 
@@ -63,11 +65,11 @@ func TestAGeneratorSplitsTheBlocksFilters(t *testing.T) {
 // downstream predicate on it must stay in the engine, while one on a column
 // that merely repeats still reaches the scan.
 func TestAFilterOnAGeneratedColumnIsNotPushedToTheSource(t *testing.T) {
-	pl, err := planRun(genDoc(genBlock(nil), "tag = 'a'", "id > 0"), false)
+	pl, err := plan.Build(genDoc(genBlock(nil), "tag = 'a'", "id > 0"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pushed := pl.pushed["ev"]
+	pushed := pl.Pushed["ev"]
 	found := false
 	for _, c := range pushed {
 		if strings.Contains(c, "tag") {
@@ -100,7 +102,7 @@ func TestAGeneratorIsRefusedAtPlanTime(t *testing.T) {
 					OrderBy: []contract.WindowOrder{{Column: "id"}}}}})
 		}},
 	} {
-		_, err := planRun(genDoc(genBlock(c.mutate)), false)
+		_, err := plan.Build(genDoc(genBlock(c.mutate)), false)
 		if err == nil || !strings.HasPrefix(err.Error(), c.want+":") {
 			t.Errorf("%s: got %v, want %s", c.name, err, c.want)
 		}

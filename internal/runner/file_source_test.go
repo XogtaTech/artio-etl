@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/plan"
+
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/sources"
 )
@@ -40,22 +42,22 @@ func TestCheckAcceptsAnEBCDICFileSourceAndRefusesTheOthers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Check(doc); err != nil {
+	if err := plan.Check(doc); err != nil {
 		t.Fatalf("an ebcdic copybook file: %v", err)
 	}
 	doc.Pipeline.Blocks[0].Source.Format = "fixed"
 	doc.Pipeline.Blocks[0].Source.FileLayout.Kind = "file-layout"
-	err = Check(doc)
+	err = plan.Check(doc)
 	if err == nil || !strings.Contains(err.Error(), `file format "fixed"`) {
 		t.Fatalf("fixed: %v", err)
 	}
 	doc.Pipeline.Blocks[0].Source.Format = "ebcdic"
-	if err = Check(doc); err == nil || !strings.Contains(err.Error(), `layout kind "file-layout"`) {
+	if err = plan.Check(doc); err == nil || !strings.Contains(err.Error(), `layout kind "file-layout"`) {
 		t.Fatalf("file-layout: %v", err)
 	}
 	doc.Pipeline.Blocks[0].Source.FileLayout.Kind = "copybook"
 	doc.Pipeline.Blocks[0].Source.Options = map[string]any{"on_record_error": "skip"}
-	if err = Check(doc); err == nil || !strings.Contains(err.Error(), `"on_record_error"`) {
+	if err = plan.Check(doc); err == nil || !strings.Contains(err.Error(), `"on_record_error"`) {
 		t.Fatalf("skip: %v", err)
 	}
 }

@@ -1,4 +1,4 @@
-package runner
+package plan
 
 // Capability checking: refuse loudly rather than compute something plausible.
 //

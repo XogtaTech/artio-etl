@@ -1,4 +1,4 @@
-package runner
+package plan
 
 import (
 	"fmt"
@@ -20,7 +20,7 @@ import (
 // planner arranges — it does not switch a load mode to make one true, because
 // an author who asked for a replayable target and got a silently different
 // load mode would have neither what they asked for nor what they wrote.
-func checkGuarantees(t contract.Target, fields []frame.Field) error {
+func CheckGuarantees(t contract.Target, fields []frame.Field) error {
 	for _, g := range t.Guarantees {
 		var err error
 		switch g {

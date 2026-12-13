@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/plan"
+
 	"github.com/xogtatech/artio-etl/internal/execute"
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
@@ -214,7 +216,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 
 	// Refuse anything this engine cannot honour before reading a row, so an
 	// unsupported feature is a typed error rather than a plausible wrong result.
-	if err := Check(doc); err != nil {
+	if err := plan.Check(doc); err != nil {
 		return fail(res, started, "UNSUPPORTED_FEATURE", "", err)
 	}
 
@@ -232,7 +234,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	// The plan is made before anything is opened: which nodes have to be whole,
 	// and what shape every node will be. A schema error is then a refusal
 	// rather than a failure part-way through reading a database.
-	pl, err := planRun(doc, opts.DryRun)
+	pl, err := plan.Build(doc, opts.DryRun)
 	if err != nil {
 		return fail(res, started, "SCHEMA_INVALID", "", err)
 	}
@@ -242,7 +244,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	// they run at the same time, on different batches.
 	joinWorkers := opts.JoinWorkers
 	if joinWorkers < 1 {
-		joinWorkers = workersPerJoin(pl.streaming)
+		joinWorkers = plan.WorkersPerJoin(pl.Streaming)
 	}
 
 	// Streamed joins report what they did only once their stream has been
@@ -294,7 +296,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		// source. The filters that name a generated column are not the
 		// source's, and a limit counts the rows after the expansion, so the
 		// rows read cannot be capped: both are applied downstream of it.
-		gp := pl.gen[b.Name]
+		gp := pl.Gen[b.Name]
 		readFilters, readLimit := b.Filters, rowLimit(b.Limit)
 		if gp != nil {
 			readFilters, readLimit = gp.SourceFilters, 0
@@ -309,10 +311,10 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				Bounded: opts.Budget.Allocated > 0,
 				Readers: opts.SourceReaders,
 				Ctx:     opts.Ctx,
-				Filters: append(append([]string{}, readFilters...), pl.pushed[b.Name]...),
+				Filters: append(append([]string{}, readFilters...), pl.Pushed[b.Name]...),
 				// Downstream conjuncts only the engine can state, for a reader
 				// that selects rows before it materialises columns.
-				EngineFilters: pl.engineOnly[b.Name],
+				EngineFilters: pl.EngineOnly[b.Name],
 				Limit:         readLimit,
 			})
 		if err != nil {
@@ -343,7 +345,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		// answer alone. The source is collected raw, then the projection runs
 		// once over everything.
 		var n *execute.Node
-		if pl.window[b.Name] {
+		if pl.Window[b.Name] {
 			p, err := execute.NewProjection(src.Fields, b.Columns)
 			if err != nil {
 				return fail(res, started, "PROJECTION_FAILED", "", err)
@@ -353,12 +355,12 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			// held whole (a gate, a row-count guard, a second reader) keeps
 			// every row, as it always did.
 			var wanted []*predicate.Expr
-			if !pl.materialise[b.Name] && b.Quality == nil {
-				wanted = pl.early[b.Name]
+			if !pl.Materialise[b.Name] && b.Quality == nil {
+				wanted = pl.Early[b.Name]
 			}
 			// A source that can be read again is read twice: the columns the
 			// windows need first, everything for the surviving rows second.
-			readFilters := append(append([]string{}, readFilters...), pl.pushed[b.Name]...)
+			readFilters := append(append([]string{}, readFilters...), pl.Pushed[b.Name]...)
 			bs := b
 			two, ok, err := execute.TwoPassWindow(b, p, src, wanted, readFilters,
 				func(cols []contract.Column, snapshot string, positions bool, keep []int64) (*sources.Streamed, error) {
@@ -479,7 +481,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		// anything downstream reads the node, so quarantined rows never reach
 		// a join or a target. The plan materialises a gated block for exactly
 		// this reason: the gate is a question about the whole dataset.
-		if b.Quality != nil && gateStreams(b.Quality) && n.Streams() {
+		if b.Quality != nil && plan.GateStreams(b.Quality) && n.Streams() {
 			// A quarantine gate over one-cell rules is a stage of the stream:
 			// the frame is never held (see gatedStream).
 			g, err := gatedStream(n, b.Quality, b.Name, res.RunID, started,
@@ -488,7 +490,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				return failGate(res, started, err)
 			}
 			n = g
-			if pl.materialise[b.Name] {
+			if pl.Materialise[b.Name] {
 				f, err := n.Collect()
 				if err != nil {
 					var gf *execute.CodedError
@@ -511,7 +513,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			}
 			n = execute.Materialised(gated)
 			res.Nodes[b.Name] = gated.NumRows()
-		} else if pl.materialise[b.Name] {
+		} else if pl.Materialise[b.Name] {
 			f, err := n.Collect()
 			if err != nil {
 				return fail(res, started, "READ_FAILED", "", err)
@@ -558,13 +560,13 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		}
 
 		// --- the streaming path --------------------------------------------
-		aggIn, aggStreams := pl.aggIn[j.Name]
-		if (!pl.materialise[j.Name] || aggStreams) && streamableJoin(j.Type) {
+		aggIn, aggStreams := pl.AggIn[j.Name]
+		if (!pl.Materialise[j.Name] || aggStreams) && plan.StreamableJoin(j.Type) {
 			ls, err := left.Take()
 			if err != nil {
 				return fail(res, started, "JOIN_FAILED", "", err)
 			}
-			fields := pl.schema[j.Name]
+			fields := pl.Schema[j.Name]
 			if aggStreams {
 				fields = aggIn
 			}
@@ -608,7 +610,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 				// it; only the filters it did not take whole remain.
 				filters = nil
 				for fi, text := range j.Filters {
-					if a := pl.scanApplied[j.Name]; fi >= len(a) || !a[fi] {
+					if a := pl.ScanApplied[j.Name]; fi >= len(a) || !a[fi] {
 						filters = append(filters, text)
 					}
 				}

@@ -11,21 +11,6 @@ import (
 	"github.com/xogtatech/artio-etl/internal/targets"
 )
 
-// gateStreams reports whether a block's gate can run as a stage of the stream.
-//
-// Quarantine is the policy whose answer for each row does not depend on the
-// rest: a passing row continues, a failing row is written aside. Under warn
-// and fail every row continues or none does, and which of the two is not known
-// until the last row has been counted, so those hold the frame as before. A
-// rule that needs the whole column (unique) or reports errors by whole-frame
-// row number (a row expression) is left to quality.Apply too.
-// streamGates is the benchmark harness's switch, like execute.StreamAggregates.
-var streamGates = true
-
-func gateStreams(spec *quality.Spec) bool {
-	return streamGates && spec != nil && spec.OnFailure == "quarantine" && quality.Streamable(spec)
-}
-
 // gatedStream is a quality gate as a stage of a node's stream.
 //
 // Each morsel is evaluated on the projection pool and split into the rows that

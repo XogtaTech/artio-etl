@@ -1,4 +1,4 @@
-package runner
+package plan
 
 import (
 	"fmt"
@@ -45,17 +45,17 @@ import (
 // first batch, and an ambiguous join column or a transform that does not exist
 // becomes an error before a database is touched rather than part-way through
 // reading it.
-type plan struct {
-	materialise map[string]bool
+type Plan struct {
+	Materialise map[string]bool
 	// window names the blocks whose projection carries a window function;
 	// they read whole-frame, after their source is fully collected.
-	window map[string]bool
+	Window map[string]bool
 	// gen holds the resolved generator of every block that declares one.
-	gen map[string]*execute.GenPlan
+	Gen map[string]*execute.GenPlan
 	// pushed holds filters collected from downstream joins and passthroughs
 	// that reference only one source block's columns — pushed into that
 	// block's read so unread rows cost nothing. Keyed by block name.
-	pushed map[string][]string
+	Pushed map[string][]string
 	// engineOnly holds the conjuncts of downstream filters that reference one
 	// block's own plain columns but cannot be written as source filter text
 	// (CASE, arithmetic, IS DISTINCT FROM, RLIKE...). They are handed to the
@@ -64,32 +64,32 @@ type plan struct {
 	// decodes the other columns only for the rows that pass everything; any
 	// other source ignores them, and the node that declared the filter still
 	// applies it.
-	engineOnly map[string][]*predicate.Expr
+	EngineOnly map[string][]*predicate.Expr
 	// scanApplied marks, per join and filter string, the filters whose every
 	// conjunct was routed into the left block's read (pushed as source text
 	// or handed over as an engine-only predicate). When that read reports it
 	// evaluated everything it was given (sources.Streamed.FiltersApplied),
 	// a passthrough node need not evaluate those filters again: the rows it
 	// receives have passed them. Keyed by join name, indexed as j.Filters.
-	scanApplied map[string][]bool
+	ScanApplied map[string][]bool
 	// early holds, for a window block read only by one passthrough node, the
 	// conjuncts of that node's filters. The ones that name only the block's
 	// window columns and its columns passed through untouched can be asked
 	// before the block computes its other columns, on rows that will not
 	// survive anyway; the node still applies them all.
-	early  map[string][]*predicate.Expr
-	schema map[string][]frame.Field
+	Early  map[string][]*predicate.Expr
+	Schema map[string][]frame.Field
 	// aggIn holds, for a grouping node that can aggregate as a stream, the
 	// schema of the rows it groups (the join's output, before the grouping).
 	// A node named here is still materialised — its result is the groups — but
 	// its input is never held. See execute.StreamAggregate.
-	aggIn map[string][]frame.Field
+	AggIn map[string][]frame.Field
 	// streaming is how many joins will run as streams. A chain of streaming
 	// joins is already a concurrent pipeline — every stage runs at the same
 	// time on a different batch — so the workers *inside* each join stack on
 	// top of that, and giving each one a core apiece oversubscribes the machine
-	// by the number of stages. See workersPerJoin.
-	streaming int
+	// by the number of stages. See WorkersPerJoin.
+	Streaming int
 }
 
 // fieldOrigin traces one exposed column back to the block that produced it
@@ -115,9 +115,9 @@ type fieldOrigin struct {
 	shared bool
 }
 
-// fuseEngineFilters switches routing a downstream filter's engine-only
+// FuseEngineFilters switches routing a downstream filter's engine-only
 // conjuncts into the scan. The tests turn it off for the reference run.
-var fuseEngineFilters = true
+var FuseEngineFilters = true
 
 // pushSides names the sides of a join whose rows are preserved. A predicate
 // pushes only to a preserved side: pre-pruning an unpreserved side would
@@ -176,12 +176,12 @@ func pushSides(t string) map[string]bool {
 	return nil // full joins preserve neither side exclusively
 }
 
-func planRun(doc *contract.Document, dryRun bool) (plan, error) {
-	p := plan{
-		materialise: map[string]bool{}, window: map[string]bool{}, gen: map[string]*execute.GenPlan{},
-		pushed: map[string][]string{}, schema: map[string][]frame.Field{}, aggIn: map[string][]frame.Field{},
-		early: map[string][]*predicate.Expr{}, engineOnly: map[string][]*predicate.Expr{},
-		scanApplied: map[string][]bool{},
+func Build(doc *contract.Document, dryRun bool) (Plan, error) {
+	p := Plan{
+		Materialise: map[string]bool{}, Window: map[string]bool{}, Gen: map[string]*execute.GenPlan{},
+		Pushed: map[string][]string{}, Schema: map[string][]frame.Field{}, AggIn: map[string][]frame.Field{},
+		Early: map[string][]*predicate.Expr{}, EngineOnly: map[string][]*predicate.Expr{},
+		ScanApplied: map[string][]bool{},
 	}
 	blockByName := map[string]contract.Block{}
 	for _, b := range doc.Pipeline.Blocks {
@@ -239,7 +239,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 
 	counted := func(g *guards.Guard) {
 		if g != nil && g.Kind == "rowCount" {
-			p.materialise[g.Dataframe] = true
+			p.Materialise[g.Dataframe] = true
 		}
 	}
 
@@ -249,8 +249,8 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 	nodeOrigin := map[string][]fieldOrigin{}
 	for _, b := range doc.Pipeline.Blocks {
 		counted(b.When)
-		if b.Quality != nil && !gateStreams(b.Quality) {
-			p.materialise[b.Name] = true
+		if b.Quality != nil && !GateStreams(b.Quality) {
+			p.Materialise[b.Name] = true
 		}
 		// A generator is resolved first, because it decides which of the
 		// block's filters are the source's and which run after the expansion,
@@ -260,7 +260,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			return p, err
 		}
 		if gp != nil {
-			p.gen[b.Name] = gp
+			p.Gen[b.Name] = gp
 		}
 		// A block filter references the source's columns by declared name;
 		// a typo is a refusal before anything opens.
@@ -294,7 +294,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			}
 			// A window function needs the whole partition in hand before its
 			// first answer exists, so its block reads whole-frame.
-			p.window[b.Name] = true
+			p.Window[b.Name] = true
 		}
 		fields, err := execute.ProjectedFields(b.Columns)
 		if err != nil {
@@ -327,7 +327,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			origins, fields = out, gp.Fields
 		}
 		nodeOrigin[b.Name] = origins
-		p.schema[b.Name] = fields
+		p.Schema[b.Name] = fields
 	}
 	for _, j := range doc.Pipeline.Joins {
 		counted(j.When)
@@ -335,10 +335,10 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		if j.Right != "" {
 			uses[j.Right]++
 		}
-		if !streamableJoin(j.Type) {
-			p.materialise[j.Left] = true
+		if !StreamableJoin(j.Type) {
+			p.Materialise[j.Left] = true
 			if j.Right != "" {
-				p.materialise[j.Right] = true
+				p.Materialise[j.Right] = true
 			}
 		}
 		if j.Grouping() {
@@ -348,15 +348,15 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			// top — and deriving it is what makes an aggregate naming a column
 			// that does not exist a refusal rather than a failure after the
 			// join has already run.
-			p.materialise[j.Name] = true
+			p.Materialise[j.Name] = true
 		}
-		left, ok := p.schema[j.Left]
+		left, ok := p.Schema[j.Left]
 		if !ok {
 			return p, fmt.Errorf("UNKNOWN_INPUT: %q reads %q, which is not produced", j.Name, j.Left)
 		}
 		var right []frame.Field
 		if j.Right != "" {
-			if right, ok = p.schema[j.Right]; !ok {
+			if right, ok = p.Schema[j.Right]; !ok {
 				return p, fmt.Errorf(
 					"UNKNOWN_INPUT: %q reads %q, which is not produced", j.Name, j.Right)
 			}
@@ -380,14 +380,14 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 			// The node's filters run between the join and the grouping, and
 			// HAVING runs after it. Neither changes the shape, so neither
 			// appears here.
-			if execute.StreamAggregates && streamableJoin(j.Type) && aggregate.StreamingEligible(fields, j.GroupBy, specs) {
-				p.aggIn[j.Name] = fields
+			if execute.StreamAggregates && StreamableJoin(j.Type) && aggregate.StreamingEligible(fields, j.GroupBy, specs) {
+				p.AggIn[j.Name] = fields
 			}
 			if fields, err = aggregate.OutputFields(fields, j.GroupBy, specs); err != nil {
 				return p, fmt.Errorf("%s: %w", j.Name, err)
 			}
 		}
-		p.schema[j.Name] = fields
+		p.Schema[j.Name] = fields
 
 		// Origins chain through joins: every column carries the block it came
 		// from and the side of THIS join it sat on. Downstream filters trace
@@ -445,8 +445,8 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 						continue
 					}
 					clause := o.sourceName + " IS NOT NULL"
-					if !hasClause(p.pushed[o.block], clause) {
-						p.pushed[o.block] = append(p.pushed[o.block], clause)
+					if !hasClause(p.Pushed[o.block], clause) {
+						p.Pushed[o.block] = append(p.Pushed[o.block], clause)
 					}
 				}
 			}
@@ -548,7 +548,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 					if rerr != nil {
 						continue
 					}
-					p.pushed[blk] = append(p.pushed[blk], text)
+					p.Pushed[blk] = append(p.Pushed[blk], text)
 					if blk == j.Left {
 						routed[fi]++
 					}
@@ -560,7 +560,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 							for _, o := range combined {
 								if o.side != side && (o.sourceName == cols[0]) {
 									if !o.shared && belowBlock(o.block, o.sourceName) {
-										p.pushed[o.block] = append(p.pushed[o.block], text)
+										p.Pushed[o.block] = append(p.Pushed[o.block], text)
 									}
 									break
 								}
@@ -603,7 +603,7 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 						blk, side = o.block, o.side
 					}
 					sb, known := blockByName[blk]
-					if !ok || !known || !sides[side] || sb.Quality != nil || sb.Limit != nil || p.window[blk] {
+					if !ok || !known || !sides[side] || sb.Quality != nil || sb.Limit != nil || p.Window[blk] {
 						continue
 					}
 					// The scan resolves a name against the source's own columns
@@ -626,20 +626,20 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 					if !unambiguous {
 						continue
 					}
-					if fuseEngineFilters {
-						p.engineOnly[blk] = append(p.engineOnly[blk], part)
+					if FuseEngineFilters {
+						p.EngineOnly[blk] = append(p.EngineOnly[blk], part)
 						if blk == j.Left {
 							routed[fi]++
 						}
 					}
 				}
 			}
-			if j.Type == "passthrough" && fuseEngineFilters {
+			if j.Type == "passthrough" && FuseEngineFilters {
 				applied := make([]bool, len(j.Filters))
 				for fi := range j.Filters {
 					applied[fi] = total[fi] > 0 && routed[fi] == total[fi]
 				}
-				p.scanApplied[j.Name] = applied
+				p.ScanApplied[j.Name] = applied
 			}
 		}
 	}
@@ -647,13 +647,13 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 		counted(t.When)
 		uses[t.Block]++
 		if t.Quality != nil || dryRun {
-			p.materialise[t.Block] = true
+			p.Materialise[t.Block] = true
 		}
 		// What the target asked for, answered here because here is where the
 		// schemas are and here is before anything opens. A pipeline that
 		// cannot keep its promise is refused without reading a row.
 		if len(t.Guarantees) > 0 {
-			if err := checkGuarantees(t, p.schema[t.Block]); err != nil {
+			if err := CheckGuarantees(t, p.Schema[t.Block]); err != nil {
 				return p, err
 			}
 		}
@@ -661,38 +661,38 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 
 	for name, n := range uses {
 		if n > 1 {
-			p.materialise[name] = true
+			p.Materialise[name] = true
 		}
 	}
 	for _, b := range doc.Pipeline.Blocks {
 		if uses[b.Name] == 0 {
-			p.materialise[b.Name] = true
+			p.Materialise[b.Name] = true
 		}
 	}
 	for _, j := range doc.Pipeline.Joins {
-		if j.Type != "passthrough" || j.Grouping() || !p.window[j.Left] || uses[j.Left] != 1 || p.materialise[j.Left] {
+		if j.Type != "passthrough" || j.Grouping() || !p.Window[j.Left] || uses[j.Left] != 1 || p.Materialise[j.Left] {
 			continue
 		}
 		for _, text := range j.Filters {
 			if e, err := predicate.Compile(text); err == nil {
-				p.early[j.Left] = append(p.early[j.Left], e.ConjunctExprs()...)
+				p.Early[j.Left] = append(p.Early[j.Left], e.ConjunctExprs()...)
 			}
 		}
 	}
 	for _, j := range doc.Pipeline.Joins {
 		if uses[j.Name] == 0 {
-			p.materialise[j.Name] = true
+			p.Materialise[j.Name] = true
 		}
 	}
 	for _, j := range doc.Pipeline.Joins {
-		if !p.materialise[j.Name] && streamableJoin(j.Type) && j.Type != "passthrough" {
-			p.streaming++
+		if !p.Materialise[j.Name] && StreamableJoin(j.Type) && j.Type != "passthrough" {
+			p.Streaming++
 		}
 	}
 	return p, nil
 }
 
-// minJoinWorkers is the floor on a streaming join's probe workers.
+// MinJoinWorkers is the floor on a streaming join's probe workers.
 //
 // Two, not one, and the difference is the whole point. Measured on the star
 // pipeline below, going from one worker to two is worth 2.7x; going from two to
@@ -704,9 +704,9 @@ func planRun(doc *contract.Document, dryRun bool) (plan, error) {
 // 12/7 = 1 in integer arithmetic, and that pipeline ran in 23.1s instead of
 // 8.5s. The floor is what stops an arithmetic detail from costing a third of
 // the run.
-const minJoinWorkers = 2
+const MinJoinWorkers = 2
 
-// workersPerJoin divides the machine between the joins that will run at once.
+// WorkersPerJoin divides the machine between the joins that will run at once.
 //
 // A seven-join pipeline is seven stages deep, and streaming means all seven are
 // working on different batches simultaneously, so the workers inside each join
@@ -717,14 +717,14 @@ const minJoinWorkers = 2
 // — costs nothing in wall clock and about 25% more resident memory, because
 // every worker in flight is holding a batch. One worker a join costs a third of
 // the run. Given a choice between the two mistakes, make the memory one.
-func workersPerJoin(stages int) int {
+func WorkersPerJoin(stages int) int {
 	cores := runtime.GOMAXPROCS(0)
 	if stages < 1 {
 		stages = 1
 	}
 	w := cores / stages
-	if w < minJoinWorkers {
-		w = minJoinWorkers
+	if w < MinJoinWorkers {
+		w = MinJoinWorkers
 	}
 	if w > cores {
 		w = cores
@@ -732,9 +732,9 @@ func workersPerJoin(stages int) int {
 	return w
 }
 
-// streamableJoin reports whether a join type has a streaming form. Passthrough
+// StreamableJoin reports whether a join type has a streaming form. Passthrough
 // is one input renamed, which streams trivially; the rest is the probe-driven
 // set the joins package answers for.
-func streamableJoin(t string) bool {
+func StreamableJoin(t string) bool {
 	return t == "passthrough" || joins.CanStream(joins.Type(t))
 }

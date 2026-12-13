@@ -28,6 +28,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/plan"
+
 	"github.com/xogtatech/artio-etl/internal/execute"
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
@@ -116,7 +118,7 @@ func Serve(ctx context.Context, doc *contract.Document, o CDCOptions) error {
 	if !doc.HasCDC() {
 		return cdc.Errorf(cdc.ErrNoCDCBlock, "the document has no cdc block; use `artio-etl run`")
 	}
-	if err := Check(doc); err != nil {
+	if err := plan.Check(doc); err != nil {
 		return err
 	}
 	if err := CheckCDC(doc); err != nil {

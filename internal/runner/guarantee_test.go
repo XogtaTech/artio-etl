@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/plan"
+
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
@@ -35,7 +37,7 @@ func TestExactNumbersRefusesAFloatAndNamesTheColumn(t *testing.T) {
 		{Name: "rate", Kind: frame.KindFloat},
 		{Name: "fee", Kind: frame.KindFloat},
 	}
-	err := checkGuarantees(targetAsking("overwrite", contract.GuaranteeExactNumbers), fields)
+	err := plan.CheckGuarantees(targetAsking("overwrite", contract.GuaranteeExactNumbers), fields)
 	if err == nil {
 		t.Fatal("a target asking for exact numbers accepted two float columns")
 	}
@@ -58,13 +60,13 @@ func TestExactNumbersAcceptsDecimalsAndIntegers(t *testing.T) {
 		frame.DecimalField("balance", 18, 2),
 		{Name: "opened", Kind: frame.KindDate},
 	}
-	if err := checkGuarantees(targetAsking("overwrite", contract.GuaranteeExactNumbers), fields); err != nil {
+	if err := plan.CheckGuarantees(targetAsking("overwrite", contract.GuaranteeExactNumbers), fields); err != nil {
 		t.Fatalf("a table of exact columns was refused: %v", err)
 	}
 }
 
 func TestReplayableRefusesAnAppend(t *testing.T) {
-	err := checkGuarantees(targetAsking("append", contract.GuaranteeReplayable), nil)
+	err := plan.CheckGuarantees(targetAsking("append", contract.GuaranteeReplayable), nil)
 	if err == nil {
 		t.Fatal("an append was accepted as replayable; a second run adds its rows again")
 	}
@@ -75,7 +77,7 @@ func TestReplayableRefusesAnAppend(t *testing.T) {
 
 func TestReplayableAcceptsTheLoadsThatAreTheirOwnSecondRun(t *testing.T) {
 	for _, mode := range []string{"overwrite", "scd2", "upsert", "merge"} {
-		if err := checkGuarantees(targetAsking(mode, contract.GuaranteeReplayable), nil); err != nil {
+		if err := plan.CheckGuarantees(targetAsking(mode, contract.GuaranteeReplayable), nil); err != nil {
 			t.Errorf("%s was refused as not replayable: %v", mode, err)
 		}
 	}
@@ -84,7 +86,7 @@ func TestReplayableAcceptsTheLoadsThatAreTheirOwnSecondRun(t *testing.T) {
 func TestNoDeleteFilesRefusesMergeOnRead(t *testing.T) {
 	target := targetAsking("scd2", contract.GuaranteeNoDeleteFiles)
 	target.Load.Strategy = "merge-on-read"
-	err := checkGuarantees(target, nil)
+	err := plan.CheckGuarantees(target, nil)
 	if err == nil {
 		t.Fatal("merge-on-read was accepted by a target that must hold no delete files")
 	}
@@ -94,7 +96,7 @@ func TestNoDeleteFilesRefusesMergeOnRead(t *testing.T) {
 
 	// Unset means copy-on-write, which is what the guarantee wants.
 	target.Load.Strategy = ""
-	if err := checkGuarantees(target, nil); err != nil {
+	if err := plan.CheckGuarantees(target, nil); err != nil {
 		t.Errorf("a target with no strategy was refused: %v", err)
 	}
 }
@@ -105,7 +107,7 @@ func TestNoDeleteFilesRefusesMergeOnRead(t *testing.T) {
 func TestTheRefusalNamesTheGuaranteeThatFailed(t *testing.T) {
 	target := targetAsking("append",
 		contract.GuaranteeExactNumbers, contract.GuaranteeReplayable)
-	err := checkGuarantees(target, []frame.Field{{Name: "amount", Kind: frame.KindInt}})
+	err := plan.CheckGuarantees(target, []frame.Field{{Name: "amount", Kind: frame.KindInt}})
 	if err == nil {
 		t.Fatal("an append asking to be replayable was accepted")
 	}
@@ -121,7 +123,7 @@ func TestTheRefusalNamesTheGuaranteeThatFailed(t *testing.T) {
 // pipeline written before they existed must run exactly as it did.
 func TestATargetThatAsksForNothingIsUnaffected(t *testing.T) {
 	fields := []frame.Field{{Name: "rate", Kind: frame.KindFloat}}
-	if err := checkGuarantees(targetAsking("append"), fields); err != nil {
+	if err := plan.CheckGuarantees(targetAsking("append"), fields); err != nil {
 		t.Fatalf("a target asking for no guarantees was refused: %v", err)
 	}
 }
@@ -134,7 +136,7 @@ func TestEveryGuaranteeInTheVocabularyHasAnAnswer(t *testing.T) {
 		// A target shaped so that every guarantee holds: an overwrite, no
 		// strategy, exact columns. Any refusal here is a missing answer
 		// rather than a failing guarantee.
-		err := checkGuarantees(targetAsking("overwrite", g),
+		err := plan.CheckGuarantees(targetAsking("overwrite", g),
 			[]frame.Field{{Name: "id", Kind: frame.KindString}})
 		if err != nil && strings.Contains(err.Error(), "has no answer for it") {
 			t.Errorf("guarantee %q is in the vocabulary and the planner cannot check it", g)
@@ -142,7 +144,7 @@ func TestEveryGuaranteeInTheVocabularyHasAnAnswer(t *testing.T) {
 	}
 }
 
-// The whole path: a document says what it needs, and planRun refuses before
+// The whole path: a document says what it needs, and plan.Build refuses before
 // anything opens.
 //
 // The unit tests above check the answers; this checks that the planner asks
@@ -154,7 +156,7 @@ func TestPlanningRefusesAPipelineThatCannotKeepItsPromise(t *testing.T) {
 		d.Pipeline.Targets[0].Load = contract.Load{Mode: "append"}
 		d.Pipeline.Targets[0].Guarantees = []string{contract.GuaranteeReplayable}
 	})
-	_, err := planRun(d, false)
+	_, err := plan.Build(d, false)
 	if err == nil {
 		t.Fatal("a pipeline appending to a target that must be replayable was planned")
 	}
@@ -173,7 +175,7 @@ func TestPlanningSeesTheColumnsAsTheyReachTheTarget(t *testing.T) {
 		d.Pipeline.Targets[0].Load = contract.Load{Mode: "overwrite"}
 		d.Pipeline.Targets[0].Guarantees = []string{contract.GuaranteeExactNumbers}
 	})
-	_, err := planRun(d, false)
+	_, err := plan.Build(d, false)
 	if err == nil {
 		t.Fatal("a float reaching the target through a join was not caught")
 	}
@@ -190,7 +192,7 @@ func TestAPipelineThatKeepsItsPromiseIsPlanned(t *testing.T) {
 			contract.GuaranteeExactNumbers, contract.GuaranteeReplayable, contract.GuaranteeNoDeleteFiles,
 		}
 	})
-	if _, err := planRun(d, false); err != nil {
+	if _, err := plan.Build(d, false); err != nil {
 		t.Fatalf("a pipeline that keeps all three promises was refused: %v", err)
 	}
 }

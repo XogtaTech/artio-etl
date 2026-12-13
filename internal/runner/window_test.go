@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/plan"
+
 	"github.com/xogtatech/artio-etl/internal/execute"
 
 	"github.com/xogtatech/artio-etl/internal/contract"
@@ -29,15 +31,15 @@ func TestAWindowedBlockIsReadWholeButItsOutputStreams(t *testing.T) {
 			},
 		})
 	})
-	pl, err := planRun(doc, false)
+	pl, err := plan.Build(doc, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	name := doc.Pipeline.Blocks[0].Name
-	if !pl.window[name] {
+	if !pl.Window[name] {
 		t.Error("the plan did not mark the windowed block")
 	}
-	if pl.materialise[name] {
+	if pl.Materialise[name] {
 		t.Error("a windowed block's output should stream; only its read is whole-frame")
 	}
 }
@@ -147,7 +149,7 @@ func TestAFilterReferencingAnUnknownColumnIsRefusedAtPlanTime(t *testing.T) {
 	doc := doc(func(d *contract.Document) {
 		d.Pipeline.Blocks[0].Filters = []string{"nonexistent > 5"}
 	})
-	if _, err := planRun(doc, false); err == nil {
+	if _, err := plan.Build(doc, false); err == nil {
 		t.Fatal("a filter naming an unknown column was planned without complaint")
 	}
 }
@@ -157,7 +159,7 @@ func TestValidBlockFiltersPlan(t *testing.T) {
 	doc := doc(func(d *contract.Document) {
 		d.Pipeline.Blocks[0].Filters = []string{"order_id > 100", "cust_id is not null"}
 	})
-	if _, err := planRun(doc, false); err != nil {
+	if _, err := plan.Build(doc, false); err != nil {
 		t.Fatalf("valid filters were refused: %v", err)
 	}
 }
@@ -198,11 +200,11 @@ func mentions(clauses []string, want string) bool {
 // A passthrough filter over one block's own columns pushes into that block's
 // read — the source never delivers the rows the filter discards.
 func TestPassthroughFilterPushesToTheSource(t *testing.T) {
-	pl, err := planRun(pushdownDoc(nil), false)
+	pl, err := plan.Build(pushdownDoc(nil), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := pl.pushed["orders"]; !mentions(got, "order_id > 100") {
+	if got := pl.Pushed["orders"]; !mentions(got, "order_id > 100") {
 		t.Fatalf("pushed = %v, want it to carry %q", got, "order_id > 100")
 	}
 }
@@ -241,12 +243,12 @@ func TestJoinTypeDecidesPushdownSides(t *testing.T) {
 			d.Pipeline.Joins[0].Filters = []string{c.col + " > 5"}
 			d.Pipeline.Joins[0].Type = c.joinType
 		})
-		pl, err := planRun(d, false)
+		pl, err := plan.Build(d, false)
 		if err != nil {
 			t.Fatalf("%s %s: %v", c.joinType, c.col, err)
 		}
 		// Whether *this filter's* column reached a scan, not whether anything did.
-		got := mentions(pl.pushed["orders"], c.col) || mentions(pl.pushed["customers"], c.col)
+		got := mentions(pl.Pushed["orders"], c.col) || mentions(pl.Pushed["customers"], c.col)
 		if got != c.want {
 			t.Errorf("%s join, filter on %s: pushed=%v, want %v",
 				c.joinType, c.col, got, c.want)
@@ -272,7 +274,7 @@ func TestNullTolerantPredicatesDoNotPushThroughOuterJoins(t *testing.T) {
 			d.Pipeline.Joins[0].Filters = []string{c.col + " is not null"}
 			d.Pipeline.Joins[0].Type = c.joinType
 		})
-		pl, err := planRun(d, false)
+		pl, err := plan.Build(d, false)
 		if err != nil {
 			t.Fatalf("%s %s: %v", c.joinType, c.col, err)
 		}
@@ -280,7 +282,7 @@ func TestNullTolerantPredicatesDoNotPushThroughOuterJoins(t *testing.T) {
 		// nothing did. Join-key constraint inference legitimately pushes
 		// isnotnull on the key to a side whose unmatched rows cannot reach the
 		// output, which for a left join is the right one.
-		all := append(append([]string{}, pl.pushed["orders"]...), pl.pushed["customers"]...)
+		all := append(append([]string{}, pl.Pushed["orders"]...), pl.Pushed["customers"]...)
 		for _, got := range all {
 			if strings.Contains(got, c.col) {
 				t.Errorf("%s join, %s is not null: %q reached a scan; "+
@@ -297,17 +299,17 @@ func TestJoinKeyInferencePrunesBothScans(t *testing.T) {
 	d := doc(func(d *contract.Document) {
 		d.Pipeline.Joins[0].Filters = []string{"cust_id > 100"}
 	})
-	pl, err := planRun(d, false)
+	pl, err := plan.Build(d, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The twin itself, not merely something: isnotnull inference would make a
 	// length check pass without the twin ever being derived.
-	pushedLeft := mentions(pl.pushed["orders"], "cust_id > 100")
-	pushedRight := mentions(pl.pushed["customers"], "cust_id > 100")
+	pushedLeft := mentions(pl.Pushed["orders"], "cust_id > 100")
+	pushedRight := mentions(pl.Pushed["customers"], "cust_id > 100")
 	if !pushedLeft || !pushedRight {
 		t.Errorf("key inference: left=%v right=%v, want the twin on both\n  left=%v\n  right=%v",
-			pushedLeft, pushedRight, pl.pushed["orders"], pl.pushed["customers"])
+			pushedLeft, pushedRight, pl.Pushed["orders"], pl.Pushed["customers"])
 	}
 }
 
@@ -322,7 +324,7 @@ func TestConjunctSplittingRoutesEachPart(t *testing.T) {
 		}
 		d.Pipeline.Joins[0].Type = "inner"
 	})
-	pl, err := planRun(d, false)
+	pl, err := plan.Build(d, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,8 +338,8 @@ func TestConjunctSplittingRoutesEachPart(t *testing.T) {
 		}
 		return false
 	}
-	left := pl.pushed["orders"]
-	right := pl.pushed["customers"]
+	left := pl.Pushed["orders"]
+	right := pl.Pushed["customers"]
 	if !anyContains(left, "order_id") {
 		t.Errorf("the order_id conjunct did not reach the orders block: %v", left)
 	}
@@ -375,19 +377,19 @@ func TestNullKeyPruningFollowsTheJoinType(t *testing.T) {
 		{"anti", false, true},
 	} {
 		d := doc(func(d *contract.Document) { d.Pipeline.Joins[0].Type = c.joinType })
-		pl, err := planRun(d, false)
+		pl, err := plan.Build(d, false)
 		if err != nil {
 			t.Fatalf("%s: %v", c.joinType, err)
 		}
-		gotLeft := mentions(pl.pushed["orders"], "IS NOT NULL")
-		gotRight := mentions(pl.pushed["customers"], "IS NOT NULL")
+		gotLeft := mentions(pl.Pushed["orders"], "IS NOT NULL")
+		gotRight := mentions(pl.Pushed["customers"], "IS NOT NULL")
 		if gotLeft != c.leftPrunable {
 			t.Errorf("%s join: left pruned=%v, want %v (%v)",
-				c.joinType, gotLeft, c.leftPrunable, pl.pushed["orders"])
+				c.joinType, gotLeft, c.leftPrunable, pl.Pushed["orders"])
 		}
 		if gotRight != c.rightPrunable {
 			t.Errorf("%s join: right pruned=%v, want %v (%v)",
-				c.joinType, gotRight, c.rightPrunable, pl.pushed["customers"])
+				c.joinType, gotRight, c.rightPrunable, pl.Pushed["customers"])
 		}
 	}
 }
@@ -396,27 +398,27 @@ func TestNullKeyPruningFollowsTheJoinType(t *testing.T) {
 func TestNullKeyPruningNeedsNoDeclaredFilter(t *testing.T) {
 	d := doc(func(d *contract.Document) { d.Pipeline.Joins[0].Type = "inner" })
 	d.Pipeline.Joins[0].Filters = nil
-	pl, err := planRun(d, false)
+	pl, err := plan.Build(d, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !mentions(pl.pushed["orders"], "cust_id IS NOT NULL") {
-		t.Errorf("no filter declared, inference did not fire: %v", pl.pushed["orders"])
+	if !mentions(pl.Pushed["orders"], "cust_id IS NOT NULL") {
+		t.Errorf("no filter declared, inference did not fire: %v", pl.Pushed["orders"])
 	}
 }
 
 // The same clause is not pushed twice when several joins share a key.
 func TestNullKeyPruningDoesNotRepeatAClause(t *testing.T) {
 	d := doc(func(d *contract.Document) { d.Pipeline.Joins[0].Type = "inner" })
-	pl, err := planRun(d, false)
+	pl, err := plan.Build(d, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	seen := map[string]int{}
-	for _, c := range pl.pushed["orders"] {
+	for _, c := range pl.Pushed["orders"] {
 		seen[c]++
 		if seen[c] > 1 {
-			t.Errorf("clause %q pushed %d times: %v", c, seen[c], pl.pushed["orders"])
+			t.Errorf("clause %q pushed %d times: %v", c, seen[c], pl.Pushed["orders"])
 		}
 	}
 }
@@ -430,12 +432,12 @@ func TestNegatedFiltersReachTheSourceOnceSimplified(t *testing.T) {
 		d.Pipeline.Joins[0].Type = "inner"
 		d.Pipeline.Joins[0].Filters = []string{"NOT (order_id <= 100)"}
 	})
-	pl, err := planRun(d, false)
+	pl, err := plan.Build(d, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !mentions(pl.pushed["orders"], "order_id > 100") {
-		t.Errorf("negated filter did not reach the orders block: %v", pl.pushed["orders"])
+	if !mentions(pl.Pushed["orders"], "order_id > 100") {
+		t.Errorf("negated filter did not reach the orders block: %v", pl.Pushed["orders"])
 	}
 }
 
@@ -451,12 +453,12 @@ func TestUnsatisfiableConjunctionPushesBothHalves(t *testing.T) {
 		d.Pipeline.Joins[0].Type = "inner"
 		d.Pipeline.Joins[0].Filters = []string{"order_id = 1 AND order_id = 2"}
 	})
-	pl, err := planRun(d, false)
+	pl, err := plan.Build(d, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !mentions(pl.pushed["orders"], "order_id = 1") ||
-		!mentions(pl.pushed["orders"], "order_id = 2") {
-		t.Errorf("both halves should reach the source: %v", pl.pushed["orders"])
+	if !mentions(pl.Pushed["orders"], "order_id = 1") ||
+		!mentions(pl.Pushed["orders"], "order_id = 2") {
+		t.Errorf("both halves should reach the source: %v", pl.Pushed["orders"])
 	}
 }
