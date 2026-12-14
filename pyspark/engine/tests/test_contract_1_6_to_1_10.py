@@ -92,7 +92,9 @@ def test_the_schema_rejects_what_is_not_a_version(version) -> None:
 
 def test_the_engine_resolves_the_repository_schema_not_a_copy() -> None:
     path = pipeline_schema_path()
-    assert path.parent.name == "schemas" and path.parent.parent.name == "artio-etl"
+    # tests -> engine -> pyspark -> the checkout, whatever its directory is called.
+    checkout = Path(__file__).resolve().parents[3]
+    assert path.resolve() == checkout / "schemas" / "pipeline.schema.json"
     assert json.loads(path.read_text())["properties"]["version"]["pattern"] == r"^1\.([0-9]|1[01])$"
 
 
