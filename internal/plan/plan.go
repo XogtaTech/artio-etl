@@ -119,9 +119,6 @@ type fieldOrigin struct {
 // conjuncts into the scan. The tests turn it off for the reference run.
 var FuseEngineFilters = true
 
-// pushSides names the sides of a join whose rows are preserved. A predicate
-// pushes only to a preserved side: pre-pruning an unpreserved side would
-// change which null-padded rows survive the join.
 // nullKeyPrunable reports the sides of a join whose null-keyed rows cannot
 // reach the output, and which may therefore be left unread.
 //
@@ -164,6 +161,9 @@ func hasClause(clauses []string, want string) bool {
 	return false
 }
 
+// pushSides names the sides of a join whose rows are preserved. A predicate
+// pushes only to a preserved side: pre-pruning an unpreserved side would
+// change which null-padded rows survive the join.
 func pushSides(t string) map[string]bool {
 	switch t {
 	case "inner", "cross", "passthrough":

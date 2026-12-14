@@ -21,11 +21,6 @@ func windowOf(w *contract.Window) window.Spec {
 	return out
 }
 
-// literalArgs converts declared transform arguments for the window path,
-// which builds its Call once rather than per row.
-// aggregateArgs carries a declared aggregate argument through to the grouping,
-// mirroring literalArgs below. The two packages keep their own argument types
-// so neither depends on the document schema.
 // AggregateSpec carries a declared aggregate across to the package that
 // executes it, every field of it: a field dropped here would be a flag the
 // document set and the engine never saw.
@@ -36,6 +31,9 @@ func AggregateSpec(a contract.Aggregate) aggregate.Spec {
 	}
 }
 
+// aggregateArgs carries a declared aggregate argument through to the grouping,
+// mirroring literalArgs below. The two packages keep their own argument types
+// so neither depends on the document schema.
 func aggregateArgs(args []contract.Arg) []aggregate.Arg {
 	if len(args) == 0 {
 		return nil
@@ -47,6 +45,8 @@ func aggregateArgs(args []contract.Arg) []aggregate.Arg {
 	return out
 }
 
+// literalArgs converts declared transform arguments for the window path,
+// which builds its Call once rather than per row.
 func literalArgs(args []contract.Arg) []transforms.Arg {
 	if len(args) == 0 {
 		return nil
