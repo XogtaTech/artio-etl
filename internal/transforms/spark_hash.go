@@ -22,7 +22,10 @@ package transforms
 //     which is what Spark's own accumulator does.
 
 import (
+	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"time"
@@ -175,4 +178,19 @@ func init() {
 			_, _ = d.Write(data)
 			return d.Sum64()
 		}))
+}
+
+func init() {
+	// ---- hash ---------------------------------------------------------------
+	// Spark spells the SHA-1 digest both sha(expr) and sha1(expr).
+	sha1Hex := func(o frame.Value, _ []resolved) (frame.Value, error) {
+		sum := sha1.Sum([]byte(o.String()))
+		return frame.Str(hex.EncodeToString(sum[:])), nil
+	}
+	register("sha", "hash", frame.KindString, false, sha1Hex)
+	register("sha1", "hash", frame.KindString, false, sha1Hex)
+	register("sha256", "hash", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		sum := sha256.Sum256([]byte(o.String()))
+		return frame.Str(hex.EncodeToString(sum[:])), nil
+	})
 }

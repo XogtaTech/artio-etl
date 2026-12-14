@@ -19,6 +19,7 @@ package transforms
 // does not fit its type is an error, or null in the try_ forms.
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"math"
@@ -1006,4 +1007,41 @@ func remainderKind(a, b frame.Value) frame.Kind {
 		return frame.KindDecimal
 	}
 	return frame.KindInt
+}
+
+func init() {
+	// ---- math: integer operations ------------------------------------------
+	binaryInt := func(name string, f func(a, b int64) int64) {
+		register(name, "math", frame.KindInt, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+			a, ok := o.AsFloat()
+			if !ok || len(args) == 0 {
+				return frame.NullOf(frame.KindInt), nil
+			}
+			b, ok := args[0].asFloat()
+			if !ok {
+				return frame.NullOf(frame.KindInt), nil
+			}
+			return frame.Int(f(int64(a), int64(b))), nil
+		})
+	}
+	binaryInt("shiftleft", func(a, b int64) int64 { return a << uint(b&63) })
+	binaryInt("shiftright", func(a, b int64) int64 { return a >> uint(b&63) })
+	// shiftrightunsigned is logical: the sign bit shifts like any other.
+	binaryInt("shiftrightunsigned", func(a, b int64) int64 {
+		return int64(uint64(a) >> uint(b&63))
+	})
+
+	// ---- generators ---------------------------------------------------------
+	// These are nondeterministic by nature: two runs of one pipeline produce
+	// different values where they are used, which is their purpose. A document
+	// chasing byte-identical output must not call them.
+	register("uuid", "generator", frame.KindString, true, func(_ frame.Value, _ []resolved) (frame.Value, error) {
+		var b [16]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return frame.NullOf(frame.KindString), nil
+		}
+		b[6] = (b[6] & 0x0f) | 0x40 // version 4
+		b[8] = (b[8] & 0x3f) | 0x80 // RFC 4122 variant
+		return frame.Str(fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])), nil
+	})
 }

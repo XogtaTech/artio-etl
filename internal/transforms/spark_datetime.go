@@ -769,3 +769,76 @@ func dayOfWeekName(s string) (time.Weekday, bool) {
 	}
 	return time.Sunday, false
 }
+
+func init() {
+	register("timestamp_seconds", "datetime", frame.KindTimestamp, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		n, ok := o.AsFloat()
+		if !ok {
+			return frame.NullOf(frame.KindTimestamp), nil
+		}
+		return frame.Time(time.Unix(int64(n), 0).UTC()), nil
+	})
+
+	// The session zone is pinned by design, so this is constant here — but it
+	// answers honestly about *this* engine rather than inheriting the host's.
+	register("current_timezone", "datetime", frame.KindString, true, func(_ frame.Value, _ []resolved) (frame.Value, error) {
+		return frame.Str("UTC"), nil
+	})
+
+	// ---- names of days and months ------------------------------------------
+	dayNames := []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
+	monthNames := []string{
+		"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+		"Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+	}
+	register("dayname", "datetime", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		t, err := timeArg(o)
+		if err != nil {
+			return frame.Value{}, err
+		}
+		return frame.Str(dayNames[int(t.UTC().Weekday())]), nil
+	})
+	register("monthname", "datetime", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		t, err := timeArg(o)
+		if err != nil {
+			return frame.Value{}, err
+		}
+		return frame.Str(monthNames[int(t.UTC().Month())-1]), nil
+	})
+
+	// ---- convert_timezone: convert_tz with Spark's argument orders ----------
+	// Two forms: convert_timezone(targetTz, ts) treats the source as UTC;
+	// convert_timezone(sourceTz, targetTz, ts) reads the wall clock as being
+	// in sourceTz. The owning column is the timestamp either way.
+	register("convert_timezone", "datetime", frame.KindTimestamp, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		if len(args) == 0 {
+			return frame.Value{}, fmt.Errorf(
+				"ARGUMENT_COUNT: convert_timezone needs a target zone, optionally preceded by a source zone")
+		}
+		sourceZone := "UTC"
+		targetArg := 0
+		if len(args) >= 2 {
+			sourceZone = args[0].asString()
+			targetArg = 1
+		}
+		from, err := loadZone(sourceZone)
+		if err != nil {
+			return frame.Value{}, err
+		}
+		to, err := loadZone(args[targetArg].asString())
+		if err != nil {
+			return frame.Value{}, err
+		}
+		t, err := timeArg(o)
+		if err != nil {
+			return frame.Value{}, err
+		}
+		// The wall clock the source zone shows for this instant, carried as a
+		// timestamp in the engine's pinned UTC session.
+		wall := time.Date(t.Year(), t.Month(), t.Day(),
+			t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), from)
+		shown := wall.In(to)
+		return frame.Time(time.Date(shown.Year(), shown.Month(), shown.Day(),
+			shown.Hour(), shown.Minute(), shown.Second(), shown.Nanosecond(), time.UTC)), nil
+	})
+}

@@ -78,3 +78,33 @@ func init() {
 		return frame.Str(sparkTypeName(o)), nil
 	})
 }
+
+func init() {
+	// ---- assert_true / raise_error ------------------------------------------
+	// Control-flow pair: assert_true raises when the condition is false and
+	// answers null otherwise (a null condition passes, as in Spark);
+	// raise_error always fails with the message it is given. Both exist so a
+	// document can stop the run at a chosen row rather than let bad data
+	// flow quietly downstream.
+	register("assert_true", "conditional", frame.KindString, true, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		switch {
+		case o.Null:
+			return frame.NullOf(frame.KindString), nil
+		case o.Kind == frame.KindBool:
+			if !o.B {
+				return frame.Value{}, fmt.Errorf(
+					"ASSERT_FAILED: 'input condition failed'")
+			}
+			return frame.NullOf(frame.KindString), nil
+		default:
+			f, ok := o.AsFloat()
+			if ok && f != 0 {
+				return frame.NullOf(frame.KindString), nil
+			}
+			return frame.Value{}, fmt.Errorf("ASSERT_FAILED: 'input condition failed'")
+		}
+	})
+	register("raise_error", "conditional", frame.KindString, true, func(o frame.Value, _ []resolved) (frame.Value, error) {
+		return frame.Value{}, fmt.Errorf("USER_RAISED_ERROR: %s", o.String())
+	})
+}

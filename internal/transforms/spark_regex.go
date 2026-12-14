@@ -27,6 +27,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // contextSensitive matches the constructs whose meaning depends on what comes
@@ -264,4 +266,24 @@ func atoiDefault(s string, def int) int {
 		return def
 	}
 	return n
+}
+
+func init() {
+	// The three spellings of a boolean regex match.
+	matchFn := func(o frame.Value, args []resolved) (frame.Value, error) {
+		if len(args) < 1 {
+			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: regexp_like needs a pattern")
+		}
+		if o.Null || args[0].isNull() {
+			return frame.NullOf(frame.KindBool), nil
+		}
+		re, err := compilePattern(args[0].asString())
+		if err != nil {
+			return frame.Value{}, err
+		}
+		return frame.Bool(re.MatchString(o.String())), nil
+	}
+	register("regexp_like", "string", frame.KindBool, false, matchFn)
+	register("rlike", "string", frame.KindBool, false, matchFn)
+	register("regexp", "string", frame.KindBool, false, matchFn)
 }
