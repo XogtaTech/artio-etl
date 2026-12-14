@@ -481,6 +481,15 @@ individual driver properties) rather than `url`: a credential reference —
 run time against the backends the environment configures. See the
 [artio-secrets README](https://github.com/xogtatech/artio-ingest/tree/main/artio-secrets).
 
+`env:NAME` is read from the owner-only file (mode 0400 or 0600) that
+`NAME_FILE` names. The plain variable `NAME` is refused, with an error that
+names `NAME_FILE`, unless the run is given `-allow-env-secrets` or
+`ARTIO_ALLOW_ENV_SECRETS=1` is set; opted in, each variable used is warned
+about once. The backends' own secrets (`VAULT_TOKEN`, `VAULT_SECRET_ID`,
+`AWS_SECRET_ACCESS_KEY`, `AZURE_CLIENT_SECRET`) follow the same rule.
+`-require-secret-files` is accepted and is the default. A variable a library
+reads for itself (`PGPASSWORD`, the cloud SDKs' own) is outside the rule.
+
 ## Documentation
 
 | page | what it holds |

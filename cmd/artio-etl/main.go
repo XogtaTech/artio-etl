@@ -32,6 +32,8 @@ import (
 	"github.com/xogtatech/artio-etl/internal/progress"
 	"github.com/xogtatech/artio-etl/internal/runner"
 	"github.com/xogtatech/artio-etl/internal/sources"
+
+	"github.com/xogtatech/artio-ingest/artio-secrets/secretenv"
 )
 
 func main() {
@@ -131,7 +133,13 @@ func main() {
 			"is the one holding a core: go tool pprof -top <binary> <file>")
 	var params paramFlag
 	fs.Var(&params, "param", "run parameter as name=value; repeat for more")
+	// A connection's urlRef and a catalog's propertiesRef env:NAME are read
+	// from NAME_FILE; the plain variable only under -allow-env-secrets.
+	applySecretMode := secretenv.AddFlags(fs)
 	_ = fs.Parse(args)
+	if err := applySecretMode(); err != nil {
+		fatal("USAGE", err.Error())
+	}
 	if *file == "" && positional != "" {
 		*file = positional
 	}
