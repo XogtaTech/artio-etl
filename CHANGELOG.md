@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.4.0
 
 ### Upgrade notes
 
@@ -18,5 +18,44 @@
     the default, and win over the opt-in when both are given.
   - Not covered: variables a library reads for itself, such as `PGPASSWORD`
     or the cloud SDKs' own.
-- artio-etl requires artio-secrets at a pseudo-version of the artio-ingest
-  change that introduced this; a release pins it to the artio-secrets tag.
+- Decimals wider than 18 digits are now decimals, not text or errors (see
+  Added): Oracle and Snowflake `NUMBER(19..38,0)` read as `decimal(p,0)`,
+  SQL Server `money` as `decimal(19,4)`, and Parquet/Iceberg writes store a
+  decimal past 18 digits as `FIXED_LEN_BYTE_ARRAY`, as Spark and Iceberg's
+  Java writer do. A pipeline that relied on the old text form will see the
+  type change.
+
+### Added
+
+- Decimals up to 38 digits. A 128-bit unscaled value carries any decimal
+  wider than an int64; narrow decimals (p <= 18) keep their int64 paths.
+  Arithmetic follows Spark's rules with `allowPrecisionLoss` (result types for
+  `+ - * / %`, one HALF_UP rounding, `NUMERIC_VALUE_OUT_OF_RANGE` on
+  overflow); `sum` and `avg` take Spark's result types, capped at 38. Casts,
+  comparisons, `round`/`abs`/`negative`, `hash`, `to_number`/`to_char` and
+  CSV carry wide values. Iceberg/Parquet `Decimal128` cells are read word for
+  word, JDBC and every CDC driver parse up to 38 digits, and the Parquet
+  writers store `INT32` to 9 digits, `INT64` to 18 and
+  `FIXED_LEN_BYTE_ARRAY` past that. Conformance: 97 scalar and 5 aggregate
+  cases over `decimal(19..38)`, pinned from Spark 4.2.0. Design and
+  before/after numbers: `docs/design/decimal38.md`.
+- `docs/ARCHITECTURE.md` maps the packages, and a test
+  (`internal/archcheck`) fails when an engine layer imports one above it.
+
+### Fixed
+
+- Join filter pushdown: the planner inferred `key IS NOT NULL` for a join and
+  routed a join's declared filters into the scan of the block they name even
+  when another target, join or the other side of a self-join read the same
+  block, so that consumer silently lost rows (a target reading the block lost
+  its null-keyed rows). Filters are no longer pushed through a node with more
+  than one consumer; they stay where they are declared.
+
+### Changed
+
+- Package split, no behaviour change: the engine is `cdcserve -> runner ->
+  plan -> execute`, with window evaluation in `window`, and the large files
+  of `runner`, `sources`, `targets`, `aggregate` and `predicate` split by
+  responsibility. Every package is under `internal/`.
+- Requires artio-ingest's artio-secrets v1.2.0 (was a pseudo-version of the
+  change that introduced secrets from files).

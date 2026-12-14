@@ -23,7 +23,7 @@ require (
 	github.com/trinodb/trino-go-client v0.333.0
 	github.com/xeipuuv/gojsonschema v1.2.0
 	github.com/xogtatech/artio-ingest/artio-catalog v1.1.1
-	github.com/xogtatech/artio-ingest/artio-secrets v1.1.2-0.20261213231956-95588b3c042e
+	github.com/xogtatech/artio-ingest/artio-secrets v1.2.0
 	// The Iceberg client is artio-ingest's patched fork of apache/iceberg-go
 	// (see artio-ingest/third_party/iceberg-go/ARTIO-PATCHES.md): Unity
 	// Catalog refuses what upstream writes. It has its own module path, so it

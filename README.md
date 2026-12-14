@@ -113,7 +113,7 @@ repository carries no fork of its own; moving the pin is
 ## Install
 
 ```bash
-go install github.com/xogtatech/artio-etl/cmd/artio-etl@v1.3.1
+go install github.com/xogtatech/artio-etl/cmd/artio-etl@v1.4.0
 ```
 
 This needs Go 1.26.3 or later (the `go` line in go.mod, set by the
