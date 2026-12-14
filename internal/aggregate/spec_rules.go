@@ -8,7 +8,7 @@ import (
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
-// This file holds what the newer aggregates add to the row path: Spark's
+// The rules an aggregate spec carries on the row path beyond add's: Spark's
 // aliases, the argument shapes and their refusals, DISTINCT, the aggregates
 // that read a second column, and the overflow rule for sum.
 
