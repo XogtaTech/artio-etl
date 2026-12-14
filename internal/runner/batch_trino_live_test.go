@@ -112,6 +112,7 @@ var trTypeCols = []liveCol{
 	{"d10", "decimal(10,2)", "decimal(10,2)", trCanon},
 	{"d18", "decimal(18,4)", "decimal(18,4)", trCanon},
 	{"d38s", "decimal(38,10)", "string", trCanon},
+	{"d38", "decimal(38,10)", "decimal(38,10)", trCanon},
 	{"f32", "real", "float", trCanonFloat},
 	{"f64", "double", "double", trCanonFloat},
 	{"s", "varchar", "string", ""},
@@ -142,19 +143,20 @@ func TestLiveTrinoTypes(t *testing.T) {
 	c.exec(t, `INSERT INTO live_types VALUES
 	(1, TINYINT '-128', SMALLINT '-32768', -2147483648, -9223372036854775808,
 	 DECIMAL '12345678.90', DECIMAL '12345678901234.5678', DECIMAL '1234567890123456789012345678.0123456789',
+	 DECIMAL '-9999999999999999999999999999.9999999999',
 	 REAL '0.1', DOUBLE '3.141592653589793', 'héllo, wörld', 'xy', 'ab',
 	 DATE '1900-01-01', TIMESTAMP '2026-03-01 12:00:00', TIMESTAMP '2026-03-01 12:00:00.999',
 	 TIMESTAMP '2026-03-01 12:00:00.123456', TIMESTAMP '2026-03-01 12:00:00.123456789',
 	 TIMESTAMP '2026-03-01 12:00:00.123 Asia/Kolkata', TIMESTAMP '2026-03-01 12:00:00.123456 America/New_York',
 	 true, UUID '123e4567-e89b-12d3-a456-426614174000', TIME '12:34:56.789', JSON '{"a":[1,2]}'),
 	(2, TINYINT '127', SMALLINT '32767', 2147483647, 9223372036854775807,
-	 DECIMAL '-0.01', DECIMAL '-99999999999999.9999', DECIMAL '-0.0000000001',
+	 DECIMAL '-0.01', DECIMAL '-99999999999999.9999', DECIMAL '-0.0000000001', DECIMAL '0.0000000001',
 	 REAL '-3.4028235E38', DOUBLE '-1E300', '', '', 'abcd',
 	 DATE '2299-12-31', TIMESTAMP '1969-12-31 23:59:59', TIMESTAMP '1900-01-01 00:00:00.001',
 	 TIMESTAMP '2026-11-01 01:30:00.000001', TIMESTAMP '1970-01-01 00:00:00.000000999',
 	 TIMESTAMP '1970-01-01 00:00:00.000 UTC', TIMESTAMP '2026-11-01 01:30:00.5 America/New_York',
 	 false, UUID '00000000-0000-0000-0000-000000000000', TIME '00:00:00.000', JSON 'null'),
-	(3, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+	(3, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
 	 NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)`)
 
 	cats := liveLake(t)
@@ -168,16 +170,15 @@ func TestLiveTrinoTypes(t *testing.T) {
 	t.Logf("%d columns x %d rows equal (TZ=%s); rows read %v", len(trTypeCols), n, time.Local, res.RowsRead)
 }
 
-// A decimal wider than the engine carries is refused at the type; arrays,
-// maps and rows are refused declared as such and land as JSON text declared
-// string.
+// Arrays, maps and rows are refused declared as such and land as JSON text
+// declared string. (Every Trino decimal, up to 38 digits, is carried: see
+// d38 in TestLiveTrinoTypes.)
 func TestLiveTrinoTypesThatAreRefusedOrText(t *testing.T) {
 	c := newTrLive(t)
-	c.table(t, "live_nested", "CREATE TABLE live_nested (id bigint, wide decimal(38,10), arr array(integer), m map(varchar, integer), r row(x integer, y varchar))")
-	c.exec(t, "INSERT INTO live_nested VALUES (1, DECIMAL '1.5', ARRAY[1, 2], MAP(ARRAY['k'], ARRAY[1]), CAST(ROW(1, 'a') AS row(x integer, y varchar)))")
+	c.table(t, "live_nested", "CREATE TABLE live_nested (id bigint, arr array(integer), m map(varchar, integer), r row(x integer, y varchar))")
+	c.exec(t, "INSERT INTO live_nested VALUES (1, ARRAY[1, 2], MAP(ARRAY['k'], ARRAY[1]), CAST(ROW(1, 'a') AS row(x integer, y varchar)))")
 	cats := liveLake(t)
 	for _, col := range []contract.Column{
-		{Name: "wide", Type: "decimal(38,10)", Keep: true},
 		{Name: "arr", Type: "array<int>", Keep: true},
 		{Name: "m", Type: "map<string,int>", Keep: true},
 		{Name: "r", Type: "struct<x int, y string>", Keep: true},

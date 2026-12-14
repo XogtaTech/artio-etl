@@ -117,7 +117,9 @@ func liveCanon(v frame.Value) string {
 	case frame.KindInt:
 		return fmt.Sprint(v.I)
 	case frame.KindDecimal:
-		return fmt.Sprintf("%d@%d", v.I, v.Scale)
+		// Both words: a decimal of more than 18 digits keeps its high word in
+		// Hi, and I alone is only its low 64 bits.
+		return fmt.Sprintf("%s@%d", decimal.FormatWide(decimal.FromParts(v.Hi, v.I), v.Scale), v.Scale)
 	case frame.KindFloat:
 		return fmt.Sprint(int64(math.Float64bits(v.F)))
 	case frame.KindDate:
@@ -139,11 +141,11 @@ func liveServerCanon(t *testing.T, declared string, s sql.NullString) string {
 	}
 	f := frame.FieldFromContract("x", declared)
 	if f.Kind == frame.KindDecimal {
-		u, err := decimal.Parse(s.String, f.Scale())
+		u, err := decimal.ParseWide(s.String, f.Scale())
 		if err != nil {
 			t.Fatalf("server decimal %q at scale %d: %v", s.String, f.Scale(), err)
 		}
-		return fmt.Sprintf("%d@%d", u, f.Scale())
+		return fmt.Sprintf("%s@%d", decimal.FormatWide(u, f.Scale()), f.Scale())
 	}
 	return s.String
 }
