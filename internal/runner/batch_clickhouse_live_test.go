@@ -99,6 +99,7 @@ var chTypeCols = []liveCol{
 	{"d10", "Decimal(10,2)", "decimal(10,2)", "toString(%s)"},
 	{"d18", "Decimal(18,4)", "decimal(18,4)", "toString(%s)"},
 	{"d38s", "Decimal(38,10)", "string", "toString(%s)"},
+	{"d38", "Decimal(38,10)", "decimal(38,10)", "toString(%s)"},
 	{"f32", "Float32", "float", chCanonFloat},
 	{"f64", "Float64", "double", chCanonFloat},
 	{"s", "String", "string", ""},
@@ -136,13 +137,14 @@ func TestLiveClickHouseTypes(t *testing.T) {
 	c.exec(t, `INSERT INTO live_types VALUES
 	(1, -128, -32768, -2147483648, 255, 65535, 4294967295, 9223372036854775807, 18446744073709551615,
 	 12345678.90, 12345678901234.5678, 1234567890123456789012345678.0123456789,
+ -9999999999999999999999999999.9999999999,
 	 1.5, 3.141592653589793, 'héllo, wörld', 'ab', 'x', 'a',
 	 '1970-01-01', '1900-01-01', '2026-03-01 12:00:00', '2026-03-01 12:00:00.123456', '2026-03-01 12:00:00.999',
 	 true, '123e4567-e89b-12d3-a456-426614174000',
 	 7, 'n', 1.250, 0.1, true, '2299-12-31', '2026-03-01 00:00:00.001', 'lc')`)
 	c.exec(t, `INSERT INTO live_types VALUES
 	(2, 127, 32767, 2147483647, 0, 0, 0, 0, 0,
-	 -0.01, -99999999999999.9999, -0.0000000001,
+	 -0.01, -99999999999999.9999, -0.0000000001, 0.0000000001,
 	 -3.4028235e38, -1e300, '', 'abcd', 'y', 'b',
 	 '2149-06-06', '2299-12-31', '2106-02-07 06:28:15', '1900-01-01 00:00:00.000001', '1969-12-31 23:59:59.999',
 	 false, '00000000-0000-0000-0000-000000000000',
@@ -162,22 +164,25 @@ func TestLiveClickHouseTypes(t *testing.T) {
 
 // A value the declared type cannot hold is not wrapped or rounded into one it
 // can: a UInt64 past the int64 range arrives as a null, which a quality gate
-// can catch; a decimal wider than the engine carries is refused at the type.
+// can catch, and so does a Decimal256 value of more than the 38 digits the
+// engine carries.
 func TestLiveClickHouseValuesThatDoNotFit(t *testing.T) {
 	c := newCHLive(t)
-	c.table(t, "live_fit", `CREATE TABLE live_fit (id Int64, big UInt64, huge Int128, huges Int128, wide Decimal(38,10))
+	c.table(t, "live_fit", `CREATE TABLE live_fit (id Int64, big UInt64, huge Int128, huges Int128, wider Decimal(50,10))
 		ENGINE = MergeTree ORDER BY id`)
 	c.exec(t, `INSERT INTO live_fit VALUES
-		(1, 9223372036854775808, -170141183460469231731687303715884105728, -170141183460469231731687303715884105728, 1.5),
-		(2, 9223372036854775807, -9223372036854775808, 42, 2.5)`)
+		(1, 9223372036854775808, -170141183460469231731687303715884105728, -170141183460469231731687303715884105728,
+		 -9999999999999999999999999999.9999999999),
+		(2, 9223372036854775807, -9223372036854775808, 42, 10000000000000000000000000000.0000000000),
+		(3, 0, 0, 0, 123456789012345678901234567890.0123456789)`)
 	cats := liveLake(t)
 
 	cols := []contract.Column{{Name: "id", Type: "bigint", Keep: true}, {Name: "big", Type: "bigint", Keep: true},
 		{Name: "huge", Type: "bigint", Keep: true}, {Name: "huges", Type: "string", Keep: true}}
 	liveRun(t, liveDoc("ch_fit", "live_fit", "live.ch_fit", cols, nil, 0), c.conns, cats)
 	got := liveLakeRead(t, cats, "live.ch_fit", cols)
-	if got.NumRows() != 2 {
-		t.Fatalf("%d rows, want 2", got.NumRows())
+	if got.NumRows() != 3 {
+		t.Fatalf("%d rows, want 3", got.NumRows())
 	}
 	for r := 0; r < got.NumRows(); r++ {
 		id, big, huge, huges := got.At(r, got.Index("id")).I, got.At(r, got.Index("big")), got.At(r, got.Index("huge")), got.At(r, got.Index("huges"))
@@ -196,10 +201,26 @@ func TestLiveClickHouseValuesThatDoNotFit(t *testing.T) {
 		}
 	}
 
-	wide := []contract.Column{{Name: "id", Type: "bigint", Keep: true}, {Name: "wide", Type: "decimal(38,10)", Keep: true}}
-	msg := liveRunErr(t, liveDoc("ch_wide", "live_fit", "live.ch_wide", wide, nil, 0), c.conns, cats)
-	if !strings.Contains(msg, "decimal(38,10)") || !strings.Contains(msg, "18 significant digits") {
-		t.Errorf("a decimal(38,10) column: %s; want the refusal naming the type and the 18-digit limit", msg)
+	// Decimal(50,10) declared decimal(38,10): 38 digits land exactly; 39
+	// (which still fits 128 bits) and 40 do not fit the declared type.
+	wide := []contract.Column{{Name: "id", Type: "bigint", Keep: true}, {Name: "wider", Type: "decimal(38,10)", Keep: true}}
+	liveRun(t, liveDoc("ch_wide", "live_fit", "live.ch_wide", wide, nil, 0), c.conns, cats)
+	got = liveLakeRead(t, cats, "live.ch_wide", wide)
+	if got.NumRows() != 3 {
+		t.Fatalf("%d rows, want 3", got.NumRows())
+	}
+	for r := 0; r < got.NumRows(); r++ {
+		id, v := got.At(r, got.Index("id")).I, got.At(r, got.Index("wider"))
+		switch id {
+		case 1:
+			if c := liveCanon(v); c != "-9999999999999999999999999999.9999999999@10" {
+				t.Errorf("a 38-digit Decimal(50,10) declared decimal(38,10) landed as %s", c)
+			}
+		case 2, 3:
+			if !v.Null {
+				t.Errorf("row %d: a value of more than 38 digits declared decimal(38,10) landed as %s; want a null", id, liveCanon(v))
+			}
+		}
 	}
 }
 
