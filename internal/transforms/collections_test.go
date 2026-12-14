@@ -1,6 +1,7 @@
 package transforms
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/xogtatech/artio-etl/internal/frame"
@@ -154,5 +155,21 @@ func TestReverseMirrorsListsAndStrings(t *testing.T) {
 	// The string form still works — one name must not evict the other.
 	if got := apply(t, "reverse", frame.Str("abc")); got.S != "cba" {
 		t.Errorf("reverse('abc') = %q, want cba", got.S)
+	}
+}
+
+func TestArrayInsertFollowsSpark(t *testing.T) {
+	for _, c := range []struct {
+		pos  int
+		want string
+	}{{2, "[1,9,2,3]"}, {-1, "[1,2,3,9]"}, {-4, "[9,1,2,3]"}, {-5, `[9,null,1,2,3]`}, {6, `[1,2,3,null,null,9]`}} {
+		got := apply(t, "array_insert", ints(1, 2, 3), lit(c.pos), lit(9))
+		if s := got.String(); s != c.want {
+			t.Errorf("array_insert(pos %d) = %s, want %s", c.pos, s, c.want)
+		}
+	}
+	if _, err := Apply(Call{Fn: "array_insert", Args: []Arg{lit(0), lit(9)}}, ints(1), nil, map[string]int{}); err == nil ||
+		!strings.HasPrefix(err.Error(), "INVALID_INDEX_OF_ZERO") {
+		t.Errorf("pos 0 error = %v", err)
 	}
 }

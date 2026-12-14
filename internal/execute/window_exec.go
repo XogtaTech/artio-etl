@@ -12,15 +12,11 @@ import (
 	"github.com/xogtatech/artio-etl/internal/window"
 )
 
-// windowColumns computes the block's window columns over the whole frame and
-// returns frame in with those columns appended, plus the position of each in
-// the result, ready for applyWindowed. A frame with no window column comes
-// back as it was.
 // WindowChunkRows is the chunk a window block is streamed in; a test sets
 // it small to exercise many chunks over a small frame.
 var WindowChunkRows = envInt("ARTIO_WINDOW_CHUNK_ROWS", 1<<17)
 
-// windowBatches is the block's frame with its window columns, a batch of
+// WindowBatches is the block's frame with its window columns, a batch of
 // chunkRows rows at a time: the frame's own columns as views, the window
 // answers as the chunk computed for those rows (windowChunks), which the
 // batch owns and lets go of when it is done. Nothing holds every row's
@@ -285,10 +281,10 @@ func sliceBatches(f *frame.Frame, n int) frame.Stream {
 	}
 }
 
-// earlyFilters is the part of a window block's downstream filter that can be
+// EarlyFilters is the part of a window block's downstream filter that can be
 // answered from the window columns and the untouched source columns alone,
 // with the index to evaluate it against a frame that carries both (see
-// windowColumns). A conjunct that names a computed column is left to the
+// windowCalls). A conjunct that names a computed column is left to the
 // node that declared it.
 func (p *Projection) EarlyFilters(conjuncts []*predicate.Expr, winAt map[int]int) ([]*predicate.Expr, map[string]int) {
 	index := map[string]int{}

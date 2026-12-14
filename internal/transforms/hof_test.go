@@ -167,3 +167,16 @@ func TestArrayAggregateReportsItsFunctionsKind(t *testing.T) {
 		t.Errorf("array_aggregate reports %v, want try_add's %v", got, want)
 	}
 }
+
+func TestExistsAndForallAreThreeValued(t *testing.T) {
+	arr := ListOf([]frame.Value{frame.Str("abc"), frame.NullOf(frame.KindString)})
+	if got := apply(t, "exists", arr, lit("contains"), lit("q")); !got.Null {
+		t.Errorf("exists with an unknown element should be null, got %v", got)
+	}
+	if got := apply(t, "exists", arr, lit("contains"), lit("b")); got.Null || !got.B {
+		t.Errorf("exists with a hit should be true, got %v", got)
+	}
+	if got := apply(t, "forall", arr, lit("contains"), lit("b")); !got.Null {
+		t.Errorf("forall with an unknown element should be null, got %v", got)
+	}
+}

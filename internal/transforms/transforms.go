@@ -356,7 +356,7 @@ func registerNamed(name, group string, kind frame.Kind, nullSafe bool,
 // register adds a function under a name that must not already be taken. A
 // second registration used to replace the first silently, so the winner was
 // whichever file's init ran last; a name meant to share an implementation is
-// declared with alias() (tier_one.go), which is resolved in zz_aliases.go.
+// declared with alias() in zz_aliases.go, and resolved there.
 func register(name, group string, kind frame.Kind, nullSafe bool, fn Fn) {
 	claim(name)
 	registry[name] = entry{fn: fn, kind: kind, nullSafe: nullSafe, group: group}

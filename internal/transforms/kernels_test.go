@@ -2,6 +2,7 @@ package transforms
 
 import (
 	"fmt"
+	"math/rand"
 	"os"
 	"sort"
 	"strconv"
@@ -328,4 +329,97 @@ func sameNumber(a, b string) bool {
 	x, e1 := strconv.ParseFloat(a, 64)
 	y, e2 := strconv.ParseFloat(b, 64)
 	return e1 == nil && e2 == nil && x == y
+}
+
+// compareCols is compareToPerCell over a frame of several columns: the owner is
+// column 0, named "x"; other columns are referenced by their names.
+func compareCols(t *testing.T, label, fn string, args []Arg, f *frame.Frame, fields ...frame.Field) {
+	t.Helper()
+	if len(fields) == 0 {
+		fields = []frame.Field{{Name: "x", Kind: frame.KindString}}
+	}
+	index := map[string]int{}
+	for i, fl := range fields {
+		index[fl.Name] = i
+	}
+	owner := f.Col(0)
+	call := Call{Fn: fn, Args: args}
+	hits := kernelHits.Load()
+	schema := func(name string) (frame.Field, bool) {
+		if j, ok := index[name]; ok {
+			return fields[j], true
+		}
+		return frame.Field{}, false
+	}
+	out, err := FieldFor(fn, fields[0], args, schema)
+	if err != nil {
+		t.Fatalf("%s: %v", label, err)
+	}
+	want, werr := perCell(call, owner, f, index, out)
+	got, gerr := EvalColumn(call, owner, f, index, out)
+	if (werr != nil) != (gerr != nil) {
+		t.Fatalf("%s: error mismatch: kernel %v, per-cell %v", label, gerr, werr)
+	}
+	if werr != nil {
+		if werr.Error() != gerr.Error() {
+			t.Fatalf("%s: error text: kernel %q, per-cell %q", label, gerr, werr)
+		}
+		return
+	}
+	sameColumns(t, label, got, want)
+	if kernelHits.Load() == hits && !strings.Contains(label, "fallback") {
+		t.Errorf("%s: no kernel answered", label)
+	}
+}
+
+func randText(r *rand.Rand, alpha []string, maxLen int) string {
+	n := r.Intn(maxLen + 1)
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		b.WriteString(alpha[r.Intn(len(alpha))])
+	}
+	return b.String()
+}
+
+func randStrings(r *rand.Rand, n int, alpha []string, maxLen int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = randText(r, alpha, maxLen)
+	}
+	return out
+}
+
+// benchKernel times one call over f's column 0, kernel and generic path.
+func benchKernel(b *testing.B, fn string, args []Arg, f *frame.Frame, fields ...frame.Field) {
+	if len(fields) == 0 {
+		fields = []frame.Field{{Name: "x", Kind: frame.KindString}}
+	}
+	index := map[string]int{}
+	for i, fl := range fields {
+		index[fl.Name] = i
+	}
+	schema := func(name string) (frame.Field, bool) {
+		if j, ok := index[name]; ok {
+			return fields[j], true
+		}
+		return frame.Field{}, false
+	}
+	out, err := FieldFor(fn, fields[0], args, schema)
+	if err != nil {
+		b.Fatal(err)
+	}
+	call := Call{Fn: fn, Args: args}
+	for _, mode := range []string{"kernel", "generic"} {
+		b.Run(mode, func(b *testing.B) {
+			kernelsOff.Store(mode == "generic")
+			defer kernelsOff.Store(false)
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, err := EvalColumn(call, f.Col(0), f, index, out); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(f.NumRows()), "ns/row")
+		})
+	}
 }

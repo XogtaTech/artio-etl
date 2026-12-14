@@ -153,7 +153,7 @@ sqlserver)
 	wait_for "sql server" 240 docker exec "$name" $sqlcmd -Q 'SELECT 1'
 	docker exec "$name" $sqlcmd -Q 'CREATE DATABASE cdcdb'
 	export ARTIO_CDC_MSSQL_URL="sqlserver://sa:$pw@127.0.0.1:51433?database=cdcdb&encrypt=disable"
-	run ./internal/cdcserve 40m internal/cdcserve/cdc_mssql_live_test.go internal/cdcserve/cdc_mssql_more_live_test.go
+	run ./internal/cdcserve 40m internal/cdcserve/cdc_mssql_live_test.go internal/cdcserve/cdc_mssql_bench_test.go
 	;;
 oracle)
 	# cdc_oracle_live_test.go's header, step for step: archive logging,

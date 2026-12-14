@@ -412,7 +412,7 @@ reader assumes is how a guarantee turns back into a habit.
   | mysql | MySQL 8.4, ROW / FULL / GTID | `cdc_mysql_live_test.go` |
   | mongodb | MongoDB 7, one-member replica set | `internal/cdc/mongo/live_test.go`, the oplog roll-over included |
   | kafka | Redpanda v26.2.8 | `internal/cdc/kafka/live_test.go` |
-  | sqlserver | SQL Server 2022 with the Agent | `cdc_mssql_live_test.go`, `cdc_mssql_more_live_test.go` |
+  | sqlserver | SQL Server 2022 with the Agent | `cdc_mssql_live_test.go`, `cdc_mssql_bench_test.go` |
   | oracle | Oracle Database 23ai Free (`gvenzl/oracle-free:23-slim`), archive and supplemental logging | `cdc_oracle_live_test.go`, `internal/cdc/oracle/live_test.go` |
   | clickhouse | ClickHouse 26.9 | `batch_clickhouse_live_test.go` |
   | trino | Trino 484, plain and https with a password file | `batch_trino_live_test.go`, in UTC and Asia/Kolkata |

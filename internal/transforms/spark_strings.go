@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -1182,5 +1183,29 @@ func init() {
 			}
 		}
 		return frame.Str(b.String()), nil
+	})
+}
+
+func init() {
+	// format_string's owning column is the format; the declared arguments are
+	// what it renders. Literals keep their native kind so %d/%f behave.
+	register("format_string", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
+		native := make([]any, len(args))
+		for i, a := range args {
+			v := a.asValue()
+			switch v.Kind {
+			case frame.KindInt:
+				native[i] = v.I
+			case frame.KindFloat:
+				native[i] = v.F
+			case frame.KindBool:
+				native[i] = v.B
+			case frame.KindDate, frame.KindTimestamp:
+				native[i] = v.T.UTC().Format(time.RFC3339Nano)
+			default:
+				native[i] = v.String()
+			}
+		}
+		return frame.Str(fmt.Sprintf(o.String(), native...)), nil
 	})
 }

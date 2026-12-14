@@ -464,3 +464,91 @@ func TestLiveMSSQLRetentionExpiredOffsetIsRefused(t *testing.T) {
 	}
 	t.Logf("refused: %v", err)
 }
+
+// A historized target keeps closed and open versions. Each step waits for its
+// change to be counted, so every version lands in a batch of its own whatever
+// the capture job's polling interval.
+func TestLiveMSSQLHistorizedKeepsClosedAndOpenVersions(t *testing.T) {
+	e := newMSLive(t, "cdc_hist")
+	e.exec(fmt.Sprintf(`CREATE TABLE dbo.%s (id bigint PRIMARY KEY, customer nvarchar(50), amount bigint)`, e.table))
+	e.exec(fmt.Sprintf(`INSERT dbo.%s VALUES (1, N'ann', 10), (2, N'bob', 20), (3, N'cy', 30)`, e.table))
+	e.enableCDC("")
+	doc := e.doc(contract.Load{Mode: "scd2", Keys: []string{"id"}, TrackedColumns: []string{"customer", "amount"},
+		EffectiveFrom: "_cdc_ts", DeletedFlag: "is_deleted",
+		Deletes: &contract.Deletes{DetectedBy: "operation", OperationColumn: "_cdc_op", Codes: []string{"D"}}})
+	s := e.serve(doc, nil)
+	step := func(q string) {
+		before := s.report(t).Changes
+		e.exec(fmt.Sprintf(q, e.table))
+		eventually(t, 60*time.Second, "the change", func() bool { return s.report(t).Changes > before })
+	}
+	step(`UPDATE dbo.%s SET amount = 11 WHERE id = 1`)
+	step(`UPDATE dbo.%s SET customer = N'robert' WHERE id = 2`)
+	step(`DELETE dbo.%s WHERE id = 3`)
+	step(`UPDATE dbo.%s SET amount = 12 WHERE id = 1`)
+	var got []string
+	eventually(t, 60*time.Second, "six versions", func() bool {
+		f, _, err := sources.Read(contract.Source{Kind: "iceberg", Catalog: "lake", Table: "cdc." + e.table},
+			[]contract.Column{{Name: "id", Type: "bigint"}, {Name: "customer", Type: "string"}, {Name: "amount", Type: "bigint"},
+				{Name: "is_current", Type: "boolean"}, {Name: "effective_to", Type: "timestamp"}, {Name: "is_deleted", Type: "boolean"}}, nil, e.cats)
+		if err != nil {
+			return false
+		}
+		got = nil
+		for r := 0; r < f.NumRows(); r++ {
+			to := "open"
+			if !f.At(r, f.Index("effective_to")).Null {
+				to = "closed"
+			}
+			got = append(got, fmt.Sprintf("%d/%s/%d/current=%v/%s/deleted=%v", f.At(r, 0).I, f.At(r, 1).S, f.At(r, 2).I,
+				f.At(r, f.Index("is_current")).B, to, f.At(r, f.Index("is_deleted")).B))
+		}
+		return len(got) == 6
+	})
+	have := map[string]bool{}
+	for _, g := range got {
+		have[g] = true
+	}
+	for _, w := range []string{
+		"1/ANN/10/current=false/closed/deleted=false", "1/ANN/11/current=false/closed/deleted=false", "1/ANN/12/current=true/open/deleted=false",
+		"2/BOB/20/current=false/closed/deleted=false", "2/ROBERT/20/current=true/open/deleted=false",
+		"3/CY/30/current=false/closed/deleted=true",
+	} {
+		if !have[w] {
+			t.Errorf("missing version %s\nhave %v", w, got)
+		}
+	}
+	_ = s.stop()
+}
+
+// cdc status reads the committed LSN and its unit from the target, and a
+// restart resumes from it with only what was written while it was stopped.
+func TestLiveMSSQLStatusAndResume(t *testing.T) {
+	e := newMSLive(t, "cdc_stat")
+	e.create(30)
+	s := e.serve(e.doc(replaceLoad("")), nil)
+	e.exec(fmt.Sprintf(`UPDATE dbo.%s SET amount = amount + 1`, e.table))
+	e.waitEqual(60 * time.Second)
+	eventually(t, 30*time.Second, "caught up", func() bool { return s.report(t).CaughtUp })
+	if err := s.stop(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := CDCStatus(context.Background(), e.doc(replaceLoad("")), runner.Options{Catalogs: e.cats})
+	if err != nil || len(st) != 1 {
+		t.Fatalf("status: %v %v", st, err)
+	}
+	if !strings.HasPrefix(st[0].Offset, "sqlserver:0x") || st[0].LagUnit != "lsn" || st[0].Driver != "sqlserver" {
+		t.Errorf("status = %+v", st[0])
+	}
+	t.Logf("status: offset %s, unit %s, rows %s", st[0].Offset, st[0].LagUnit, st[0].Rows)
+
+	e.exec(fmt.Sprintf(`DELETE dbo.%s WHERE id <= 5`, e.table))
+	e.exec(fmt.Sprintf(`INSERT dbo.%s VALUES (100, N'while stopped', 1)`, e.table))
+	s = e.serve(e.doc(replaceLoad("")), nil)
+	e.waitEqual(60 * time.Second)
+	r := s.report(t)
+	if r.SnapshotRows != 0 || r.Changes != 6 {
+		t.Errorf("after the restart: snapshot rows %d, changes %d; want 0 and 6", r.SnapshotRows, r.Changes)
+	}
+	_ = s.stop()
+}
