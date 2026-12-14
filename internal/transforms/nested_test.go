@@ -201,3 +201,42 @@ func mustMapGet(t *testing.T, m frame.Value, key string) string {
 	}
 	return v.String()
 }
+
+func ints(v ...int64) frame.Value {
+	out := make([]frame.Value, len(v))
+	for i, x := range v {
+		out[i] = frame.Int(x)
+	}
+	return ListOf(out)
+}
+
+// A bare column reference names its field, as in Spark; any other operand is
+// positional.
+func TestStructAndArraysZipNameFieldsAfterColumns(t *testing.T) {
+	index := map[string]int{"b": 0, "c": 1}
+	row := []frame.Value{frame.Int(2), ints(7, 8)}
+
+	// struct(a, 5, b): owner a is a column, 5 is a literal, b is a column.
+	got, err := Apply(Call{Fn: "struct", OwnerName: "a",
+		Args: []Arg{lit(5), {Kind: ArgColumn, Value: "b"}}}, frame.Int(1), row, index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := strings.Join(got.StructNames(), ","); names != "a,col2,b" {
+		t.Errorf("struct names = %s, want a,col2,b", names)
+	}
+	// With no OwnerName the owner is positional.
+	got, _ = Apply(Call{Fn: "struct", Args: []Arg{{Kind: ArgColumn, Value: "b"}}}, frame.Int(1), row, index)
+	if names := strings.Join(got.StructNames(), ","); names != "col1,b" {
+		t.Errorf("struct names = %s, want col1,b", names)
+	}
+
+	zipped, err := Apply(Call{Fn: "arrays_zip", OwnerName: "x",
+		Args: []Arg{{Kind: ArgColumn, Value: "c"}, lit(ints(1))}}, ints(1, 2), row, index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := strings.Join(zipped.ListAt(0).StructNames(), ","); names != "x,c,2" {
+		t.Errorf("arrays_zip names = %s, want x,c,2", names)
+	}
+}
