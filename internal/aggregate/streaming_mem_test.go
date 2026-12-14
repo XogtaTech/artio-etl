@@ -40,6 +40,9 @@ func streamBytes(t *testing.T, rows, groups, batch int, specs []Spec) (bytes uin
 // to hold, not the number of shards times a fixed slot size, and not the number
 // of times a growing buffer was copied.
 func TestStreamingAllocationsScaleWithGroups(t *testing.T) {
+	if frame.OwnerCheck {
+		t.Skip("an ownership-check build poisons pooled buffers instead of reusing them, so it allocates them afresh")
+	}
 	const rows = 600_000
 	fused := []Spec{{Column: "v", Fn: "sum", Alias: "s"}, {Column: "v", Fn: "count", Alias: "c"}, {Column: "v", Fn: "max", Alias: "m"}}
 	small, n1 := streamBytes(t, rows, 1_000, 50_000, fused)

@@ -50,6 +50,7 @@ const (
 
 // WriteIceberg commits f to the target's table in the target's catalog.
 func WriteIceberg(ctx context.Context, cat icecatalog.Catalog, t contract.Target, f *frame.Frame, params map[string]string) (*IcebergWrite, error) {
+	frame.Freeze(f)
 	ident := identifier(t.Table)
 	if len(ident) < 2 {
 		return nil, fmt.Errorf("INVALID_TARGET: iceberg table %q must be namespace.table", t.Table)

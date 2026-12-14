@@ -153,7 +153,9 @@ type Routed struct {
 // permutation) are the size of the morsel and live for one Feed. Allocating
 // them anew each time was over a hundred megabytes of garbage per 5M rows;
 // they are pooled instead. A pooled slice is fully overwritten before it is
-// read, so none is cleared.
+// read, so none is cleared. A morsel's buffers go back once its last shard
+// (and dealer) has folded it, which refs counts; an ownership-check build
+// poisons them there instead (frame.ReleaseScratch).
 var (
 	u64Pool sync.Pool // *[]uint64
 	u32Pool sync.Pool // *[]int32
@@ -167,8 +169,8 @@ func getBuf[T any](pool *sync.Pool, n int) []T {
 	return make([]T, n)
 }
 
-func putBuf[T any](pool *sync.Pool, b []T) {
-	if cap(b) > 0 {
+func putBuf[T int32 | uint16 | uint64](pool *sync.Pool, b []T) {
+	if cap(b) > 0 && frame.ReleaseScratch(b) {
 		pool.Put(&b)
 	}
 }

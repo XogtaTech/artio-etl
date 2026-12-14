@@ -84,7 +84,11 @@ func (g *Gate) Split(f *frame.Frame) (pass, rejected *frame.Frame) {
 	n := f.NumRows()
 	g.total.Add(int64(n))
 	mp := maskPool.Get().(*[]uint64)
-	defer maskPool.Put(mp)
+	defer func() {
+		if frame.ReleaseScratch(*mp) {
+			maskPool.Put(mp)
+		}
+	}()
 	if cap(*mp) < n {
 		*mp = make([]uint64, n)
 	}

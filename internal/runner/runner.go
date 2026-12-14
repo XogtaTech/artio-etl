@@ -157,6 +157,18 @@ type Options struct {
 
 // Run executes the document.
 func Run(doc *contract.Document, opts Options) (*Result, error) {
+	res, err := run(doc, opts)
+	if frame.OwnerCheck {
+		// An ownership-check build (internal/frame/ownership.go): every frame
+		// this run handed on, and still alive, must hold what it held then.
+		if verr := frame.VerifyFrozen(); verr != nil {
+			panic(verr)
+		}
+	}
+	return res, err
+}
+
+func run(doc *contract.Document, opts Options) (*Result, error) {
 	// A process that runs pipelines back to back starts each on the heap the
 	// last one left: collect it first when there is a lot of it, so the run's
 	// peak is its own (the harness runs four reps in one process, and the
