@@ -240,3 +240,36 @@ func TestValidateDeadLetterFormat(t *testing.T) {
 		}
 	}
 }
+
+// The passing and rejected frames must not share a schema's backing array.
+// The rejected schema was the passing one with the evidence fields appended,
+// which writes them into the passing slice's spare capacity whenever the
+// allocator rounded it up: an append to one frame's schema would then rename
+// the other's columns. Every width up to eighty, so some are rounded by four or more.
+func TestPassingAndRejectedSchemasDoNotShareStorage(t *testing.T) {
+	for width := 1; width <= 80; width++ {
+		fields := make([]frame.Field, width)
+		for i := range fields {
+			fields[i] = frame.Field{Name: "c" + strings.Repeat("x", i), Kind: frame.KindInt}
+		}
+		f := frame.New(fields)
+		row := make([]frame.Value, width)
+		for r := 0; r < 2; r++ {
+			for i := range row {
+				row[i] = frame.Int(int64(r))
+			}
+			if r == 1 {
+				row[0] = frame.NullOf(frame.KindInt)
+			}
+			mustSet(f, append(f.AllRows(), append([]frame.Value(nil), row...)))
+		}
+		res, err := Apply(f, &Spec{Columns: []ColumnRule{{Column: "c", Kind: "notNull"}}}, "n", "r", time.Unix(0, 0).UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, rj := res.Passing.Fields, res.Rejected.Fields
+		if cap(p) > len(p) && &p[:len(p)+1][len(p)] == &rj[len(p)] {
+			t.Fatalf("width %d: the rejected schema's evidence fields sit in the passing schema's spare capacity", width)
+		}
+	}
+}

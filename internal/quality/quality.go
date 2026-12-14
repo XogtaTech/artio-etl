@@ -20,6 +20,7 @@ package quality
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -295,7 +296,9 @@ func Apply(f *frame.Frame, spec *Spec, node, runID string, now time.Time) (*Resu
 		cols = append(cols, rejectedData.Col(c))
 	}
 	cols = append(cols, extra...)
-	rejected := frame.NewFromColumns(append(dataFields, extraFields...), cols)
+	// A schema of its own: appending to dataFields could write the evidence
+	// fields into spare capacity of the slice the passing frame holds.
+	rejected := frame.NewFromColumns(slices.Concat(dataFields, extraFields), cols)
 
 	return &Result{Passing: passing, Rejected: rejected, Violations: violations}, nil
 }
