@@ -13,6 +13,7 @@ import (
 	"github.com/xogtatech/artio-ingest/artio-secrets"
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
+	"github.com/xogtatech/artio-etl/internal/cdcserve"
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/guards"
 	"github.com/xogtatech/artio-etl/internal/runner"
@@ -54,7 +55,7 @@ func runCDC(cmd string, doc *contract.Document, f cdcFlags) {
 	opts := runner.Options{Catalogs: cats, Params: f.params, Ctx: ctx}
 
 	if cmd == "cdc status" {
-		st, err := runner.CDCStatus(ctx, doc, opts)
+		st, err := cdcserve.CDCStatus(ctx, doc, opts)
 		if err != nil {
 			fatalErr(err)
 		}
@@ -81,7 +82,7 @@ func runCDC(cmd string, doc *contract.Document, f cdcFlags) {
 		fatal("USAGE", "--from belongs to replay")
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	err = runner.Serve(ctx, doc, runner.CDCOptions{
+	err = cdcserve.Serve(ctx, doc, cdcserve.CDCOptions{
 		Options:          opts,
 		Batch:            cdc.BatchOptions{MaxRows: f.batchRows, MaxWait: f.batchEvery},
 		QueueDepth:       f.queue,

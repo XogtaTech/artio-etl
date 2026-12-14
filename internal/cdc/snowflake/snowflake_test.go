@@ -13,7 +13,7 @@ import (
 )
 
 // None of these tests reach Snowflake: there was no account to run them
-// against. The live suite is internal/runner/cdc_snowflake_live_test.go and it
+// against. The live suite is internal/cdcserve/cdc_snowflake_live_test.go and it
 // is env-gated.
 
 func ts(s string) time.Time {

@@ -7,7 +7,7 @@
 // The package knows nothing about Iceberg, projections or the runner. A driver
 // turns its database's log into Changes; the engine turns Changes into frames,
 // runs the block's projection over them and commits them with the offset they
-// reach, in one commit (internal/runner/cdc.go, internal/targets/cdcsink.go).
+// reach, in one commit (internal/cdcserve/cdc.go, internal/targets/cdcsink.go).
 //
 // # Ordering guarantee
 //

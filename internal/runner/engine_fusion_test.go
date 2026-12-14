@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/plan"
+
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/sources"
 )
@@ -21,19 +23,19 @@ import (
 // early would change an answer.
 func TestEngineOnlyConjunctsAreRoutedToTheScan(t *testing.T) {
 	d := fnFilterHeavy(100000)
-	pl, err := planRun(d, false)
+	pl, err := plan.Build(d, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Every conjunct of the downstream filter went into the scan, and the
 	// scan evaluates them exactly, so the node is told not to ask them again.
-	if a := pl.scanApplied["df_filtered"]; len(a) != len(d.Pipeline.Joins[0].Filters) || slices.Contains(a, false) {
+	if a := pl.ScanApplied["df_filtered"]; len(a) != len(d.Pipeline.Joins[0].Filters) || slices.Contains(a, false) {
 		t.Errorf("scanApplied[df_filtered] = %v, want every filter marked applied", a)
 	}
-	if got := len(pl.engineOnly["df_events"]); got != 4 {
+	if got := len(pl.EngineOnly["df_events"]); got != 4 {
 		t.Fatalf("engine-only conjuncts routed to the scan = %d, want 4 (RLIKE, CASE, IS DISTINCT FROM, arithmetic)", got)
 	}
-	if got := len(pl.pushed["df_events"]); got != 3 {
+	if got := len(pl.Pushed["df_events"]); got != 3 {
 		t.Fatalf("source-text conjuncts routed = %d, want 3 (the OR of LIKEs, IN, BETWEEN)", got)
 	}
 
@@ -47,20 +49,20 @@ func TestEngineOnlyConjunctsAreRoutedToTheScan(t *testing.T) {
 	} {
 		d := fnFilterHeavy(100000)
 		tc.mutate(&d.Pipeline.Blocks[0])
-		pl, err := planRun(d, false)
+		pl, err := plan.Build(d, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := len(pl.engineOnly["df_events"]); got != 0 {
+		if got := len(pl.EngineOnly["df_events"]); got != 0 {
 			t.Errorf("%s: %d conjuncts were routed to the scan", tc.name, got)
 		}
 	}
 	d = fnFilterHeavy(100000)
 	d.Pipeline.Blocks[0].Quality = gapsQuality().Pipeline.Blocks[0].Quality
-	if pl, err = planRun(d, false); err != nil {
+	if pl, err = plan.Build(d, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(pl.engineOnly["df_events"]); got != 0 {
+	if got := len(pl.EngineOnly["df_events"]); got != 0 {
 		t.Errorf("gate: %d conjuncts were routed to the scan", got)
 	}
 
@@ -70,20 +72,20 @@ func TestEngineOnlyConjunctsAreRoutedToTheScan(t *testing.T) {
 	d.Pipeline.Blocks[0].Columns = append(d.Pipeline.Blocks[0].Columns,
 		contract.Column{Name: "email", Alias: "mail", Type: "string", Keep: true})
 	d.Pipeline.Joins[0].Filters = []string{"CASE WHEN mail IS NULL THEN 0 ELSE 1 END = 1"}
-	if pl, err = planRun(d, false); err != nil {
+	if pl, err = plan.Build(d, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(pl.engineOnly["df_events"]); got != 0 {
+	if got := len(pl.EngineOnly["df_events"]); got != 0 {
 		t.Errorf("aliased column: %d conjuncts were routed to the scan", got)
 	}
 
 	// a conjunct over a computed column cannot be asked of the source
 	d = fnFilterHeavy(100000)
 	d.Pipeline.Joins[0].Filters = []string{"CASE WHEN month > 3 THEN 1 ELSE 0 END = 1", "(amount_cents * qty) % 3 = 0"}
-	if pl, err = planRun(d, false); err != nil {
+	if pl, err = plan.Build(d, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(pl.engineOnly["df_events"]); got != 1 {
+	if got := len(pl.EngineOnly["df_events"]); got != 1 {
 		t.Errorf("engine-only conjuncts routed = %d, want 1 (the one over plain columns)", got)
 	}
 }
@@ -112,9 +114,9 @@ func TestFusedFilterHeavyWritesTheSameRows(t *testing.T) {
 	for _, v := range variants {
 		t.Run(v.name, func(t *testing.T) {
 			read := func(fuse bool) (map[string][]string, int) {
-				prev := fuseEngineFilters
-				fuseEngineFilters = fuse
-				defer func() { fuseEngineFilters = prev }()
+				prev := plan.FuseEngineFilters
+				plan.FuseEngineFilters = fuse
+				defer func() { plan.FuseEngineFilters = prev }()
 				d := fnFilterHeavy(n)
 				if v.filter != nil {
 					d.Pipeline.Joins[0].Filters = v.filter

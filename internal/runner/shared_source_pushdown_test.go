@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/plan"
+
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
@@ -184,11 +186,11 @@ func TestAJoinsPushdownDoesNotPruneASourceAnotherConsumerReads(t *testing.T) {
 			doc := &contract.Document{Version: "1.4", Pipeline: contract.Pipeline{
 				Name: "shared_" + strconv.Itoa(ci), Blocks: ordersCustomers, Joins: c.joins, Targets: c.targets,
 			}}
-			pl, err := planRun(doc, false)
+			pl, err := plan.Build(doc, false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := pl.pushed["orders"]; len(got) > 0 {
+			if got := pl.Pushed["orders"]; len(got) > 0 {
 				t.Errorf("the shared orders read was given %v; it is not one consumer's to prune", got)
 			}
 			out := t.TempDir()
@@ -210,11 +212,11 @@ func TestAJoinsPushdownDoesNotPruneASourceAnotherConsumerReads(t *testing.T) {
 		Name: "sole_reader", Blocks: ordersCustomers, Joins: []contract.Join{inner},
 		Targets: []contract.Target{target("joined", "out.joined")},
 	}}
-	pl, err := planRun(doc, false)
+	pl, err := plan.Build(doc, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !mentions(pl.pushed["orders"], "cust_id IS NOT NULL") {
-		t.Errorf("a sole-reader inner join no longer prunes its input's null keys: %v", pl.pushed["orders"])
+	if !mentions(pl.Pushed["orders"], "cust_id IS NOT NULL") {
+		t.Errorf("a sole-reader inner join no longer prunes its input's null keys: %v", pl.Pushed["orders"])
 	}
 }

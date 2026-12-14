@@ -19,7 +19,7 @@ import (
 
 // Reads the dictionary of a live database through the connector's own
 // queries. It skips unless ARTIO_CDC_ORACLE_DSN is set (see
-// internal/runner/cdc_oracle_live_test.go for the database), and with
+// internal/cdcserve/cdc_oracle_live_test.go for the database), and with
 // ARTIO_CDC_ORACLE_RECORD=<dir> it writes the rows it read to testdata/, which
 // the unit tests in catalog_test.go judge without a database.
 func TestLiveReadCatalogAndRecord(t *testing.T) {

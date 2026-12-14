@@ -1,5 +1,5 @@
 // Command explodeconform runs row-expanding generator cases through the
-// engine's own block executor (runner.ApplyBlock: projection, generator, the
+// engine's own block executor (execute.ApplyBlock: projection, generator, the
 // filters that name a generated column, limit) over small inline datasets and
 // prints the results, so the same cases can be run through Spark and diffed —
 // the generator counterpart of aggconform.
@@ -31,8 +31,8 @@ import (
 
 	"github.com/xogtatech/artio-etl/internal/conform"
 	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/execute"
 	"github.com/xogtatech/artio-etl/internal/frame"
-	"github.com/xogtatech/artio-etl/internal/runner"
 )
 
 type column struct {
@@ -125,7 +125,7 @@ func runCase(c genCase) outcome {
 		block.Columns = append(block.Columns, contract.Column{Name: col.Name, Type: col.Type, Keep: true})
 	}
 
-	whole, err := runner.ApplyBlock(in, block, 0)
+	whole, err := execute.ApplyBlock(in, block, 0)
 	if err != nil {
 		o.Err = err.Error()
 		return o
@@ -134,7 +134,7 @@ func runCase(c genCase) outcome {
 	o.Rows = render(whole)
 	want := fmt.Sprint(o.Rows)
 	for _, n := range []int{1, 2, 3, 7} {
-		cut, err := runner.ApplyBlock(in, block, n)
+		cut, err := execute.ApplyBlock(in, block, n)
 		if err != nil {
 			o.StreamDiffers = fmt.Sprintf("batches of %d failed: %v", n, err)
 			break

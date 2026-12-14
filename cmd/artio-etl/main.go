@@ -21,12 +21,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/cdcserve"
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/guards"
 	"github.com/xogtatech/artio-etl/internal/lineage"
 	"github.com/xogtatech/artio-etl/internal/manifest"
 	"github.com/xogtatech/artio-etl/internal/memory"
 	"github.com/xogtatech/artio-etl/internal/observe"
+	"github.com/xogtatech/artio-etl/internal/plan"
 	"github.com/xogtatech/artio-etl/internal/progress"
 	"github.com/xogtatech/artio-etl/internal/runner"
 	"github.com/xogtatech/artio-etl/internal/sources"
@@ -191,10 +193,10 @@ func main() {
 		// document can parse clean and still declare something this engine
 		// cannot honour. Answering only the first would send an operator to
 		// `run` for the same answer `validate` already had.
-		if err := runner.Check(doc); err != nil {
+		if err := plan.Check(doc); err != nil {
 			fatalErr(err)
 		}
-		if err := runner.CheckCDC(doc); err != nil {
+		if err := cdcserve.CheckCDC(doc); err != nil {
 			fatalErr(err)
 		}
 		fmt.Printf("%s is valid\n", doc.Pipeline.Name)

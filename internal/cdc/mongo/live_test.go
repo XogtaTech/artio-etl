@@ -38,6 +38,7 @@ import (
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
 	mgo "github.com/xogtatech/artio-etl/internal/cdc/mongo"
+	"github.com/xogtatech/artio-etl/internal/cdcserve"
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/runner"
 	"github.com/xogtatech/artio-etl/internal/sources"
@@ -141,12 +142,12 @@ func freeAddr() string {
 	return l.Addr().String()
 }
 
-func (e *live) serve(doc *contract.Document, tune func(*runner.CDCOptions)) *served {
+func (e *live) serve(doc *contract.Document, tune func(*cdcserve.CDCOptions)) *served {
 	e.t.Helper()
 	addr := freeAddr()
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan struct{})
-	opts := runner.CDCOptions{
+	opts := cdcserve.CDCOptions{
 		Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
 		Batch:   cdc.BatchOptions{MaxRows: 10_000, MaxWait: 200 * time.Millisecond},
 		Listen:  addr, Ready: ready,
@@ -155,7 +156,7 @@ func (e *live) serve(doc *contract.Document, tune func(*runner.CDCOptions)) *ser
 		tune(&opts)
 	}
 	s := &served{cancel: cancel, done: make(chan error, 1), addr: addr}
-	go func() { s.done <- runner.Serve(ctx, doc, opts) }()
+	go func() { s.done <- cdcserve.Serve(ctx, doc, opts) }()
 	select {
 	case <-ready:
 	case err := <-s.done:
@@ -177,20 +178,20 @@ func (s *served) stop() error {
 	}
 }
 
-func metricsAt(addr string) (runner.BlockReport, bool) {
+func metricsAt(addr string) (cdcserve.BlockReport, bool) {
 	resp, err := http.Get("http://" + addr + "/metrics")
 	if err != nil {
-		return runner.BlockReport{}, false
+		return cdcserve.BlockReport{}, false
 	}
 	defer resp.Body.Close()
-	var r runner.Report
+	var r cdcserve.Report
 	if json.NewDecoder(resp.Body).Decode(&r) != nil || len(r.Blocks) == 0 {
-		return runner.BlockReport{}, false
+		return cdcserve.BlockReport{}, false
 	}
 	return r.Blocks[0], true
 }
 
-func (s *served) report(t *testing.T) runner.BlockReport {
+func (s *served) report(t *testing.T) cdcserve.BlockReport {
 	t.Helper()
 	r, ok := metricsAt(s.addr)
 	if !ok {
@@ -363,7 +364,7 @@ func TestLiveSnapshotThenStreamHasNoGapAndNoDuplicate(t *testing.T) {
 func TestLiveATransactionLandsAtomicallyInOneBatch(t *testing.T) {
 	e := newLive(t, "tx")
 	e.insert(100)
-	s := e.serve(e.doc(replaceLoad("")), func(o *runner.CDCOptions) {
+	s := e.serve(e.doc(replaceLoad("")), func(o *cdcserve.CDCOptions) {
 		o.Batch = cdc.BatchOptions{MaxRows: 1, MaxWait: 50 * time.Millisecond}
 	})
 	e.waitEqual(30 * time.Second)
@@ -535,7 +536,7 @@ func TestLiveFullDocumentFromTheDocumentReachesTheDriver(t *testing.T) {
 	doc.Pipeline.Blocks[0].Source.FullDocument = "required"
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	err := runner.Serve(ctx, doc, runner.CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
+	err := cdcserve.Serve(ctx, doc, cdcserve.CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrImagesRequired {
 		t.Fatalf("Serve = %v, want the images-required refusal", err)
 	}
@@ -598,7 +599,7 @@ func TestLiveRestartResumesAndStatusReportsTheOffset(t *testing.T) {
 	if err := s.stop(); err != nil {
 		t.Fatal(err)
 	}
-	st, err := runner.CDCStatus(context.Background(), e.doc(replaceLoad("")), runner.Options{Catalogs: e.cats})
+	st, err := cdcserve.CDCStatus(context.Background(), e.doc(replaceLoad("")), runner.Options{Catalogs: e.cats})
 	if err != nil || len(st) != 1 || !strings.HasPrefix(st[0].Offset, "mongodb:") {
 		t.Fatalf("cdc status: %+v %v", st, err)
 	}
@@ -620,7 +621,7 @@ func TestLiveRestartResumesAndStatusReportsTheOffset(t *testing.T) {
 	// A replay from the committed offset re-applies and stops.
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	err = runner.Serve(ctx, e.doc(replaceLoad("")), runner.CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
+	err = cdcserve.Serve(ctx, e.doc(replaceLoad("")), cdcserve.CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
 		From: st[0].Offset, ExitWhenCaughtUp: true, Batch: cdc.BatchOptions{MaxWait: 100 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("replay: %v", err)
@@ -643,7 +644,7 @@ func TestLiveAPositionOlderThanTheOplogIsRefused(t *testing.T) {
 	e.waitEqual(30 * time.Second)
 	eventually(t, 20*time.Second, "idle", func() bool { return s.report(t).CaughtUp })
 	_ = s.stop()
-	st, err := runner.CDCStatus(context.Background(), e.doc(replaceLoad("")), runner.Options{Catalogs: e.cats})
+	st, err := cdcserve.CDCStatus(context.Background(), e.doc(replaceLoad("")), runner.Options{Catalogs: e.cats})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -701,7 +702,7 @@ func TestLiveAPositionOlderThanTheOplogIsRefused(t *testing.T) {
 	// And so does a restart of the engine from the table's own offset.
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	err = runner.Serve(ctx, e.doc(replaceLoad("")), runner.CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
+	err = cdcserve.Serve(ctx, e.doc(replaceLoad("")), cdcserve.CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats}})
 	if cdc.CodeOf(err) != cdc.ErrPositionUnavailable {
 		t.Fatalf("restart: %v", err)
 	}
@@ -801,7 +802,7 @@ func TestLiveKill9ResumesFromTheCommittedOffset(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = cmd.Process.Wait()
-	st, _ := runner.CDCStatus(context.Background(), e.doc(replaceLoad("")), runner.Options{Catalogs: e.cats})
+	st, _ := cdcserve.CDCStatus(context.Background(), e.doc(replaceLoad("")), runner.Options{Catalogs: e.cats})
 	t.Logf("killed -9; the table's offset: %s", st[0].Offset)
 	time.Sleep(2 * time.Second) // writes continue while nothing is running
 

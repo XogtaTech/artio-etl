@@ -3,6 +3,8 @@ package runner
 import (
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
@@ -16,7 +18,7 @@ func TestAStructTransformNamesItsFieldAfterTheOwningColumn(t *testing.T) {
 		{Name: "a", Type: "struct<a bigint>", Alias: "packed", Keep: true,
 			Transform: &contract.Transform{Fn: "struct"}},
 	}}
-	out, err := ApplyBlock(in, b, 0)
+	out, err := execute.ApplyBlock(in, b, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

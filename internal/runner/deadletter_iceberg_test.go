@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/plan"
+
 	icetable "github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 
 	"github.com/xogtatech/artio-etl/internal/contract"
@@ -69,9 +71,9 @@ func checkIcebergDeadLetter(t *testing.T, cats sources.Catalogs, res *Result, wa
 // A dead letter declared format: iceberg is an Iceberg table in its catalog,
 // not a CSV file called part-*.iceberg: the materialised gate.
 func TestMaterialisedGateWritesAnIcebergDeadLetter(t *testing.T) {
-	prev := streamGates
-	streamGates = false
-	defer func() { streamGates = prev }()
+	prev := plan.StreamGates
+	plan.StreamGates = false
+	defer func() { plan.StreamGates = prev }()
 	cats := lakeWithSource(t, 1000) // every fifth email is null: 200 rejected
 	res, err := Run(icebergDeadLetterDoc(), Options{Catalogs: cats, Warehouse: t.TempDir()})
 	if err != nil {
@@ -86,9 +88,9 @@ func TestMaterialisedGateWritesAnIcebergDeadLetter(t *testing.T) {
 // The same declaration on the streaming gate, which feeds the table a batch
 // at a time from its own goroutine.
 func TestStreamingGateWritesAnIcebergDeadLetter(t *testing.T) {
-	prev := streamGates
-	streamGates = true
-	defer func() { streamGates = prev }()
+	prev := plan.StreamGates
+	plan.StreamGates = true
+	defer func() { plan.StreamGates = prev }()
 	cats := lakeWithSource(t, 1000)
 	res, err := Run(icebergDeadLetterDoc(), Options{Catalogs: cats, Warehouse: t.TempDir()})
 	if err != nil {

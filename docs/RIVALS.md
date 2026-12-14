@@ -778,9 +778,9 @@ None was worked around in the shapes except by leaving the expression out;
 
 - `cast(price, 'decimal(12,2)')`, `try_cast(price, 'decimal(12,2)')` and
   `decimal(price, 12, 2)` on a double column panic the planner:
-  `frame: decimal(0,0) is not a type`. `projectedFields` builds the output
+  `frame: decimal(0,0) is not a type`. `execute.ProjectedFields` builds the output
   field from the input column's precision and scale, which a double has none
-  of (`internal/runner/stream.go`, the `KindDecimal` branch).
+  of (`internal/execute/projection.go`, the `KindDecimal` branch).
 - `json_object_keys(payload)` panics: `frame: a list column needs Field.Elem`.
 - `json_tuple(payload, 'k')` with one field fails the write: `WRITE_FAILED:
   cannot write struct type ... with no children field to parquet`.
@@ -914,7 +914,7 @@ for the write to set the pace; on the other six it still does nothing.
 
 **What changed, by area.**
 
-- *Projection* (`internal/transforms/colapply.go`, `internal/runner/parallel.go`).
+- *Projection* (`internal/transforms/colapply.go`, `internal/execute/parallel.go`).
   The column, not the cell, is the unit of evaluation. `EvalColumn` does once
   per call everything that does not depend on the row: the registry lookup,
   the resolution of column arguments, the conversion of literal arguments (a
@@ -937,7 +937,7 @@ for the write to set the pace; on the other six it still does nothing.
   regexp it replaced (`_` is one character, not one byte; the escape may
   precede only `%`, `_` or itself, anything else is an error, as Spark's).
   RLIKE and the other predicates run column-wise.
-- *Window* (`internal/transforms/window_plan.go`, `window_sort.go`). One plan
+- *Window* (`internal/window/plan.go`, `sort.go`). One plan
   per OVER clause: a permutation of the frame's rows grouped by partition and
   ordered inside each, the partition boundaries and the peer-group starts, so
   the sort is paid once however many functions the block declares, and runs of
@@ -1053,7 +1053,7 @@ string was not vectorised.
   for that file alone, in its place in the order. Kill switch:
   `ARTIO_ICEBERG_FASTSCAN=0`.
 - *Window blocks computed once, the rest streamed*
-  (`internal/runner/window_twopass.go`). The window is computed once over the
+  (`internal/execute/window_twopass.go`). The window is computed once over the
   columns it needs, and everything else in the block runs per morsel instead of
   over a whole held frame. When a downstream filter names only window columns
   and the source can replay, a first pass reads just the window's columns,
@@ -2101,7 +2101,7 @@ correctness bug on the way.
 customer by recency and its one reader keeps the first three. When a passthrough reader
 bounds row_number from above (`<=`, `<` or `=` against an integer from 1 to 32) and every
 window of the block is row_number over the same clause, the block is now answered for the
-first k rows of each partition alone (`transforms.ComputeWindowTop`): rows past the bound
+first k rows of each partition alone (`window.ComputeTop`): rows past the bound
 are never numbered, gathered or projected. Both forms of a window block take it, the whole
 frame and the two-pass one, with `preserveOrder` on or off; the reader's other filters are
 applied to the kept rows as before. `ARTIO_WINDOW_TOP=never` answers in full. The answers are

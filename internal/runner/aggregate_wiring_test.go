@@ -5,6 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/plan"
+
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
@@ -12,7 +16,7 @@ import (
 // Every field a document sets on an aggregate must reach the package that
 // executes it. A flag dropped in the copy is a DISTINCT the engine never saw.
 func TestAggregateSpecCarriesEveryDeclaredField(t *testing.T) {
-	got := aggregateSpec(contract.Aggregate{
+	got := execute.AggregateSpec(contract.Aggregate{
 		Column: "amount", Fn: "max_by", Alias: "top",
 		Args:        []contract.Arg{{Kind: "column", Value: "ts"}},
 		Distinct:    true,
@@ -50,7 +54,7 @@ func TestNewAggregatesPlanWithTheirTypes(t *testing.T) {
 		"total": frame.KindInt, "safe_total": frame.KindInt, "uniq": frame.KindInt,
 		"flagged": frame.KindInt, "joined": frame.KindString, "best": frame.KindInt,
 	}
-	for _, f := range p.schema["joined"][1:] {
+	for _, f := range p.Schema["joined"][1:] {
 		if want[f.Name] != f.Kind {
 			t.Errorf("%s is %v, want %v", f.Name, f.Kind, want[f.Name])
 		}
@@ -68,7 +72,7 @@ func TestNewAggregateRefusalsSurfaceAtPlanTime(t *testing.T) {
 			"WITHIN_GROUP_UNSUPPORTED"},
 		{"max_by needs an ordering", contract.Aggregate{Column: "order_id", Fn: "max_by"}, "WRONG_NUM_ARGS"},
 	} {
-		_, err := planRun(doc(func(d *contract.Document) {
+		_, err := plan.Build(doc(func(d *contract.Document) {
 			d.Pipeline.Joins[0].GroupBy = []string{"cust_id"}
 			d.Pipeline.Joins[0].Aggregates = []contract.Aggregate{c.agg}
 		}), false)

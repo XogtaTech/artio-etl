@@ -98,7 +98,7 @@ postgres)
 	docker exec "$name" createdb -U postgres ct
 	export ARTIO_CDC_PG_URL="postgresql://postgres:$pw@127.0.0.1:55433/cdc"
 	export ARTIO_CDC_CT_URL="postgresql://postgres:$pw@127.0.0.1:55433/ct"
-	run ./internal/runner 30m internal/runner/cdc_live_test.go internal/runner/cdc_changetable_live_test.go
+	run ./internal/cdcserve 30m internal/cdcserve/cdc_live_test.go internal/cdcserve/cdc_changetable_live_test.go
 	# Compaction racing the stream is a race in the other sense: a timed
 	# contest between rewrites and commits. Under -race each commit takes
 	# several times as long, the stream never catches up inside the test's
@@ -107,7 +107,7 @@ postgres)
 	# detector covers the same commit path in every other suite here.
 	race_was=$race
 	race=""
-	run ./internal/runner 30m internal/runner/cdc_maintenance_live_test.go
+	run ./internal/cdcserve 30m internal/cdcserve/cdc_maintenance_live_test.go
 	race=$race_was
 	;;
 mysql)
@@ -119,7 +119,7 @@ mysql)
 	# one; ask over TCP, which only the real one listens on.
 	wait_for mysql 180 docker exec "$name" mysql -h127.0.0.1 -uroot -p$pw -e 'SELECT 1' cdc
 	export ARTIO_CDC_MYSQL_URL="mysql://root:$pw@127.0.0.1:3307/cdc"
-	run ./internal/runner 30m internal/runner/cdc_mysql_live_test.go
+	run ./internal/cdcserve 30m internal/cdcserve/cdc_mysql_live_test.go
 	;;
 mongodb)
 	# Change streams need a replica set; one member is enough.
@@ -153,7 +153,7 @@ sqlserver)
 	wait_for "sql server" 240 docker exec "$name" $sqlcmd -Q 'SELECT 1'
 	docker exec "$name" $sqlcmd -Q 'CREATE DATABASE cdcdb'
 	export ARTIO_CDC_MSSQL_URL="sqlserver://sa:$pw@127.0.0.1:51433?database=cdcdb&encrypt=disable"
-	run ./internal/runner 40m internal/runner/cdc_mssql_live_test.go internal/runner/cdc_mssql_more_live_test.go
+	run ./internal/cdcserve 40m internal/cdcserve/cdc_mssql_live_test.go internal/cdcserve/cdc_mssql_more_live_test.go
 	;;
 oracle)
 	# cdc_oracle_live_test.go's header, step for step: archive logging,
@@ -183,7 +183,7 @@ oracle)
 	export ARTIO_CDC_ORACLE_DSN="oracle://c%23%23artiocdc:$pw@127.0.0.1:52176/FREE"
 	export ARTIO_CDC_ORACLE_CONTAINER="$name"
 	run ./internal/cdc/oracle 10m internal/cdc/oracle/live_test.go
-	run ./internal/runner 60m internal/runner/cdc_oracle_live_test.go
+	run ./internal/cdcserve 60m internal/cdcserve/cdc_oracle_live_test.go
 	;;
 clickhouse)
 	docker run -d --name "$name" -p 127.0.0.1:29000:9000 \

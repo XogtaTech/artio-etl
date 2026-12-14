@@ -326,7 +326,7 @@ func kernelArraySort(k *kctx) (*frame.Column, bool, error) {
 		for j := lo; j < hi; j++ {
 			scratch = append(scratch, cell{l.child.Text[j], l.elemNull(j)})
 		}
-		// compareValues: a null sorts after every value, strings by bytes.
+		// CompareValues: a null sorts after every value, strings by bytes.
 		less := func(x, y cell) bool {
 			switch {
 			case x.null:

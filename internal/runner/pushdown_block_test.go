@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xogtatech/artio-etl/internal/plan"
+
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/sources"
 )
@@ -64,11 +66,11 @@ func TestAReadersFilterStaysAboveAWindowAndALimit(t *testing.T) {
 			nil, []string{"cust_id"}},
 	}
 	for _, c := range plans {
-		pl, err := planRun(c.doc, false)
+		pl, err := plan.Build(c.doc, false)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		got := pl.pushed["df_events"]
+		got := pl.Pushed["df_events"]
 		for _, want := range c.pushed {
 			if !mentions(got, want) {
 				t.Errorf("%s: the read takes %v, want it to carry %q", c.name, got, want)
@@ -80,8 +82,8 @@ func TestAReadersFilterStaysAboveAWindowAndALimit(t *testing.T) {
 			}
 		}
 	}
-	if pl, err := planRun(plans[len(plans)-1].doc, false); err != nil || !mentions(pl.pushed["df_customers"], "cust_id > 100") {
-		t.Errorf("the customers read takes %v, want the key's filter (%v)", pl.pushed["df_customers"], err)
+	if pl, err := plan.Build(plans[len(plans)-1].doc, false); err != nil || !mentions(pl.Pushed["df_customers"], "cust_id > 100") {
+		t.Errorf("the customers read takes %v, want the key's filter (%v)", pl.Pushed["df_customers"], err)
 	}
 
 	// And the rows: the filter over the block's answer, not an answer over

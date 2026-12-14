@@ -4,25 +4,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/frame"
 	"github.com/xogtatech/artio-etl/internal/quality"
 	"github.com/xogtatech/artio-etl/internal/targets"
 )
-
-// gateStreams reports whether a block's gate can run as a stage of the stream.
-//
-// Quarantine is the policy whose answer for each row does not depend on the
-// rest: a passing row continues, a failing row is written aside. Under warn
-// and fail every row continues or none does, and which of the two is not known
-// until the last row has been counted, so those hold the frame as before. A
-// rule that needs the whole column (unique) or reports errors by whole-frame
-// row number (a row expression) is left to quality.Apply too.
-// streamGates is the benchmark harness's switch, like streamAggregates.
-var streamGates = true
-
-func gateStreams(spec *quality.Spec) bool {
-	return streamGates && spec != nil && spec.OnFailure == "quarantine" && quality.Streamable(spec)
-}
 
 // gatedStream is a quality gate as a stage of a node's stream.
 //
@@ -34,29 +21,29 @@ func gateStreams(spec *quality.Spec) bool {
 // and appends. The frame is never held. The verdict, the violation report and
 // the dead-letter's manifest entry are settled when the stream ends, because
 // they need the totals.
-func gatedStream(in *node, spec *quality.Spec, name, runID string, started time.Time,
+func gatedStream(in *execute.Node, spec *quality.Spec, name, runID string, started time.Time,
 	opt targets.Options, ro Options, res *Result, dryRun bool,
-) (*node, error) {
-	gate, err := quality.NewGate(in.fields, spec, name, runID, started)
+) (*execute.Node, error) {
+	gate, err := quality.NewGate(in.Fields, spec, name, runID, started)
 	if err != nil {
-		return nil, &gateFailure{"QUALITY_FAILED", err}
+		return nil, &execute.CodedError{Code: "QUALITY_FAILED", Err: err}
 	}
-	src, err := in.take()
+	src, err := in.Take()
 	if err != nil {
 		return nil, err
 	}
 	dlw := newDeadLetterWriter(spec.DeadLetter, opt, ro)
-	dlFields := quality.EvidenceFields(in.fields)
+	dlFields := quality.EvidenceFields(in.Fields)
 
 	type split struct{ pass, rejected *frame.Frame }
-	return streaming(in.fields, func(yield func(*frame.Frame, error) bool) {
+	return execute.Streaming(in.Fields, func(yield func(*frame.Frame, error) bool) {
 		var dead *deadLetter
 		defer func() {
 			if dead != nil {
 				dead.finish() // an early exit still closes the file
 			}
 		}()
-		staged := parallelMapOf(src, projectWorkers(), func(f *frame.Frame) (split, error) {
+		staged := execute.ParallelMapOf(src, execute.ProjectWorkers(), func(f *frame.Frame) (split, error) {
 			p, r := gate.Split(f)
 			return split{p, r}, nil
 		})
@@ -89,7 +76,7 @@ func gatedStream(in *node, spec *quality.Spec, name, runID string, started time.
 			res.settle = append(res.settle, func() error {
 				w, err := d.wait()
 				if err != nil {
-					return &gateFailure{"WRITE_FAILED", err}
+					return &execute.CodedError{Code: "WRITE_FAILED", Err: err}
 				}
 				res.DeadLetter = append(res.DeadLetter, *w)
 				return nil

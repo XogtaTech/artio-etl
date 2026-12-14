@@ -8,6 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/plan"
+
+	"github.com/xogtatech/artio-etl/internal/execute"
+
 	"github.com/xogtatech/artio-etl/internal/aggregate"
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
@@ -18,10 +22,10 @@ import (
 // session.
 func init() {
 	if os.Getenv("ARTIO_NO_STREAM_AGG") != "" {
-		streamAggregates = false
+		execute.StreamAggregates = false
 	}
 	if os.Getenv("ARTIO_NO_STREAM_GATE") != "" {
-		streamGates = false
+		plan.StreamGates = false
 	}
 }
 
@@ -66,7 +70,7 @@ func TestStreamAggregateFallsBackMidStream(t *testing.T) {
 		}
 		j := contract.Join{Name: "g", Filters: []string{"v >= 3"}, GroupBy: []string{"k"},
 			Aggregates: []contract.Aggregate{{Column: "v", Fn: "sum", Alias: "s"}, {Column: "v", Fn: "count", Alias: "n"}}}
-		gotStream, _, code, err := streamAggregate(stream, fields, j)
+		gotStream, _, code, err := execute.StreamAggregate(stream, fields, j)
 		if err != nil {
 			t.Fatalf("%s: %s %v", kind, code, err)
 		}
@@ -75,10 +79,10 @@ func TestStreamAggregateFallsBackMidStream(t *testing.T) {
 			t.Fatalf("%s: %v", kind, err)
 		}
 		all, _ := frame.Collect(stream)
-		keep, _ := filterFunc(fields, j.Filters)
+		keep, _ := execute.FilterFunc(fields, j.Filters)
 		kept, _ := keep(all)
 		want, err := aggregate.ApplyWith(kept, j.GroupBy, []aggregate.Spec{
-			aggregateSpec(j.Aggregates[0]), aggregateSpec(j.Aggregates[1])}, 0)
+			execute.AggregateSpec(j.Aggregates[0]), execute.AggregateSpec(j.Aggregates[1])}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +134,7 @@ func TestStreamAggregateRefusalPastFallbackFails(t *testing.T) {
 	}
 	j := contract.Join{Name: "g", GroupBy: []string{"k"},
 		Aggregates: []contract.Aggregate{{Column: "v", Fn: "sum", Alias: "s"}}}
-	_, _, code, err := streamAggregate(stream, fields, j)
+	_, _, code, err := execute.StreamAggregate(stream, fields, j)
 	if err == nil || code != "AGGREGATE_FAILED" || !errors.Is(err, aggregate.ErrNotStreamable) {
 		t.Fatalf("want a typed AGGREGATE_FAILED wrapping ErrNotStreamable, got %q %v", code, err)
 	}

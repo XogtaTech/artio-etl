@@ -2,9 +2,10 @@ package transforms
 
 import (
 	"fmt"
-	"github.com/xogtatech/artio-etl/internal/decimal"
 	"os"
 	"sync/atomic"
+
+	"github.com/xogtatech/artio-etl/internal/decimal"
 
 	"github.com/xogtatech/artio-etl/internal/frame"
 )
