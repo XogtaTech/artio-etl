@@ -1,6 +1,10 @@
 package predicate
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/xogtatech/artio-etl/internal/frame"
+)
 
 // The masks a selection builds (a three-valued answer per row for every
 // condition, and the live set the costly conditions read) are as long as the
@@ -9,7 +13,9 @@ import "sync"
 // were tight (a large allocation is zeroed by the runtime, swept by the
 // collector, and returned to the OS by the scavenger, to be faulted in again
 // for the next batch). They are pooled instead, and cleared on the way out,
-// which the leaves rely on: a cell they skip reads as false.
+// which the leaves rely on: a cell they skip reads as false. A mask is put
+// back only by the selection that took it, once its answer has been read;
+// an ownership-check build poisons it there instead (frame.ReleaseScratch).
 
 var (
 	truthPool sync.Pool // *[]truth
@@ -28,7 +34,7 @@ func getMask(n int) []truth {
 }
 
 func putMask(m []truth) {
-	if cap(m) >= 4096 {
+	if cap(m) >= 4096 && frame.ReleaseScratch(m) {
 		truthPool.Put(&m)
 	}
 }
@@ -45,7 +51,7 @@ func getLive(n int) []bool {
 }
 
 func putLive(l []bool) {
-	if cap(l) >= 4096 {
+	if cap(l) >= 4096 && frame.ReleaseScratchBools(l) {
 		livePool.Put(&l)
 	}
 }

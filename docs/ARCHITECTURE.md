@@ -59,6 +59,43 @@ These do not import the engine stack. Each is usable, and tested, on its own.
 every package's imports from source and fails on an edge that points up. When a
 package is added to the stack, add it to the list in that test and here.
 
+## Frame ownership
+
+A frame is built by one owner and then handed on, and once handed on it is
+frozen: nobody, neither the stage that built it nor a stage that received it,
+changes its rows, its columns or its schema, and no buffer it refers to is ever
+recycled. A stage that wants something different builds a new frame; views make
+that cheap.
+
+"Handed on" is yielded from a stream, sent on a channel, returned from a node,
+kept by a stage that retains rows (a join's build side, the aggregate recorder,
+a window buffer, a dead letter, a target's open row group), or wrapped by
+another frame (`View`, `Slice`, `Clone`, `NewFromColumns`, the text cells of a
+`Gather`). Before that the builder may append; after it, the frame is read-only
+for everyone. The garbage collector, not a stage, decides when a batch's
+storage is dead.
+
+That is the only rule that is safe, because storage is shared on purpose:
+projections and slices alias columns, a string cell points into its reader's
+batch buffer, a nested `Value` is a view of its column, the Iceberg writer hands
+a batch's storage to Arrow without a copy, and the window plan cache is keyed by
+frame identity.
+
+What may be pooled is scratch that never becomes part of a frame: a decoder's
+level and value buffers, a selection's masks, an aggregate morsel's hashes and
+permutation. Each pool takes a buffer back only from its last reader.
+
+The full statement, with the reasons, is at the top of
+`internal/frame/ownership.go`. A build with `-tags artio_ownercheck` enforces
+it: a frame handed on is fingerprinted and its columns marked frozen, an append
+to it panics, `runner.Run` and each CDC apply re-check every frozen frame still
+alive and panic on a change, and the scratch pools poison what they are given
+back instead of reusing it. Without the tag the checks compile away.
+
+```
+go test -tags artio_ownercheck ./...
+```
+
 ## Where a change goes
 
 - A new scalar function: `transforms`. A new window function: its name and

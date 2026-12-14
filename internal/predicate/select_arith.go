@@ -45,7 +45,7 @@ func getInts(n int) []int64 {
 }
 
 func putInts(b []int64) {
-	if cap(b) >= 4096 {
+	if cap(b) >= 4096 && frame.ReleaseScratch(b) {
 		intPool.Put(&b)
 	}
 }

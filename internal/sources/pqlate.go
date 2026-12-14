@@ -165,6 +165,20 @@ type lateScratch struct {
 
 var lateScratchPool = sync.Pool{New: func() any { return &lateScratch{} }}
 
+// release gives the scratch back, or in an ownership-check build poisons it
+// (frame.ReleaseScratch) and lets it go: a column that still pointed into
+// full.buf (compact copies, so none does) would read 0xA5 bytes.
+func (sc *lateScratch) release() {
+	keep := frame.ReleaseScratch(sc.defs[:cap(sc.defs)])
+	keep = frame.ReleaseScratchRefs(sc.bvals[:cap(sc.bvals)]) && keep
+	keep = frame.ReleaseScratch(sc.full.fixed[:cap(sc.full.fixed)]) && keep
+	keep = frame.ReleaseScratch(sc.full.buf[:cap(sc.full.buf)]) && keep
+	keep = frame.ReleaseScratch(sc.full.offs[:cap(sc.full.offs)]) && keep
+	if keep {
+		lateScratchPool.Put(sc)
+	}
+}
+
 func openLate(rgr *file.RowGroupReader, pages func(leaf int) []int64, lc lateColumn) (*lateReader, error) {
 	cc, err := rgr.Column(lc.leaf)
 	if err != nil {
@@ -237,7 +251,7 @@ func (l *lateReader) read(sel []int32, start int64, n int, field frame.Field) (*
 	defer func() {
 		sc := l.lateScratch
 		l.lateScratch = nil
-		lateScratchPool.Put(sc)
+		sc.release()
 	}()
 	runs := 1
 	for i := 1; i < len(sel); i++ {

@@ -623,9 +623,15 @@ func (cb *cdcBlock) apply(ctx context.Context, b cdc.ChangeBatch) error {
 	if err != nil {
 		return fmt.Errorf("PROJECTION_FAILED: %w", err)
 	}
-	res, err := cb.sink.Apply(ctx, out, col.Truncated, b.End)
+	res, err := cb.sink.Apply(ctx, frame.Freeze(out), col.Truncated, b.End)
 	if err != nil {
 		return err
+	}
+	if frame.OwnerCheck {
+		// An ownership-check build (internal/frame/ownership.go).
+		if verr := frame.VerifyFrozen(); verr != nil {
+			panic(verr)
+		}
 	}
 	cb.committed = b.End
 	if err := cb.conn.Ack(ctx, b.End); err != nil {

@@ -83,6 +83,14 @@ if [ "${ARTIO_CHECK_SHORT:-0}" = 1 ]; then
 fi
 go test ./... -race -count=1 -timeout=900s $short
 
+echo "== ownership check"
+# The same tests in the build that enforces frame ownership
+# (internal/frame/ownership.go): a frame handed on is frozen and fingerprinted,
+# an append to it panics, every run re-checks the frozen frames it left alive,
+# and the scratch pools poison what they are given back instead of reusing it.
+# Without -race: the detector already ran above, over the build that reuses.
+go test ./... -tags artio_ownercheck -count=1 -timeout=900s $short
+
 echo "== performance floors"
 # Run verbosely and without -race, for two different reasons. Verbosely because
 # the ratios are the record: the floors catch a change of shape and not a

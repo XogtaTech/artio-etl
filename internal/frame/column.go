@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/xogtatech/artio-etl/internal/decimal"
@@ -82,6 +83,8 @@ type Column struct {
 	// The declared child fields of a struct or map column, so field lookup
 	// by name survives without consulting the frame's schema.
 	sfields []Field
+	// frozen is set by Freeze in an ownership-check build (ownership.go).
+	frozen atomic.Bool
 }
 
 // NewColumn builds an empty column of the given kind, with room for capacity
@@ -150,6 +153,7 @@ func NewColumnFor(f Field, capacity int) *Column {
 // AppendMap appends one dictionary cell from parallel key and value slices;
 // nil keys appends a null cell.
 func (c *Column) AppendMap(keys, vals []Value) {
+	c.mutating()
 	c.markNull(c.n)
 	if keys != nil {
 		c.nulls[c.n>>6] &^= 1 << uint(c.n&63)
@@ -168,6 +172,7 @@ func (c *Column) StructFields() []Field { return c.sfields }
 // AppendStruct appends one record cell; values map positionally onto the
 // declared children.
 func (c *Column) AppendStruct(vals []Value) error {
+	c.mutating()
 	if len(vals) != len(c.children) {
 		return fmt.Errorf("frame: struct has %d fields, got %d values",
 			len(c.children), len(vals))
@@ -186,6 +191,7 @@ func (c *Column) AppendStruct(vals []Value) error {
 // AppendList appends one list cell holding the given elements. A nil or
 // Null-valued slice appends a null cell.
 func (c *Column) AppendList(vals []Value) {
+	c.mutating()
 	c.markNull(c.n)
 	if vals != nil {
 		c.nulls[c.n>>6] &^= 1 << uint(c.n&63)
@@ -336,6 +342,7 @@ func (c *Column) widenTo(k Kind) {
 // only the bitmap really records it; the payload slice grows to keep indexes
 // aligned.
 func (c *Column) AppendNull() {
+	c.mutating()
 	c.widenTo(c.kind)
 	c.markNull(c.n)
 	// A container column keeps more than a bitmap bit per cell: offsets for a
@@ -371,6 +378,7 @@ func (c *Column) AppendNull() {
 // Append adds a value. A null keeps the column's kind rather than the value's,
 // so an all-null column still has a type to write out.
 func (c *Column) Append(v Value) {
+	c.mutating()
 	if v.Null {
 		c.AppendNull()
 		return
@@ -472,6 +480,7 @@ func (c *Column) Wide() bool { return c.hi != nil }
 // slice, and a file that differs run to run in bytes nobody reads is a
 // difference somebody eventually has to explain.
 func (c *Column) AppendFixed(vals []int64, null func(i int) bool) {
+	c.mutating()
 	c.widenTo(c.kind)
 	c.ensureFixed()
 	start := c.n
@@ -490,6 +499,7 @@ func (c *Column) AppendFixed(vals []int64, null func(i int) bool) {
 
 // AppendText appends a run of cells to a string column, null where null says so.
 func (c *Column) AppendText(vals []string, null func(i int) bool) {
+	c.mutating()
 	c.widenTo(c.kind)
 	c.ensureText()
 	start := c.n
@@ -579,6 +589,7 @@ func (c *Column) fixedAt(i int) int64 {
 // This is the path a join's output takes, so it is the one that decides whether
 // projecting a row costs an allocation per cell. It does not.
 func (c *Column) AppendFrom(src *Column, i int) {
+	c.mutating()
 	if src.IsNull(i) {
 		c.AppendNull()
 		return

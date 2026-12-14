@@ -28,6 +28,7 @@ import (
 	"iter"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -745,6 +746,8 @@ type Frame struct {
 	// authority, so a half-appended row shows up as columns of unequal length
 	// rather than as a row count that quietly disagrees with them.
 	n int
+	// frozen is set by Freeze in an ownership-check build (ownership.go).
+	frozen atomic.Bool
 }
 
 // New builds an empty frame with the given schema.
@@ -854,6 +857,7 @@ func (f *Frame) AllRows() [][]Value {
 // Append adds a row, checking arity so a malformed operator fails here rather
 // than at write time.
 func (f *Frame) Append(row []Value) error {
+	f.mutating()
 	if len(row) != len(f.Fields) {
 		return fmt.Errorf("row has %d values, schema has %d columns", len(row), len(f.Fields))
 	}
@@ -868,6 +872,7 @@ func (f *Frame) Append(row []Value) error {
 
 // SetRows replaces the frame's contents with the given rows.
 func (f *Frame) SetRows(rows [][]Value) error {
+	f.mutating()
 	f.cols = make([]*Column, len(f.Fields))
 	for i, fl := range f.Fields {
 		// NewColumnFor, not NewColumn: the second takes a Kind and loses the

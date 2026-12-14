@@ -135,6 +135,7 @@ func mergeWorkers(requested, ceiling int, budget memory.Budget, partBytes int64)
 // streams through the partitioned merge above; any other mode collects the
 // stream and takes the frame path.
 func WriteIcebergStream(ctx context.Context, cat icecatalog.Catalog, t contract.Target, batches frame.Stream, fields []frame.Field, params map[string]string, budget memory.Budget, mergeWorkers, writers int) (*IcebergWrite, error) {
+	batches = handedOn(batches)
 	ident := identifier(t.Table)
 	if len(ident) < 2 {
 		return nil, fmt.Errorf("INVALID_TARGET: iceberg table %q must be namespace.table", t.Table)
@@ -913,4 +914,24 @@ func supersedeBytes(f *frame.Frame) int64 {
 	}
 
 	return f.Bytes()
+}
+
+// handedOn freezes each batch of s as the target receives it: the writers wrap
+// a batch's storage for Arrow without copying it (wrap.go), so a batch must not
+// change once it is here. A no-op stream wrapper unless the binary was built
+// with -tags artio_ownercheck (internal/frame/ownership.go).
+func handedOn(s frame.Stream) frame.Stream {
+	if !frame.OwnerCheck {
+		return s
+	}
+	return func(yield func(*frame.Frame, error) bool) {
+		for b, err := range s {
+			if err == nil {
+				frame.Freeze(b)
+			}
+			if !yield(b, err) {
+				return
+			}
+		}
+	}
 }

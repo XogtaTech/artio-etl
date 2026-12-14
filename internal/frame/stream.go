@@ -88,9 +88,12 @@ func Collect(s Stream) (*Frame, error) {
 // CollectOwned is Collect for a stream whose batches nothing else holds: a
 // batch's column is let go as soon as it is copied, so the peak is the
 // batches plus one column of the result rather than the batches plus the
-// whole result (at 50M narrow rows, two gigabytes held for nothing). A
-// caller that keeps a batch elsewhere (the aggregate's recorder does, for
-// its frame-path fallback) must use Collect.
+// whole result (at 50M narrow rows, two gigabytes held for nothing).
+//
+// It lets go of its own references only. It used to nil the columns of the
+// frames it was handed, which emptied any batch somebody else still held (a
+// materialised node's frame, the aggregate recorder's batches); a batch held
+// elsewhere is now simply not freed early, and it is never changed.
 func CollectOwned(s Stream) (*Frame, error) {
 	return collect(s, true)
 }
@@ -105,6 +108,14 @@ func collect(s Stream, release bool) (*Frame, error) {
 	for batch, err := range s {
 		if err != nil {
 			return nil, err
+		}
+		if release {
+			// Let go of this collector's own references, never the sender's:
+			// a frame received is read-only (ownership.go), and the producer,
+			// a materialised node or a recorder may still be reading the one
+			// it handed on. When nothing else holds the batch, dropping the
+			// copy's column is what lets the storage go.
+			batch = &Frame{Fields: batch.Fields, cols: append([]*Column(nil), batch.cols...), n: batch.n}
 		}
 		batches = append(batches, batch)
 		total += batch.NumRows()

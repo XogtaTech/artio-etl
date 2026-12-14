@@ -53,3 +53,46 @@ func TestCollectParallelFillMatchesAppend(t *testing.T) {
 		}
 	}
 }
+
+// CollectOwned may let go of what it copied, but only its own references. It
+// used to nil the columns of the frames it was handed, so a batch that its
+// producer, a materialised node or the aggregate recorder still held came back
+// empty: here the two frames a materialised source would hand on again.
+func TestCollectOwnedLeavesTheBatchesItWasHandedIntact(t *testing.T) {
+	fields := []Field{{Name: "i", Kind: KindInt}, {Name: "s", Kind: KindString}}
+	held := []*Frame{New(fields), New(fields)}
+	for b, f := range held {
+		for r := 0; r < 70_000; r++ { // past the parallel-fill threshold
+			if err := f.Append([]Value{Int(int64(b*100_000 + r)), Str("v")}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	want := [][]Value{held[0].Row(69_999), held[1].Row(0)}
+	out, err := CollectOwned(func(yield func(*Frame, error) bool) {
+		for _, f := range held {
+			if !yield(f, nil) {
+				return
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.NumRows() != 140_000 {
+		t.Fatalf("collected %d rows", out.NumRows())
+	}
+	for b, f := range held {
+		for c := 0; c < f.NumCols(); c++ {
+			if f.Col(c) == nil {
+				t.Fatalf("batch %d lost column %d to CollectOwned", b, c)
+			}
+		}
+		if f.NumRows() != 70_000 {
+			t.Fatalf("batch %d holds %d rows after CollectOwned", b, f.NumRows())
+		}
+	}
+	if got := []([]Value){held[0].Row(69_999), held[1].Row(0)}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("batches changed: %v, want %v", got, want)
+	}
+}

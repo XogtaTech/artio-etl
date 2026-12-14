@@ -12,6 +12,7 @@ import (
 // lets a spilled batch or a streamed one join a buffer without a call per
 // cell. Anything else takes the cell-at-a-time path.
 func (f *Frame) AppendFrame(src *Frame) {
+	f.mutating()
 	for c, col := range f.cols {
 		col.AppendColumn(src.cols[c])
 	}
@@ -22,6 +23,7 @@ func (f *Frame) AppendFrame(src *Frame) {
 
 // AppendColumn appends every cell of src to c.
 func (c *Column) AppendColumn(src *Column) {
+	c.mutating()
 	n := src.n
 	if n == 0 {
 		return
@@ -170,6 +172,7 @@ func UnpackFloat(p int64) float64 { return math.Float64frombits(uint64(p)) }
 // untouched, for anything but an empty, uniform, flat column whose sources are
 // the same.
 func (c *Column) bulkFill(srcs []*Column, total, workers int, spread func(n int, fn func(i int))) bool {
+	c.mutating()
 	if c.n != 0 || c.kinds != nil || c.children != nil || c.child != nil || len(c.nulls) != 0 {
 		return false
 	}

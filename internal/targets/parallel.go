@@ -125,6 +125,8 @@ func WriteStreamParallel(
 			fail(err)
 			break
 		}
+		// The writers wrap a batch's storage for Arrow without copying it.
+		frame.Freeze(batch)
 		n := gate.batchBytes(batch)
 		if err := gate.acquire(n); err != nil {
 			fail(err)

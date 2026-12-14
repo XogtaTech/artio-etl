@@ -700,6 +700,8 @@ func landStream(w *Writer, s frame.Stream) (*Written, error) {
 			w.Close()
 			return nil, err
 		}
+		// The writer wraps a batch's storage for Arrow without copying it.
+		frame.Freeze(batch)
 		if err := w.Write(batch); err != nil {
 			w.Close()
 			return nil, err

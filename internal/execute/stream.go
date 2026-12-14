@@ -29,6 +29,7 @@ type Node struct {
 }
 
 func Materialised(f *frame.Frame) *Node {
+	frame.Freeze(f)
 	return &Node{Fields: f.Fields, frame: f, Rows: f.NumRows()}
 }
 
@@ -68,6 +69,7 @@ func Streaming(fields []frame.Field, s frame.Stream) *Node {
 				yield(nil, err)
 				return
 			}
+			frame.Freeze(batch)
 			n.Rows += batch.NumRows()
 			if n.observe != nil {
 				n.observe(batch.NumRows(), batch.Bytes())
@@ -115,7 +117,7 @@ func (n *Node) Collect() (*frame.Frame, error) {
 		// An empty stream is still a result with a schema.
 		f = frame.New(n.Fields)
 	}
-	n.frame = f
+	n.frame = frame.Freeze(f)
 	return f, nil
 }
 

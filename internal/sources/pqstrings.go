@@ -28,6 +28,8 @@ import (
 
 	"github.com/apache/arrow-go/v18/parquet"
 	"github.com/apache/arrow-go/v18/parquet/file"
+
+	"github.com/xogtatech/artio-etl/internal/frame"
 )
 
 // strBatch is one decoded batch of a string column: n cells, views of a buffer
@@ -63,10 +65,23 @@ func (b strBatch) rows() int {
 
 var strScratch = sync.Pool{New: func() any { return &strScratchBufs{} }}
 
+// strScratchBufs is a string decode's scratch. Nothing of it reaches a batch:
+// the cells are cut from a buffer allocated per batch (readStringBatch).
 type strScratchBufs struct {
 	vals []parquet.ByteArray
 	defs []int16
 	offs []int
+}
+
+// release gives the scratch back, or in an ownership-check build poisons it
+// (frame.ReleaseScratch) and lets it go.
+func (sc *strScratchBufs) release() {
+	keep := frame.ReleaseScratchRefs(sc.vals[:cap(sc.vals)])
+	keep = frame.ReleaseScratch(sc.defs[:cap(sc.defs)]) && keep
+	keep = frame.ReleaseScratch(sc.offs[:cap(sc.offs)]) && keep
+	if keep {
+		strScratch.Put(sc)
+	}
 }
 
 // flatStringChunk reports whether a leaf can be read by streamStrings.
@@ -124,7 +139,7 @@ func decodeStrings(cc file.ColumnChunkReader, leaf, hint int, segs []rowRange, s
 	}
 	maxDef := cc.Descriptor().MaxDefinitionLevel()
 	sc := strScratch.Get().(*strScratchBufs)
-	defer strScratch.Put(sc)
+	defer sc.release()
 	pos := int64(0)
 	for _, sg := range segs {
 		if sg.start != pos {

@@ -116,7 +116,7 @@ func startDeadLetter(fields []frame.Field, w deadLetterWriter) *deadLetter {
 	return d
 }
 
-func (d *deadLetter) send(f *frame.Frame) { d.ch <- f }
+func (d *deadLetter) send(f *frame.Frame) { d.ch <- frame.Freeze(f) }
 
 // end tells the writer no more rows are coming; it goes on closing the file in
 // its own goroutine.
