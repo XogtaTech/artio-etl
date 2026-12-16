@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The editor's development server proxies `/v1` to `ARTIO_ETL_API` when it
+  is set (default `http://127.0.0.1:8000`), so the API can run on another
+  port, as the platform demo does when 8000 is taken.
+
 ## v1.4.0
 
 ### Upgrade notes
