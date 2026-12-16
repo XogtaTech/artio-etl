@@ -21,7 +21,8 @@ export default defineConfig({
     proxy: {
       // The control-plane API (services/api) serves /v1; proxying keeps the
       // browser same-origin, so no CORS configuration is needed in development.
-      '/v1': { target: 'http://127.0.0.1:8000', changeOrigin: true },
+      // ARTIO_ETL_API moves it, as the platform demo does when 8000 is taken.
+      '/v1': { target: process.env.ARTIO_ETL_API ?? 'http://127.0.0.1:8000', changeOrigin: true },
     },
   },
 })
