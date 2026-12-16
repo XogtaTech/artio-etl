@@ -307,9 +307,27 @@ func fileLocation(conn contract.Connection, rel string) (string, error) {
 		if err != nil || u.Scheme != "file" {
 			return "", fmt.Errorf("CONNECTION_UNAVAILABLE: this engine reads ebcdic files from a local directory (a file:// url or a path), not %q", strings.SplitN(base, "://", 2)[0]+"://")
 		}
-		base = u.Path
+		base = fileURLPath(u, runtime.GOOS)
 	}
 	return filepath.Join(filepath.FromSlash(base), filepath.FromSlash(rel)), nil
+}
+
+// fileURLPath is the local path a file URL names. On Windows the URL of
+// C:\data is file:///C:/data, whose path is /C:/data: the leading slash goes,
+// or the path joins to \C:\data, which Windows refuses. A host other than
+// localhost is a UNC share there (file://server/share is \\server\share).
+func fileURLPath(u *url.URL, goos string) string {
+	p := u.Path
+	if goos != "windows" {
+		return p
+	}
+	if h := u.Host; h != "" && !strings.EqualFold(h, "localhost") {
+		return `\\` + h + strings.ReplaceAll(p, "/", `\`)
+	}
+	if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+		p = p[1:]
+	}
+	return p
 }
 
 // findLayout resolves a layout ref, a repo path, to a file: under the
