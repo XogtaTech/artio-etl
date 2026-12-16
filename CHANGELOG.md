@@ -1,12 +1,19 @@
 # Changelog
 
-## Unreleased
+## v1.4.1
 
 ### Changed
 
 - The editor's development server proxies `/v1` to `ARTIO_ETL_API` when it
   is set (default `http://127.0.0.1:8000`), so the API can run on another
   port, as the platform demo does when 8000 is taken.
+
+### Fixed
+
+- EBCDIC file sources on Windows: a `file:///C:/...` connection URL was
+  joined as `\C:\...`, which Windows refuses, so no EBCDIC file could be
+  read there. The slash before a drive letter is dropped, and a host other
+  than `localhost` is read as a UNC share.
 
 ## v1.4.0
 
