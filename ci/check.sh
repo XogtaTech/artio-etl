@@ -72,16 +72,27 @@ go run ./cmd/supported -o - | diff -u docs/SUPPORTED.md - || {
 }
 
 echo "== test"
-# ARTIO_CHECK_SHORT=1 adds -short, which skips the scale tests that ask for
-# it. CI sets it: one of them, a million groups of extended aggregates in
-# internal/aggregate, peaks at 15 GB even without -race and 14 GB with it, and
-# a hosted runner has 16 in all. Unset, as on a workstation, everything runs.
+# ARTIO_CHECK_SHORT=1 adds -short to this -race pass. CI sets it: under the
+# race detector one test, a million groups of extended aggregates in
+# internal/aggregate, peaks at 5 GB resident and an 11 GB footprint, too close
+# to a hosted runner's 16. The scale tests -short skips run in the next step
+# instead, without -race. Unset, as on a workstation, everything runs here.
 short=""
 if [ "${ARTIO_CHECK_SHORT:-0}" = 1 ]; then
 	short="-short"
-	echo "(-short: the scale tests that skip under it are not run here)"
+	echo "(-short: the scale tests run in the next step, without -race)"
 fi
 go test ./... -race -count=1 -timeout=900s $short
+
+if [ -n "$short" ]; then
+	echo "== scale tests (without -race)"
+	# What -short skipped above, apart from the join linearity tests, which the
+	# performance floors below run. Every answer is still checked: the million
+	# groups against the row path one aggregate at a time (peak 3 GB), the
+	# window functions against the reference at 40,000 rows.
+	go test ./internal/aggregate/ ./internal/window/ -count=1 -timeout=900s \
+		-run '^(TestExtendedAggregatesAtAMillionGroups|TestVectorisedWindowMatchesReference)$'
+fi
 
 echo "== performance floors"
 # Run verbosely and without -race, for two different reasons. Verbosely because
@@ -169,10 +180,11 @@ cat <<'GAPS'
     what it already found; new inputs need `go test -run xxx -fuzz Fuzz...`
     and time.
   - Throughput. Nothing here fails when the engine gets slower.
-  - With ARTIO_CHECK_SHORT=1 (CI does), the scale tests that skip under
-    -short: a million groups of extended aggregates, the join linearity
-    tests under -race (the floors above still run them without it). They
-    need more memory than a hosted runner has; run the gate without it.
+  - With ARTIO_CHECK_SHORT=1 (CI does), the race detector over the scale
+    tests: a million groups of extended aggregates, the window functions at
+    40,000 rows and the join linearity tests. Each still runs, without
+    -race, in the scale-test and performance-floor steps; run the gate
+    without ARTIO_CHECK_SHORT for all of them under -race.
   - The UI end to end. vitest covers the components; the Playwright pass over
     a real run is manual.
 GAPS

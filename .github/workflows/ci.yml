@@ -74,12 +74,12 @@ jobs:
       - name: UI dependencies
         run: npm ci --prefix ui
 
-      # The runner has 16 GB and was lost mid-test four times. Measured: one
-      # test (a million groups of extended aggregates) peaks at 14 GB under
-      # -race and 15 without, so it cannot run here at all, and the next
-      # heaviest packages need 8 GB each under -race. So -short, which skips
-      # that scale test (check.sh lists it as not covered), and one test
-      # package at a time.
+      # The runner has 16 GB and was lost mid-test four times. Under -race the
+      # heaviest test packages need up to 8 GB each, and one test (a million
+      # groups of extended aggregates) peaks at 5 GB resident and an 11 GB
+      # footprint, too close to the runner's limit. So -short for the -race
+      # pass, one test package at a time; check.sh then runs the scale tests
+      # that -short skipped without -race, where that one peaks at 3 GB.
       - name: ci/check.sh
         env:
           GOFLAGS: -p=1
