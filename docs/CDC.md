@@ -13,9 +13,9 @@ else wrote). This page says what each guarantees, how to set each up, and, in
 the [verification matrix](#verification-matrix), which claims have been run
 against a real server and which have not.
 
-**Three drivers have never been run against a live system of their own kind.**
-`snowflake`: there was no account. `databricks`: there was no
-workspace access. `changetable`: it is proved on Postgres 16, with triggers
+**Three drivers have not been run against a live system of their own kind.**
+`snowflake` and `databricks`: their live suites are written and have not
+been run. `changetable`: it is proved on Postgres 16, with triggers
 filling the change tables in the layouts it reads, but DB2 and Teradata
 themselves were not run (no arm64 images), so the `db2-sqlrep` preset is
 checked against a hand-written fixture and not against ASN Capture. For
@@ -1077,8 +1077,7 @@ asncap capture_server=sample capture_schema=ASN
 
 ### Snowflake
 
-**Never run against a live account.** There was no Snowflake account when this
-driver was written. It has unit tests over a fake `database/sql` driver
+**Not yet run against a live account.** It has unit tests over a fake `database/sql` driver
 (CHANGES row pairing, offsets, retention, the refusals, type mapping, and the
 exact SQL text of every statement) and a live suite
 (`internal/cdcserve/cdc_snowflake_live_test.go`, gated on
@@ -1227,9 +1226,9 @@ reconnects with backoff from the last position handed over.
 
 ### Databricks
 
-**Never run against a live workspace.** There was no workspace access when this
-driver was written (the only workspace the project has is the platform demo's
-Azure one, behind a vault). It has unit tests over a fake `database/sql` driver
+**Not yet run against a live workspace.** The platform demo's Azure
+workspace, whose Unity Catalog this engine has built tables through, is the
+one to run it on. It has unit tests over a fake `database/sql` driver
 (pre and post image pairing, version grouping, offsets, retention, the
 refusals, type mapping, and the exact SQL text of every statement) and a live
 suite (`internal/cdcserve/cdc_databricks_live_test.go`, gated on
@@ -1851,15 +1850,15 @@ Every `CDC_*` code is a constant in `internal/cdc/errors.go`, with its meaning, 
 
 | scenario | postgres | mysql | oracle | mongodb | sqlserver | changetable | snowflake | databricks | kafka |
 |---|---|---|---|---|---|---|---|---|---|
-| snapshot, then stream; target equals source; no gap, no duplicate | live | live | live | live | live | live (Postgres 16 triggers) | not run (no account) | not run (no workspace) | live (no snapshot phase: from earliest) |
-| a multi-statement transaction lands whole in one batch | live | live | live | live | live | live | not run (no account; and by design: a batch is a poll) | unit (a Delta commit is one transaction); live not run (no workspace) | not run (n/a: a batch ends on a record boundary) |
-| `kill -9` mid-stream, restart, exactly once | live | live | live | live | live | live | not run (no account) | not run (no workspace) | live |
+| snapshot, then stream; target equals source; no gap, no duplicate | live | live | live | live | live | live (Postgres 16 triggers) | not run | not run | live (no snapshot phase: from earliest) |
+| a multi-statement transaction lands whole in one batch | live | live | live | live | live | live | not run (and by design: a batch is a poll) | unit (a Delta commit is one transaction); live not run | not run (n/a: a batch ends on a record boundary) |
+| `kill -9` mid-stream, restart, exactly once | live | live | live | live | live | live | not run | not run | live |
 | schema: a column added mid-stream flows | live | live | live | not run (n/a: schemaless) | live (`CDC_CAPTURE_STALE`, then flows through a second capture instance) | live | unit | unit | live |
 | schema: a type change is refused | live | live | live | live (`CDC_TYPE_MISMATCH`: schemaless) | live (at startup) | live | unit | unit | not run (n/a: declared types; an undecodable record stops or is skipped, live) |
-| historized (scd2) target keeps closed and open versions | live | live | live | unit (sink only) | live | live | not run (no account) | not run (no workspace) | unit (sink only) |
+| historized (scd2) target keeps closed and open versions | live | live | live | unit (sink only) | live | live | not run | not run | unit (sink only) |
 | retention or position unavailable is refused, not skipped | not run (slot loss not tested) | live (purged binlog) | live (archived logs deleted) | live (oplog rolled past the offset, `ARTIO_CDC_MONGO_ROLL=1`, nightly) | live (change table cleaned past the offset) | live (rows pruned) | unit | unit | live (retention trim) |
 | `cdc status` and resume from the table's own offset | live | live | live | live | live | live | unit (live test written) | unit | live |
-| throughput (changes/s, [Throughput](#throughput)) | live: 164k-180k | live: 181k | live: 58.8k burst | live: 3.3k-3.7k (capped by MongoDB) | live: 150k backlog | live: 316k-339k backlog | not run (no account) | not run (no workspace) | live: 80k-104k |
+| throughput (changes/s, [Throughput](#throughput)) | live: 164k-180k | live: 181k | live: 58.8k burst | live: 3.3k-3.7k (capped by MongoDB) | live: 150k backlog | live: 316k-339k backlog | not run | not run | live: 80k-104k |
 
 Reading the matrix:
 
@@ -1899,8 +1898,8 @@ The first three rows were run in the consolidation that wrote this section, agai
 | mongodb | `ARTIO_CDC_MONGO_URL='mongodb://127.0.0.1:37017/?directConnection=true' go test ./internal/cdc/mongo -run Live` | 8 passed, 1 skipped (oplog roll) (previous pass) |
 | kafka (Redpanda) | `ARTIO_CDC_KAFKA_BROKERS=127.0.0.1:19092 ARTIO_CDC_KAFKA_RPK=<container> go test ./internal/cdc/kafka -run Live` | 9 passed (previous pass) |
 | sqlserver | `ARTIO_CDC_MSSQL_URL='sqlserver://sa:...@127.0.0.1:51433?database=cdcdb&encrypt=disable' go test ./internal/cdcserve -run LiveMSSQL` | 7 passed, 1 skipped (the bench; run separately with `ARTIO_CDC_MSSQL_BENCH=1`, passed); SQL Server 2022 CU27-GDR on an x86-64 machine (WSL2), 2026-12-07 |
-| snowflake | `ARTIO_CDC_SNOWFLAKE_DSN=snowflake://... go test ./internal/cdcserve -run LiveSnowflake -timeout 40m` | **not run** (no account) |
-| databricks | `ARTIO_CDC_DATABRICKS_DSN=... go test ./internal/cdcserve -run LiveDatabricks` | **not run** (no workspace access) |
+| snowflake | `ARTIO_CDC_SNOWFLAKE_DSN=snowflake://... go test ./internal/cdcserve -run LiveSnowflake -timeout 40m` | **not run** |
+| databricks | `ARTIO_CDC_DATABRICKS_DSN=... go test ./internal/cdcserve -run LiveDatabricks` | **not run** |
 
 The containers are started as the live-test headers say (Postgres 16 with
 `wal_level=logical`; MySQL 8.4 with `--binlog-format=ROW --binlog-row-image=FULL
@@ -1938,8 +1937,8 @@ another.
 | changetable (db2 layout) | the same | 339k changes/s (2.9 s) | not re-measured | 3.8 s / 5.8 s | 198 MB |
 | changetable (generic) | paced 5k/s for 20 s | 4.9k/s | not re-measured | 1.02 s / 1.04 s | 135 MB |
 | changetable (db2 layout) | paced 5k/s for 20 s | 4.7k/s | not re-measured | 1.02 s / 1.07 s | 140 MB |
-| snowflake | | not measured: no account | | | |
-| databricks | | not measured: no workspace access | | | |
+| snowflake | | not measured: not run | | | |
+| databricks | | not measured: not run | | | |
 | kafka | 200k records, Debezium with schema wrapper | 104k records/s | 80k/s | 330-370 ms / 700-730 ms | 228-240 MB |
 | kafka | 1M-record burst, no wrapper | 45k records/s, limited by the merge | 35-38k/s | 6.2-6.8 s / 23.6-25 s | 329 MB |
 
@@ -1994,7 +1993,7 @@ Caveats, all of which matter:
   backlog's includes the time the rows waited, and the paced figure is
   dominated by the capture job's own polling interval, not the engine.
 - **snowflake and databricks have no number** because they have
-  never run (reasons in the introduction). Snowflake's and Databricks's would
+  not been run. Snowflake's and Databricks's would
   anyway be dominated by the warehouse and the poll interval, not the engine.
 
 ## Not built
@@ -2011,9 +2010,8 @@ Caveats, all of which matter:
   gates and window functions on the block (`CDC_UNSUPPORTED_BLOCK`).
 - **More than one target per cdc block**, and a document that mixes cdc and
   batch blocks.
-- **Live verification** of the SQL Server, Snowflake and Databricks drivers, and
-  of DB2 and Teradata through the `changetable` driver and the `odbcsql` build.
-  See the introduction for why each has not run.
+- **Live verification** of the Snowflake and Databricks drivers, and of DB2
+  and Teradata through the `changetable` driver and the `odbcsql` build.
 - **A native log reader for DB2 and Teradata.** Neither exposes its log through
   SQL; the `changetable` driver reads what their replication capture or a
   trigger writes.

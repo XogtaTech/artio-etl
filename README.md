@@ -81,9 +81,11 @@ difference from Spark is in
   by name.
 - **CDC runs only under `serve`.** `artio-etl run` refuses a cdc source
   (`CDC_REQUIRES_SERVE`).
-- **Snowflake and Databricks CDC have never run against a live service.**
-  Both are covered by unit tests over a fake driver only (no account, no
-  workspace); their live suites exist but are not in CI.
+- **Snowflake and Databricks CDC have not yet run against a live service.**
+  Both are covered by unit tests over a fake driver; their live suites exist
+  but have not been run, and are not in CI. Databricks itself is not new to
+  the engine: on AKS it built the platform demo's silver and gold through
+  Unity Catalog's Iceberg REST endpoint ([below](#what-ci-runs)).
 - **The memory budget does not cover CDC sources under `serve`.** The
   oversized-row check is not applied to a cdc source, and a batch never splits
   a source transaction, so one very large transaction is held in memory whole
@@ -152,8 +154,8 @@ artio-etl cdc status orders.cdc.json --catalogs-file k.json   # offset, driver, 
 | `sqlserver` | built-in CDC change tables | nightly, SQL Server 2022 with the Agent. The first live run found and fixed a defect: a NULL minimum LSN on a new capture instance meant a stream never delivered a change |
 | `changetable` | a table of changes filled by something else (DB2 SQL Replication, a Teradata journal, an audit trigger) | nightly, on PostgreSQL 16 with trigger-maintained change tables. DB2 and Teradata themselves have not been run |
 | `kafka` | Debezium or plain JSON topics | nightly, Redpanda |
-| `snowflake` | change tracking (`CHANGES`) | **never run**: unit tests only (no account) |
-| `databricks` | the Delta change data feed | **never run**: unit tests only (no workspace) |
+| `snowflake` | change tracking (`CHANGES`) | **not yet run live**: unit tests over a fake driver |
+| `databricks` | the Delta change data feed | **not yet run live**: unit tests over a fake driver |
 
 "Nightly" means `.github/workflows/live.yml`, where a test that skips fails
 the job. [`docs/CDC.md`](docs/CDC.md) covers each driver scenario by scenario:
@@ -421,9 +423,16 @@ reader assumes is how a guarantee turns back into a habit.
   `sh ci/live.sh <job>` runs one on an amd64 machine with Docker.
 
 Not run in CI: the throughput benches (`*_BENCH`), the scale tests `-short`
-skips, Snowflake and Databricks CDC (no accounts), the Glue, BigLake and
-Unity catalogs, the Hive Metastore suites (`ARTIO_HIVE_TEST_URI`), DB2 and
-Teradata (no images to run), Kubernetes, and the UI end to end in a browser.
+skips, Snowflake and Databricks CDC, the Glue, BigLake and Unity catalogs,
+the Hive Metastore suites (`ARTIO_HIVE_TEST_URI`), DB2 and Teradata (no
+images to run), Kubernetes, and the UI end to end in a browser.
+
+The cloud catalogs ran live outside CI, in artio-ingest's platform demo
+(`deploy/platform-demo/GUIDE.md` sections 8 to 10, `GUIDE-previous.md`
+section 5k): this engine, in a pod, built the bank's silver and gold with
+Glue on EKS, BigLake on GKE, and Unity Catalog and Apache Polaris on AKS,
+the same pipelines with only the catalog's name changed, and the customer
+dimension's history continuous across all of them.
 
 ## Testing
 
