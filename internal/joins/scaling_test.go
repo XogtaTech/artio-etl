@@ -2,6 +2,7 @@ package joins
 
 import (
 	"fmt"
+	"runtime"
 	"testing"
 	"time"
 
@@ -175,12 +176,21 @@ func measure(t *testing.T, what string, n int, build func(int) func()) {
 
 // fastest runs fn a few times and returns the shortest, which is the run least
 // disturbed by anything else on the machine.
+//
+// A run is timed in the CPU time the process spends on it, not on the wall
+// clock. On a machine busy with other work the wall clock also counts the time
+// spent waiting for a CPU, and that wait does not grow with n as the work
+// does: with twice as many busy processes as cores, wall-clock ratios for the
+// semi join ran from 2.7 to 20, the top of that inside the quadratic range,
+// and 34 runs in 60 crossed the floor. Each run starts from a collected heap,
+// so the garbage of building the fixture is not charged to the join.
 func fastest(fn func()) time.Duration {
 	best := time.Duration(1<<63 - 1)
 	for i := 0; i < samples; i++ {
-		start := time.Now()
+		runtime.GC()
+		start := processCPU()
 		fn()
-		if d := time.Since(start); d < best {
+		if d := processCPU() - start; d < best {
 			best = d
 		}
 	}

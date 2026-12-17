@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"reflect"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -250,22 +252,62 @@ func TestExtendedAggregatesAtAMillionGroups(t *testing.T) {
 	if !vectorTakes(t, f, keys, specs) {
 		t.Fatal("not vectorised")
 	}
-	var want *frame.Frame
-	withRowPath(t, func() {
-		var err error
-		if want, err = Apply(f, keys, specs); err != nil {
-			t.Fatal(err)
-		}
-	})
-	if want.NumRows() < 500_000 {
-		t.Fatalf("only %d groups", want.NumRows())
-	}
+	// All fourteen together on the vector path, at each worker count; the
+	// answers at three and twelve workers are bit-identical to one worker's.
+	var got *frame.Frame
 	for _, workers := range []int{1, 3, 12} {
-		got, err := ApplyWith(f, keys, specs, workers)
+		g, err := ApplyWith(f, keys, specs, workers)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sameFrames(t, got, want, fmt.Sprintf("million groups, workers=%d", workers))
+		if got == nil {
+			got = g
+			continue
+		}
+		sameFrames(t, g, got, fmt.Sprintf("million groups, workers=%d against workers=1", workers))
+	}
+	if got.NumRows() < 500_000 {
+		t.Fatalf("only %d groups", got.NumRows())
+	}
+	// The row path is the reference, computed one aggregate at a time: all
+	// fourteen at once hold about 7 GB on the row path, which a 6 GB test
+	// machine cannot give it, and each aggregate's answer does not depend on
+	// the others beside it.
+	for i, s := range specs {
+		var want *frame.Frame
+		withRowPath(t, func() {
+			var err error
+			if want, err = Apply(f, keys, []Spec{s}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		cols := append(make([]int, 0, len(keys)+1), 0, 1, len(keys)+i)
+		sameColumns(t, got, want, cols, fmt.Sprintf("million groups, %s", s.Fn))
+		want = nil
+		runtime.GC()
+	}
+}
+
+// sameColumns is sameFrames for want's columns against the columns of got
+// that cols names, in order.
+func sameColumns(t *testing.T, got, want *frame.Frame, cols []int, what string) {
+	t.Helper()
+	if got.NumRows() != want.NumRows() || len(cols) != want.NumCols() {
+		t.Fatalf("%s: %d rows and %d columns, want %dx%d", what, got.NumRows(), len(cols), want.NumRows(), want.NumCols())
+	}
+	for c, gc := range cols {
+		if !reflect.DeepEqual(got.Fields[gc], want.Fields[c]) {
+			t.Fatalf("%s: field %d is %+v, want %+v", what, gc, got.Fields[gc], want.Fields[c])
+		}
+	}
+	for r := 0; r < want.NumRows(); r++ {
+		for c, gc := range cols {
+			a, b := got.At(r, gc), want.At(r, c)
+			if a.Null != b.Null || a.Kind != b.Kind || (!a.Null && a.String() != b.String()) {
+				t.Fatalf("%s: row %d col %d (%s) is %s (null=%v), want %s (null=%v)",
+					what, r, c, want.Fields[c].Name, a, a.Null, b, b.Null)
+			}
+		}
 	}
 }
 
