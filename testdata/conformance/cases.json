@@ -2739,6 +2739,29 @@
  },
  {
   "fn": "concat",
+  "owner": "a",
+  "args": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "fn": "concat",
+  "owner": "a",
+  "args": [
+   null,
+   "c"
+  ]
+ },
+ {
+  "fn": "concat",
+  "owner": "",
+  "args": [
+   "x"
+  ]
+ },
+ {
+  "fn": "concat",
   "owner": null,
   "args": [
    "a"
@@ -7309,6 +7332,16 @@
  },
  {
   "fn": "last_day",
+  "owner": "2024-02-10",
+  "args": []
+ },
+ {
+  "fn": "last_day",
+  "owner": "2026-12-01",
+  "args": []
+ },
+ {
+  "fn": "last_day",
   "owner": {
    "cast": "timestamp",
    "value": "2026-02-10 10:00:00"
@@ -9938,6 +9971,13 @@
  },
  {
   "fn": "repeat",
+  "owner": "ab",
+  "args": [
+   0
+  ]
+ },
+ {
+  "fn": "repeat",
   "owner": "\u00e9",
   "args": [
    3
@@ -9992,6 +10032,11 @@
  {
   "fn": "reverse",
   "owner": "abc",
+  "args": []
+ },
+ {
+  "fn": "reverse",
+  "owner": "h\u00e9llo",
   "args": []
  },
  {
