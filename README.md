@@ -13,12 +13,21 @@ well as Iceberg tables and EBCDIC mainframe files. It writes Iceberg tables
 (append, filtered overwrite, scd2) and Parquet, CSV or JSONL files, and keeps
 an Iceberg table in step with a database's change log (`artio-etl serve`).
 
+**One machine, measured against the engines already native there.** On one
+leased 48-thread server over 50 million rows, it was fastest of the three
+against DuckDB and Polars on wide scalar transforms, windows, aggregates, a
+filter, the whole-pipeline shape and Postgres ingest, and all 26 results
+matched row for row ([docs/COMPARISON-20261113-LINUX-2.md](docs/COMPARISON-20261113-LINUX-2.md)).
+A million-group aggregate runs in CI on every push and peaks near 3 GB. Its
+answers agree with Spark 4.2 in 2,092 conformance cases and 22 whole documents
+run through both engines ([Function counts](#function-counts-and-what-each-one-measures)).
+
 ## Status
 
-**v1.1.0** (2026-12-07). Licensed under BSL 1.1 ([Licence](#licence)).
+**v1.4.1** (2026-12-16). Licensed under BSL 1.1 ([Licence](#licence)).
 
 - **Engine.** Eight join types with SQL null semantics; scalar, window and
-  aggregate functions (counts below); nested types (list, struct, map); exact
+  aggregate functions ([counts](#function-counts-and-what-each-one-measures)); nested types (list, struct, map); exact
   decimals up to 38 digits with Spark's result types; quality gates with a
   dead-letter; `when` guards; run parameters; a memory ceiling that spills to
   disk rather than exceed it; contract versions 1.0 to 1.11.
@@ -35,34 +44,6 @@ an Iceberg table in step with a database's change log (`artio-etl serve`).
   [Change data capture](#change-data-capture).
 - **CI.** `ci/check.sh` on every push, and the live database suites nightly
   ([What CI runs](#what-ci-runs)).
-
-### Function counts, and what each one measures
-
-These are the only function counts this repository states. Every other page
-quotes them from here. Each is derived from the code or from a committed test
-file, not from a list kept by hand.
-
-| count | what it measures | where it comes from |
-|---:|---|---|
-| **410** | Functions in Spark 4.2's catalogue: the reference list, not something this engine implements | `schemas/transform-registry.spark.json` |
-| **312** | Scalar functions this engine implements | `transforms.Names()`; `go test ./internal/transforms -run TestDumpNames` with `DUMP_TRANSFORMS=<file>` |
-| **282** | Of those 312, the ones Spark's catalogue lists under the same name, so 282 of Spark's 410. The other 30 are spellings the catalogue lists differently or not at all (`mod`, `div`, `like`, `try_cast`, `now`, `uuid`, `sha256` and their kin) | `scripts/coverage_transforms.py` |
-| **254** | Scalar functions that are **conformance-tested**: differential against answers a real Spark 4.2.0 produced, in 2,092 cases. 235 of them are in Spark's catalogue under the same name; the other 19 are aliases and SQL forms | `testdata/conformance/cases.json`, `spark.golden.json`; the gate is `internal/conform` |
-| **58** | Scalar functions with unit tests only: the array, map and higher-order forms, the Avro and JSON codecs, the clock and UUID functions and a few aliases. That is 312 − 254 | as above |
-| **16** | Window functions, all differential against Spark 4.2.0: 180 cases over 12 datasets, 2,160 answers | `transforms.WindowNames()`; `internal/transforms/testdata/window_spark_oracle.json` |
-| **41** | Aggregates (with their Spark aliases), each swept against Spark 4.2. CI checks that every one has a case in the sweep; the sweep itself (`cmd/aggconform` against `scripts/spark_agg_eval.py`) is run by hand | `aggregate.Supported`; `scripts/gen_agg_cases.py`; `docs/PARITY.md` §8 |
-| **22 + 6** | Whole documents run through **both engines** and compared row for row: 16 generated shapes, the 4 `examples/` and 2 wide-decimal documents (`scripts/engine_diff_docs/`), plus 6 multi-batch merge scenarios (scd2, cdc hard and soft, append, overwrite, filtered overwrite) compared after every batch. All match | `scripts/engine_diff.py`; `scripts/engine_diff_known.json` |
-| **328** | What the UI's function picker offers: 312 scalar plus 16 window | `schemas/transform-registry.json` |
-
-Of Spark's 410, this engine therefore covers 291: the 282 scalar functions
-and 9 of Spark's window functions, which live in the window engine. Of the
-answers that differ from Spark, 269 are pinned in
-`testdata/conformance/known-divergences.json`. All of them are differences of
-type, not value, except `hash` over an `INT` column and 12 `sentences()`
-cases, where Unicode UAX #29 and the JVM's break rules segment text
-differently and both answers are pinned. They are described in
-[`docs/SPARK-DIFFERENCES.md`](docs/SPARK-DIFFERENCES.md), which lists every
-known difference from Spark. `docs/PARITY.md` has the per-function detail.
 
 ## What it does not do
 
@@ -514,6 +495,34 @@ reads for itself (`PGPASSWORD`, the cloud SDKs' own) is outside the rule.
 | [`docs/adr/`](docs/adr/) | architecture decisions |
 | [`docs/history/README-history.md`](docs/history/README-history.md) | the dated narrative this README used to carry |
 | [`SECURITY.md`](SECURITY.md) | reporting a vulnerability |
+
+## Function counts, and what each one measures
+
+These are the only function counts this repository states. Every other page
+quotes them from here. Each is derived from the code or from a committed test
+file, not from a list kept by hand.
+
+| count | what it measures | where it comes from |
+|---:|---|---|
+| **410** | Functions in Spark 4.2's catalogue: the reference list, not something this engine implements | `schemas/transform-registry.spark.json` |
+| **312** | Scalar functions this engine implements | `transforms.Names()`; `go test ./internal/transforms -run TestDumpNames` with `DUMP_TRANSFORMS=<file>` |
+| **282** | Of those 312, the ones Spark's catalogue lists under the same name, so 282 of Spark's 410. The other 30 are spellings the catalogue lists differently or not at all (`mod`, `div`, `like`, `try_cast`, `now`, `uuid`, `sha256` and their kin) | `scripts/coverage_transforms.py` |
+| **254** | Scalar functions that are **conformance-tested**: differential against answers a real Spark 4.2.0 produced, in 2,092 cases. 235 of them are in Spark's catalogue under the same name; the other 19 are aliases and SQL forms | `testdata/conformance/cases.json`, `spark.golden.json`; the gate is `internal/conform` |
+| **58** | Scalar functions with unit tests only: the array, map and higher-order forms, the Avro and JSON codecs, the clock and UUID functions and a few aliases. That is 312 − 254 | as above |
+| **16** | Window functions, all differential against Spark 4.2.0: 180 cases over 12 datasets, 2,160 answers | `transforms.WindowNames()`; `internal/transforms/testdata/window_spark_oracle.json` |
+| **41** | Aggregates (with their Spark aliases), each swept against Spark 4.2. CI checks that every one has a case in the sweep; the sweep itself (`cmd/aggconform` against `scripts/spark_agg_eval.py`) is run by hand | `aggregate.Supported`; `scripts/gen_agg_cases.py`; `docs/PARITY.md` §8 |
+| **22 + 6** | Whole documents run through **both engines** and compared row for row: 16 generated shapes, the 4 `examples/` and 2 wide-decimal documents (`scripts/engine_diff_docs/`), plus 6 multi-batch merge scenarios (scd2, cdc hard and soft, append, overwrite, filtered overwrite) compared after every batch. All match | `scripts/engine_diff.py`; `scripts/engine_diff_known.json` |
+| **328** | What the UI's function picker offers: 312 scalar plus 16 window | `schemas/transform-registry.json` |
+
+Of Spark's 410, this engine therefore covers 291: the 282 scalar functions
+and 9 of Spark's window functions, which live in the window engine. Of the
+answers that differ from Spark, 269 are pinned in
+`testdata/conformance/known-divergences.json`. All of them are differences of
+type, not value, except `hash` over an `INT` column and 12 `sentences()`
+cases, where Unicode UAX #29 and the JVM's break rules segment text
+differently and both answers are pinned. They are described in
+[`docs/SPARK-DIFFERENCES.md`](docs/SPARK-DIFFERENCES.md), which lists every
+known difference from Spark. `docs/PARITY.md` has the per-function detail.
 
 ## Licence
 
