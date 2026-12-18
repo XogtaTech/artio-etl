@@ -111,8 +111,7 @@ What is actually missing is catalog access and a merge strategy. See
   and ClickHouse and Trino batch reads (2026-12-07, below). All of these
   except the SQL Server batch reads now run nightly in
   `.github/workflows/live.yml`. Not yet run
-  against a real endpoint: Snowflake and Databricks (no account or
-  workspace).
+  against a real endpoint: Snowflake and Databricks.
 - ClickHouse and Trino batch reads, run live on an Apple M4 Pro (12 cores,
   Go 1.26, the servers in Colima's arm64 VM, 4 CPUs, 16 GiB):
   ClickHouse 26.11.12.3 (clickhouse/clickhouse-server) and Trino 484
