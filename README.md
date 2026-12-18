@@ -22,6 +22,9 @@ A million-group aggregate runs in CI on every push and peaks near 3 GB. Its
 answers agree with Spark 4.2 in 2,092 conformance cases and 22 whole documents
 run through both engines ([Function counts](#function-counts-and-what-each-one-measures)).
 
+**Pilots, commercial licences and questions:** contact@xogtatech.com. Part of
+the [Artio data platform](https://github.com/xogtatech/artio).
+
 ## Status
 
 **v1.4.1** (2026-12-16). Licensed under BSL 1.1 ([Licence](#licence)).
