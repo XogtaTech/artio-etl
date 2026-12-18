@@ -8,7 +8,7 @@ number.
 140. The Go registry holds **312** scalar functions: the 282, plus 30 that
 Spark 4.2's catalog does not list under those names (`mod`, `now`, `sha256`,
 `shiftleft`, `uuid` and their kin). **254 of the 312 are conformance-tested**
-against answers Spark 4.2.0 produced (`testdata/conformance/cases.json`, 2,092
+against answers Spark 4.2.0 produced (`testdata/conformance/cases.json`, 2,099
 cases); 235 of those 254 are among the 282. The other 58 have unit tests only.
 (This line once said every implemented function was differentially verified.
 They are not: 47 of the 282 have no conformance case.) Window functions are counted

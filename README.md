@@ -19,7 +19,7 @@ against DuckDB and Polars on wide scalar transforms, windows, aggregates, a
 filter, the whole-pipeline shape and Postgres ingest, and all 26 results
 matched row for row ([docs/COMPARISON-20261113-LINUX-2.md](docs/COMPARISON-20261113-LINUX-2.md)).
 A million-group aggregate runs in CI on every push and peaks near 3 GB. Its
-answers agree with Spark 4.2 in 2,092 conformance cases and 22 whole documents
+answers agree with Spark 4.2 in 2,099 conformance cases and 22 whole documents
 run through both engines ([Function counts](#function-counts-and-what-each-one-measures)).
 
 **Pilots, commercial licences and questions:** contact@xogtatech.com. Part of
@@ -510,7 +510,7 @@ file, not from a list kept by hand.
 | **410** | Functions in Spark 4.2's catalogue: the reference list, not something this engine implements | `schemas/transform-registry.spark.json` |
 | **312** | Scalar functions this engine implements | `transforms.Names()`; `go test ./internal/transforms -run TestDumpNames` with `DUMP_TRANSFORMS=<file>` |
 | **282** | Of those 312, the ones Spark's catalogue lists under the same name, so 282 of Spark's 410. The other 30 are spellings the catalogue lists differently or not at all (`mod`, `div`, `like`, `try_cast`, `now`, `uuid`, `sha256` and their kin) | `scripts/coverage_transforms.py` |
-| **254** | Scalar functions that are **conformance-tested**: differential against answers a real Spark 4.2.0 produced, in 2,092 cases. 235 of them are in Spark's catalogue under the same name; the other 19 are aliases and SQL forms | `testdata/conformance/cases.json`, `spark.golden.json`; the gate is `internal/conform` |
+| **254** | Scalar functions that are **conformance-tested**: differential against answers a real Spark 4.2.0 produced, in 2,099 cases. 235 of them are in Spark's catalogue under the same name; the other 19 are aliases and SQL forms | `testdata/conformance/cases.json`, `spark.golden.json`; the gate is `internal/conform` |
 | **58** | Scalar functions with unit tests only: the array, map and higher-order forms, the Avro and JSON codecs, the clock and UUID functions and a few aliases. That is 312 − 254 | as above |
 | **16** | Window functions, all differential against Spark 4.2.0: 180 cases over 12 datasets, 2,160 answers | `transforms.WindowNames()`; `internal/transforms/testdata/window_spark_oracle.json` |
 | **41** | Aggregates (with their Spark aliases), each swept against Spark 4.2. CI checks that every one has a case in the sweep; the sweep itself (`cmd/aggconform` against `scripts/spark_agg_eval.py`) is run by hand | `aggregate.Supported`; `scripts/gen_agg_cases.py`; `docs/PARITY.md` §8 |

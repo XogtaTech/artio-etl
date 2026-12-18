@@ -4,7 +4,33 @@ Inputs are chosen to hit the edges that differ between engines rather than the
 happy path — a domain error, a negative length, an empty string, a null — since
 the happy path is where two implementations are most likely to already agree.
 """
+import ast
 import json
+import sys
+
+
+def repeated_keys(path):
+    """Keys written twice in one dict literal of this file.
+
+    Python keeps the last value of a repeated key without a word, so a second
+    "concat": [...] further down a table silently drops every case under the
+    first. Four functions lost cases that way before this check existed.
+    """
+    with open(path, encoding="utf-8") as f:
+        tree = ast.parse(f.read(), path)
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Dict):
+            continue
+        first = {}
+        for k in node.keys:
+            if not isinstance(k, ast.Constant):
+                continue
+            if k.value in first:
+                found.append((k.value, first[k.value], k.lineno))
+            else:
+                first[k.value] = k.lineno
+    return found
 
 def T(kind, value):
     """An operand Spark must see as a typed value: CAST(value AS kind).
@@ -272,7 +298,8 @@ EXTRA = {
     "if": [(True, [None, 2]), (None, [1, None])],
 
     # --- strings ----------------------------------------------------------
-    "concat": [("a", ["b", "c"]), ("a", [None, "c"]), ("", ["x"])],
+    "concat": [("a", ["b", "c"]), ("a", [None, "c"]), ("", ["x"]),
+               (None, ["a"]), ("a", [None])],
     "concat_ws": [("-", ["a", None, "b"]), (",", [None]), (None, ["a"]),
                   ("", ["a", "b"])],
     "substring": [("abcdef", [0, 2]), ("abcdef", [-3, 2]), ("abcdef", [2]),
@@ -315,8 +342,8 @@ EXTRA = {
     "rpad": [("ab", [5, "xy"]), ("abcdef", [3, "x"]), ("ab", [5])],
     "left": [("abc", [0]), ("héllo", [2])],
     "right": [("héllo", [3])],
-    "reverse": [("héllo", [])],
-    "repeat": [("ab", [0])],
+    "reverse": [("héllo", []), ("", [])],
+    "repeat": [("ab", [0]), ("é", [3])],
     "translate": [("abcabc", ["ab", "x"]), ("abc", ["", "x"])],
     "ascii": [("é", []), ("日", [])],
     "chr": [(321, []), (-1, []), (0, [])],
@@ -381,7 +408,8 @@ EXTRA = {
                        ("2026-03-16", ["2026-01-15", False]),
                        ("2026-03-16 12:00:00", ["2026-01-15", True])],
     "add_months": [("2026-02-28", [12]), ("2026-01-31", [-2])],
-    "last_day": [("2024-02-10", []), ("2026-12-01", [])],
+    "last_day": [("2024-02-10", []), ("2026-12-01", []),
+                 (T("timestamp", "2026-02-10 10:00:00"), [])],
     "next_day": [("2026-08-24", ["Mo"]), ("2026-08-24", ["Mon"]),
                  ("2026-08-24", ["xyz"])],
     "trunc": [("2026-08-31", ["MM"]), ("2026-08-31", ["YEAR"]),
@@ -456,7 +484,6 @@ EXTRA = {
     "hour": [(T("timestamp", "2026-08-31 23:59:59"), [])],
     "weekofyear": [("2026-12-31", []), ("2024-12-30", [])],
     "quarter": [("2026-04-01", []), ("2026-12-31", [])],
-    "last_day": [(T("timestamp", "2026-02-10 10:00:00"), [])],
 
     # --- math -------------------------------------------------------------
     "round": [(2.567, [2]), (1234.5678, [-2]), (-2.5, [0]), (15, [-1]),
@@ -562,13 +589,10 @@ EXTRA = {
     "bin": [(-1, []), (0, []), (10, [])],
     "conv": [("-ff", [16, 10]), ("zz", [36, 10]), ("", [10, 2]), ("12", [3, 10]),
              ("100", [2, 16]), ("ff", [16, -10])],
-    "repeat": [("é", [3])],
     "url_encode": [("é ü", []), ("a/b?c=d", [])],
     "url_decode": [("a%20b", []), ("%zz", [])],
     "quote": [("a'b\\c", [])],
     "space": [(0, []), (-1, [])],
-    "reverse": [("", [])],
-    "concat": [(None, ["a"]), ("a", [None])],
     "dayname": [("2026-08-31", []), (T("timestamp", "2026-09-06 10:00:00"), [])],
     "monthname": [("2026-08-31", [])],
 
@@ -1513,6 +1537,12 @@ for _fn, _variants in wide_cases().items():
 NOT_IN_SPARK = ["convert_tz", "sha256", "now_utc"]
 
 def main():
+    dups = repeated_keys(__file__)
+    if dups:
+        for key, first, again in dups:
+            print(f"{__file__}:{again}: {key!r} repeats the key on line {first};"
+                  " merge the variants into one entry", file=sys.stderr)
+        sys.exit(1)
     out = []
     seen = set()
     for fn, variants in sorted(CASES.items()):
