@@ -11,8 +11,8 @@
   "properties": {
     "version": {
       "type": "string",
-      "pattern": "^1\\.([0-9]|1[01])$",
-      "description": "1.0; 1.1 for `quality`; 1.2 for `when`; 1.3 for a `passthrough` join; 1.4 for `groupBy`/`aggregates` on a join; 1.5 for Iceberg or Delta table sources; 1.6 for an scd2 load declaring how deletes arrive; 1.7 for aggregate arguments, DISTINCT, a block `limit` and a block `generator`; 1.8 for target `guarantees`; 1.9 for a `cdc` source; 1.10 for target `maintenance`; 1.11 for a block's `preserveOrder`. The engine reads all of them."
+      "pattern": "^1\\.([0-9]|1[012])$",
+      "description": "1.0; 1.1 for `quality`; 1.2 for `when`; 1.3 for a `passthrough` join; 1.4 for `groupBy`/`aggregates` on a join; 1.5 for Iceberg or Delta table sources; 1.6 for an scd2 load declaring how deletes arrive; 1.7 for aggregate arguments, DISTINCT, a block `limit` and a block `generator`; 1.8 for target `guarantees`; 1.9 for a `cdc` source; 1.10 for target `maintenance`; 1.11 for a block's `preserveOrder`; 1.12 for a column's `reveal`. The engine reads all of them."
     },
     "pipeline": {
       "type": "object",
@@ -1645,6 +1645,101 @@
               "additionalProperties": false
             }
           },
+          "additionalProperties": false
+        },
+        "reveal": {
+          "type": "object",
+          "description": "Contract 1.12. Reveal this column's protected value where it is read, under a grant held by the vault that protected it (Artio Custody for vault-token, Artio Keyring for encrypt). The document names no endpoint, credential or key: the engine reads them from its environment (ARTIO_VAULT_URI, ARTIO_KEYRING_URI, ARTIO_REVEAL_TOKEN_FILE). A refusal or an unreachable vault fails the run; a protected value is never passed through as clear. pseudonymize and mask are irreversible and fpe is not served yet, so they are not accepted here.",
+          "required": [
+            "protection",
+            "purpose",
+            "class"
+          ],
+          "properties": {
+            "protection": {
+              "enum": [
+                "vault-token",
+                "encrypt"
+              ],
+              "description": "How the value was protected: vault-token (Artio Custody detokenize) or encrypt (Artio Keyring decrypt)."
+            },
+            "purpose": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+              "description": "The declared purpose, checked by the vault against the caller's grant and recorded on its audit line."
+            },
+            "class": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,31}$",
+              "description": "The column's data class (pci, pii, phi), checked against the grant."
+            },
+            "column": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "description": "The column as the grant names it, <dataset>.<column>. Defaults to the source table and the column name, or the block name where the source has no table."
+            },
+            "subjectColumn": {
+              "type": "string",
+              "minLength": 1,
+              "description": "encrypt only: the declared column carrying the subject each value belongs to."
+            },
+            "subjectType": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "description": "encrypt only: the subject namespace the extract used (the contract's subject_type); the subject sent is <subjectType>:<value>."
+            }
+          },
+          "allOf": [
+            {
+              "description": "encrypt names the subject each value was sealed under.",
+              "if": {
+                "properties": {
+                  "protection": {
+                    "const": "encrypt"
+                  }
+                },
+                "required": [
+                  "protection"
+                ]
+              },
+              "then": {
+                "required": [
+                  "subjectColumn",
+                  "subjectType"
+                ]
+              }
+            },
+            {
+              "description": "vault-token values are card numbers; they carry no subject.",
+              "if": {
+                "properties": {
+                  "protection": {
+                    "const": "vault-token"
+                  }
+                },
+                "required": [
+                  "protection"
+                ]
+              },
+              "then": {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "subjectColumn"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "subjectType"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ],
           "additionalProperties": false
         }
       },

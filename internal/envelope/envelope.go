@@ -128,6 +128,24 @@ func Boundaries() []Boundary {
 		},
 		{
 			Dimension: DimOperations,
+			Name:      "authorised reads (a column's reveal, contract 1.12)",
+			Inside: "a vault-token column revealed by Artio Custody and an encrypt column opened under its subject's key by " +
+				"Artio Keyring, where the block reads it, so every filter, transform, join and target sees the clear value. " +
+				"The vault decides: the run presents its workload identity token (ARTIO_REVEAL_TOKEN_FILE, read for every " +
+				"request) with the declared purpose, class and column, and the vault checks them against its grant and audits " +
+				"the request. Values are sent deduplicated in batches (ARTIO_REVEAL_BATCH, default 4096, " +
+				"ARTIO_REVEAL_CONCURRENCY in flight, default 2); nulls and empty strings are not sent. A downstream " +
+				"predicate on a revealed column is applied after the reveal, never pushed to the source",
+			Outside: "a refusal (401, 403, 410, 422) fails the run as REVEAL_REFUSED; an unreachable vault, a timeout after " +
+				"bounded retries or a short answer as REVEAL_FAILED; nothing is written and a token is never passed through " +
+				"as clear. Refused before reading: pseudonymize and mask (irreversible by design), fpe (not served yet), a " +
+				"revealed column not declared string, a block filter naming a revealed column, a cdc block, a vault with no " +
+				"address in the environment, no workload token, and http:// to a host other than loopback unless " +
+				"ARTIO_REVEAL_ALLOW_PLAINTEXT=1",
+			How: Refused,
+		},
+		{
+			Dimension: DimOperations,
 			Name:      "batch reads (jdbc source)",
 			Inside: "eight dialects by their own URL schemes, postgres, mysql, clickhouse, trino (or presto), sqlserver, oracle, " +
 				"snowflake and databricks (odbc, db2 and teradata with -tags odbcsql), a leading jdbc: stripped. The declared " +

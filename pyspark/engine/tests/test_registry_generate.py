@@ -274,3 +274,11 @@ def test_live_spark_catalog_still_matches(spark, overlay, snapshot) -> None:
     assert short_version(spark.version) == snapshot["sparkVersion"].rsplit(".", 1)[0]
     missing = sorted(set(overlay["functions"]) - {item.name for item in live})
     assert not missing, "installed Spark {} lacks: {}".format(pyspark.__version__, missing)
+
+
+@pytest.mark.parametrize("name", ["artio_detokenize", "artio_decrypt", "artio_anything"])
+def test_artio_session_functions_never_enter_the_registry(name) -> None:
+    # register(spark) adds functions that reach a vault; a registry generated in
+    # such a session must still refuse them, by name.
+    function = CatalogFunction(name=name, class_name="org.apache.spark.sql.execution.python.UserDefinedPythonFunction")
+    assert disabled_reason(function) == "network/credential-bearing"

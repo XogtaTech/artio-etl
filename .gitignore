@@ -14,3 +14,5 @@ __pycache__/
 pyspark/.venv/
 .engine-diff/
 *.test
+# The Artio reveal jar build output (jvm/reveal/build.sh).
+/jvm/reveal/target/

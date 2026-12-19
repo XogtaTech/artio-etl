@@ -360,6 +360,8 @@ def dry_run(
         # the fixtures as a fact about production. Both arms stay open and both
         # get analysed (ADR 0006).
         resolve_data_guards=False,
+        # Fixtures are not protected values; a dry run calls no vault.
+        reveal=False,
     )
     return DryRunReport(
         pipeline_name=pipeline.name,

@@ -129,6 +129,67 @@ def _undeclared(
         )
 
 
+_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|`[^`]+`")
+_STRING_LITERAL = re.compile(r"'(?:[^'\\]|\\.|'')*'")
+
+
+def _mentions(predicate: str, names: Set[str]) -> bool:
+    """Whether a predicate refers to any of `names`, outside string literals
+    (the rule `transforms.apply.mentions` uses, without importing Spark)."""
+    bare = _STRING_LITERAL.sub("''", predicate)
+    return any(word.strip("`") in names for word in _WORD.findall(bare))
+
+
+def _check_reveal(
+    pipeline: PipelineDefinition, block: "BlockSpec", base: str, errors: ErrorAccumulator
+) -> None:
+    """Contract 1.12. A reveal column must be text, an encrypt reveal must name a
+    declared subject column, and no block filter may test a revealed column:
+    the filter runs at the source, on the protected value, and would compare
+    tokens where the author meant card numbers."""
+    revealed = set()
+    declared = {column.name for column in block.columns}
+    for position, column in enumerate(block.columns):
+        spec = getattr(column, "reveal", None)
+        if spec is None:
+            continue
+        revealed.add(column.name)
+        path = base + pointer("columns", position, "reveal")
+        _undeclared(pipeline, errors, "1.12", path, "A column's reveal")
+        if column.data_type.strip().lower() != "string":
+            errors.add(
+                ErrorCode.REVEAL_INVALID, base + pointer("columns", position, "type"),
+                "Column {!r} is revealed, so it is read as text; it is declared {!r}.".format(
+                    column.name, column.data_type
+                ),
+                column=column.name, type=column.data_type,
+            )
+        if spec.protection == "encrypt":
+            if not spec.subject_column or spec.subject_column not in declared:
+                errors.add(
+                    ErrorCode.REVEAL_INVALID, path + pointer("subjectColumn"),
+                    "Column {!r} is opened under each row's subject, and {!r} is not a declared "
+                    "column of block {!r}.".format(column.name, spec.subject_column, block.name),
+                    column=column.name, subjectColumn=spec.subject_column, dataframe=block.name,
+                )
+            elif spec.subject_column == column.name:
+                errors.add(
+                    ErrorCode.REVEAL_INVALID, path + pointer("subjectColumn"),
+                    "Column {!r} cannot be its own subject.".format(column.name),
+                    column=column.name,
+                )
+    if not revealed:
+        return
+    for index, predicate in enumerate(block.filters):
+        if _mentions(predicate, revealed):
+            errors.add(
+                ErrorCode.REVEAL_INVALID, base + pointer("filters", index),
+                "This filter tests a revealed column; a block's filters run at the source on the "
+                "protected value. Filter in a join or a later block, after the reveal.",
+                dataframe=block.name,
+            )
+
+
 def _check_contract_features(pipeline: PipelineDefinition, errors: ErrorAccumulator) -> None:
     cdc_blocks = set()
     for index, block in enumerate(pipeline.blocks):
@@ -155,6 +216,7 @@ def _check_contract_features(pipeline: PipelineDefinition, errors: ErrorAccumula
                 )
         if block.preserve_order:
             _undeclared(pipeline, errors, "1.11", base + pointer("preserveOrder"), "A block's preserveOrder")
+        _check_reveal(pipeline, block, base, errors)
         for position, column in enumerate(block.columns):
             for code, message, details in window_problems(column):
                 errors.add(

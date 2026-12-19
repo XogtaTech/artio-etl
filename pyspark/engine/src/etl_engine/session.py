@@ -89,6 +89,12 @@ def build_session(
 
     coordinates = list(packages if packages is not None else configured_packages())
     settings.update(runtime_jar_configuration(coordinates))
+    # The reveal jar and its extension (contract 1.12 `reveal`), when the jar is
+    # named or built: with it, a document that reveals runs through the JVM
+    # functions; without it, such a document fails with REVEAL_FAILED.
+    from etl_engine.reveal.spark import session_configuration
+
+    settings.update(session_configuration(settings))
 
     for key, value in settings.items():
         builder = builder.config(key, value)

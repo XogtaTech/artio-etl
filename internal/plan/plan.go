@@ -305,7 +305,10 @@ func Build(doc *contract.Document, dryRun bool) (Plan, error) {
 		for i := range fields {
 			origins = append(origins, fieldOrigin{
 				exposed: fields[i].Name, block: b.Name, sourceName: fields[i].Name,
-				derived: i < len(kept) && kept[i].Transform != nil,
+				// A revealed column holds a token at the source and the
+				// clear value from the read on, so a predicate on it is
+				// never pushed to the source either.
+				derived: i < len(kept) && (kept[i].Transform != nil || kept[i].Reveal != nil),
 				shared:  consumers[b.Name] > 1,
 			})
 		}

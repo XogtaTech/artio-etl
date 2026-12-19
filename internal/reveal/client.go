@@ -1,0 +1,566 @@
+// Package reveal reads protected values back to clear through the vault that
+// protected them: Artio Custody detokenises a vault token, Artio Keyring opens
+// a value sealed under its subject's key. It is the engine's half of ADR 0004
+// in artio-ingest, "the reverse path".
+//
+// The engine never decides who may see a clear value. It presents the run's
+// workload identity token, names the purpose, the column and the class, and
+// the vault checks them against a grant it holds and audits the request. This
+// package holds no key and no vault credential: the token is read from the
+// file ARTIO_REVEAL_TOKEN_FILE names, again for every request, so a token that
+// is rotated in place is picked up.
+//
+// It fails closed. A refusal, an unreachable vault, a short answer or an
+// erased subject is an error that fails the run; a protected value is never
+// passed through as if it were clear and never replaced by a null.
+package reveal
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/xogtatech/artio-etl/internal/tlsmin"
+)
+
+// The environment a revealing run reads. The vault addresses are the ones
+// the extract uses for the protect direction.
+const (
+	EnvCustodyURI     = "ARTIO_VAULT_URI"
+	EnvKeyringURI     = "ARTIO_KEYRING_URI"
+	EnvTokenFile      = "ARTIO_REVEAL_TOKEN_FILE"
+	EnvCAFile         = "ARTIO_REVEAL_CA_FILE"
+	EnvClientCert     = "ARTIO_REVEAL_CLIENT_CERT"
+	EnvClientKey      = "ARTIO_REVEAL_CLIENT_KEY"
+	EnvBatch          = "ARTIO_REVEAL_BATCH"
+	EnvConcurrency    = "ARTIO_REVEAL_CONCURRENCY"
+	EnvTimeout        = "ARTIO_REVEAL_TIMEOUT"
+	EnvAllowPlaintext = "ARTIO_REVEAL_ALLOW_PLAINTEXT"
+)
+
+// The vault routes.
+const (
+	DetokenizePath = "/v1/reveal/detokenize"
+	DecryptPath    = "/v1/reveal/decrypt"
+)
+
+// Defaults. Two in flight, as the extract's vault clients default to, because
+// a run revealing card numbers and identities talks to two vaults at once.
+const (
+	DefaultBatch       = 4096
+	DefaultConcurrency = 2
+	DefaultTimeout     = 60 * time.Second
+	// MaxElapsed bounds one batch: every attempt and every wait between them.
+	MaxElapsed = 90 * time.Second
+	// MaxAttempts is how many times a retryable failure is tried.
+	MaxAttempts = 4
+	// maxResponse bounds a response body: a batch of values, not a stream.
+	maxResponse = 64 << 20
+)
+
+// The failure codes a run ends with when a reveal fails.
+const (
+	// CodeRefused: the vault said no (401, 403, 410, 422). Asking again will
+	// get the same answer; the grant, the token or the data must change.
+	CodeRefused = "REVEAL_REFUSED"
+	// CodeFailed: the vault could not be reached or answered wrongly.
+	CodeFailed = "REVEAL_FAILED"
+)
+
+// Error is a reveal that did not happen. Its text names the column, the HTTP
+// status and the vault's reason code, and never a token, subject or value.
+type Error struct {
+	Column string
+	Status int    // zero when no answer came back
+	Reason string // the vault's reason code, when it gave one
+	msg    string
+	// permanent marks a failure the same run would meet again: the data or
+	// the configuration has to change, not the vault's availability.
+	permanent bool
+}
+
+func (e *Error) Error() string {
+	var b strings.Builder
+	b.WriteString("reveal")
+	if e.Column != "" {
+		fmt.Fprintf(&b, " of %s", e.Column)
+	}
+	b.WriteString(": ")
+	b.WriteString(e.msg)
+	if e.Status != 0 {
+		fmt.Fprintf(&b, " (HTTP %d", e.Status)
+		if e.Reason != "" {
+			fmt.Fprintf(&b, ", reason %s", e.Reason)
+		}
+		b.WriteString(")")
+	}
+	return b.String()
+}
+
+// Code is the run's failure code for this error.
+func (e *Error) Code() string {
+	switch e.Status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusGone, http.StatusUnprocessableEntity:
+		return CodeRefused
+	}
+	return CodeFailed
+}
+
+// Retryable reports whether a later run might succeed unchanged.
+func (e *Error) Retryable() bool { return e.Code() == CodeFailed && !e.permanent }
+
+// Config is where the vaults are and how to reach them.
+type Config struct {
+	CustodyURI  string
+	KeyringURI  string
+	TokenFile   string
+	Batch       int
+	Concurrency int
+	Timeout     time.Duration
+	// TLS is used for https vaults; nil is the system roots at the estate's
+	// TLS floor.
+	TLS *tls.Config
+	// AllowPlaintext permits http:// to a host other than loopback.
+	AllowPlaintext bool
+}
+
+// ConfigFromEnv reads the configuration from the environment.
+func ConfigFromEnv() (Config, error) {
+	c := Config{
+		CustodyURI:     strings.TrimSpace(os.Getenv(EnvCustodyURI)),
+		KeyringURI:     strings.TrimSpace(os.Getenv(EnvKeyringURI)),
+		TokenFile:      strings.TrimSpace(os.Getenv(EnvTokenFile)),
+		AllowPlaintext: os.Getenv(EnvAllowPlaintext) == "1" || strings.EqualFold(os.Getenv(EnvAllowPlaintext), "true"),
+	}
+	var err error
+	if c.Batch, err = envInt(EnvBatch); err != nil {
+		return c, err
+	}
+	if c.Concurrency, err = envInt(EnvConcurrency); err != nil {
+		return c, err
+	}
+	if v := strings.TrimSpace(os.Getenv(EnvTimeout)); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return c, fmt.Errorf("%s=%q is not a positive duration", EnvTimeout, v)
+		}
+		c.Timeout = d
+	}
+	ca, cert, key := os.Getenv(EnvCAFile), os.Getenv(EnvClientCert), os.Getenv(EnvClientKey)
+	if ca != "" || cert != "" || key != "" {
+		t := &tls.Config{MinVersion: tlsmin.Version()}
+		if ca != "" {
+			pem, err := os.ReadFile(ca)
+			if err != nil {
+				return c, fmt.Errorf("%s: %w", EnvCAFile, err)
+			}
+			pool := x509.NewCertPool()
+			if !pool.AppendCertsFromPEM(pem) {
+				return c, fmt.Errorf("%s holds no PEM certificate", EnvCAFile)
+			}
+			t.RootCAs = pool
+		}
+		if (cert == "") != (key == "") {
+			return c, fmt.Errorf("%s and %s go together", EnvClientCert, EnvClientKey)
+		}
+		if cert != "" {
+			pair, err := tls.LoadX509KeyPair(cert, key)
+			if err != nil {
+				return c, fmt.Errorf("client certificate: %w", err)
+			}
+			t.Certificates = []tls.Certificate{pair}
+		}
+		c.TLS = t
+	}
+	return c, nil
+}
+
+func envInt(name string) (int, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%s=%q is not a positive integer", name, v)
+	}
+	return n, nil
+}
+
+// Client calls the two vaults' reveal routes.
+type Client struct {
+	cfg  Config
+	http *http.Client
+	// sem bounds the requests in flight across the client, not per call: a
+	// run reveals several columns over many batches, and the vault sees the
+	// sum.
+	sem chan struct{}
+	// backoff is the first wait between attempts; tests shorten it.
+	backoff time.Duration
+}
+
+// New builds a client. It refuses a vault address it would send a card
+// number over in the clear, unless the caller opted in.
+func New(cfg Config) (*Client, error) {
+	if cfg.Batch <= 0 {
+		cfg.Batch = DefaultBatch
+	}
+	if cfg.Concurrency <= 0 {
+		cfg.Concurrency = DefaultConcurrency
+	}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = DefaultTimeout
+	}
+	for _, u := range []struct{ name, uri string }{{EnvCustodyURI, cfg.CustodyURI}, {EnvKeyringURI, cfg.KeyringURI}} {
+		if u.uri == "" {
+			continue
+		}
+		if err := checkEndpoint(u.name, u.uri, cfg.AllowPlaintext); err != nil {
+			return nil, err
+		}
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConnsPerHost = cfg.Concurrency
+	tr.MaxIdleConns = cfg.Concurrency * 2
+	if cfg.TLS != nil {
+		tr.TLSClientConfig = cfg.TLS
+	} else {
+		tr.TLSClientConfig = &tls.Config{MinVersion: tlsmin.Version()}
+	}
+	return &Client{
+		cfg: cfg,
+		http: &http.Client{
+			Timeout:   cfg.Timeout,
+			Transport: tr,
+			// A redirect would replay the token and the values to an address
+			// nobody configured.
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return errRedirect
+			},
+		},
+		sem:     make(chan struct{}, cfg.Concurrency),
+		backoff: 250 * time.Millisecond,
+	}, nil
+}
+
+var errRedirect = errors.New("vault redirects are not followed")
+
+func checkEndpoint(name, raw string, allowPlaintext bool) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("%s is not a URL", name)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		if allowPlaintext || isLoopback(u.Hostname()) {
+			return nil
+		}
+		return fmt.Errorf("%s is http:// to %s: clear values would cross the network unencrypted; "+
+			"use https, or set %s=1 for a test environment", name, u.Hostname(), EnvAllowPlaintext)
+	default:
+		return fmt.Errorf("%s has scheme %q; use https", name, u.Scheme)
+	}
+}
+
+func isLoopback(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// Request is what every reveal request declares.
+type Request struct {
+	Purpose string
+	Column  string
+	Class   string
+	QueryID string
+}
+
+// Detokenize reveals card numbers from Artio Custody. The answer is
+// positional; duplicate tokens are sent once.
+func (c *Client) Detokenize(ctx context.Context, req Request, tokens []string) ([]string, error) {
+	if c.cfg.CustodyURI == "" {
+		return nil, &Error{Column: req.Column, msg: EnvCustodyURI + " is not set; vault-token columns are revealed by Artio Custody"}
+	}
+	return c.reveal(ctx, c.cfg.CustodyURI+DetokenizePath, req, nil, tokens)
+}
+
+// Decrypt opens values under their subjects' keys in Artio Keyring.
+// subjects[i] owns values[i]; the answer is positional.
+func (c *Client) Decrypt(ctx context.Context, req Request, subjects, values []string) ([]string, error) {
+	if c.cfg.KeyringURI == "" {
+		return nil, &Error{Column: req.Column, msg: EnvKeyringURI + " is not set; encrypt columns are revealed by Artio Keyring"}
+	}
+	if len(subjects) != len(values) {
+		return nil, &Error{Column: req.Column, msg: fmt.Sprintf("%d subjects for %d values", len(subjects), len(values))}
+	}
+	return c.reveal(ctx, c.cfg.KeyringURI+DecryptPath, req, subjects, values)
+}
+
+// reveal deduplicates, splits into batches, runs them under the client's
+// concurrency, and puts the answers back in place.
+func (c *Client) reveal(ctx context.Context, endpoint string, req Request, subjects, values []string) ([]string, error) {
+	out := make([]string, len(values))
+	if len(values) == 0 {
+		return out, nil
+	}
+	// Distinct (subject, value) pairs, in first-seen order.
+	type key struct{ s, v string }
+	at := make(map[key]int, len(values))
+	pos := make([]int, len(values))
+	var uSubj, uVal []string
+	for i, v := range values {
+		k := key{v: v}
+		if subjects != nil {
+			k.s = subjects[i]
+		}
+		j, seen := at[k]
+		if !seen {
+			j = len(uVal)
+			at[k] = j
+			uVal = append(uVal, v)
+			if subjects != nil {
+				uSubj = append(uSubj, k.s)
+			}
+		}
+		pos[i] = j
+	}
+
+	answers := make([]string, len(uVal))
+	errs := make(chan error, (len(uVal)+c.cfg.Batch-1)/c.cfg.Batch)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pending := 0
+	for lo := 0; lo < len(uVal); lo += c.cfg.Batch {
+		hi := min(lo+c.cfg.Batch, len(uVal))
+		select {
+		case c.sem <- struct{}{}:
+		case <-ctx.Done():
+			// An earlier batch failed and cancelled the rest.
+			goto wait
+		}
+		pending++
+		go func(lo, hi int) {
+			defer func() { <-c.sem }()
+			var s []string
+			if subjects != nil {
+				s = uSubj[lo:hi]
+			}
+			got, err := c.batch(ctx, endpoint, req, s, uVal[lo:hi])
+			if err == nil {
+				copy(answers[lo:hi], got)
+			} else {
+				cancel()
+			}
+			errs <- err
+		}(lo, hi)
+	}
+wait:
+	var first error
+	for ; pending > 0; pending-- {
+		if err := <-errs; err != nil && first == nil {
+			first = err
+		}
+	}
+	if first == nil && ctx.Err() != nil {
+		first = &Error{Column: req.Column, msg: "cancelled: " + ctx.Err().Error()}
+	}
+	if first != nil {
+		return nil, first
+	}
+	for i := range out {
+		out[i] = answers[pos[i]]
+	}
+	return out, nil
+}
+
+type wireRequest struct {
+	Purpose  string   `json:"purpose"`
+	Column   string   `json:"column"`
+	Class    string   `json:"class"`
+	QueryID  string   `json:"query_id,omitempty"`
+	Tokens   []string `json:"tokens,omitempty"`
+	Subjects []string `json:"subjects,omitempty"`
+	Values   []string `json:"values,omitempty"`
+}
+
+// batch sends one request, retrying what may succeed on a retry inside the
+// batch's time budget.
+func (c *Client) batch(ctx context.Context, endpoint string, req Request, subjects, values []string) ([]string, error) {
+	w := wireRequest{Purpose: req.Purpose, Column: req.Column, Class: req.Class, QueryID: req.QueryID}
+	if subjects == nil {
+		w.Tokens = values
+	} else {
+		w.Subjects, w.Values = subjects, values
+	}
+	body, err := json.Marshal(w)
+	if err != nil {
+		return nil, &Error{Column: req.Column, msg: "encoding the request failed"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, MaxElapsed)
+	defer cancel()
+
+	var last *attemptError
+	for attempt := 1; attempt <= MaxAttempts; attempt++ {
+		if attempt > 1 {
+			wait := c.backoff << (attempt - 2)
+			if last != nil && last.retryAfter > wait {
+				wait = last.retryAfter
+			}
+			if dl, ok := ctx.Deadline(); ok && time.Until(dl) < wait {
+				break // the budget would run out waiting
+			}
+			select {
+			case <-ctx.Done():
+				return nil, last.err()
+			case <-time.After(wait):
+			}
+		}
+		got, attemptErr := c.attempt(ctx, endpoint, req.Column, body, len(values))
+		if attemptErr == nil {
+			return got, nil
+		}
+		last = attemptErr
+		if !attemptErr.retryable {
+			return nil, attemptErr.err()
+		}
+	}
+	return nil, last.err()
+}
+
+// attemptError is one failed attempt, with whether it may be tried again.
+type attemptError struct {
+	e          *Error
+	retryable  bool
+	retryAfter time.Duration
+}
+
+func (a *attemptError) err() error {
+	if a == nil {
+		return &Error{msg: "no attempt was made inside the time budget"}
+	}
+	return a.e
+}
+
+func (c *Client) attempt(ctx context.Context, endpoint, column string, body []byte, want int) ([]string, *attemptError) {
+	token, err := c.token()
+	if err != nil {
+		return nil, &attemptError{e: &Error{Column: column, msg: err.Error()}}
+	}
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, &attemptError{e: &Error{Column: column, msg: "building the request failed"}}
+	}
+	hreq.Header.Set("Content-Type", "application/json")
+	hreq.Header.Set("Authorization", "Bearer "+token)
+	resp, err := c.http.Do(hreq)
+	if err != nil {
+		if errors.Is(err, errRedirect) {
+			return nil, &attemptError{e: &Error{Column: column, msg: "the vault answered with a redirect, which is not followed"}}
+		}
+		// A transport error can quote the URL, never the body.
+		return nil, &attemptError{e: &Error{Column: column, msg: "the vault could not be reached: " + transportReason(err)}, retryable: true}
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		var detail struct {
+			Reason string `json:"reason"`
+		}
+		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		_ = json.Unmarshal(payload, &detail)
+		e := &Error{Column: column, Status: resp.StatusCode, Reason: safeReason(detail.Reason), msg: "the vault refused"}
+		if e.Code() == CodeFailed {
+			e.msg = "the vault did not answer"
+		}
+		a := &attemptError{e: e}
+		switch resp.StatusCode {
+		case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			a.retryable = true
+			if s, err := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After"))); err == nil && s > 0 {
+				a.retryAfter = time.Duration(s) * time.Second
+			}
+		}
+		return nil, a
+	}
+	var out struct {
+		Values []*string `json:"values"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponse)).Decode(&out); err != nil {
+		return nil, &attemptError{e: &Error{Column: column, Status: resp.StatusCode, msg: "the vault's answer did not decode"}}
+	}
+	if len(out.Values) != want {
+		return nil, &attemptError{e: &Error{Column: column, Status: resp.StatusCode,
+			msg: fmt.Sprintf("the vault answered %d values for %d; the answer is positional", len(out.Values), want)}}
+	}
+	vals := make([]string, want)
+	for i, v := range out.Values {
+		if v == nil {
+			// A gap is not a clear value. Failing is the only answer that
+			// cannot be mistaken for one.
+			return nil, &attemptError{e: &Error{Column: column, Status: resp.StatusCode,
+				msg: fmt.Sprintf("the vault answered null at position %d", i)}}
+		}
+		vals[i] = *v
+	}
+	return vals, nil
+}
+
+// token reads the workload identity token, every time: a projected token is
+// rotated in place, and a run outlives one.
+func (c *Client) token() (string, error) {
+	if c.cfg.TokenFile == "" {
+		return "", fmt.Errorf("%s is not set; a reveal presents the run's workload identity token", EnvTokenFile)
+	}
+	b, err := os.ReadFile(c.cfg.TokenFile)
+	if err != nil {
+		return "", fmt.Errorf("reading the workload identity token (%s): %w", EnvTokenFile, errors.Unwrap(err))
+	}
+	t := strings.TrimSpace(string(b))
+	if t == "" {
+		return "", fmt.Errorf("the workload identity token file (%s) is empty", EnvTokenFile)
+	}
+	return t, nil
+}
+
+// transportReason is the part of a transport error worth reporting.
+func transportReason(err error) string {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Err != nil {
+		return op.Err.Error()
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		return ue.Err.Error()
+	}
+	return err.Error()
+}
+
+// safeReason keeps a vault's reason code only when it looks like one.
+func safeReason(s string) string {
+	if len(s) > 40 {
+		return ""
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return ""
+		}
+	}
+	return s
+}

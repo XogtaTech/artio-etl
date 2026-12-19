@@ -73,8 +73,16 @@ def spark(tmp_path_factory):
                 ICEBERG_PACKAGE_VARIABLE, ICEBERG_JAR_VARIABLE
             )
         )
-    if jar:
-        builder = builder.config("spark.jars", jar)
+    # The Artio reveal jar, when it is built: contract 1.12 `reveal` and the SQL
+    # functions run through it (tests/test_reveal.py skips without it).
+    from etl_engine.reveal.spark import session_configuration
+
+    reveal = session_configuration({"spark.jars": jar or ""})
+    if reveal:
+        builder = builder.config("spark.sql.extensions", reveal["spark.sql.extensions"])
+    jars = reveal.get("spark.jars", jar)
+    if jars:
+        builder = builder.config("spark.jars", jars)
     if package or jar:
         warehouse = tmp_path_factory.mktemp("iceberg-warehouse")
         builder = (
@@ -86,7 +94,8 @@ def spark(tmp_path_factory):
             .config("spark.sql.catalog.{}.type".format(ICEBERG_CATALOG), "hadoop")
             # As etl_engine.catalogs registers them for an Iceberg catalog: on
             # Spark 3.3 (the floor) MERGE INTO needs Iceberg's SQL extensions.
-            .config("spark.sql.extensions", ICEBERG_EXTENSIONS)
+            .config("spark.sql.extensions", ",".join(
+                [ICEBERG_EXTENSIONS] + ([reveal["spark.sql.extensions"]] if reveal else [])))
             .config(
                 "spark.sql.catalog.{}.warehouse".format(ICEBERG_CATALOG), str(warehouse)
             )
