@@ -126,6 +126,11 @@ func pipeline(ctx context.Context, in frame.Stream, specs []spec, c *Client) fra
 				if err != nil {
 					return
 				}
+				// Stop before pulling another batch once the consumer has
+				// left, rather than reading one more and discarding it.
+				if ctx.Err() != nil {
+					return
+				}
 			}
 		}()
 		// However the consumer leaves, the reader goroutine and every reveal
