@@ -162,6 +162,50 @@ jobs:
           CDP_JAR_DIR: ${{ runner.temp }}/iceberg-jars
         run: tests/cdp-compat/run.sh
 
+  # Kerberos at the Cloudera 7.3.1 SP3 floor (README, Supported platforms):
+  # artio-ingest's kerberised cluster (KDC, KMS and HA HDFS on Hadoop 3.1.4
+  # and 3.4.2, Hive 3.1.3's metastore, Java 17, privacy, the warehouse an
+  # encryption zone),
+  # checked out at a pinned commit so a change there cannot break this job
+  # unseen. Its run.sh commits a table with artio-load; tests/kerberos-cdp/
+  # etl.sh then has artio-etl, built from this checkout, read it and write
+  # one back, Spark 3.5.4 + Iceberg 1.5.2 read every value, and a wrong
+  # keytab refused. The script removes what it starts.
+  kerberos-cdp:
+    name: kerberos (hadoop ${{ matrix.hadoop }}, privacy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        hadoop: ["3.1.4", "3.4.2"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: XogtaTech/artio-ingest
+          ref: e0475f2b9a82eba61cbca27debdd3d4592405150 # artio-ingest's tests/kerberos-cdp
+          path: artio-ingest
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+          cache-dependency-path: |
+            go.sum
+            artio-ingest/artio-load/go.sum
+            artio-ingest/artio-extract/go.sum
+      # Maven Central rate-limits; the Iceberg jars never change for a version.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/iceberg-jars
+          key: iceberg-spark-3.5-jars-1.5.2
+      - name: artio-load commits, artio-etl reads and writes, Spark reads back
+        env:
+          CDP_JAR_DIR: ${{ runner.temp }}/iceberg-jars
+          HADOOP_VERSION: ${{ matrix.hadoop }}
+          KRB_EXTRA_STEP: ${{ github.workspace }}/tests/kerberos-cdp/etl.sh
+        run: artio-ingest/tests/kerberos-cdp/run.sh
+
   # Modelled on artio-ingest's vulnerability scan. Fails on a reachable
   # vulnerability that has a fixed release: upgrade it (a standard-library
   # fix means raising the go directive in go.mod, which this job builds

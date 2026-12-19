@@ -80,7 +80,7 @@ difference from Spark is in
   `readwrite`, and some platforms (Databricks UniForm, Snowflake-managed
   tables, Fabric) must stay read-only ([Catalogs](#catalogs)).
 - **Not built.** Lambda syntax, direct writes into a warehouse's own engine,
-  Kerberos for Hive/HDFS, a window frame other than Spark's default; the
+  a window frame other than Spark's default; the
   reasons are in
   [What is deliberately not here](#what-is-deliberately-not-here).
 
@@ -88,7 +88,7 @@ difference from Spark is in
 
 | Dependency | Upstream base | Why it is forked | Exit condition |
 |---|---|---|---|
-| `github.com/xogtatech/artio-ingest/third_party/iceberg-go` (pinned in `go.mod` at its tag, v0.8.0-artio.1) | apache/iceberg-go v0.8.0 (Apache-2.0) | Unity Catalog refuses the name-mapping property, and v0.8.0's opt-out (`WithoutAutoNameMapping`) does not reach the by-path appends and replaces or the deletes this engine commits with, so the fork's switch turns it off for a `unity` catalog; and upstream hides a REST catalog's endpoint list, which this engine reads to refuse a read-only catalog (Fabric OneLake) declared `readwrite` when it is opened rather than at the first commit. The fork's HDFS FileIO is not imported here | A release that lets the name mapping be turned off on those paths and exposes the endpoint list (HDFS does not bind this engine). Not yet proposed upstream; drafts are in the fork's [UPSTREAM-PROPOSALS.md](https://github.com/xogtatech/artio-ingest/blob/main/third_party/iceberg-go/UPSTREAM-PROPOSALS.md) |
+| `github.com/xogtatech/artio-ingest/third_party/iceberg-go` (pinned in `go.mod` at the artio-ingest commit that adds Kerberos, v0.8.0-artio.1.0.20261219173336-43e127560250) | apache/iceberg-go v0.8.0 (Apache-2.0) | Unity Catalog refuses the name-mapping property, and v0.8.0's opt-out (`WithoutAutoNameMapping`) does not reach the by-path appends and replaces or the deletes this engine commits with, so the fork's switch turns it off for a `unity` catalog; and upstream hides a REST catalog's endpoint list, which this engine reads to refuse a read-only catalog (Fabric OneLake) declared `readwrite` when it is opened rather than at the first commit; and upstream has no HDFS FileIO and reaches a Hive Metastore without SASL only, so the fork's HDFS FileIO and its Kerberos support (SASL to the metastore, Kerberos HDFS, HA nameservices, encryption zones) are what a kerberised CDP cluster needs | A release that lets the name mapping be turned off on those paths, exposes the endpoint list, and reaches a kerberised Hive Metastore and HDFS. Not yet proposed upstream; drafts are in the fork's [UPSTREAM-PROPOSALS.md](https://github.com/xogtatech/artio-ingest/blob/main/third_party/iceberg-go/UPSTREAM-PROPOSALS.md) |
 
 The fork lives in artio-ingest, which owns it:
 [PATCHES.md](https://github.com/xogtatech/artio-ingest/blob/main/third_party/iceberg-go/PATCHES.md)
@@ -123,8 +123,35 @@ Python 3.11 and JDK 17, the combinations CDP 7.1.9 SP2 ships; see
 
 The floor is JDK 17 and Python 3.11. Nothing Cloudera has deprecated or
 removed is supported: not Spark 2, not RHEL 7.9, not PostgreSQL below 14.
-Kerberos is not supported yet: the Hive Metastore client connects without
-SASL and HDFS uses simple authentication.
+
+**Kerberos.** A `hive` catalog on a kerberised cluster names the client
+configuration a CDP gateway host carries and a keytab, in its `properties`
+(the fork of iceberg-go reads them; artio-ingest's README, *Supported
+platforms*, *Kerberos*, lists every setting read and refused):
+
+```json
+{"cdp": {"kind": "hive", "access": "readwrite",
+         "warehouse": "hdfs://nameservice1/warehouse/tablespace/external/hive",
+         "properties": {"uri": "thrift://hms1.example.com:9083",
+                        "hadoop.conf-dir": "/etc/hive/conf",
+                        "kerberos.principal": "artio@EXAMPLE.COM",
+                        "kerberos.keytab": "/etc/security/keytabs/artio.keytab",
+                        "kerberos.krb5-conf": "/etc/krb5.conf"}}}
+```
+
+`hadoop.conf-dir` holds `core-site.xml`, `hdfs-site.xml` and `hive-site.xml`.
+The metastore is then reached over Kerberos SASL at the protection
+`hadoop.rpc.protection` allows, up to `privacy`, and HDFS with Kerberos at
+`privacy` RPC and data transfer protection, through an HA nameservice
+(`hdfs://nameservice1`) and into transparent encryption zones, the data keys
+decrypted by the KMS over SPNEGO. The login is pure Go, from the keytab; a
+login the KDC refuses says why (a keytab whose key is not the principal's, a
+principal the KDC does not know). [tests/kerberos-cdp](tests/kerberos-cdp/etl.sh)
+runs in CI against Hadoop 3.1.4 and 3.4.2 and Hive 3.1.3 on Java 17 at `privacy`, two
+NameNodes in HA and the warehouse an encryption zone: artio-load commits a
+table, artio-etl reads it and writes one back, Spark 3.5.4 with Iceberg 1.5.2
+(keytab login, Java 17) reads every value of it, every file artio-etl wrote
+is checked to be encrypted on disk, and a wrong keytab is refused.
 
 ## Install
 
