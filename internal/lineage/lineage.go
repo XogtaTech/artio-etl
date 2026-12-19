@@ -55,6 +55,11 @@ func SourceDataset(s contract.Source) string {
 // unconditionally and produced ":///sales.orders" for these, which is not a
 // name: every landed target in the estate collided on the empty catalog.
 func TargetDataset(t contract.Target) string {
+	if t.Deliver != nil {
+		// A delivery leaves the lake: named by its connection and
+		// destination, never a host.
+		return fmt.Sprintf("deliver-%s://%s/%s", t.Deliver.Kind, t.Deliver.Connection, t.Deliver.Destination())
+	}
 	if t.Catalog == "" {
 		return "landed:/" + t.Table
 	}

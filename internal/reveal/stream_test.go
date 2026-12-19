@@ -131,7 +131,10 @@ func TestAStreamStoppedEarlyClosesTheSource(t *testing.T) {
 	if !closed.Load() {
 		t.Error("the source was still open after the consumer left")
 	}
-	if r := read.Load(); r > int32(3+c.depth()+1) {
+	// The most the reader can have read: the 3 taken, the queue's depth, one
+	// batch blocked at the send when the consumer took its third, and the one
+	// it pulled after that send went through, before it saw the cancel.
+	if r := read.Load(); r > int32(3+c.depth()+2) {
 		t.Errorf("the reader ran %d batches ahead of a consumer that took 3", r)
 	}
 }

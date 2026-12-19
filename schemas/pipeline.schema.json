@@ -11,8 +11,8 @@
   "properties": {
     "version": {
       "type": "string",
-      "pattern": "^1\\.([0-9]|1[012])$",
-      "description": "1.0; 1.1 for `quality`; 1.2 for `when`; 1.3 for a `passthrough` join; 1.4 for `groupBy`/`aggregates` on a join; 1.5 for Iceberg or Delta table sources; 1.6 for an scd2 load declaring how deletes arrive; 1.7 for aggregate arguments, DISTINCT, a block `limit` and a block `generator`; 1.8 for target `guarantees`; 1.9 for a `cdc` source; 1.10 for target `maintenance`; 1.11 for a block's `preserveOrder`; 1.12 for a column's `reveal`. The engine reads all of them."
+      "pattern": "^1\\.([0-9]|1[0-3])$",
+      "description": "1.0; 1.1 for `quality`; 1.2 for `when`; 1.3 for a `passthrough` join; 1.4 for `groupBy`/`aggregates` on a join; 1.5 for Iceberg or Delta table sources; 1.6 for an scd2 load declaring how deletes arrive; 1.7 for aggregate arguments, DISTINCT, a block `limit` and a block `generator`; 1.8 for target `guarantees`; 1.9 for a `cdc` source; 1.10 for target `maintenance`; 1.11 for a block's `preserveOrder`; 1.12 for a column's `reveal`; 1.13 for a delivery target (`deliver`). The engine reads all of them."
     },
     "pipeline": {
       "type": "object",
@@ -2010,6 +2010,24 @@
       "additionalProperties": false
     },
     "target": {
+      "description": "A lake table target, or (contract 1.13) a delivery target carrying `deliver`. Discriminated on the presence of `deliver` with if/then/else, so a failure is reported against the form the author chose.",
+      "type": "object",
+      "required": [
+        "block"
+      ],
+      "if": {
+        "required": [
+          "deliver"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/deliverTarget"
+      },
+      "else": {
+        "$ref": "#/$defs/tableTarget"
+      }
+    },
+    "tableTarget": {
       "type": "object",
       "required": [
         "block",
@@ -2087,6 +2105,226 @@
             }
           },
           "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "deliverTarget": {
+      "description": "Contract 1.13. Deliver the block's rows outside the lake: a database table, a file, or a Kafka topic, named by a connection in the connections file (never a host or credential). Run by the Go engine (artio-etl); the PySpark engine refuses it. The delivery is staged and committed once every target and quality gate of the run has succeeded; a failed run leaves nothing at the destination. A delivery target has no format, catalog, table, load, quality or guarantees of its own.",
+      "type": "object",
+      "required": [
+        "block",
+        "deliver"
+      ],
+      "properties": {
+        "block": {
+          "$ref": "#/$defs/dfName"
+        },
+        "deliver": {
+          "$ref": "#/$defs/deliver"
+        },
+        "when": {
+          "$ref": "#/$defs/guard",
+          "description": "Deliver only when the guard holds."
+        }
+      },
+      "additionalProperties": false
+    },
+    "deliver": {
+      "description": "Discriminated on kind with if/then, as source is.",
+      "type": "object",
+      "required": [
+        "connection",
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "database",
+            "file",
+            "kafka"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "database"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/deliverDatabase"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "file"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/deliverFile"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "kafka"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/deliverKafka"
+          }
+        }
+      ]
+    },
+    "deliverDatabase": {
+      "description": "Rows inserted into an existing table (no DDL), columns matched by name, in one transaction committed at the end of the run. replace deletes the table's rows in the same transaction. A block column the table lacks refuses the run before a row is sent.",
+      "type": "object",
+      "required": [
+        "connection",
+        "kind",
+        "table",
+        "mode"
+      ],
+      "properties": {
+        "connection": {
+          "$ref": "#/$defs/connectionRef"
+        },
+        "kind": {
+          "const": "database"
+        },
+        "table": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$#]*(\\.[A-Za-z_][A-Za-z0-9_$#]*){0,2}$",
+          "description": "[catalog.][schema.]table in plain identifiers; the database folds them as it folds any unquoted name."
+        },
+        "mode": {
+          "enum": [
+            "append",
+            "replace"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "deliverFile": {
+      "description": "A file under the connection's base (a local directory or an SFTP server), written to a staging name beside it and renamed at the end of the run. create refuses a file that exists; replace swaps it. fixed-width declares a width in bytes for every column of the block: values are left-aligned and space-padded, a null is blanks, and a value longer than its width fails the run (never truncated).",
+      "type": "object",
+      "required": [
+        "connection",
+        "kind",
+        "path",
+        "format",
+        "mode"
+      ],
+      "properties": {
+        "connection": {
+          "$ref": "#/$defs/connectionRef"
+        },
+        "kind": {
+          "const": "file"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative to the connection's base; may carry ${param}. Never absolute and never a .. element.",
+          "not": {
+            "pattern": "(^/|^[A-Za-z]:|(^|/)\\.\\.(/|$)|\\\\)"
+          }
+        },
+        "format": {
+          "enum": [
+            "csv",
+            "fixed-width",
+            "parquet"
+          ]
+        },
+        "widths": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65536
+          }
+        },
+        "mode": {
+          "enum": [
+            "create",
+            "replace"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "format": {
+                "const": "fixed-width"
+              }
+            },
+            "required": [
+              "format"
+            ]
+          },
+          "then": {
+            "required": [
+              "widths"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "widths"
+              ]
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "deliverKafka": {
+      "description": "One message per row, the value a JSON object of the row (as a jsonl line), keyed by the key column when one is named. Every message is produced inside one Kafka transaction committed at the end of the run; consumers read with isolation.level=read_committed.",
+      "type": "object",
+      "required": [
+        "connection",
+        "kind",
+        "topic"
+      ],
+      "properties": {
+        "connection": {
+          "$ref": "#/$defs/connectionRef"
+        },
+        "kind": {
+          "const": "kafka"
+        },
+        "topic": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,249}$"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "const": "append"
         }
       },
       "additionalProperties": false

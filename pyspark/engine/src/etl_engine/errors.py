@@ -83,6 +83,9 @@ class ErrorCode(StrEnum):
     # Contract 1.12: a column's `reveal` cannot be honoured as written (its type,
     # its subject column, or a block filter that would compare protected values).
     REVEAL_INVALID = "REVEAL_INVALID"
+    # Contract 1.13: a target's `deliver` (a database, file or Kafka delivery)
+    # runs on the Go engine, artio-etl; this engine writes lake tables.
+    DELIVERY_REQUIRES_GO_ENGINE = "DELIVERY_REQUIRES_GO_ENGINE"
     WINDOW_INVALID = "WINDOW_INVALID"
     WITHIN_GROUP_UNSUPPORTED = "WITHIN_GROUP_UNSUPPORTED"
     DISTINCT_UNSUPPORTED = "DISTINCT_UNSUPPORTED"

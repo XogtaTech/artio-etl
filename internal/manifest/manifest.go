@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/deliver"
 	"github.com/xogtatech/artio-etl/internal/runner"
 )
 
@@ -160,8 +161,16 @@ func buildTargets(doc *contract.Document, res *runner.Result) []Target {
 		}
 	}
 
+	delivered := map[int]deliver.Delivered{}
+	for _, d := range res.Deliveries {
+		delivered[d.Target] = d
+	}
 	out := make([]Target, 0, len(doc.Pipeline.Targets))
 	for i, t := range doc.Pipeline.Targets {
+		if t.IsDelivery() {
+			out = append(out, deliveryTarget(i, t, delivered, failedIndex))
+			continue
+		}
 		entry := Target{
 			Block:   t.Block,
 			Table:   t.Table,
@@ -183,6 +192,33 @@ func buildTargets(doc *contract.Document, res *runner.Result) []Target {
 	}
 
 	return out
+}
+
+// deliveryTarget is a delivery (contract 1.13) as the manifest's target
+// entry. The table is the delivery's label, deliver:<connection>/<destination>;
+// the manifest's mode vocabulary has append and overwrite, so a replace is an
+// overwrite and a create or a kafka delivery an append. It succeeded only
+// when it was committed.
+func deliveryTarget(i int, t contract.Target, delivered map[int]deliver.Delivered, failedIndex int) Target {
+	mode := "append"
+	if t.Deliver.Mode == "replace" {
+		mode = "overwrite"
+	}
+	entry := Target{Block: t.Block, Table: t.Label(), Mode: mode, Status: "skipped"}
+	d, ok := delivered[i]
+	if ok && d.Destination != "" {
+		// The destination as delivered, its ${param} expanded.
+		entry.Table = "deliver:" + d.Connection + "/" + d.Destination
+	}
+	switch {
+	case ok && d.Status == deliver.StatusCommitted:
+		entry.Status = "succeeded"
+		rows := int(d.RowCount)
+		entry.RowsWritten = &rows
+	case ok && d.Status == deliver.StatusAborted, i == failedIndex:
+		entry.Status = "failed"
+	}
+	return entry
 }
 
 // stageOf classifies a failure into the schema's stages.

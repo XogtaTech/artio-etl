@@ -74,18 +74,18 @@ def test_one_ten_is_newer_than_one_nine() -> None:
     assert version_before("1.5", "1.7") and not version_before("1.7", "1.7")
 
 
-def test_every_version_to_one_twelve_is_read() -> None:
-    assert SUPPORTED_VERSIONS == tuple("1.{}".format(n) for n in range(13))
-    assert all(is_supported(v) for v in ("1.6", "1.7", "1.8", "1.9", "1.10", "1.11", "1.12"))
-    assert not is_supported("1.13") and not is_supported("2.0") and not is_supported("1.x")
+def test_every_version_to_one_thirteen_is_read() -> None:
+    assert SUPPORTED_VERSIONS == tuple("1.{}".format(n) for n in range(14))
+    assert all(is_supported(v) for v in ("1.6", "1.7", "1.8", "1.9", "1.10", "1.11", "1.12", "1.13"))
+    assert not is_supported("1.14") and not is_supported("2.0") and not is_supported("1.x")
 
 
-@pytest.mark.parametrize("version", ["1.6", "1.7", "1.8", "1.9", "1.10", "1.11", "1.12"])
+@pytest.mark.parametrize("version", ["1.6", "1.7", "1.8", "1.9", "1.10", "1.11", "1.12", "1.13"])
 def test_the_schema_accepts_the_new_versions(version) -> None:
     assert structural_errors(doc(version)) == []
 
 
-@pytest.mark.parametrize("version", ["1.13", "1.100", "2.0", "1.", "1.a"])
+@pytest.mark.parametrize("version", ["1.14", "1.100", "2.0", "1.", "1.a"])
 def test_the_schema_rejects_what_is_not_a_version(version) -> None:
     assert [e.path for e in structural_errors(doc(version))] == ["/version"]
 
@@ -95,11 +95,11 @@ def test_the_engine_resolves_the_repository_schema_not_a_copy() -> None:
     # tests -> engine -> pyspark -> the checkout, whatever its directory is called.
     checkout = Path(__file__).resolve().parents[3]
     assert path.resolve() == checkout / "schemas" / "pipeline.schema.json"
-    assert json.loads(path.read_text())["properties"]["version"]["pattern"] == r"^1\.([0-9]|1[012])$"
+    assert json.loads(path.read_text())["properties"]["version"]["pattern"] == r"^1\.([0-9]|1[0-3])$"
 
 
 def test_an_unsupported_version_is_refused_by_name_if_it_got_past_the_schema() -> None:
-    assert ErrorCode.UNSUPPORTED_VERSION in codes(doc("1.13"))
+    assert ErrorCode.UNSUPPORTED_VERSION in codes(doc("1.14"))
 
 
 # --- the registry the engine reads ------------------------------------------

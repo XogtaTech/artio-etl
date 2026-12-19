@@ -89,3 +89,13 @@ func TestAPipelineWithNothingDeclaredEmitsEmptyLists(t *testing.T) {
 		t.Fatalf("nil lists: %+v", e)
 	}
 }
+
+// A delivery leaves the lake; its dataset names the connection and the
+// destination, never a host.
+func TestADeliveryIsNamedByItsConnection(t *testing.T) {
+	got := TargetDataset(contract.Target{Block: "out", Deliver: &contract.Deliver{
+		Connection: "settlement_pg", Kind: "database", Table: "settlement.chargebacks", Mode: "append"}})
+	if got != "deliver-database://settlement_pg/settlement.chargebacks" {
+		t.Fatal(got)
+	}
+}
