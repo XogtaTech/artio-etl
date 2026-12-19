@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The Snowflake driver moves from `github.com/snowflakedb/gosnowflake`
+  v1.19.1 to `github.com/snowflakedb/gosnowflake/v2` v2.4.1, clearing
+  CVE-2026-86597 (GO-2026-6665; authentication tokens and query-result keys
+  could reach driver logs), which is fixed only in the v2 line (v2.2.0).
+  Connection strings are unchanged. From v2.3.0 the driver leaves OCSP
+  revocation checks off unless the DSN sets `ocspFailOpen`.
+
 ## v1.4.2
 
 ### Fixed

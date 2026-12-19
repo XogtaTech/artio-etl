@@ -28,7 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	_ "github.com/microsoft/go-mssqldb"
 	_ "github.com/sijms/go-ora/v2"
-	_ "github.com/snowflakedb/gosnowflake"
+	_ "github.com/snowflakedb/gosnowflake/v2"
 	_ "github.com/trinodb/trino-go-client/trino"
 
 	"github.com/xogtatech/artio-etl/internal/contract"

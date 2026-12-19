@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	sf "github.com/snowflakedb/gosnowflake"
+	sf "github.com/snowflakedb/gosnowflake/v2"
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
 )
