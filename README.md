@@ -36,7 +36,8 @@ the [Artio data platform](https://github.com/xogtatech/artio).
   disk rather than exceed it; contract versions 1.0 to 1.12.
 - **Sources.** Eight database dialects over each one's own URL scheme;
   Iceberg through `hadoop`, `rest` (Polaris, Unity, Fabric/OneLake read-only),
-  `glue`, `biglake` and `hive` catalogs; EBCDIC files decoded in process with a
+  `glue`, `biglake`, `hive` and `sql` (the installed estate's SQLite catalog)
+  catalogs; EBCDIC files decoded in process with a
   copybook; DB2 and Teradata through ODBC in a separate build
   (`-tags odbcsql`).
 - **Targets.** Iceberg append, overwrite (optionally scoped by
@@ -533,7 +534,7 @@ engine reads, so the designer cannot emit a document the engine would reject.
 | `internal/joins` | the eight join types as hash joins |
 | `internal/transforms` | the curated function registry |
 | `internal/predicate` | the small closed grammar a passthrough filter is written in |
-| `internal/sources` | JDBC reads with the projection pushed down, Iceberg catalogs (hadoop, rest — also as polaris and unity — glue, biglake, hive) and their access declaration |
+| `internal/sources` | JDBC reads with the projection pushed down, Iceberg catalogs (hadoop, rest — also as polaris and unity — glue, biglake, hive, sql) and their access declaration |
 | `internal/targets` | landed files, and the Iceberg writer: append, overwrite (optionally filtered), and the scd2 history merge — close-and-insert, soft deletes, both encodings, streaming |
 | `internal/aggregate` | grouping and the 41 registered aggregates |
 | `internal/guards` | `when` conditions, and why an unresolvable one errors |

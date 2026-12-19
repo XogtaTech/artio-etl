@@ -58,11 +58,14 @@ const (
 	DecryptPath    = "/v1/reveal/decrypt"
 )
 
-// Defaults. Two in flight, as the extract's vault clients default to, because
-// a run revealing card numbers and identities talks to two vaults at once.
+// Defaults. Eight requests in flight across the run: measured on the
+// installed estate (artio-ingest docs/measurements/2026-12-19-reveal), two
+// left both vaults idle between answers and revealed 173k rows/s where eight
+// revealed 280k, and past eight the rate stayed flat while the vaults' answer
+// times grew. The vaults, not the engine, are then the limit.
 const (
 	DefaultBatch       = 4096
-	DefaultConcurrency = 2
+	DefaultConcurrency = 8
 	DefaultTimeout     = 60 * time.Second
 	// MaxElapsed bounds one batch: every attempt and every wait between them.
 	MaxElapsed = 90 * time.Second
