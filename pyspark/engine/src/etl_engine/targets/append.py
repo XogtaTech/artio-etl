@@ -48,8 +48,6 @@ SUPPORTED_FORMATS = frozenset({TargetFormat.ICEBERG, TargetFormat.DELTA})
 V1_WRITE_MARKERS = (
     "cannot write into v1 table",
     "does not support replace table as select",
-    # Spark 3.5's wording for the same refusal.
-    "is only supported with v2 tables",
 )
 
 #: One part of a table identifier. Parts are backtick-quoted, so a backtick or a

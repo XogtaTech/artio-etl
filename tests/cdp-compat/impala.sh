@@ -94,4 +94,4 @@ queries=()
 while IFS= read -r q; do queries+=("$q"); done < <(grep -v '^--' "$HERE/read.sql" |
 	tr '\n' ' ' | tr ';' '\n' | sed '/^[[:space:]]*$/d')
 impala "${queries[@]}" | tee "$WORK/impala.raw" | answers >"$WORK/impala.tsv" || true
-check "impala $IMPALA_TAG" "$WORK/impala.tsv" || { cat "$WORK/impala.raw"; exit 1; }
+check "impala $IMPALA_TAG" "$WORK/impala.tsv" || { grep "^ERROR" "$WORK/impala.raw"; exit 1; }

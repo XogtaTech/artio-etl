@@ -2,33 +2,33 @@
 
 ## Unreleased
 
-### Cloudera CDP 7.1.9 is the on-premises floor
+### Cloudera Base on premises 7.3.1 SP3 is the on-premises floor
 
-- Iceberg tables the Go engine creates are format version 2 with
-  `write.parquet.compression-codec=snappy` and `write.parquet.page-version=1`
-  (and the delete-file equivalents), and every Parquet file it writes records
-  format version 1.0 with v1 data pages. Iceberg data files were zstd by
-  default, which Hive 3.1 on Apache Hadoop 3.1 cannot decode, and arrow-go's
-  version 2 footer is refused by Impala 4.0. A table's own codec property
-  still wins.
-- `tests/cdp-compat`, run in CI: Spark 3.3.2 with Iceberg 1.3.0 writes a
+- The floor is Cloudera Base on premises 7.3.1 SP3 (7.3.1.500 or later),
+  tested up to 7.3.5.0. CDP 7.1.9 and 7.3.1 before SP3 are not supported
+  (Impala 4.0, Spark 3.4 or older); the path is an upgrade to 7.3.1 SP3.
+  README "Supported platforms" in both engines has the component table and
+  the known limits.
+- The Go engine keeps its writer defaults: Iceberg tables it creates are
+  format version 2 with zstd data files, plain Parquet targets Snappy, both on
+  arrow-go's footer. The Snappy / footer 1.0 / v1 page settings briefly made
+  for Impala 4.0 and Hive on Apache Hadoop 3.1, and the tests that pinned
+  them, are gone.
+- `tests/cdp-compat`, run in CI: Spark 3.5.4 with Iceberg 1.5.2 writes a
   format v2 source table through a Hive Metastore (day and bucket partitions,
   then a merge-on-read update leaving a position delete); artio-etl reads it
-  and writes an append and an SCD2 history through Apache Hive 3.1.3's
-  metastore; Spark answers `read.sql` and Hive 3.1.3 with Iceberg 1.3.0's
-  handler reads every row back.
-- The PySpark engine runs on Spark 3.3.2 and Spark 3.5 with Python 3.11 and
-  JDK 17, each with its Iceberg runtime (1.3.0 and 1.4.3), in a new
-  `pyspark-floor` CI job. `etl_engine/compat.py` supplies the calls the engine
-  makes that arrived after 3.3 (`call_function`, `array_compact`,
-  `timestamp_add`/`timestamp_diff`, `Column.try_cast`) and builds local rows on
-  the JVM, since Spark 3.3's cloudpickle cannot ship a Python 3.11 function.
-  The engine has no Python UDFs. Spark 3.3 needed: a dotted-name table check
-  that resolves the table, a staged SCD2 source materialised before MERGE,
-  every target column named in a CDC MERGE insert, analysis errors recognised
-  by message, and `spark.sql.legacy.createHiveTableByDefault=false`.
-- README "Supported platforms" in both engines' READMEs: JDK 17, Python 3.11,
-  and nothing Cloudera has deprecated (Spark 2, RHEL 7.9, PostgreSQL below 14).
+  and writes an append and an SCD2 history; Spark answers `read.sql`, Hive
+  3.1.3 with Iceberg 1.5.2's handler reads every row back, and Impala 4.4.1
+  answers `read.sql` through the Iceberg tables. A second cell runs 7.3.5's
+  Spark 3.5.8 with Iceberg 1.10.1 and Impala 4.5.0.
+- The PySpark engine's floor is Spark 3.5.4 (`pyspark>=3.5.4,<4.3`); the
+  `pyspark-floor` CI job runs it with Iceberg 1.5.2, and Spark 3.5.8 with
+  Iceberg 1.10.1, on Python 3.11 and JDK 17. `etl_engine/compat.py` supplies
+  the three PySpark 4.0 calls the engine makes (`timestamp_add`,
+  `timestamp_diff`, `Column.try_cast`). A retried SCD2 merge restages against
+  the table as it then stands, and the session sets
+  `spark.sql.legacy.createHiveTableByDefault=false`, as Spark 4 does by
+  default.
 
 ### Kerberos on a Cloudera cluster
 
