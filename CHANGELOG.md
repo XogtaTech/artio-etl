@@ -62,24 +62,23 @@
   functions. An extension (`com.xogtatech.artio.reveal.RevealExtensions`)
   lifts them out of a projection at analysis, and an operator reveals each
   partition's values in batches through the jar's HTTP client. No Python
-  worker or cloudpickle is involved.
-  - Python UDFs on Apache Spark 3.3 with Python 3.11 are broken upstream;
-    Artio's reveal does not depend on them.
+  worker is involved.
   - The PySpark engine's `reveal` step builds its columns with these
     functions and loads the jar and the extension into its sessions.
     `etl_engine.reveal.spark.register(spark)` adds them to a session that is
     already running.
   - `jvm/reveal/build.sh` compiles the jar with the Spark distribution's own
-    Scala compiler: Scala 2.12 for Spark 3.3 and 3.5, Scala 2.13 for Spark 4.
+    Scala compiler: Scala 2.12 for Spark 3.5, Scala 2.13 for Spark 4.
 - The transform registry refuses every `artio_` function
   (network/credential-bearing).
 - CI:
-  - `ci/check.sh` builds the reveal jar before the PySpark tests.
-  - The new `reveal-floor` job covers the Cloudera CDP 7.1.9 floor (Python
-    3.11, Java 17). It builds the Scala 2.12 jar against Spark 3.3.2 and runs
-    it on Spark 3.3.2 and 3.5.1, against a fake vault and then end to end
-    against Artio Custody and Artio Keyring built from source
-    (`ci/reveal-e2e.sh`).
+  - `ci/check.sh` builds the reveal jar before the PySpark tests, and
+    `pyspark-floor` builds it for its Spark.
+  - The new `reveal-floor` job covers the Cloudera Base 7.3.1 SP3 floor:
+    Spark 3.5.4 with Python 3.11 and Java 17, and Spark 3.5.8. It builds the
+    Scala 2.12 jar against Spark 3.5.4 and runs it on both, against a fake
+    vault and then end to end against Artio Custody and Artio Keyring built
+    from source (`ci/reveal-e2e.sh`).
 
 ## v1.4.3
 

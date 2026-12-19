@@ -3,10 +3,9 @@
 `artio_detokenize` and `artio_decrypt` are JVM functions (jvm/reveal), so this
 module needs only pyspark, the jar and the in-process fake vault. It does not
 use the engine's conftest or models, and it builds its data with SQL VALUES, so
-no Python function is pickled. That lets it run on the platform floor
-(Cloudera CDP 7.1.9: Python 3.11 and Java 17, Spark 3.3 or 3.5) as well as on
-the engine's Spark 4. Python UDFs on Apache Spark 3.3 with Python 3.11 are
-broken upstream (cloudpickle), and nothing here depends on them. On the floor:
+no Python function is pickled. It runs on the platform floor (Cloudera Base
+7.3.1 SP3: Spark 3.5.4, Python 3.11, Java 17) as well as on the engine's
+Spark 4. On the floor:
 
     ARTIO_REVEAL_JAR=.../artio-reveal-spark_2.12.jar \\
         pytest --noconftest tests/test_reveal_floor.py

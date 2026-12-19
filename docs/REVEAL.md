@@ -128,8 +128,7 @@ revealed, filtered downstream, and refused).
 The PySpark engine reads the same document and calls the same endpoints. Its
 reveal runs on the JVM, in the Artio reveal jar (`jvm/reveal`), which also
 gives Spark SQL `artio_detokenize` and `artio_decrypt` for notebooks and
-`spark-sql`. The jar runs on Spark 3.3, 3.5 and 4 without a Python worker,
-which matters because Python UDFs on Apache Spark 3.3 with Python 3.11 are
-broken upstream. Building it, configuring a session and the platform floor
-are covered in
+`spark-sql`. The jar runs on Spark 3.5 and 4 without a Python worker:
+no value goes through Python on the way. Building it, configuring a session
+and the platform floor are covered in
 [pyspark/README.md](../pyspark/README.md#authorised-reads-reveal).

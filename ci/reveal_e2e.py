@@ -19,8 +19,7 @@ sources with their documented commands. Three steps, each a subcommand:
             line carries a card number, an email or a ciphertext.
 
 Only the standard library and pyspark. No Python UDF: the data is read with
-Spark's CSV reader and revealed on the JVM, so this runs on Spark 3.3 with
-Python 3.11, where Python UDFs cannot run.
+Spark's CSV reader and revealed on the JVM.
 """
 
 from __future__ import annotations

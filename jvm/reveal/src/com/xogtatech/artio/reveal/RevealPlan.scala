@@ -196,8 +196,8 @@ class RevealExtensions extends (SparkSessionExtensions => Unit) {
   override def apply(ext: SparkSessionExtensions): Unit = {
     Reveal.functions.foreach(ext.injectFunction)
     // At analysis, so no optimizer rule ever sees a reveal inside a
-    // projection (Spark 3.3's ConvertToLocalRelation would otherwise evaluate
-    // one over inline data on the driver, a row at a time); and again in the
+    // projection (ConvertToLocalRelation would otherwise evaluate one over
+    // inline data on the driver, a row at a time); and again in the
     // optimizer for projections that rules create later.
     ext.injectPostHocResolutionRule(_ => ExtractReveal)
     ext.injectOptimizerRule(_ => ExtractReveal)

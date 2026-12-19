@@ -8,10 +8,8 @@ The work is done by the Artio reveal jar (`jvm/reveal` in this repository,
 
 a rule that lifts them out of a projection, and an operator that reveals a
 partition's values in batches through the jar's HTTP client. No Python worker
-and no pickling is involved: the same jar behaves the same way on Spark 3.3,
-3.5 and 4, whatever the Python version. (Python UDFs on Apache Spark 3.3 with
-Python 3.11 do not work at all, because that Spark's bundled cloudpickle predates
-3.11. Artio's reveal does not depend on them.)
+and no pickling is involved: the same jar behaves the same way on every Spark
+line it is built for, whatever the Python version.
 
 **The pipeline step.** `apply_reveal` replaces each column carrying `reveal`
 (contract 1.12) with a call to those functions right after the block is read,

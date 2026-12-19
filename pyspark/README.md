@@ -131,7 +131,7 @@ are the vault's; the design is
   `artio-reveal-spark_<scala>.jar`), not in Python. An extension lifts each
   reveal out of its projection at analysis. A batching operator then sends a
   partition's values, `ARTIO_REVEAL_BATCH` at a time, through the jar's HTTP
-  client. No Python worker or cloudpickle is involved, and no value is
+  client. No Python worker is involved, and no value is
   serialised to Python on the way. A task Spark retries is a second request,
   and the vault's audit shows it. So is the sampling pass Spark makes for an
   `ORDER BY` over the revealed rows.
@@ -150,24 +150,21 @@ jvm/reveal/build.sh "$SPARK_HOME/jars"     # -> jvm/reveal/target/artio-reveal-s
 
 It compiles with the Scala compiler the Spark distribution already carries, so
 nothing is downloaded. There are two builds:
-- **Scala 2.12, for Spark 3.3 and 3.5.** Build it against the Spark 3.3.2 jars;
-  the same jar runs on 3.5. Scala 2.12 writes Java 8 class files, as every
-  Spark 3 jar does, and they run on Java 17.
+- **Scala 2.12, for Spark 3.5.** Scala 2.12 writes Java 8 class files, as
+  every Spark 3 jar does, and they run on Java 17.
 - **Scala 2.13, for Spark 4.** Written as Java 17 class files.
 
 The jar uses only Spark, its Scala, the JDK's HTTP client and the Jackson that
 Spark ships.
 
-**The platform floor** is Cloudera CDP 7.1.9: Python 3.11 and Java 17, on
-Spark 3.3 (3.5 from CHF4). Python UDFs on Apache Spark 3.3 with Python 3.11
-are broken upstream: that Spark's bundled cloudpickle predates 3.11 and
-cannot serialise any Python function. Artio's reveal does not depend on them.
-The `pyspark-floor` CI job builds the Scala 2.12 jar for each floor Spark
-and runs the engine's reveal tests through it. The `reveal-floor` job builds
-the jar against Spark 3.3.2 and runs it on Spark 3.3.2 and 3.5.1 under
-Python 3.11 and Java 17. It runs
-`tests/test_reveal_floor.py` against a fake vault, then `ci/reveal-e2e.sh`
-end to end against Artio Custody and Artio Keyring built from source.
+**The platform floor** is Cloudera Base 7.3.1 SP3: Spark 3.5.4, Python 3.11
+and JDK 17. Older Spark lines are not supported; upgrade to the floor. The
+`pyspark-floor` CI job builds the Scala 2.12 jar for its Spark and runs the
+engine's reveal tests through it. The `reveal-floor` job builds the jar
+against Spark 3.5.4 and runs it on 3.5.4 and 3.5.8 (the newest, 7.3.5) under
+Python 3.11 and Java 17. It runs `tests/test_reveal_floor.py` against a fake
+vault, then `ci/reveal-e2e.sh` end to end against Artio Custody and Artio
+Keyring built from source.
 
 ### From Spark SQL
 

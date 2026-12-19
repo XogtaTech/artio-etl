@@ -6,12 +6,11 @@
 # <spark jars dir> is $SPARK_HOME/jars, or the jars directory inside a pip
 # pyspark. Spark distributions carry scala-compiler for the shell, so nothing
 # else is needed: no Maven, no sbt, no download. The Scala version (2.12 for
-# Spark 3.3 and 3.5, 2.13 for Spark 4) is read from the scala-library jar and
+# Spark 3.5, 2.13 for Spark 4) is read from the scala-library jar and
 # names the output, artio-reveal-spark_<scala>.jar. Build the Scala 2.12 jar
-# against Spark 3.3.2's jars, the lowest line it serves; it runs unchanged on
-# Spark 3.5. Scala 2.12 writes Java 8 class files whatever -target says, as
-# every Spark 3 jar is; they run on Java 17. The Scala 2.13 jar (Spark 4) is
-# written as Java 17 class files.
+# against the floor's Spark (3.5.4); it runs on later 3.5 releases. Scala 2.12
+# writes Java 8 class files whatever -target says, as every Spark 3 jar is;
+# they run on Java 17. The Scala 2.13 jar (Spark 4) is Java 17 class files.
 set -eu
 
 jars=${1:?usage: build.sh <spark jars dir> [<out dir>]}

@@ -50,7 +50,7 @@ the [Artio data platform](https://github.com/xogtatech/artio).
   read, on both engines. The vault checks a grant against the job's workload
   identity, and a refusal fails the run. Spark SQL gets `artio_detokenize` and
   `artio_decrypt` from the Artio reveal jar (`jvm/reveal`). They are JVM
-  functions that run on Spark 3.3, 3.5 and 4, with no Python worker
+  functions that run on Spark 3.5 and 4, with no Python worker
   ([docs/REVEAL.md](docs/REVEAL.md),
   [pyspark/README.md](pyspark/README.md#authorised-reads-reveal)).
 - **CI.** `ci/check.sh` on every push, and the live database suites nightly
