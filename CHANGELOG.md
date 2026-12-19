@@ -21,6 +21,8 @@
   that artio-load commits to (artio-ingest `release/estate`), read with a pure
   Go driver. A SQL catalog keeps tables under the catalog's name, so the entry
   is named as the writer named it (`artio-load`).
+- A reveal stream whose consumer stops early no longer reads another batch
+  from the source after the consumer has left.
 
 ### Cloudera Base on premises 7.3.1 SP3 is the on-premises floor
 
