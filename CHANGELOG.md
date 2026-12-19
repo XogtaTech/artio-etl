@@ -55,6 +55,51 @@
 - `cmd/artio-etl/legacyenv.go`, which copied pre-rename `SNOOK_*` and
   `SNOOKETL_*` variables: Artio has no installed base to carry forward.
 
+### Added
+
+- Authorised reads: contract 1.12 `reveal` on a column. `vault-token` is
+  revealed through Artio Custody's `/v1/reveal/detokenize`, and `encrypt` is
+  opened through Artio Keyring's `/v1/reveal/decrypt`. Both happen where the
+  block is read, so filters, transforms and joins see clear values. The
+  document names no endpoint or credential. The engines read
+  `ARTIO_VAULT_URI`, `ARTIO_KEYRING_URI` and a workload identity token from
+  `ARTIO_REVEAL_TOKEN_FILE`, re-read on every request. Requests are batched
+  (`ARTIO_REVEAL_BATCH`, default 4,096) and deduplicated; the Go engine bounds
+  them with `ARTIO_REVEAL_CONCURRENCY` (default 2). Null and empty values are never
+  sent. Reveal fails closed: both engines end the run with `REVEAL_REFUSED`
+  (401, 403, 410 or 422) or `REVEAL_FAILED`, and neither passes a token
+  through or substitutes a null. Some documents are refused at validation:
+  - `pseudonymize` and `mask`, which are irreversible;
+  - `fpe`, which is not served yet;
+  - a revealed column that is not a string;
+  - a block filter that names a revealed column.
+
+  The Go planner never pushes a predicate on a revealed column into the
+  source read. See [docs/REVEAL.md](docs/REVEAL.md).
+- The Artio reveal jar (`jvm/reveal`, `artio-reveal-spark_<scala>.jar`)
+  provides the Spark SQL functions `artio_detokenize(token, purpose, column)`
+  and `artio_decrypt(value, subject, purpose, column, class)`. They are JVM
+  functions. An extension (`com.xogtatech.artio.reveal.RevealExtensions`)
+  lifts them out of a projection at analysis, and an operator reveals each
+  partition's values in batches through the jar's HTTP client. No Python
+  worker is involved.
+  - The PySpark engine's `reveal` step builds its columns with these
+    functions and loads the jar and the extension into its sessions.
+    `etl_engine.reveal.spark.register(spark)` adds them to a session that is
+    already running.
+  - `jvm/reveal/build.sh` compiles the jar with the Spark distribution's own
+    Scala compiler: Scala 2.12 for Spark 3.5, Scala 2.13 for Spark 4.
+- The transform registry refuses every `artio_` function
+  (network/credential-bearing).
+- CI:
+  - `ci/check.sh` builds the reveal jar before the PySpark tests, and
+    `pyspark-floor` builds it for its Spark.
+  - The new `reveal-floor` job covers the Cloudera Base 7.3.1 SP3 floor:
+    Spark 3.5.4 with Python 3.11 and Java 17, and Spark 3.5.8. It builds the
+    Scala 2.12 jar against Spark 3.5.4 and runs it on both, against a fake
+    vault and then end to end against Artio Custody and Artio Keyring built
+    from source (`ci/reveal-e2e.sh`).
+
 ## v1.4.3
 
 ### Changed

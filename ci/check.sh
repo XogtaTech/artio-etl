@@ -150,6 +150,12 @@ if [ -n "$spark_ready" ]; then
 		echo "   NO ICEBERG RUNTIME (set ETL_ENGINE_ICEBERG_JAR or build pyspark/.jars/ with pyspark/setup/build-iceberg-spark42.sh):"
 		echo "   the differential reads Iceberg inputs as Parquet and SKIPS the merge documents (scd2, cdc, append, overwrite-filter)"
 	fi
+	# The Artio reveal jar for this Spark (contract 1.12 `reveal` and the SQL
+	# functions run on the JVM), built with the Spark distribution's own Scala
+	# compiler. The reveal tests run through it.
+	echo "== reveal jar"
+	java_home=$(PYTHONPATH=pyspark/engine/src "$py" -c 'import os; from etl_engine.spark_env import configure_environment; configure_environment(); print(os.environ.get("JAVA_HOME", ""))')
+	JAVA_HOME="$java_home" sh jvm/reveal/build.sh "$("$py" -c 'import os, pyspark; print(os.path.join(os.path.dirname(pyspark.__file__), "jars"))')"
 	(cd pyspark && .venv/bin/python -m pytest)
 	echo "== engine differential (artio-etl against the PySpark engine, row for row)"
 	"$py" scripts/engine_diff.py --work "$(mktemp -d)" --rows 100000

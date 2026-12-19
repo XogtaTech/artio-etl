@@ -80,6 +80,9 @@ class ErrorCode(StrEnum):
     INVALID_LIMIT = "INVALID_LIMIT"
     UNKNOWN_GENERATOR = "UNKNOWN_GENERATOR"
     GENERATOR_WITH_WINDOW = "GENERATOR_WITH_WINDOW"
+    # Contract 1.12: a column's `reveal` cannot be honoured as written (its type,
+    # its subject column, or a block filter that would compare protected values).
+    REVEAL_INVALID = "REVEAL_INVALID"
     WINDOW_INVALID = "WINDOW_INVALID"
     WITHIN_GROUP_UNSUPPORTED = "WITHIN_GROUP_UNSUPPORTED"
     DISTINCT_UNSUPPORTED = "DISTINCT_UNSUPPORTED"
@@ -115,6 +118,11 @@ class ErrorCode(StrEnum):
     FETCH_FAILED = "FETCH_FAILED"
     WRITE_CONFLICT = "WRITE_CONFLICT"
     TARGET_WRITE_FAILED = "TARGET_WRITE_FAILED"
+    # A vault answered a reveal with no (401, 403, 410, 422): not retried.
+    REVEAL_REFUSED = "REVEAL_REFUSED"
+    # A reveal could not be made (vault unreachable, a bad answer); the run
+    # fails closed either way. The Go engine uses the same two codes.
+    REVEAL_FAILED = "REVEAL_FAILED"
 
 
 @dataclass(frozen=True, slots=True)

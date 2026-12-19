@@ -295,6 +295,9 @@ type Column struct {
 	Keep      bool       `json:"keep"`
 	Alias     string     `json:"alias,omitempty"`
 	Transform *Transform `json:"transform,omitempty"`
+	// Reveal (contract 1.12) reads this column's protected value back to clear
+	// where it is read, under a grant the vault holds. See Reveal.
+	Reveal *Reveal `json:"reveal,omitempty"`
 }
 
 // Output is the name this column has downstream.
@@ -527,7 +530,7 @@ func Parse(raw []byte) (*Document, error) {
 // passthrough join, 1.4 groupBy/aggregates on a join, 1.5 Iceberg or Delta
 // sources, 1.6 an scd2 load declaring how deletes arrive, 1.7 aggregate
 // arguments, DISTINCT, a block limit and a block generator, 1.8 target guarantees, 1.9 a `cdc` source, 1.10 target `maintenance`,
-// 1.11 a block's `preserveOrder`.
+// 1.11 a block's `preserveOrder`, 1.12 a column's `reveal`.
 //
 // Every one of them is READ. A version this engine could not read at all would
 // refuse an Iceberg pipeline outright — Iceberg sources need 1.5, and this
@@ -539,7 +542,7 @@ func Parse(raw []byte) (*Document, error) {
 var supportedVersions = map[string]bool{
 	"1.0": true, "1.1": true, "1.2": true, "1.3": true, "1.4": true,
 	"1.5": true, "1.6": true, "1.7": true, "1.8": true, "1.9": true, "1.10": true,
-	"1.11": true,
+	"1.11": true, "1.12": true,
 }
 
 // Validate checks the document's structure, returning the first typed error.
@@ -668,6 +671,10 @@ func (d *Document) Validate() error {
 						"an argument is a literal or a column, not %q", a.Kind)
 				}
 			}
+		}
+
+		if err := b.validateReveal(ptr, d.Version); err != nil {
+			return err
 		}
 
 		if err := b.validateGenerator(ptr, d.Version); err != nil {

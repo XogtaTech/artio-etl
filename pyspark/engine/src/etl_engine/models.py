@@ -258,12 +258,51 @@ class TransformSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class RevealSpec:
+    """Contract 1.12: reveal a protected column where it is read.
+
+    The vault that protected the value decides, per purpose, whether a grant
+    covers the request (artio-ingest ADR 0004). The document names no
+    endpoint, credential or key; those come from the engine's environment.
+    """
+
+    protection: str
+    purpose: str
+    data_class: str
+    column: Optional[str] = None
+    subject_column: Optional[str] = None
+    subject_type: Optional[str] = None
+
+    @staticmethod
+    def parse(document: Mapping[str, JsonValue]) -> "RevealSpec":
+        return RevealSpec(
+            protection=document["protection"],
+            purpose=document["purpose"],
+            data_class=document["class"],
+            column=document.get("column"),
+            subject_column=document.get("subjectColumn"),
+            subject_type=document.get("subjectType"),
+        )
+
+    def to_dict(self) -> dict:
+        result: dict = {"protection": self.protection, "purpose": self.purpose, "class": self.data_class}
+        if self.column is not None:
+            result["column"] = self.column
+        if self.subject_column is not None:
+            result["subjectColumn"] = self.subject_column
+        if self.subject_type is not None:
+            result["subjectType"] = self.subject_type
+        return result
+
+
+@dataclass(frozen=True, slots=True)
 class ColumnSpec:
     name: str
     data_type: str
     keep: bool
     alias: Optional[str] = None
     transform: Optional[TransformSpec] = None
+    reveal: Optional[RevealSpec] = None
 
     @property
     def output_name(self) -> str:
@@ -279,6 +318,7 @@ class ColumnSpec:
             keep=document["keep"],
             alias=document.get("alias"),
             transform=TransformSpec.parse(transform) if transform is not None else None,
+            reveal=RevealSpec.parse(document["reveal"]) if document.get("reveal") is not None else None,
         )
 
     def to_dict(self) -> dict:
@@ -287,6 +327,8 @@ class ColumnSpec:
             result["alias"] = self.alias
         if self.transform is not None:
             result["transform"] = self.transform.to_dict()
+        if self.reveal is not None:
+            result["reveal"] = self.reveal.to_dict()
         return result
 
 

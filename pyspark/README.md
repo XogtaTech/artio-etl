@@ -62,7 +62,7 @@ repository's own and were deleted; the history is in git.
   What this engine leaves out on purpose (nondeterministic and session-dependent
   functions, anything that takes a lambda) is explained in ADR 0002.
 
-## Contract 1.6 to 1.11
+## Contract 1.6 to 1.12
 
 | Version | Feature | Here |
 |---|---|---|
@@ -79,9 +79,142 @@ repository's own and were deleted; the history is in git.
 | 1.9 | `cdc` source | **refused** `CDC_REQUIRES_SERVE`: a cdc block runs under `artio-etl serve`, not on Spark |
 | 1.10 | target `maintenance` | **refused** `MAINTENANCE_NEEDS_CDC` (or with its stream, `CDC_REQUIRES_SERVE`); maintain Iceberg tables with Iceberg's procedures |
 | 1.11 | block `preserveOrder` | accepted, no effect: Spark does not keep input order through a window in either setting |
+| 1.12 | column `reveal` | implemented: see [Authorised reads](#authorised-reads-reveal) |
 
 A generator and a window function in one block are refused on both engines
 (`GENERATOR_WITH_WINDOW`).
+
+## Authorised reads (reveal)
+
+A column whose value was protected on the way out (a card number tokenised by
+Artio Custody, an identity sealed by Artio Keyring) can be read back in clear by
+a pipeline that holds a grant for it. The grant, the purpose check and the audit
+are the vault's; the design is
+[artio-ingest ADR 0004](https://github.com/xogtatech/artio-ingest/blob/main/docs/adr/0004-the-reverse-path.md).
+
+```json
+{ "name": "card_number", "type": "string", "keep": true,
+  "reveal": { "protection": "vault-token", "purpose": "chargeback", "class": "pci" } }
+{ "name": "email", "type": "string", "keep": true,
+  "reveal": { "protection": "encrypt", "purpose": "chargeback", "class": "pii",
+              "subjectColumn": "customer_id", "subjectType": "customer" } }
+```
+
+- **Where.** The column is replaced right after the block is read, before its
+  transforms, joins and targets, so everything downstream sees the clear value,
+  as on the Go engine. A block `filters` entry that names a revealed column is
+  refused (`REVEAL_INVALID`): it runs at the source, on the protected value.
+- **What is sent.** `purpose`, `class`, `column` (default `<source table>.<name>`,
+  or `<block>.<name>` when the source has no table), the run id as `query_id`,
+  and the values. For `encrypt`, each value goes with its subject,
+  `<subjectType>:<subjectColumn value>`, the form the extract sealed it under.
+  Nulls and empty strings are not sent and stay as they are; values are
+  deduplicated per batch.
+- **Environment, not document.** `ARTIO_VAULT_URI` (Custody's gateway),
+  `ARTIO_KEYRING_URI`, and `ARTIO_REVEAL_TOKEN_FILE`, the workload identity
+  token the vault grants against, read for every request. Optional:
+  `ARTIO_REVEAL_CA_FILE`, `ARTIO_REVEAL_CLIENT_CERT`/`_KEY` for mutual TLS,
+  `ARTIO_REVEAL_BATCH` (values per request, 4,096), `ARTIO_REVEAL_TIMEOUT`
+  (seconds, 60). Requests in flight are Spark's tasks, one per partition. Plain
+  `http://` is accepted only to a loopback address, or anywhere with
+  `ARTIO_REVEAL_ALLOW_PLAINTEXT=1` for a test environment.
+- **Fails closed.** A refusal (401, 403, 410, 422) fails the run with
+  `REVEAL_REFUSED`. A vault that cannot be reached, another error status
+  or an answer of the wrong length fails it with `REVEAL_FAILED`. These are
+  the Go engine's codes. The message names the status and the vault's
+  reason, never a value.
+  429, 502, 503, 504 and connection errors are retried, at most four attempts
+  inside 90 seconds. A protected value is never written as though it were clear.
+- **Dry runs reveal nothing.** A dry run calls no vault; the column keeps its
+  protected fixture value.
+- **On the JVM.** The reveal runs in the Artio reveal jar (`jvm/reveal`,
+  `artio-reveal-spark_<scala>.jar`), not in Python. An extension lifts each
+  reveal out of its projection at analysis. A batching operator then sends a
+  partition's values, `ARTIO_REVEAL_BATCH` at a time, through the jar's HTTP
+  client. No Python worker is involved, and no value is
+  serialised to Python on the way. A task Spark retries is a second request,
+  and the vault's audit shows it. So is the sampling pass Spark makes for an
+  `ORDER BY` over the revealed rows.
+
+The engine loads the jar and the extension into every session it builds. It
+uses `ETL_ENGINE_REVEAL_JAR`, or else the jar `jvm/reveal/build.sh` wrote for
+the installed Spark's Scala (`ci/check.sh` builds it before the tests). A
+document that reveals on a session without the jar fails with
+`REVEAL_FAILED`.
+
+### The jar
+
+```sh
+jvm/reveal/build.sh "$SPARK_HOME/jars"     # -> jvm/reveal/target/artio-reveal-spark_<scala>.jar
+```
+
+It compiles with the Scala compiler the Spark distribution already carries, so
+nothing is downloaded. There are two builds:
+- **Scala 2.12, for Spark 3.5.** Scala 2.12 writes Java 8 class files, as
+  every Spark 3 jar does, and they run on Java 17.
+- **Scala 2.13, for Spark 4.** Written as Java 17 class files.
+
+The jar uses only Spark, its Scala, the JDK's HTTP client and the Jackson that
+Spark ships.
+
+**The platform floor** is Cloudera Base 7.3.1 SP3: Spark 3.5.4, Python 3.11
+and JDK 17. Older Spark lines are not supported; upgrade to the floor. The
+`pyspark-floor` CI job builds the Scala 2.12 jar for its Spark and runs the
+engine's reveal tests through it. The `reveal-floor` job builds the jar
+against Spark 3.5.4 and runs it on 3.5.4 and 3.5.8 (the newest, 7.3.5) under
+Python 3.11 and Java 17. It runs `tests/test_reveal_floor.py` against a fake
+vault, then `ci/reveal-e2e.sh` end to end against Artio Custody and Artio
+Keyring built from source.
+
+### From Spark SQL
+
+```sql
+artio_detokenize(token, purpose, column)               -- class is pci
+artio_decrypt(value, subject, purpose, column, class)  -- subject is '<type>:<id>'
+```
+
+Purpose, column and class are constant strings: they are what the vault's
+grant is checked against. A session gets the functions in one of two ways:
+
+- **Configured** (cluster, `spark-submit`, a Databricks cluster's Spark
+  config):
+  ```
+  spark.jars            .../artio-reveal-spark_2.12.jar
+  spark.sql.extensions  com.xogtatech.artio.reveal.RevealExtensions
+  spark.artio.reveal.custodyUri  https://custody-gateway.example
+  spark.artio.reveal.keyringUri  https://keyring.example
+  spark.artio.reveal.tokenFile   /var/run/secrets/artio/token
+  ```
+  Then `spark-sql`, a notebook or a BI connection calls the functions by name.
+- **At run time**, on a session whose classpath has the jar:
+  ```python
+  from etl_engine.reveal.spark import register
+  register(spark)   # or register(spark, custody_uri=..., keyring_uri=..., token_file=...)
+  spark.sql("""
+    SELECT txn_id,
+           artio_detokenize(card_number, 'chargeback', 'raw.card_txn.card_number') AS pan,
+           artio_decrypt(email, concat('customer:', customer_id), 'chargeback',
+                         'raw.customer.email', 'pii') AS email
+    FROM raw.card_txn
+  """)
+  ```
+  Without the extension, Spark folds a projection over inline local data
+  (`VALUES`, a small local DataFrame) before the run-time hook sees it, so
+  such a query reveals one value per request. Configure the extension for
+  production.
+
+Settings come from `register`'s arguments, else the Spark conf
+(`spark.artio.reveal.custodyUri`, `.keyringUri`, `.tokenFile`, `.queryId`,
+`.batch`, `.timeout`, `.caFile`, `.clientCert`, `.clientKey`,
+`.allowPlaintext`), else the environment above. They are read where the plan
+is made and travel inside it. The query id recorded on the vault's audit
+defaults to the Spark application id. The token is read on the executor for
+every request, so its path must resolve there: local mode, or a token the
+platform projects onto every node. No vault credential goes in the notebook.
+
+The functions are per session and are never in the transform registry: the
+generator refuses every `artio_` name, so a pipeline document cannot call a
+vault except through `reveal`.
 
 ## Key decisions
 

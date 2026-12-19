@@ -36,6 +36,7 @@ import (
 	"github.com/xogtatech/artio-etl/internal/predicate"
 	"github.com/xogtatech/artio-etl/internal/progress"
 	"github.com/xogtatech/artio-etl/internal/quality"
+	"github.com/xogtatech/artio-etl/internal/reveal"
 	"github.com/xogtatech/artio-etl/internal/sources"
 	"github.com/xogtatech/artio-etl/internal/targets"
 	"github.com/xogtatech/artio-etl/internal/transforms"
@@ -240,6 +241,23 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	}
 	nodes := map[string]*execute.Node{}
 
+	// A document that reveals is checked against the environment before any
+	// source opens: a vault with no address, or no workload token, refuses
+	// the run rather than failing it part-way through a read.
+	var revealer *reveal.Client
+	if doc.HasReveal() {
+		cfg, err := reveal.ConfigFromEnv()
+		if err == nil {
+			revealer, err = reveal.New(cfg)
+		}
+		if err == nil {
+			err = revealer.Check(doc)
+		}
+		if err != nil {
+			return fail(res, started, reveal.CodeFailed, "", err)
+		}
+	}
+
 	// Every streaming join gets a share of the machine rather than all of it;
 	// they run at the same time, on different batches.
 	joinWorkers := opts.JoinWorkers
@@ -320,6 +338,13 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		if err != nil {
 			return fail(res, started, "READ_FAILED", "", err)
 		}
+		// Revealed columns are clear from here on: every filter, transform,
+		// join and target in the document sees the value, never the token.
+		if revealer != nil && b.Reveals() {
+			if src.Batches, err = reveal.Stream(opts.Ctx, src.Batches, src.Fields, b, revealer, res.RunID); err != nil {
+				return fail(res, started, reveal.CodeFailed, "", err)
+			}
+		}
 		// A row larger than the budget is refused where it is read, not
 		// where an operator later tries to hold it.
 		src.Batches = opts.Budget.RefuseOversizeRows(src.Batches, "block "+b.Name)
@@ -362,19 +387,26 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			// windows need first, everything for the surviving rows second.
 			readFilters := append(append([]string{}, readFilters...), pl.Pushed[b.Name]...)
 			bs := b
-			two, ok, err := execute.TwoPassWindow(b, p, src, wanted, readFilters,
-				func(cols []contract.Column, snapshot string, positions bool, keep []int64) (*sources.Streamed, error) {
-					s := bs.Source
-					s.SnapshotID = snapshot
-					st, err := sources.Open(s, cols, opts.Connections, opts.Catalogs, sources.ReadOptions{
-						Bounded: opts.Budget.Allocated > 0, Readers: opts.SourceReaders, Ctx: opts.Ctx,
-						Filters: readFilters, Limit: readLimit, Positions: positions, Keep: keep,
+			// A block that reveals is read once: a second pass would ask the
+			// vault for the same values again, and the first, narrow pass
+			// may not carry the subject an encrypted value opens under.
+			var two *execute.Node
+			ok := false
+			if !b.Reveals() {
+				two, ok, err = execute.TwoPassWindow(b, p, src, wanted, readFilters,
+					func(cols []contract.Column, snapshot string, positions bool, keep []int64) (*sources.Streamed, error) {
+						s := bs.Source
+						s.SnapshotID = snapshot
+						st, err := sources.Open(s, cols, opts.Connections, opts.Catalogs, sources.ReadOptions{
+							Bounded: opts.Budget.Allocated > 0, Readers: opts.SourceReaders, Ctx: opts.Ctx,
+							Filters: readFilters, Limit: readLimit, Positions: positions, Keep: keep,
+						})
+						if err == nil {
+							st.Batches = opts.Budget.RefuseOversizeRows(st.Batches, "block "+bs.Name)
+						}
+						return st, err
 					})
-					if err == nil {
-						st.Batches = opts.Budget.RefuseOversizeRows(st.Batches, "block "+bs.Name)
-					}
-					return st, err
-				})
+			}
 			if err != nil {
 				return fail(res, started, "READ_FAILED", "", err)
 			}
@@ -882,6 +914,13 @@ func fail(res *Result, started time.Time, code, pointer string, err error) (*Res
 	if errors.As(err, &exceeded) {
 		code = "MEMORY_BUDGET_EXCEEDED"
 	}
+	// So is a reveal the vault refused or could not answer, wherever the
+	// stream carrying it was being read.
+	var revealed *reveal.Error
+	isReveal := errors.As(err, &revealed)
+	if isReveal {
+		code = revealed.Code()
+	}
 	res.Status = "failed"
 	res.Duration = fmt.Sprintf("%d", time.Since(started).Milliseconds())
 	res.Failure = &Failure{
@@ -890,7 +929,7 @@ func fail(res *Result, started time.Time, code, pointer string, err error) (*Res
 		Message: err.Error(),
 		// A read or a write may succeed on a retry; a contract or projection
 		// error will fail identically every time, so saying so saves a retry.
-		Retryable: code == "READ_FAILED" || code == "WRITE_FAILED",
+		Retryable: code == "READ_FAILED" || code == "WRITE_FAILED" || (isReveal && revealed.Retryable()),
 	}
 	return res, err
 }

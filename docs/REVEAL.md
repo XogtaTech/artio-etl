@@ -1,0 +1,134 @@
+# Authorised reads: revealing a protected column
+
+A lake loaded by Artio holds protected values: card numbers as Artio Custody
+vault tokens (`vault-token`) and identities sealed under each person's key by
+Artio Keyring (`encrypt`). A pipeline that needs the clear value, a chargeback
+reconciliation, a fraud review, a regulator's extract, declares it on the
+column with `reveal` (contract 1.12). Both engines read the same document.
+
+The design, who may reveal, how the vault checks it and what it audits, is
+[ADR 0004 in artio-ingest, "the reverse path"](https://github.com/xogtatech/artio-ingest/blob/main/docs/adr/0004-the-reverse-path.md).
+
+## The column property
+
+```json
+{ "name": "card_number", "type": "string", "keep": true,
+  "reveal": { "protection": "vault-token", "purpose": "chargeback", "class": "pci" } }
+
+{ "name": "email", "type": "string", "keep": true,
+  "reveal": { "protection": "encrypt", "purpose": "chargeback", "class": "pii",
+              "subjectColumn": "customer_id", "subjectType": "customer" } }
+```
+
+| Field | |
+|---|---|
+| `protection` | `vault-token` (revealed by Artio Custody) or `encrypt` (opened by Artio Keyring) |
+| `purpose` | the declared purpose; the vault's grant must allow it |
+| `class` | the column's data class (`pci`, `pii`, `phi`); the grant must cover it |
+| `column` | the column as the grant names it. Default: `<source table>.<name>`, or `<block name>.<name>` when the source has no table |
+| `subjectColumn`, `subjectType` | `encrypt` only: the declared column holding the subject, and the subject type the extract used. The vault is sent `<subjectType>:<value>` |
+
+The value is revealed where the block reads it, before the block's
+transforms, its quality rules, joins and targets, so all of them see the
+clear value. A predicate on a revealed column in a downstream passthrough or
+join is applied after the reveal and is never pushed into the source read,
+where the column still holds tokens.
+
+Refused when the document is validated, before anything is read:
+
+- `pseudonymize` and `mask`: irreversible by design, there is no clear value.
+- `fpe`: reversed by Artio Custody with the deployment's key, which is not
+  served yet; the engine will not hold that key itself.
+- A revealed column not declared `string`.
+- A block `filters` entry naming a revealed column: block filters are applied
+  at the source, to the protected value. Filter in a passthrough instead.
+- `encrypt` without `subjectColumn` and `subjectType`, a subject column the
+  block does not declare, or one that is itself revealed; `vault-token` with
+  either.
+- A `cdc` block.
+
+## The environment
+
+The document names no endpoint, credential or key. The run reads:
+
+| Variable | |
+|---|---|
+| `ARTIO_VAULT_URI` | Artio Custody's gateway, for `vault-token` columns (the variable the extract uses) |
+| `ARTIO_KEYRING_URI` | Artio Keyring, for `encrypt` columns |
+| `ARTIO_REVEAL_TOKEN_FILE` | the run's workload identity token, read again for every request |
+| `ARTIO_REVEAL_CA_FILE` | a CA bundle for the vaults' TLS |
+| `ARTIO_REVEAL_CLIENT_CERT`, `ARTIO_REVEAL_CLIENT_KEY` | a client certificate, where a vault requires mutual TLS |
+| `ARTIO_REVEAL_BATCH` | values per request, default 4096 |
+| `ARTIO_REVEAL_CONCURRENCY` | requests in flight across the run, default 2 |
+| `ARTIO_REVEAL_TIMEOUT` | per request, default `60s` |
+| `ARTIO_REVEAL_ALLOW_PLAINTEXT` | `1` permits `http://` to a host other than loopback (test environments only) |
+
+A missing vault address for a protection the document uses, or a missing
+token file, refuses the run before any source opens. TLS uses the estate's
+floor (`ARTIO_TLS_MIN`, TLS 1.3 by default). Redirects are not followed.
+
+The token is the identity the vault grants against, a short-lived signed
+token issued to the run (Artio Orchestra's per-run token, or the platform's
+own workload identity). It is the only thing the engine presents; the engine
+holds no vault credential and no key.
+
+## Requests
+
+Values are sent in batches, each distinct value (for `encrypt`, each
+distinct subject and value) once per batch; nulls and empty strings are not
+sent and stay as they are.
+
+```
+POST {ARTIO_VAULT_URI}/v1/reveal/detokenize
+Authorization: Bearer <token>
+{"purpose": "chargeback", "column": "raw.card_txn.card_number", "class": "pci",
+ "query_id": "<run id>", "tokens": [...]}
+
+POST {ARTIO_KEYRING_URI}/v1/reveal/decrypt
+{"purpose": ..., "column": ..., "class": ..., "query_id": ..., "subjects": [...], "values": [...]}
+```
+
+Both answer `{"values": [...]}` in the order asked. `query_id` is the run id
+in the run's result, so the vault's audit line for the request joins to the
+run.
+
+## Failure
+
+The run fails closed. A protected value is never written as if it were clear
+and never replaced by a null.
+
+| What happened | Run failure code | Retryable |
+|---|---|---|
+| The vault refused: no grant, wrong purpose, column or class, a limit reached, an invalid or expired token (401, 403), an erased subject (410), a token the vault does not hold (422) | `REVEAL_REFUSED` | no |
+| The vault could not be reached, timed out, or answered with the wrong number of values or a null | `REVEAL_FAILED` | yes |
+| A value whose subject column is null or empty | `REVEAL_FAILED` | no: the data has to change |
+
+Connection errors, 429, 502, 503 and 504 are retried inside the request:
+four attempts at most, backing off from 250 ms and honouring `Retry-After`,
+within 90 seconds per batch. Nothing else is retried. The failure message
+names the column, the HTTP status and the vault's reason code; it never
+carries a token, a subject or a value.
+
+## Running it
+
+```bash
+export ARTIO_VAULT_URI=https://custody-gateway.internal:8443
+export ARTIO_KEYRING_URI=https://keyring.internal:18090
+export ARTIO_REVEAL_TOKEN_FILE=/run/artio/identity/token
+artio-etl run --file reveal_cards.pipeline.json \
+              --catalogs-file catalogs.json --warehouse ./out --format jsonl
+```
+
+The tests are `internal/reveal` (the client against a fake vault) and
+`internal/runner/reveal_test.go` (a document read from an Iceberg table,
+revealed, filtered downstream, and refused).
+
+## On Spark
+
+The PySpark engine reads the same document and calls the same endpoints. Its
+reveal runs on the JVM, in the Artio reveal jar (`jvm/reveal`), which also
+gives Spark SQL `artio_detokenize` and `artio_decrypt` for notebooks and
+`spark-sql`. The jar runs on Spark 3.5 and 4 without a Python worker:
+no value goes through Python on the way. Building it, configuring a session
+and the platform floor are covered in
+[pyspark/README.md](../pyspark/README.md#authorised-reads-reveal).

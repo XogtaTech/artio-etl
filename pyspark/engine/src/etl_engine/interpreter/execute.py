@@ -19,6 +19,7 @@ module to inspect its types without paying for a JVM.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
@@ -252,6 +253,7 @@ def execute_plan(
     quality: Optional[Any] = None,
     run_id: Optional[str] = None,
     resolve_data_guards: bool = True,
+    reveal: bool = True,
 ) -> ExecutionResult:
     """Run every node in plan order, then every target in declaration order.
 
@@ -264,6 +266,10 @@ def execute_plan(
     evaluated against fixtures would answer a question about the fixtures and
     report it as a fact about production, so a dry run leaves both arms open
     and analyses each (ADR 0006).
+
+    `reveal` is what a dry run turns off too: a fixture is not a protected
+    value, and a dry run must not call a vault, spend a grant's volume or put
+    a line on its audit. The column keeps its declared type either way.
     """
     artifacts = artifacts or {}
     parameters = dict(parameters or {})
@@ -337,7 +343,10 @@ def execute_plan(
 
             if node.kind == BLOCK:
                 index, block = blocks[node.name]
-                frame = _execute_block(block, index, reader, registry, artifacts, parameters)
+                frame = _execute_block(
+                    block, index, reader, registry, artifacts, parameters, run_id,
+                    reveal=reveal,
+                )
             elif node.kind == JOIN:
                 index, join = joins[node.name]
                 frame = _execute_join(join, index, frames, parameters, registry)
@@ -411,10 +420,14 @@ def execute_plan(
             if edge is not None:
                 ledger.finish(edge)
             ledger.finish(target.block)
-    except Exception:
+    except Exception as failure:
         if current is not None:
             settle(current[0], current[1], FAILED, current[2])
         ledger.release_all()
+        if not isinstance(failure, RuntimeExecutionError) and _is_reveal_failure(failure):
+            # A guard's count or a quality gate is an action too; a refusal it
+            # hit is named as one, not as whatever Spark wrapped it in.
+            raise _reveal_error(failure, "", current[0] if current else pipeline.name) from failure
         raise
 
     ledger.release_all()
@@ -502,11 +515,53 @@ def _execute_block(
     registry: Mapping[str, Any],
     artifacts: ArtifactMap,
     parameters: Optional[Mapping[str, TypedValue]] = None,
+    run_id: Optional[str] = None,
+    reveal: bool = True,
 ) -> Any:
-    """Read, check the discovered schema, then filter, project, transform and expand."""
+    """Read, check the discovered schema, reveal, then filter, project, transform and expand.
+
+    A `reveal` column (contract 1.12) is replaced by its clear value straight
+    after the read, so the block's filters' successors, its transforms and
+    every join see what the Go engine's do. The vault is called lazily, when
+    an action runs; a refusal then fails that action (`REVEAL_REFUSED`, or
+    `REVEAL_FAILED` when the vault could not answer).
+    """
     frame = reader.read(block, artifacts)
     verify_discovered_schema(block, list(frame.columns), index)
+    if reveal and any(getattr(column, "reveal", None) is not None for column in block.columns):
+        from etl_engine.reveal.spark import RevealError
+        from etl_engine.reveal.spark import apply_reveal
+
+        try:
+            frame = apply_reveal(frame, block, run_id)
+        except RevealError as failure:
+            raise _reveal_error(failure, pointer("pipeline", "blocks", index), block.name) from failure
     return apply_block(frame, block, registry, index, parameters)
+
+
+def _reveal_error(failure: BaseException, path: str, where: str) -> RuntimeExecutionError:
+    """Name a reveal failure, wherever in a Spark error chain it surfaced."""
+    from etl_engine.reveal.spark import MARKER
+
+    text = str(failure)
+    at = text.find(MARKER)
+    line = text[at:].splitlines()[0] if at >= 0 else text.splitlines()[0] if text else type(failure).__name__
+    # The failure may have crossed a Spark worker boundary as text, so the
+    # vault's refusal is recognised by its words rather than its type.
+    refused = re.search(r"vault answered HTTP (401|403|410|422)\b", line) is not None
+    return RuntimeExecutionError([
+        ValidationError(
+            ErrorCode.REVEAL_REFUSED if refused else ErrorCode.REVEAL_FAILED, path,
+            "Revealing in {!r} failed, so nothing was written: {}".format(where, line[:500]),
+            {"dataframe": where},
+        )
+    ])
+
+
+def _is_reveal_failure(failure: BaseException) -> bool:
+    from etl_engine.reveal.spark import MARKER
+
+    return MARKER in str(failure)
 
 
 def _execute_join(
@@ -683,6 +738,8 @@ def _write(writer: TargetWriter, frame: Any, target: TargetSpec, index: int) -> 
     except RuntimeExecutionError:
         raise
     except Exception as failure:  # noqa: BLE001 - re-raised as a typed error
+        if _is_reveal_failure(failure):
+            raise _reveal_error(failure, pointer("pipeline", "targets", index), target.block) from failure
         raise RuntimeExecutionError([
             ValidationError(
                 ErrorCode.TARGET_WRITE_FAILED,

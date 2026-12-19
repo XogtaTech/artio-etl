@@ -33,7 +33,7 @@ the [Artio data platform](https://github.com/xogtatech/artio).
   aggregate functions ([counts](#function-counts-and-what-each-one-measures)); nested types (list, struct, map); exact
   decimals up to 38 digits with Spark's result types; quality gates with a
   dead-letter; `when` guards; run parameters; a memory ceiling that spills to
-  disk rather than exceed it; contract versions 1.0 to 1.11.
+  disk rather than exceed it; contract versions 1.0 to 1.12.
 - **Sources.** Eight database dialects over each one's own URL scheme;
   Iceberg through `hadoop`, `rest` (Polaris, Unity, Fabric/OneLake read-only),
   `glue`, `biglake` and `hive` catalogs; EBCDIC files decoded in process with a
@@ -45,6 +45,14 @@ the [Artio data platform](https://github.com/xogtatech/artio).
 - **Change data capture.** Nine drivers under `artio-etl serve`, each with an
   exactly-once restart. Which have run against a live server is in
   [Change data capture](#change-data-capture).
+- **Authorised reads.** A column's `reveal` (contract 1.12) turns a Custody
+  vault token or a Keyring envelope back into the clear value where it is
+  read, on both engines. The vault checks a grant against the job's workload
+  identity, and a refusal fails the run. Spark SQL gets `artio_detokenize` and
+  `artio_decrypt` from the Artio reveal jar (`jvm/reveal`). They are JVM
+  functions that run on Spark 3.5 and 4, with no Python worker
+  ([docs/REVEAL.md](docs/REVEAL.md),
+  [pyspark/README.md](pyspark/README.md#authorised-reads-reveal)).
 - **CI.** `ci/check.sh` on every push, and the live database suites nightly
   ([What CI runs](#what-ci-runs)).
 

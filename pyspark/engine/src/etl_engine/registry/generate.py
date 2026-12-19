@@ -76,6 +76,13 @@ HIGHER_ORDER_NAMES = frozenset({
 # pipeline JSON, which the pipeline contract forbids outright.
 CREDENTIAL_BEARING_NAMES = frozenset({"aes_encrypt", "aes_decrypt", "try_aes_decrypt", "try_aes_encrypt"})
 
+# Artio's own session functions (artio_detokenize, artio_decrypt, from the Artio
+# reveal jar's extension or etl_engine.reveal.spark.register) call a vault over the network under the
+# session's workload identity. A pipeline reveals through a column's `reveal`
+# property, which the vault grants per purpose; the registry never offers a
+# function that reaches a vault, whatever session it was generated in.
+ARTIO_SESSION_PREFIX = "artio_"
+
 
 class RegistryGenerationError(RuntimeError):
     """Raised when the catalog and the overlay disagree."""
@@ -111,6 +118,8 @@ def disabled_reason(function: CatalogFunction) -> Optional[str]:
         return "higher-order"
     if function.name in CREDENTIAL_BEARING_NAMES:
         return "credential-bearing"
+    if function.name.startswith(ARTIO_SESSION_PREFIX):
+        return "network/credential-bearing"
     for marker, reason in UNSAFE_CLASS_MARKERS:
         if marker in function.class_name:
             return reason
