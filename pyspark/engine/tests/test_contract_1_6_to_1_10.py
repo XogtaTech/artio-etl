@@ -451,8 +451,8 @@ def facts(spark):
 
 
 def spark_has(facts, name):
-    """Whether the running Spark provides `name`: median and any_value (3.4) and
-    listagg (4.0) are not in Spark 3.3, the floor (Cloudera Runtime 7.1.9)."""
+    """Whether the running Spark provides `name`: listagg (4.0) is not in Spark
+    3.5, the floor (Cloudera Base on premises 7.3.1 SP3)."""
     return bool(facts.sparkSession.sql("SHOW FUNCTIONS LIKE '{}'".format(name)).collect())
 
 

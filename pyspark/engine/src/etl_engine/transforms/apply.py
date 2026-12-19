@@ -236,7 +236,7 @@ def apply_transform(
     # declared unit first. The contract says the column the transform is on is the
     # timestamp, and so does the Go engine.
     position = min(OWNER_POSITION.get(transform.function, 0), len(arguments))
-    return compat.call_function(
+    return F.call_function(
         transform.function, *arguments[:position], expression, *arguments[position:]
     )
 
@@ -437,7 +437,7 @@ def apply_generator(frame: Any, block: BlockSpec, path: str) -> Any:
         )])
     keep = [name for name in projected if not (generator.drop_input and name == generator.column)]
     # call_function, as everywhere: the name is checked against the closed set above.
-    generated = compat.call_function(generator.function, F.col(generator.column))
+    generated = F.call_function(generator.function, F.col(generator.column))
     if generator.aliases:
         generated = generated.alias(*generator.aliases)
     try:
@@ -469,23 +469,6 @@ SPARK_ERROR_CODES = {
     "WRONG_NUM_ARGS": ErrorCode.WRONG_NUM_ARGS,
 }
 
-#: Spark 3.3 raises the same analysis failures without an error class, so they
-#: are recognised by the message it has always given for them.
-SPARK3_MESSAGE_CODES = (
-    ("does not match the number of columns output by the udtf", ErrorCode.UDTF_ALIAS_NUMBER_MISMATCH),
-    ("data type mismatch", ErrorCode.DATATYPE_MISMATCH),
-    ("given input columns", ErrorCode.COLUMN_NOT_FOUND),
-    ("invalid number of arguments for function", ErrorCode.WRONG_NUM_ARGS),
-)
-
-
-def _spark3_code(failure: BaseException) -> Optional[ErrorCode]:
-    message = str(failure).lower()
-    for marker, code in SPARK3_MESSAGE_CODES:
-        if marker in message:
-            return code
-    return None
-
 
 def spark_error_class(failure: BaseException) -> Optional[str]:
     getter = getattr(failure, "getCondition", None) or getattr(failure, "getErrorClass", None)
@@ -499,7 +482,7 @@ def spark_error_class(failure: BaseException) -> Optional[str]:
 
 def analysis_error(path: str, summary: str, failure: BaseException, dataframe: str) -> ResolutionError:
     condition = spark_error_class(failure)
-    code = SPARK_ERROR_CODES.get((condition or "").split(".")[0]) or _spark3_code(failure) or ErrorCode.SQL_PARSE_ERROR
+    code = SPARK_ERROR_CODES.get((condition or "").split(".")[0], ErrorCode.SQL_PARSE_ERROR)
     details = {"dataframe": dataframe}
     if condition:
         details["sparkErrorClass"] = condition

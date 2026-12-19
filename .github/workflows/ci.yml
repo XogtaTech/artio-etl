@@ -91,22 +91,20 @@ jobs:
           ARTIO_CHECK_SHORT: "1"
         run: sh ci/check.sh
 
-  # The PySpark engine at the Cloudera Runtime 7.1.9 floor, beside the Spark 4.2
-  # run in ci/check.sh above: Spark 3.3.2 (SP2 to CHF3) and Spark 3.5 (SP2 CHF4
-  # and later), on Python 3.11 and Java 17, each with the Iceberg Spark runtime
-  # for that Spark, so the merge, SCD2 and CDC cases commit to real Iceberg
-  # tables. Iceberg 1.3.0 is what 7.1.9 ships; 1.4 is the first release with a
-  # Spark 3.5 runtime.
+  # The PySpark engine at the Cloudera Base on premises 7.3.1 SP3 floor, beside
+  # the Spark 4.2 run in ci/check.sh above: Spark 3.5.4 + Iceberg 1.5.2, on
+  # Python 3.11 and Java 17, so the merge, SCD2 and CDC cases commit to real
+  # Iceberg tables; and 7.3.5's Spark 3.5.8 + Iceberg 1.10.1.
   pyspark-floor:
-    name: pyspark ${{ matrix.pyspark }} / python 3.11 / java 17
+    name: pyspark ${{ matrix.pyspark }} + iceberg ${{ matrix.iceberg }} / python 3.11 / java 17
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { pyspark: "3.3.2", iceberg: "org.apache.iceberg:iceberg-spark-runtime-3.3_2.12:1.3.0" }
-          - { pyspark: "3.5.10", iceberg: "org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.4.3" }
+          - { pyspark: "3.5.4", iceberg: "1.5.2" }
+          - { pyspark: "3.5.8", iceberg: "1.10.1" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -132,7 +130,7 @@ jobs:
       - name: Engine tests
         working-directory: pyspark
         env:
-          ETL_ENGINE_ICEBERG_PACKAGE: ${{ matrix.iceberg }}
+          ETL_ENGINE_ICEBERG_PACKAGE: org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:${{ matrix.iceberg }}
         run: |
           java -version
           .venv/bin/python -c 'import sys, pyspark; print("python", sys.version.split()[0], "pyspark", pyspark.__version__)'
@@ -208,16 +206,24 @@ jobs:
           ARTIO_REVEAL_JAR="$PWD/jvm/reveal/target/artio-reveal-spark_2.12.jar" \
             sh ci/reveal-e2e.sh "$PWD/.spark-3.5.4/bin/python" "$PWD/.spark-3.5.8/bin/python"
 
-  # The Go engine against Cloudera CDP 7.1.9's readers (README, Supported
-  # platforms): Spark 3.3.2 + Iceberg 1.3.0 writes a v2 source table through
-  # a Hive Metastore, artio-etl reads it and writes an append and an SCD2
-  # history, and Spark and Hive 3.1.3 with Iceberg 1.3.0's handler read them
-  # back. The Apache releases of CDP's versions, in containers; the script
-  # removes what it starts.
+  # The Go engine against the readers of Cloudera Base on premises 7.3.1 SP3
+  # (README, Supported platforms), and of 7.3.5: Spark + Iceberg writes a v2
+  # source table through a Hive Metastore, artio-etl reads it and writes an
+  # append and an SCD2 history, and Spark, Hive 3.1.3 with Iceberg 1.5.2's
+  # handler and Impala read them back. The Apache releases of Cloudera's
+  # versions, in containers; the script removes what it starts. Iceberg
+  # publishes no Hive runtime after 1.6, so Hive reads only in the 7.3.1 SP3
+  # cell, where it is the same Hive 3.1 as 7.3.5's.
   cdp-compat:
-    name: cdp 7.1.9 readers
+    name: ${{ matrix.cdp }} readers (spark ${{ matrix.spark }}, iceberg ${{ matrix.iceberg }}, impala ${{ matrix.impala }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cdp: "CDP 7.3.1 SP3", spark: "3.5.4", iceberg: "1.5.2", impala: "4.4.1", hive: "1" }
+          - { cdp: "CDP 7.3.5", spark: "3.5.8", iceberg: "1.10.1", impala: "4.5.0", hive: "0" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -231,10 +237,15 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/iceberg-jars
-          key: iceberg-jars-1.3.0
-      - name: Read a Spark-written table, write, read back with Spark and Hive
+          key: iceberg-jars-${{ matrix.iceberg }}-hive-1.5.2
+      - name: Read a Spark-written table, write, read back with Spark, Hive and Impala
         env:
+          CDP_IMPALA: "1"
+          CDP_HIVE: ${{ matrix.hive }}
           CDP_JAR_DIR: ${{ runner.temp }}/iceberg-jars
+          CDP_SPARK_IMAGE: apache/spark:${{ matrix.spark }}-scala2.12-java17-ubuntu
+          CDP_ICEBERG_VERSION: ${{ matrix.iceberg }}
+          CDP_IMPALA_TAG: ${{ matrix.impala }}
         run: tests/cdp-compat/run.sh
 
   # Kerberos at the Cloudera 7.3.1 SP3 floor (README, Supported platforms):

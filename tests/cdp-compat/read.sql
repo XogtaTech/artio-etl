@@ -1,5 +1,5 @@
 -- What each engine is asked about the tables artio-etl wrote. Integers and
--- labels only, so Spark SQL and Hive print the same text; expected.tsv holds
+-- labels only, so Spark SQL, Hive and Impala print the same text; expected.tsv holds
 -- the answers.
 
 -- etl_orders: the source appended twice (before and after the change).

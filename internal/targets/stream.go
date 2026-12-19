@@ -754,8 +754,8 @@ func WriteStream(s frame.Stream, fields []frame.Field, table, mode string, opts 
 }
 
 // parquetProps is how every plain Parquet file this package writes is encoded.
-// An Iceberg table's data files follow the table's codec property
-// (icebergParquetProps), Snappy when it sets none.
+// An Iceberg table's data files are zstd instead (icebergParquetProps), so that
+// one table never mixes codecs; the table's codec property overrides it.
 //
 // Snappy is what the rest of the tooling reads by default and is the cheapest
 // codec every Iceberg reader supports. Dictionaries are kept for strings,
@@ -769,10 +769,6 @@ func parquetProps(fields []frame.Field) *parquet.WriterProperties {
 		parquet.WithCompression(compress.Codecs.Snappy),
 		parquet.WithDictionaryDefault(false),
 		decimalProps(),
-		// Format version 1.0 and v1 pages: Impala 4.0 (Cloudera CDP 7.1.9)
-		// refuses a footer that says version 2. See icebergParquetProps.
-		parquet.WithVersion(parquet.V1_0),
-		parquet.WithDataPageVersion(parquet.DataPageV1),
 	}
 	opts = append(opts, pageIndexOpts(0)...)
 	for _, fl := range fields {

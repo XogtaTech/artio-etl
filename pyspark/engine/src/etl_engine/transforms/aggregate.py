@@ -22,7 +22,6 @@ from __future__ import annotations
 import re
 from typing import Any, List, Mapping, Sequence, Tuple
 
-from etl_engine import compat
 from etl_engine.errors import (
     ErrorCode,
     RegistryValidationError,
@@ -147,7 +146,7 @@ def aggregate_expression(
         ]
         expression = F.expr("{}(DISTINCT {})".format(aggregate.function, ", ".join(parts)))
     else:
-        expression = compat.call_function(aggregate.function, owner, *arguments)
+        expression = F.call_function(aggregate.function, owner, *arguments)
     return expression.alias(aggregate.output_name)
 
 

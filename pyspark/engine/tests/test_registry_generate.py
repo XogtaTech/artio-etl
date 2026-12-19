@@ -266,7 +266,7 @@ def test_live_spark_catalog_still_matches(spark, overlay, snapshot) -> None:
 
     recorded = snapshot["sparkVersion"].rsplit(".", 1)[0]
     if tuple(map(int, short_version(spark.version).split("."))) < tuple(map(int, recorded.split("."))):
-        # The floor (Spark 3.3, Cloudera Runtime 7.1.9) runs the engine, not the
+        # The floor (Spark 3.5, Cloudera Base 7.3.1 SP3) runs the engine, not the
         # registry generator: the snapshot is of the newest Spark supported.
         pytest.skip("the registry snapshot is of Spark {}; this is Spark {}".format(recorded, spark.version))
     live = read_spark_catalog(spark)

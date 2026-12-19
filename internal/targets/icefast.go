@@ -143,24 +143,17 @@ func planFast(ctx context.Context, tbl *icetable.Table, fields []frame.Field) (*
 	}, true
 }
 
-// icebergParquetProps is the encoding of an Iceberg table's data files:
-// Snappy, dictionary for strings, Parquet format version 1.0 with v1 data
-// pages. The table's write.parquet.compression-codec and
-// write.parquet.compression-level override the codec and level, as they do
-// for every other Iceberg writer.
-//
-// The defaults are the floor of Cloudera CDP 7.1.9, whose engines read what
-// this writes. zstd (iceberg-go's default, and Iceberg Java's from 1.4) is
-// decoded by Hive 3.1 only through libhadoop's native zstd, which Apache
-// Hadoop 3.1 builds do not always carry: Hive 3.1.3 failed on such a file with
-// "native zStandard library not available". And Impala 4.0 refuses a file
-// whose footer says format version 2, arrow-go's default. Tables this engine
-// creates also carry the codec and v1 pages as properties (icetarget.go), so
+// icebergParquetProps is the encoding of an Iceberg table's data files: zstd at
+// level -1 (iceberg-go's own default, klauspost's default speed), dictionary for
+// strings only. The table's write.parquet.compression-codec and
+// write.parquet.compression-level override the codec and level, as they do for
+// every other Iceberg writer, so a table is never written with two defaults:
 // iceberg-go's own writer, which the paths that cannot write directly still
-// use, writes them the same way.
+// use (a frame that does not fit the table as it stands), is zstd -1 too.
+// Plain Parquet targets stay snappy (parquetProps).
 func icebergParquetProps(fields []frame.Field, tp iceberg.Properties) (*parquet.WriterProperties, bool) {
 	var codec compress.Compression
-	switch strings.ToLower(tp.Get(icetable.ParquetCompressionKey, "snappy")) {
+	switch strings.ToLower(tp.Get(icetable.ParquetCompressionKey, icetable.ParquetCompressionDefault)) {
 	case "snappy":
 		codec = compress.Codecs.Snappy
 	case "zstd":
@@ -179,8 +172,6 @@ func icebergParquetProps(fields []frame.Field, tp iceberg.Properties) (*parquet.
 		parquet.WithCompressionLevel(tp.GetInt(icetable.ParquetCompressionLevelKey, icetable.ParquetCompressionLevelDefault)),
 		parquet.WithDictionaryDefault(false),
 		decimalProps(),
-		parquet.WithVersion(parquet.V1_0),
-		parquet.WithDataPageVersion(parquet.DataPageV1),
 	}
 	// Only a page size the table sets itself overrides ours: iceberg's own
 	// default (1 MiB) is the size the page index is there to improve on.

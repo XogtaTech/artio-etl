@@ -24,7 +24,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
-from etl_engine import compat
 from etl_engine.errors import (
     ErrorCode,
     ResolutionError,
@@ -393,7 +392,7 @@ def rewrite_frame(target: Any, staged: Any, decided: "CdcPlan", columns: CdcColu
         if not rows:
             return target.select(*keys).limit(0)
         identities = [tuple(row[name] for name in keys) for row in rows]
-        return compat.create_dataframe(staged.sparkSession, identities, target.select(*keys).schema)
+        return staged.sparkSession.createDataFrame(identities, target.select(*keys).schema)
 
     if columns.soft:
         replaced = key_frame(list(decided.updates) + list(decided.deletes) + list(decided.inserts))
@@ -428,13 +427,7 @@ def rewrite_frame(target: Any, staged: Any, decided: "CdcPlan", columns: CdcColu
     return result.unionByName(applied.select(*ordered))
 
 
-def merge_statement(
-    table: str,
-    source: str,
-    columns: CdcColumns,
-    insert_columns: Sequence[str],
-    null_columns: Sequence[str] = (),
-) -> str:
+def merge_statement(table: str, source: str, columns: CdcColumns, insert_columns: Sequence[str]) -> str:
     """One merge that inserts, updates and deletes by category.
 
     The staged source carries one row per key — the winning event — tagged with
@@ -444,17 +437,13 @@ def merge_statement(
     With `deleteMode: soft` a delete sets the deleted flag on the row the table
     holds and leaves its values; an update, and an insert for a key whose row is
     soft-deleted, write the values and clear the flag.
-
-    `null_columns` are target columns the batch does not carry. An insert names
-    them with NULL, which Spark 3.4+ would supply itself and Spark 3.3 (the
-    Cloudera Runtime 7.1.9 floor) requires to be named.
     """
     on = " AND ".join("t.{key} = s.{key}".format(key=quote(key)) for key in columns.keys)
     assignments = ", ".join(
         "t.{name} = s.{name}".format(name=quote(name)) for name in insert_columns
     )
-    projected = ", ".join([quote(name) for name in insert_columns] + [quote(name) for name in null_columns])
-    values = ", ".join(["s.{}".format(quote(name)) for name in insert_columns] + ["NULL" for _ in null_columns])
+    projected = ", ".join(quote(name) for name in insert_columns)
+    values = ", ".join("s.{}".format(quote(name)) for name in insert_columns)
     operation = quote(OPERATION_COLUMN)
 
     if columns.soft:
@@ -604,8 +593,7 @@ class CdcTargetWriter:
         staged_view = self._stage(dataframe, decided, columns)
 
         if self._strategy == MERGE:
-            unwritten = self._unwritten_columns(table, written, columns)
-            self._commit(merge_statement(table, staged_view, columns, written, unwritten), target, index)
+            self._commit(merge_statement(table, staged_view, columns, written), target, index)
             return {}
 
         from etl_engine.targets.replace import replace_table
@@ -662,15 +650,6 @@ class CdcTargetWriter:
             for row in target.select(*columns.keys).collect()
         ]
         return [identity for identity in present if identity in wanted]
-
-    def _unwritten_columns(self, table: str, written: Sequence[str], columns: CdcColumns) -> List[str]:
-        """Target columns the merge neither writes nor manages (the soft-delete flag)."""
-        try:
-            present = list(self._spark.table(table).columns)
-        except Exception:  # noqa: BLE001 - absent table; the merge reports it
-            return []
-        managed = set(written) | ({columns.deleted_flag} if columns.soft else set())
-        return [name for name in present if name not in managed]
 
     def _stage(self, dataframe: Any, decided: CdcPlan, columns: CdcColumns) -> str:
         from pyspark.sql import functions as F  # noqa: N812

@@ -26,7 +26,7 @@ DEFAULT_CONFIGURATION = {
     "spark.ui.enabled": "false",
     "spark.sql.session.timeZone": "UTC",
     # A table created without USING is a data-source table, as on Spark 4.
-    # Spark 3.x (Cloudera Runtime 7.1.9 ships 3.3.2) made it a Hive text table.
+    # Spark 3.5 (Cloudera Base 7.3.1 SP3 ships 3.5.4) makes it a Hive text table.
     "spark.sql.legacy.createHiveTableByDefault": "false",
 }
 

@@ -1,4 +1,4 @@
--- The source table, written by Spark 3.3.2 + Iceberg 1.3.0 (Iceberg's Java
+-- The source table, written by Spark 3.5 + Iceberg (Iceberg's Java
 -- writer) through the Hive Metastore: format v2, partitioned by day and by a
 -- bucket, merge-on-read so the change below leaves position deletes for
 -- artio-etl to apply.

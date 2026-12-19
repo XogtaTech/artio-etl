@@ -20,7 +20,6 @@ from __future__ import annotations
 
 from typing import Any, List, Mapping, Optional, Tuple
 
-from etl_engine import compat
 from etl_engine.errors import (
     ErrorCode,
     RuntimeExecutionError,
@@ -261,7 +260,7 @@ class DeequEvaluator:
 
         annotated = annotated.withColumn(ROW_VERDICT_COLUMN, verdict).withColumn(
             ROW_FAILURES_COLUMN,
-            compat.array_compact(F.array(*[
+            F.array_compact(F.array(*[
                 F.when(~F.coalesce(F.col(column), F.lit(False)), F.lit(name))
                 for column, (name, _, _) in zip(columns, names)
             ])),

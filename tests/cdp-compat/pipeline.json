@@ -2,7 +2,7 @@
   "version": "1.7",
   "pipeline": {
     "name": "cdp_compat",
-    "description": "Reads an Iceberg table Spark 3.3.2 + Iceberg 1.3.0 wrote through a Hive Metastore, and writes two tables back through it: an append and an SCD2 history. tests/cdp-compat/run.sh then has Spark and Hive read both.",
+    "description": "Reads an Iceberg table Spark 3.5 + Iceberg wrote through a Hive Metastore, and writes two tables back through it: an append and an SCD2 history. tests/cdp-compat/run.sh then has Spark, Hive and Impala read both.",
     "blocks": [
       {
         "name": "df_orders",
