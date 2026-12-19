@@ -111,6 +111,11 @@ func Check(doc *contract.Document) error {
 
 	for i, t := range doc.Pipeline.Targets {
 		where := fmt.Sprintf("/pipeline/targets/%d", i)
+		if t.IsDelivery() {
+			// The contract has checked its kind and mode; the delivery
+			// writers cover all of them.
+			continue
+		}
 		if t.Catalog != "" || t.Format == "iceberg" {
 			// A cdc load is a stream's merge; only `serve` runs one, and
 			// the contract has already tied it to a cdc block.

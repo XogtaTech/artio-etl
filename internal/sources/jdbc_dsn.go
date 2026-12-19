@@ -289,3 +289,8 @@ func normaliseSemicolonParams(raw string) string {
 	}
 	return base + sep + q.Encode()
 }
+
+// DSN is a connection's database/sql driver name and DSN, by the rules the
+// database sources use: a delivery to a database reaches it the way a read
+// from it does, from the same connections file entry.
+func DSN(c contract.Connection) (driver string, target string, err error) { return dsn(c) }

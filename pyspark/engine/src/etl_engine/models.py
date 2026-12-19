@@ -999,9 +999,28 @@ class TargetSpec:
     #: Contract 1.10: table maintenance between the batches of a resident cdc
     #: stream. Kept verbatim; this engine refuses it (see validation/semantic.py).
     maintenance: Optional[Mapping[str, JsonValue]] = None
+    #: Contract 1.13: a delivery to a database, file or Kafka topic outside the
+    #: lake, run by the Go engine (artio-etl). Kept verbatim so validation can
+    #: refuse it by name; a delivery target has no format, catalog, table or
+    #: load, and those fields are None on it.
+    deliver: Optional[Mapping[str, JsonValue]] = None
+
+    @property
+    def is_delivery(self) -> bool:
+        return self.deliver is not None
 
     @staticmethod
     def parse(document: Mapping[str, JsonValue]) -> "TargetSpec":
+        if "deliver" in document:
+            return TargetSpec(
+                block=document["block"],
+                format=None,  # type: ignore[arg-type]
+                catalog=None,  # type: ignore[arg-type]
+                table=None,  # type: ignore[arg-type]
+                load=None,  # type: ignore[arg-type]
+                when=GuardSpec.parse(document["when"]) if "when" in document else None,
+                deliver=_freeze(document["deliver"]),
+            )
         return TargetSpec(
             block=document["block"],
             format=TargetFormat(document["format"]),
@@ -1015,6 +1034,11 @@ class TargetSpec:
         )
 
     def to_dict(self) -> dict:
+        if self.deliver is not None:
+            delivery: dict = {"block": self.block, "deliver": _thaw(self.deliver)}
+            if self.when is not None:
+                delivery["when"] = self.when.to_dict()
+            return delivery
         result = {
             "block": self.block,
             "format": str(self.format),

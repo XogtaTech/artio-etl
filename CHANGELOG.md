@@ -119,6 +119,36 @@
     Scala 2.12 jar against Spark 3.5.4 and runs it on both, against a fake
     vault and then end to end against Artio Custody and Artio Keyring built
     from source (`ci/reveal-e2e.sh`).
+- Deliveries: contract 1.13 `deliver` on a target sends a block's rows to an
+  existing database table (Postgres through pgx CopyFrom, SQL Server bulk
+  copy, Oracle array-bound INSERT, DB2 multi-row INSERT with
+  `-tags odbcsql`), to a CSV, fixed-width or Parquet file on a local
+  directory or an SFTP server, or to a Kafka topic (franz-go, one JSON message
+  per row). See [docs/DELIVER.md](docs/DELIVER.md).
+  - Every delivery is staged, then committed after every target and quality
+    gate has succeeded: one database transaction; a
+    `.<name>.artio-partial-<run id>` file renamed at the commit (`create`
+    never replaces an existing file); one Kafka transaction under the
+    transactional id `artio-etl/<pipeline>/<topic>`. Any failure, a vault
+    refusing a reveal part-way through the stream included, rolls back,
+    removes the partial or aborts. `--dry-run` opens no destination.
+  - Refused before anything is read: a missing table, topic or column, a file
+    that exists in `create` mode, a fixed-width file without a width for
+    every column, a path that is absolute or has a `..` element, and a host
+    key that is not in the connection's `known_hosts` (required for SFTP). A
+    value wider than its fixed width fails the run (`DELIVERY_REFUSED`) and is
+    never truncated.
+  - The run result lists `deliveries` with their status; the run manifest
+    reports each as a target `deliver:<connection>/<destination>`.
+  - Connections take an optional `egress` (`permitted` or `protected`), which
+    artio-etl keeps and does not act on; Artio Run reads it.
+  - The PySpark engine refuses a delivery target
+    (`DELIVERY_REQUIRES_GO_ENGINE`).
+- The run result carries `reveals`: per revealed column, the requests the
+  vault answered, the values they carried and the vault's `X-Request-Id`
+  of each (at most 10,000, then `requestIdsTruncated`), and on a failed run
+  the request that failed, whose id the error message also names
+  ([docs/REVEAL.md](docs/REVEAL.md#accounting)).
 
 ## v1.4.3
 

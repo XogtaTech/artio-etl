@@ -660,6 +660,9 @@ func Build(doc *contract.Document, dryRun bool) (Plan, error) {
 				return p, err
 			}
 		}
+		if err := CheckDelivery(t, p.Schema[t.Block]); err != nil {
+			return p, err
+		}
 	}
 
 	for name, n := range uses {

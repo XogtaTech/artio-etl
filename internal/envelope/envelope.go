@@ -146,6 +146,26 @@ func Boundaries() []Boundary {
 		},
 		{
 			Dimension: DimOperations,
+			Name:      "deliveries (a target's deliver, contract 1.13)",
+			Inside: "a block's rows delivered outside the lake, staged and committed once every target and quality gate has " +
+				"succeeded: into an existing table on postgres, sqlserver, oracle or db2 (db2 with -tags odbcsql), append or " +
+				"replace, in one transaction (pgx CopyFrom, SQL Server bulk copy, Oracle array-bound INSERT, DB2 multi-row " +
+				"INSERT); a csv, fixed-width or parquet file on a local directory or an SFTP server (host key verified " +
+				"against known_hosts), written to .<name>.artio-partial-<run id> and renamed, create or replace; a Kafka " +
+				"topic, one JSON message per row inside one producer transaction (transactional id " +
+				"artio-etl/<pipeline>/<topic>). The run result lists each delivery's status and rows, and per revealed " +
+				"column the vault's request ids",
+			Outside: "any failure, a vault refusing a reveal part-way through the stream included, rolls back the " +
+				"transaction, removes the partial file or aborts the Kafka transaction: nothing is visible under the final " +
+				"table, file name or topic (DELIVERY_REFUSED or DELIVERY_FAILED). Refused before reading: a table that does " +
+				"not exist or lacks a column of the block, a file that exists in create mode, a fixed-width file without a " +
+				"width for every column, a path that is absolute or has a .. element, a kafka key that is not a column, " +
+				"and a quality gate on a delivery target. A value wider than its fixed width fails the run; it is never " +
+				"truncated. The PySpark engine refuses a delivery target (DELIVERY_REQUIRES_GO_ENGINE)",
+			How: Refused,
+		},
+		{
+			Dimension: DimOperations,
 			Name:      "batch reads (jdbc source)",
 			Inside: "eight dialects by their own URL schemes, postgres, mysql, clickhouse, trino (or presto), sqlserver, oracle, " +
 				"snowflake and databricks (odbc, db2 and teradata with -tags odbcsql), a leading jdbc: stripped. The declared " +

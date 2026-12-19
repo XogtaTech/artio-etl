@@ -90,7 +90,10 @@ type Error struct {
 	Column string
 	Status int    // zero when no answer came back
 	Reason string // the vault's reason code, when it gave one
-	msg    string
+	// RequestID is the vault's X-Request-Id for the answer, when it gave
+	// one: the key to the vault's audit line for the refused request.
+	RequestID string
+	msg       string
 	// permanent marks a failure the same run would meet again: the data or
 	// the configuration has to change, not the vault's availability.
 	permanent bool
@@ -108,6 +111,9 @@ func (e *Error) Error() string {
 		fmt.Fprintf(&b, " (HTTP %d", e.Status)
 		if e.Reason != "" {
 			fmt.Fprintf(&b, ", reason %s", e.Reason)
+		}
+		if e.RequestID != "" {
+			fmt.Fprintf(&b, ", request id %s", e.RequestID)
 		}
 		b.WriteString(")")
 	}
@@ -217,6 +223,9 @@ type Client struct {
 
 	mu    sync.Mutex
 	stats map[string]*Count
+	// ledger keeps each revealed column's vault request ids, for the join
+	// to the vault's audit lines.
+	ledger ledger
 }
 
 // Count is what one revealed column cost: the run's side of the vault's
@@ -338,12 +347,17 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Request is what every reveal request declares.
+// Request is what every reveal request declares. Block, Name and Protection
+// are not sent: they key the run's accounting (see Ledger).
 type Request struct {
 	Purpose string
 	Column  string
 	Class   string
 	QueryID string
+
+	Block      string
+	Name       string
+	Protection string
 }
 
 // Detokenize reveals card numbers from Artio Custody. The answer is
@@ -491,14 +505,19 @@ func (c *Client) batch(ctx context.Context, endpoint string, req Request, subjec
 			case <-time.After(wait):
 			}
 		}
-		got, attemptErr := c.attempt(ctx, endpoint, req.Column, body, len(values))
+		got, id, attemptErr := c.attempt(ctx, endpoint, req.Column, body, len(values))
 		if attemptErr == nil {
+			c.ledger.answered(req, id, len(values))
 			return got, nil
 		}
 		last = attemptErr
 		if !attemptErr.retryable {
+			c.ledger.refused(req, attemptErr.e)
 			return nil, attemptErr.err()
 		}
+	}
+	if last != nil {
+		c.ledger.refused(req, last.e)
 	}
 	return nil, last.err()
 }
@@ -517,26 +536,29 @@ func (a *attemptError) err() error {
 	return a.e
 }
 
-func (c *Client) attempt(ctx context.Context, endpoint, column string, body []byte, want int) ([]string, *attemptError) {
+// attempt sends the request once. On an answer it also returns the vault's
+// request id, from the X-Request-Id header both vaults echo.
+func (c *Client) attempt(ctx context.Context, endpoint, column string, body []byte, want int) ([]string, string, *attemptError) {
 	token, err := c.token()
 	if err != nil {
-		return nil, &attemptError{e: &Error{Column: column, msg: err.Error()}}
+		return nil, "", &attemptError{e: &Error{Column: column, msg: err.Error()}}
 	}
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, &attemptError{e: &Error{Column: column, msg: "building the request failed"}}
+		return nil, "", &attemptError{e: &Error{Column: column, msg: "building the request failed"}}
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Authorization", "Bearer "+token)
 	resp, err := c.http.Do(hreq)
 	if err != nil {
 		if errors.Is(err, errRedirect) {
-			return nil, &attemptError{e: &Error{Column: column, msg: "the vault answered with a redirect, which is not followed"}}
+			return nil, "", &attemptError{e: &Error{Column: column, msg: "the vault answered with a redirect, which is not followed"}}
 		}
 		// A transport error can quote the URL, never the body.
-		return nil, &attemptError{e: &Error{Column: column, msg: "the vault could not be reached: " + transportReason(err)}, retryable: true}
+		return nil, "", &attemptError{e: &Error{Column: column, msg: "the vault could not be reached: " + transportReason(err)}, retryable: true}
 	}
 	defer resp.Body.Close()
+	id := safeRequestID(resp.Header.Get("X-Request-Id"))
 
 	if resp.StatusCode != http.StatusOK {
 		var detail struct {
@@ -544,7 +566,7 @@ func (c *Client) attempt(ctx context.Context, endpoint, column string, body []by
 		}
 		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		_ = json.Unmarshal(payload, &detail)
-		e := &Error{Column: column, Status: resp.StatusCode, Reason: safeReason(detail.Reason), msg: "the vault refused"}
+		e := &Error{Column: column, Status: resp.StatusCode, Reason: safeReason(detail.Reason), RequestID: id, msg: "the vault refused"}
 		if e.Code() == CodeFailed {
 			e.msg = "the vault did not answer"
 		}
@@ -556,16 +578,16 @@ func (c *Client) attempt(ctx context.Context, endpoint, column string, body []by
 				a.retryAfter = time.Duration(s) * time.Second
 			}
 		}
-		return nil, a
+		return nil, id, a
 	}
 	var out struct {
 		Values []*string `json:"values"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponse)).Decode(&out); err != nil {
-		return nil, &attemptError{e: &Error{Column: column, Status: resp.StatusCode, msg: "the vault's answer did not decode"}}
+		return nil, id, &attemptError{e: &Error{Column: column, Status: resp.StatusCode, RequestID: id, msg: "the vault's answer did not decode"}}
 	}
 	if len(out.Values) != want {
-		return nil, &attemptError{e: &Error{Column: column, Status: resp.StatusCode,
+		return nil, id, &attemptError{e: &Error{Column: column, Status: resp.StatusCode, RequestID: id,
 			msg: fmt.Sprintf("the vault answered %d values for %d; the answer is positional", len(out.Values), want)}}
 	}
 	vals := make([]string, want)
@@ -573,12 +595,12 @@ func (c *Client) attempt(ctx context.Context, endpoint, column string, body []by
 		if v == nil {
 			// A gap is not a clear value. Failing is the only answer that
 			// cannot be mistaken for one.
-			return nil, &attemptError{e: &Error{Column: column, Status: resp.StatusCode,
+			return nil, id, &attemptError{e: &Error{Column: column, Status: resp.StatusCode, RequestID: id,
 				msg: fmt.Sprintf("the vault answered null at position %d", i)}}
 		}
 		vals[i] = *v
 	}
-	return vals, nil
+	return vals, id, nil
 }
 
 // token reads the workload identity token, every time: a projected token is

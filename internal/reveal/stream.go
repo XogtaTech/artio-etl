@@ -64,7 +64,9 @@ func Stream(ctx context.Context, in frame.Stream, fields []frame.Field, b contra
 		}
 		s := spec{index: i, subject: -1, col: col, req: Request{
 			Purpose: col.Reveal.Purpose, Column: b.RevealLabel(col), Class: col.Reveal.Class, QueryID: queryID,
+			Block: b.Name, Name: col.Name, Protection: col.Reveal.Protection,
 		}}
+		c.ledger.declare(s.req)
 		if col.Reveal.Protection == contract.RevealEncrypt {
 			s.subject = fieldIndex(fields, col.Reveal.SubjectColumn)
 			if s.subject < 0 {

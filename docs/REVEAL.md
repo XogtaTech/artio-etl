@@ -123,6 +123,39 @@ within 90 seconds per batch. Nothing else is retried. The failure message
 names the column, the HTTP status and the vault's reason code; it never
 carries a token, a subject or a value.
 
+## Accounting
+
+Beside the counts under `reveal` (above), the run's result carries `reveals`:
+for each revealed column, what the run asked of its vault, by request id, so
+the run joins the vault's audit line by line. A failed run carries what was asked before it failed and
+the request that failed.
+
+```json
+"reveals": [
+  {"block": "df_cards", "name": "card_number", "column": "raw.card_txn.card_number",
+   "protection": "vault-token", "purpose": "chargeback", "class": "pci",
+   "requests": 3, "values": 9000,
+   "requestIds": ["9f1c...", "a2b4...", "c7d0..."]},
+  {"block": "df_cards", "name": "email", "column": "crm.customer.email",
+   "protection": "encrypt", "purpose": "chargeback", "class": "pii",
+   "requests": 1, "values": 120, "requestIds": ["d1e2..."],
+   "failure": {"code": "REVEAL_REFUSED", "status": 403, "reason": "volume", "requestId": "e5f6..."}}
+]
+```
+
+| Field | |
+|---|---|
+| `column` | the label every request carried, as the grant names it |
+| `requests` | requests the vault answered with values |
+| `values` | the values those requests carried (each distinct value of a batch once) |
+| `requestIds` | the vault's `X-Request-Id` of each answered request, in the order the answers arrived; at most 10,000, with `"requestIdsTruncated": true` beyond that (the counts stay exact) |
+| `failure` | the first request that failed for the column: its failure code, HTTP status, the vault's reason code and request id |
+| `refusedRequestIds` | the ids of every request that failed. Batches are revealed several at a time, so more than one can be refused; the run's error message names one of them |
+
+The request ids join the run to the vault's audit lines (`request_id`), and
+`query_id` on those lines is the result's `runId`. The accounting never holds
+a value, a token or a subject.
+
 ## Running it
 
 ```bash
