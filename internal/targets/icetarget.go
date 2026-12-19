@@ -227,26 +227,11 @@ func ensureTable(ctx context.Context, cat icecatalog.Catalog, ident icetable.Ide
 			return nil, fmt.Errorf("WRITE_FAILED: namespace %s: %v", strings.Join(ns, "."), err)
 		}
 	}
-	tbl, err = cat.CreateTable(ctx, ident, schema, icecatalog.WithProperties(CreateProperties()))
+	tbl, err = cat.CreateTable(ctx, ident, schema, icecatalog.WithProperties(iceberg.Properties{"format-version": "2"}))
 	if err != nil {
 		return nil, fmt.Errorf("WRITE_FAILED: creating %s: %v", strings.Join(ident, "."), err)
 	}
 	return tbl, nil
-}
-
-// CreateProperties are the properties of a table this engine creates: format
-// version 2, and Snappy with v1 data pages for every Parquet file written into
-// it, by this engine's writer or by iceberg-go's. That is the floor of
-// Cloudera CDP 7.1.9: Iceberg 1.3 reads v2 and not v3, and its Hive and Impala
-// read these files (icebergParquetProps says why the codec and pages).
-func CreateProperties() iceberg.Properties {
-	return iceberg.Properties{
-		icetable.PropertyFormatVersion:       "2",
-		icetable.ParquetCompressionKey:       "snappy",
-		icetable.DeleteParquetCompressionKey: "snappy",
-		icetable.ParquetPageVersionKey:       "1",
-		icetable.DeleteParquetPageVersionKey: "1",
-	}
 }
 
 func identifier(table string) icetable.Identifier {

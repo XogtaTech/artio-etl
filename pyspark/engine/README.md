@@ -1,6 +1,6 @@
 # engine/
 
-**The PySpark interpreter** (Spark 3.3.2 through 4.2; see ../README.md, Supported platforms). A single generic application launched as a **Artio Orchestra job**: Artio Orchestra fires it on schedule/calendar/event with the pipeline name, git ref, and run parameters (from the job's additional metadata). It fetches the pipeline JSON from Bitbucket and executes it. No per-pipeline code exists anywhere.
+**The PySpark interpreter** (Spark 3.5.4 through 4.2; see ../README.md, Supported platforms). A single generic application launched as a **Artio Orchestra job**: Artio Orchestra fires it on schedule/calendar/event with the pipeline name, git ref, and run parameters (from the job's additional metadata). It fetches the pipeline JSON from Bitbucket and executes it. No per-pipeline code exists anywhere.
 
 Run lifecycle (spec §6):
 
@@ -14,7 +14,7 @@ Run lifecycle (spec §6):
 
 ## Local development
 
-Spark 4.2 needs Python 3.10+ and a JDK (the engine runs on Python 3.11+ with Spark 3.3.2+):
+Spark 4.2 needs Python 3.10+ and a JDK (the engine runs on Python 3.11+ with Spark 3.5.4+):
 
 ```bash
 python3.14 -m venv .venv

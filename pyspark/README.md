@@ -1,7 +1,7 @@
 # pyspark/ — the PySpark engine
 
 The reference engine for the pipeline document: a generic **PySpark** interpreter
-(Spark 3.3.2 through 4.2) that reads the same JSON document `artio-etl` runs, with no
+(Spark 3.5.4 through 4.2) that reads the same JSON document `artio-etl` runs, with no
 per-pipeline code. It was a separate repository (`etl-engine`) until
 commit `0203da0`, brought in here as a subtree so that **one repository holds one
 schema and the same document runs on both engines**. The README at the
@@ -14,23 +14,25 @@ repository root has the picture ("Two engines, one document").
 
 ## Supported platforms
 
-The floor is what Cloudera Runtime 7.1.9 (CDP Private Cloud Base) ships; CI runs
-the engine's tests, with the Iceberg Spark runtime, on each row:
+The floor is the Spark of Cloudera Base on premises 7.3.1 SP3 (build
+7.3.1.500 or later); CI runs the engine's tests, with the Iceberg Spark
+runtime, on each row:
 
-| Spark | Python | Java | Iceberg runtime | Cloudera Runtime 7.1.9 |
+| Spark | Python | Java | Iceberg runtime | Cloudera Base on premises |
 |---|---|---|---|---|
-| 3.3.2 | 3.11 | 17 | 1.3.0 | SP2 to CHF3 |
-| 3.5 | 3.11 | 17 | 1.4 | SP2 CHF4 and later |
+| 3.5.4 | 3.11 | 17 | 1.5.2 | 7.3.1 SP3 (the floor) |
+| 3.5.8 | 3.11 | 17 | 1.10.1 | 7.3.5.0 |
 | 4.2 | 3.12 | 17 | source build (nightly `live` job) | (newest supported) |
 
-On Spark 3.3 and 3.5 a document may use only the functions that Spark has:
-`median` and `any_value` arrive in 3.4 and `listagg` in 4.0, and a document
-naming one fails analysis there. `etl_engine/compat.py` supplies the newer
-calls the engine itself makes (`call_function`, `array_compact`,
-`timestamp_add`/`timestamp_diff`, `Column.try_cast`), and builds local rows
-(dry-run fixtures, CDC key sets) on the JVM where Spark 3.3's cloudpickle cannot
-ship a Python 3.11 function. The engine has no Python UDFs. Python older than
-3.11, Java older than 17 and Spark 2.4 are not supported.
+On Spark 3.5 a document may use only the functions Spark 3.5 has: `listagg`
+arrives in 4.0, and a document naming it fails analysis there.
+`etl_engine/compat.py` supplies the three PySpark 4.0 calls the engine makes
+(`timestamp_add`, `timestamp_diff`, `Column.try_cast`) from the same Catalyst
+expressions on 3.5. The engine has no Python UDFs.
+
+Not supported: Spark 3.4 and older, which is every Spark of CDP 7.1.9 and of
+7.3.1 before SP3; upgrade the cluster to 7.3.1 SP3 or later. Python other than
+3.11 on the cluster, Java other than 17, and Spark 2 are not supported.
 
 ## Repository map
 

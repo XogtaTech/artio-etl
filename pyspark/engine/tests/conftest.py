@@ -16,7 +16,6 @@ import os
 
 import pytest
 
-from etl_engine import compat
 from etl_engine.catalogs import ICEBERG_EXTENSIONS
 from etl_engine.spark_env import configure_environment
 from etl_engine.spark_packages import (
@@ -93,7 +92,7 @@ def spark(tmp_path_factory):
             )
             .config("spark.sql.catalog.{}.type".format(ICEBERG_CATALOG), "hadoop")
             # As etl_engine.catalogs registers them for an Iceberg catalog: on
-            # Spark 3.3 (the floor) MERGE INTO needs Iceberg's SQL extensions.
+            # Spark 3.5 (the floor) MERGE INTO needs Iceberg's SQL extensions.
             .config("spark.sql.extensions", ",".join(
                 [ICEBERG_EXTENSIONS] + ([reveal["spark.sql.extensions"]] if reveal else [])))
             .config(
@@ -103,17 +102,6 @@ def spark(tmp_path_factory):
 
     session = builder.getOrCreate()
     session.sparkContext.setLogLevel("ERROR")
-    if not compat.python_functions_serialise(session):
-        # Spark 3.3 on Python 3.11 cannot ship a Python function, which local
-        # rows need; the tests' rows are built the way the engine builds its own.
-        native = session.createDataFrame
-
-        def create_dataframe(data, schema=None, *rest, **options):
-            if rest or options or not isinstance(data, (list, tuple)):
-                return native(data, schema, *rest, **options)
-            return compat.create_dataframe(session, data, schema)
-
-        session.createDataFrame = create_dataframe
     try:
         yield session
     finally:

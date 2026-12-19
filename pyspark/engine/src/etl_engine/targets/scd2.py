@@ -25,7 +25,6 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from etl_engine import compat
 from etl_engine.errors import (
     ErrorCode,
     ResolutionError,
@@ -593,8 +592,9 @@ class Scd2TargetWriter:
             applied = self._rewrite(dataframe, columns, table, target, index)
         else:
             def statement() -> str:
-                # Staged per attempt: a retry decides against the snapshot that
-                # beat it, including where the staged rows are materialised.
+                # Staged per attempt: a retry resolves the table again and
+                # decides against the snapshot that beat it, whatever the
+                # catalog cached when the first attempt's view was made.
                 staged = self._stage(dataframe, columns, table)
                 return merge_statement(
                     table, staged, columns, self._insert_columns(dataframe, columns)
@@ -836,7 +836,7 @@ class Scd2TargetWriter:
                 delete_rows = delete_rows.withColumn(columns.deleted_flag, F.lit(False))
             staged = staged.unionByName(delete_rows)
         view = "scd2_staged_{}".format(abs(hash(tuple(original.columns))) % 10_000_000)
-        compat.merge_source(self._spark, staged).createOrReplaceTempView(view)
+        staged.createOrReplaceTempView(view)
         return view
 
     def _commit(self, statement: Union[str, Callable[[], str]], target: TargetSpec, index: int) -> Dict[str, Any]:

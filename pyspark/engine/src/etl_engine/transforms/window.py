@@ -24,7 +24,6 @@ from __future__ import annotations
 
 from typing import Any, List, Tuple
 
-from etl_engine import compat
 from etl_engine.errors import ErrorCode, ResolutionError, ValidationError
 from etl_engine.models import ArgumentKind, ColumnSpec, TransformSpec
 
@@ -121,9 +120,9 @@ def window_expression(owner: Any, transform: TransformSpec, path: str = "") -> A
     name = transform.function
     arguments = list(transform.arguments)
     if name in RANKING:
-        call = compat.call_function(name)
+        call = F.call_function(name)
     elif name == "ntile":
-        call = compat.call_function(name, F.lit(arguments[0].value))
+        call = F.call_function(name, F.lit(arguments[0].value))
     elif name in {"lag", "lead"}:
         built: List[Any] = [owner]
         if arguments:
@@ -133,13 +132,13 @@ def window_expression(owner: Any, transform: TransformSpec, path: str = "") -> A
                 F.col(str(arguments[1].value)) if arguments[1].kind is ArgumentKind.COLUMN
                 else F.lit(arguments[1].value)
             )
-        call = compat.call_function(name, *built)
+        call = F.call_function(name, *built)
     elif name == "nth_value":
-        call = compat.call_function(name, owner, *[F.lit(item.value) for item in arguments])
+        call = F.call_function(name, owner, *[F.lit(item.value) for item in arguments])
     elif name in {"first_value", "last_value"}:
-        call = compat.call_function(name, owner, *[F.lit(item.value) for item in arguments])
+        call = F.call_function(name, owner, *[F.lit(item.value) for item in arguments])
     else:
-        call = compat.call_function(name, owner)
+        call = F.call_function(name, owner)
 
     spec = transform.window
     ordering = [F.col(item.column).desc() if item.desc else F.col(item.column).asc() for item in spec.order_by]

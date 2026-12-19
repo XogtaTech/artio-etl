@@ -106,31 +106,56 @@ repository carries no fork of its own; moving the pin is
 
 ## Supported platforms
 
-The on-premises floor is **Cloudera CDP Private Cloud Base 7.1.9** (Runtime
-7.1.9.0-387 and its service packs). Cloudera's binaries are not public, so CI
-proves the floor against the Apache releases of the same versions, in
-containers.
+The on-premises floor is **Cloudera Base on premises 7.3.1 SP3** (build
+7.3.1.500 or later), and both engines are tested up to **7.3.5.0**, the newest
+release. Cloudera's binaries are not public, so CI proves the floor against
+the Apache releases of the same versions, in containers.
+
+| Component | 7.3.1 SP3 (7.3.1.500+) | 7.3.5.0 |
+|---|---|---|
+| Hadoop | 3.1.1 | 3.4.2 |
+| Hive | 3.1.3000 | 3.1.3000 |
+| Spark 3 | 3.5.4 | 3.5.8 |
+| Impala | 4.4.0 | 4.5.0 |
+| Iceberg | 1.5.2 | 1.10.1 |
+| Parquet | 1.12.3 | 1.16.0 |
+| ORC | 1.8.3 | 2.0.3 |
+| Kafka | 3.4.1 | 3.9.2 |
+| ZooKeeper | 3.8.1 | 3.8.5 |
 
 **The Go engine** (`artio-etl`) is a static binary with no JVM or Python. On a
-CDP cluster it reads and writes Iceberg tables through the Hive Metastore
+Cloudera cluster it reads and writes Iceberg tables through the Hive Metastore
 (`"kind": "hive"`), at `file:`, `hdfs:` or object-store locations. Tables it
-creates are Iceberg format version 2, with `write.parquet.compression-codec`
-`snappy` and `write.parquet.page-version` `1`, and every Parquet file it writes
-records format version 1.0 in its footer: Impala 4.0 refuses a footer that
-says 2, and Hive 3.1 on Apache Hadoop 3.1 cannot decode zstd.
-[tests/cdp-compat](tests/cdp-compat/run.sh) runs in CI: Spark 3.3.2 with
-Iceberg 1.3.0 writes a format v2 source table (day and bucket partitions,
-then a merge-on-read update that leaves a position delete); artio-etl reads it
-and writes an append and an SCD2 history through Apache Hive 3.1.3's
-metastore; Spark 3.3.2 + Iceberg 1.3.0 answers the checks in `read.sql`, and
-Hive 3.1.3 with Iceberg 1.3.0's handler reads every row back.
+creates are Iceberg format version 2; their data files are zstd unless the
+table's `write.parquet.compression-codec` says otherwise, and plain Parquet
+targets are Snappy. [tests/cdp-compat](tests/cdp-compat/run.sh) runs in CI:
+Spark 3.5.4 with Iceberg 1.5.2 writes a format v2 source table (day and
+bucket partitions, then a merge-on-read update that leaves a position
+delete); artio-etl reads it and writes an append and an SCD2 history through
+a Hive Metastore; Spark answers the checks in `read.sql`, Hive 3.1.3 with
+Iceberg 1.5.2's handler reads every row back, and Impala 4.4.1 answers
+`read.sql` through the Iceberg tables. A second cell runs 7.3.5's Spark 3.5.8
+with Iceberg 1.10.1 and Impala 4.5.0.
 
-**The PySpark engine** (`pyspark/`) runs on Spark 3.3.2 and Spark 3.5 with
-Python 3.11 and JDK 17, the combinations CDP 7.1.9 SP2 ships; see
-[pyspark/README.md](pyspark/README.md#supported-platforms).
+**The PySpark engine** (`pyspark/`) runs on Spark 3.5.4 and 3.5.8 with Python
+3.11 and JDK 17; see [pyspark/README.md](pyspark/README.md#supported-platforms).
 
-The floor is JDK 17 and Python 3.11. Nothing Cloudera has deprecated or
-removed is supported: not Spark 2, not RHEL 7.9, not PostgreSQL below 14.
+Both engines run on **JDK 17** and **Python 3.11** only, as 7.3.1 SP3 does.
+
+**Not supported: CDP 7.1.9 (every service pack) and 7.3.1 before SP3.** CDP
+7.1.9 ships Impala 4.0, which refuses a Parquet file whose footer records
+format version 2, and both ship Spark 3.4 or older. The engines do not write
+down to them: upgrade the cluster to **7.3.1 SP3 (7.3.1.500)** or later.
+Nothing Cloudera has deprecated is supported either: not Spark 2, not RHEL
+7.9, not PostgreSQL below 14.
+
+Known limits:
+
+- **Read timestamps in Hive through the Iceberg table.** A plain
+  (non-Iceberg) Hive 3.1 table over the data files cannot read their
+  timestamp columns: Hive 3.1's Parquet reader takes only INT96 timestamps
+  (HIVE-21215, fixed in Hive 4, which no Cloudera release ships). Through the
+  Iceberg table Hive reads them, as Spark and Impala do either way.
 
 **Kerberos.** A `hive` catalog on a kerberised cluster names the client
 configuration a CDP gateway host carries and a keytab, in its `properties`
