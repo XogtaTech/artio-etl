@@ -229,6 +229,11 @@ type Count struct {
 	Requests int64  `json:"requests"`
 }
 
+// depth is how many batches a stream reveals at once: enough that the
+// client's requests in flight stay full while the source decodes the next
+// batch and the target writes the last.
+func (c *Client) depth() int { return max(2, c.cfg.Concurrency) }
+
 // Stats is the run's reveal counts, by column, in column order.
 func (c *Client) Stats() []Count {
 	c.mu.Lock()
