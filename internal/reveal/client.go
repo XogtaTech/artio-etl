@@ -60,8 +60,8 @@ const (
 
 // Defaults. Eight requests in flight across the run: measured on the
 // installed estate (artio-ingest docs/measurements/2026-12-19-reveal), two
-// left both vaults idle between answers and revealed 173k rows/s where eight
-// revealed 280k, and past eight the rate stayed flat while the vaults' answer
+// left both vaults idle between answers and revealed 151k rows/s where eight
+// revealed 273k, and past eight the rate stayed flat while the vaults' answer
 // times grew. The vaults, not the engine, are then the limit.
 const (
 	DefaultBatch       = 4096

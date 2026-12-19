@@ -9,7 +9,7 @@
   parallel, and hands them on in the order read. On the rehearsal estate
   (10M rows, card numbers through Artio Custody and a sealed column through
   Artio Keyring, eight requests in flight) this took the run from 194k to
-  280k rows/s; before it, a batch's columns were revealed one after the other
+  273k rows/s; before it, a batch's columns were revealed one after the other
   and nothing was in flight while the source decoded or the target wrote.
 - `ARTIO_REVEAL_CONCURRENCY` defaults to 8, not 2. Two in flight revealed
   151k rows/s on the same estate; past eight the rate stayed flat and only the
