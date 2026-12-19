@@ -28,8 +28,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xogtatech/artio-etl/internal/tlsmin"
@@ -209,6 +211,50 @@ type Client struct {
 	sem chan struct{}
 	// backoff is the first wait between attempts; tests shorten it.
 	backoff time.Duration
+
+	mu    sync.Mutex
+	stats map[string]*Count
+}
+
+// Count is what one revealed column cost: the run's side of the vault's
+// audit. Cells is how many values the column held and were revealed; Sent is
+// how many of them went to the vault after each call's deduplication, which
+// is what the vault's audit lines sum to in "requested"; Requests is how many
+// requests carried them, one allowed audit line each.
+type Count struct {
+	Column   string `json:"column"`
+	Vault    string `json:"vault"`
+	Cells    int64  `json:"cells"`
+	Sent     int64  `json:"sent"`
+	Requests int64  `json:"requests"`
+}
+
+// Stats is the run's reveal counts, by column, in column order.
+func (c *Client) Stats() []Count {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]Count, 0, len(c.stats))
+	for _, s := range c.stats {
+		out = append(out, *s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Column < out[j].Column })
+	return out
+}
+
+func (c *Client) count(column, vault string, cells, sent, requests int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stats == nil {
+		c.stats = map[string]*Count{}
+	}
+	s := c.stats[column]
+	if s == nil {
+		s = &Count{Column: column, Vault: vault}
+		c.stats[column] = s
+	}
+	s.Cells += int64(cells)
+	s.Sent += int64(sent)
+	s.Requests += int64(requests)
 }
 
 // New builds a client. It refuses a vault address it would send a card
@@ -387,6 +433,11 @@ wait:
 	for i := range out {
 		out[i] = answers[pos[i]]
 	}
+	vault := "custody"
+	if subjects != nil {
+		vault = "keyring"
+	}
+	c.count(req.Column, vault, len(values), len(uVal), (len(uVal)+c.cfg.Batch-1)/c.cfg.Batch)
 	return out, nil
 }
 
