@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping, Optional, Tuple
 
+from etl_engine import compat
 from etl_engine.errors import (
     ErrorCode,
     RuntimeExecutionError,
@@ -48,6 +49,8 @@ SUPPORTED_FORMATS = frozenset({TargetFormat.ICEBERG, TargetFormat.DELTA})
 V1_WRITE_MARKERS = (
     "cannot write into v1 table",
     "does not support replace table as select",
+    # Spark 3.3's wording for the same refusal.
+    "is only supported with v2 tables",
 )
 
 #: One part of a table identifier. Parts are backtick-quoted, so a backtick or a
@@ -192,7 +195,13 @@ class AppendTargetWriter:
         if not callable(exists):
             return True
         try:
-            return bool(exists(name))
+            if bool(exists(name)):
+                return True
+            if not compat.catalog_takes_qualified_names(self._spark):
+                # Spark 3.3 reads `db.table` as one table name and answers False.
+                self._spark.table(name).schema  # noqa: B018 - resolving is the check
+                return True
+            return False
         except Exception:  # noqa: BLE001 - an unreachable catalog fails on write
             return False
 

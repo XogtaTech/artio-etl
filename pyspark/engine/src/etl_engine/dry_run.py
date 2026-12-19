@@ -38,6 +38,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from etl_engine import compat
 from etl_engine.errors import (
     ErrorCode,
     ResolutionError,
@@ -68,14 +69,14 @@ class FixtureSourceReader:
         self._root = Path(root)
 
     def read(self, block: BlockSpec, artifacts: Mapping[str, bytes]) -> Any:
-        empty = self._spark.createDataFrame([], self._read_schema(block))
+        empty = compat.create_dataframe(self._spark, [], self._read_schema(block))
         # The column list comes from Spark rather than from parsing the DDL,
         # because a type such as decimal(12,2) contains the separator a naive
         # split would use.
         rows = self._read_rows(block, empty.columns)
         if not rows:
             return empty
-        return self._spark.createDataFrame(_coerce(rows, empty.schema), empty.schema)
+        return compat.create_dataframe(self._spark, _coerce(rows, empty.schema), empty.schema)
 
     def _read_schema(self, block: BlockSpec) -> str:
         path = self._root / "{}{}".format(block.name, SCHEMA_SUFFIX)

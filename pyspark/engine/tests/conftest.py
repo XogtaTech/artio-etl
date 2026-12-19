@@ -16,6 +16,8 @@ import os
 
 import pytest
 
+from etl_engine import compat
+from etl_engine.catalogs import ICEBERG_EXTENSIONS
 from etl_engine.spark_env import configure_environment
 from etl_engine.spark_packages import (
     COBRIX_PACKAGE_VARIABLE,
@@ -50,6 +52,7 @@ def spark(tmp_path_factory):
         .config("spark.ui.enabled", "false")
         .config("spark.sql.shuffle.partitions", "1")
         .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.sql.legacy.createHiveTableByDefault", "false")
     )
 
     # Jars cannot join a running JVM, so every package a test might need is
@@ -81,6 +84,9 @@ def spark(tmp_path_factory):
                 "org.apache.iceberg.spark.SparkCatalog",
             )
             .config("spark.sql.catalog.{}.type".format(ICEBERG_CATALOG), "hadoop")
+            # As etl_engine.catalogs registers them for an Iceberg catalog: on
+            # Spark 3.3 (the floor) MERGE INTO needs Iceberg's SQL extensions.
+            .config("spark.sql.extensions", ICEBERG_EXTENSIONS)
             .config(
                 "spark.sql.catalog.{}.warehouse".format(ICEBERG_CATALOG), str(warehouse)
             )
@@ -88,6 +94,17 @@ def spark(tmp_path_factory):
 
     session = builder.getOrCreate()
     session.sparkContext.setLogLevel("ERROR")
+    if not compat.python_functions_serialise(session):
+        # Spark 3.3 on Python 3.11 cannot ship a Python function, which local
+        # rows need; the tests' rows are built the way the engine builds its own.
+        native = session.createDataFrame
+
+        def create_dataframe(data, schema=None, *rest, **options):
+            if rest or options or not isinstance(data, (list, tuple)):
+                return native(data, schema, *rest, **options)
+            return compat.create_dataframe(session, data, schema)
+
+        session.createDataFrame = create_dataframe
     try:
         yield session
     finally:

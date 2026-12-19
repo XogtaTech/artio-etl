@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from etl_engine import compat
 from etl_engine.models import QualitySpec
 from etl_engine.quality.report import QualityReport, RuleResult, verdict_for
 from etl_engine.quality.rules import (
@@ -73,7 +74,7 @@ class NativeEvaluator:
 
         annotated = annotated.withColumn(ROW_VERDICT_COLUMN, passed).withColumn(
             ROW_FAILURES_COLUMN,
-            F.array_compact(F.array(*[
+            compat.array_compact(F.array(*[
                 F.when(~F.coalesce(F.col(rule_column(name)), F.lit(False)), F.lit(name))
                 for name, _, _ in names
             ])),

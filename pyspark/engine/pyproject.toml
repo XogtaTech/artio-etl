@@ -4,7 +4,8 @@ version = "0.1.0"
 description = "Generic PySpark interpreter for JSON pipeline definitions (xogtatech)"
 requires-python = ">=3.11"
 dependencies = [
-  "pyspark==4.2.*",
+  # Spark 3.3.2 (Cloudera Runtime 7.1.9) through 4.2.
+  "pyspark>=3.3.2,<4.3",
   "jsonschema>=4",
   "requests>=2",
 ]

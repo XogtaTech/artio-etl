@@ -23,8 +23,9 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
+from etl_engine import compat
 from etl_engine.errors import (
     ErrorCode,
     ResolutionError,
@@ -591,10 +592,14 @@ class Scd2TargetWriter:
         if self._strategy == REWRITE:
             applied = self._rewrite(dataframe, columns, table, target, index)
         else:
-            staged = self._stage(dataframe, columns, table)
-            statement = merge_statement(
-                table, staged, columns, self._insert_columns(dataframe, columns)
-            )
+            def statement() -> str:
+                # Staged per attempt: a retry decides against the snapshot that
+                # beat it, including where the staged rows are materialised.
+                staged = self._stage(dataframe, columns, table)
+                return merge_statement(
+                    table, staged, columns, self._insert_columns(dataframe, columns)
+                )
+
             applied = self._commit(statement, target, index)
 
         details = {"table": table, "mode": "scd2", "strategy": self._strategy, **applied}
@@ -831,10 +836,10 @@ class Scd2TargetWriter:
                 delete_rows = delete_rows.withColumn(columns.deleted_flag, F.lit(False))
             staged = staged.unionByName(delete_rows)
         view = "scd2_staged_{}".format(abs(hash(tuple(original.columns))) % 10_000_000)
-        staged.createOrReplaceTempView(view)
+        compat.merge_source(self._spark, staged).createOrReplaceTempView(view)
         return view
 
-    def _commit(self, statement: str, target: TargetSpec, index: int) -> Dict[str, Any]:
+    def _commit(self, statement: Union[str, Callable[[], str]], target: TargetSpec, index: int) -> Dict[str, Any]:
         """Run the merge, retrying only a recognised commit conflict.
 
         Each retry rebuilds against a fresh snapshot by re-running the same
@@ -844,7 +849,7 @@ class Scd2TargetWriter:
         attempts = 0
         while True:
             try:
-                self._spark.sql(statement)
+                self._spark.sql(statement() if callable(statement) else statement)
                 return {"attempts": attempts + 1}
             except Exception as failure:  # noqa: BLE001 - re-raised as a typed error
                 attempts += 1
