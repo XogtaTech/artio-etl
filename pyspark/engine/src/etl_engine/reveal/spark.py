@@ -96,12 +96,15 @@ def default_jar(scala: str) -> Optional[str]:
 
 
 def installed_scala() -> Optional[str]:
-    """The Scala line of the installed pyspark, read off its jars."""
+    """The Scala line of the installed Spark, read off its jars: a pip pyspark's
+    own, else $SPARK_HOME/jars (a cluster's Spark, as on a Cloudera node)."""
     try:
         import pyspark
     except ImportError:
         return None
     jars = glob.glob(os.path.join(os.path.dirname(pyspark.__file__), "jars", "scala-library-*.jar"))
+    if not jars and os.environ.get("SPARK_HOME"):
+        jars = glob.glob(os.path.join(os.environ["SPARK_HOME"], "jars", "scala-library-*.jar"))
     if not jars:
         return None
     version = os.path.basename(jars[0])[len("scala-library-"):-len(".jar")]
