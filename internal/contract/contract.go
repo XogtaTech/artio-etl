@@ -431,6 +431,12 @@ type Target struct {
 	// Maintenance asks `serve` to compact and expire this target's table
 	// between batches (contract 1.10). Only a cdc target has one.
 	Maintenance *Maintenance `json:"maintenance,omitempty"`
+
+	// Deliver sends the block's rows to a database table, a file or a Kafka
+	// topic outside the lake instead of writing a table (contract 1.13). A
+	// delivery target carries deliver, block and when, and nothing else. See
+	// deliver.go and docs/DELIVER.md.
+	Deliver *Deliver `json:"deliver,omitempty"`
 }
 
 // Load is the write mode.
@@ -530,7 +536,8 @@ func Parse(raw []byte) (*Document, error) {
 // passthrough join, 1.4 groupBy/aggregates on a join, 1.5 Iceberg or Delta
 // sources, 1.6 an scd2 load declaring how deletes arrive, 1.7 aggregate
 // arguments, DISTINCT, a block limit and a block generator, 1.8 target guarantees, 1.9 a `cdc` source, 1.10 target `maintenance`,
-// 1.11 a block's `preserveOrder`, 1.12 a column's `reveal`.
+// 1.11 a block's `preserveOrder`, 1.12 a column's `reveal`, 1.13 a delivery
+// target (`deliver`).
 //
 // Every one of them is READ. A version this engine could not read at all would
 // refuse an Iceberg pipeline outright — Iceberg sources need 1.5, and this
@@ -542,7 +549,7 @@ func Parse(raw []byte) (*Document, error) {
 var supportedVersions = map[string]bool{
 	"1.0": true, "1.1": true, "1.2": true, "1.3": true, "1.4": true,
 	"1.5": true, "1.6": true, "1.7": true, "1.8": true, "1.9": true, "1.10": true,
-	"1.11": true, "1.12": true,
+	"1.11": true, "1.12": true, "1.13": true,
 }
 
 // Validate checks the document's structure, returning the first typed error.
@@ -763,6 +770,12 @@ func (d *Document) Validate() error {
 		if _, ok := names[t.Block]; !ok {
 			return errAt("UNKNOWN_INPUT", ptr+"/block", "%q is not a defined node", t.Block)
 		}
+		if t.Deliver != nil {
+			if err := t.validateDeliver(ptr, d.Version); err != nil {
+				return err
+			}
+			continue
+		}
 		if t.Load.Mode == "" {
 			return errAt("MISSING_LOAD_MODE", ptr+"/load/mode", "a target needs a load mode")
 		}
@@ -777,6 +790,9 @@ func (d *Document) Validate() error {
 		if err := t.Maintenance.validate(ptr+"/maintenance", d.Version, cdcBlock[t.Block]); err != nil {
 			return err
 		}
+	}
+	if err := validateDeliveryDestinations(p.Targets); err != nil {
+		return err
 	}
 	return d.validateCDCGraph()
 }
@@ -868,6 +884,13 @@ type Connection struct {
 	Properties    map[string]string `json:"properties"`
 	PropertiesRef map[string]string `json:"propertiesRef,omitempty"`
 	BasePath      string            `json:"basePath"`
+	// Egress is the environment's statement about where this connection
+	// leads: "permitted" says the destination is on-premises, inside the
+	// boundary clear values may reach; "protected" says only protected
+	// values may go there. artio-etl does not act on it. Artio Run reads it
+	// from the same file to decide whether a reverse pipeline may deliver
+	// clear values to the connection (docs/DELIVER.md).
+	Egress string `json:"egress,omitempty"`
 
 	// URLPrevious and PropertiesPrevious hold the version before the last
 	// rotation of each resolved reference, when the backend still has one.

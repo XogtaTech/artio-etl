@@ -33,7 +33,7 @@ the [Artio data platform](https://github.com/xogtatech/artio).
   aggregate functions ([counts](#function-counts-and-what-each-one-measures)); nested types (list, struct, map); exact
   decimals up to 38 digits with Spark's result types; quality gates with a
   dead-letter; `when` guards; run parameters; a memory ceiling that spills to
-  disk rather than exceed it; contract versions 1.0 to 1.12.
+  disk rather than exceed it; contract versions 1.0 to 1.13.
 - **Sources.** Eight database dialects over each one's own URL scheme;
   Iceberg through `hadoop`, `rest` (Polaris, Unity, Fabric/OneLake read-only),
   `glue`, `biglake`, `hive` and `sql` (the installed estate's SQLite catalog)
@@ -54,6 +54,14 @@ the [Artio data platform](https://github.com/xogtatech/artio).
   functions that run on Spark 3.5 and 4, with no Python worker
   ([docs/REVEAL.md](docs/REVEAL.md),
   [pyspark/README.md](pyspark/README.md#authorised-reads-reveal)).
+- **Deliveries.** A target's `deliver` (contract 1.13) sends a block's rows
+  to an existing database table (Postgres, SQL Server, Oracle, DB2), a CSV,
+  fixed-width or Parquet file on a local directory or an SFTP server, or a
+  Kafka topic. Each delivery is staged and committed only once every target
+  and gate has succeeded, so a failed run, a vault refusal part-way through
+  included, leaves nothing at the destination. With `reveal`, this is the
+  reverse pipeline: protected lake data delivered as clear values on-premises
+  ([docs/DELIVER.md](docs/DELIVER.md)).
 - **CI.** `ci/check.sh` on every push, and the live database suites nightly
   ([What CI runs](#what-ci-runs)).
 

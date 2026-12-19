@@ -7,7 +7,7 @@ ladder, which the shared schema states:
     1.4 groupBy         1.5 iceberg/delta   1.6 scd2 deletedFlag + deletes
     1.7 aggregate args, DISTINCT, block limit and generator
     1.8 target guarantees   1.9 cdc source   1.10 target maintenance
-    1.11 block preserveOrder   1.12 column reveal
+    1.11 block preserveOrder   1.12 column reveal   1.13 target deliver (Go engine only)
 
 Versions are `major.minor` with a numeric minor, so `1.11` is newer than `1.10`, which is newer than `1.9`.
 A string comparison gets that backwards ("1.10" < "1.9"), which is the bug the
@@ -20,7 +20,7 @@ from typing import Optional, Tuple
 
 #: Every version this engine reads. Reading is not running: what a version
 #: unlocks and this engine cannot do is refused by name (see semantic.py).
-SUPPORTED_VERSIONS = tuple("1.{}".format(minor) for minor in range(0, 13))
+SUPPORTED_VERSIONS = tuple("1.{}".format(minor) for minor in range(0, 14))
 
 
 def parse_version(version: str) -> Optional[Tuple[int, int]]:

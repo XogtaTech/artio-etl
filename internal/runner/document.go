@@ -63,6 +63,18 @@ func expandDocument(doc *contract.Document, params guards.Params) (*contract.Doc
 	copy(targetsOut, doc.Pipeline.Targets)
 	for i := range targetsOut {
 		t := &targetsOut[i]
+		// A delivery's file path may name a run parameter, as
+		// chargebacks/${business_date}.csv does. Its expansion is checked
+		// again when the delivery opens: a value could carry a .. element.
+		if t.Deliver != nil && t.Deliver.Path != "" {
+			d := *t.Deliver
+			x, err := guards.Expand(d.Path, params)
+			if err != nil {
+				return nil, fmt.Errorf("target %s: deliver.path: %w", t.Block, err)
+			}
+			d.Path = x
+			t.Deliver = &d
+		}
 		if t.Load.OverwriteFilter != "" {
 			x, err := guards.ExpandFilter(t.Load.OverwriteFilter, params, types)
 			if err != nil {

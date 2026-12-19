@@ -415,6 +415,10 @@ func printPlan(doc *contract.Document) {
 		}
 	}
 	for _, t := range doc.Pipeline.Targets {
+		if d := t.Deliver; d != nil {
+			fmt.Printf("  deliver %-11s -> %s %s:%s (%s, staged then committed)\n", t.Block, d.Kind, d.Connection, d.Destination(), d.Mode)
+			continue
+		}
 		fmt.Printf("  write  %-12s -> %s/%s (%s)\n", t.Block, t.Catalog, t.Table, t.Load.Mode)
 	}
 }

@@ -1,0 +1,271 @@
+# Deliveries: sending a block's rows outside the lake
+
+A target may deliver its block's rows to a destination outside the lake
+instead of writing a table (contract 1.13): an existing database table, a
+file on a local directory or an SFTP server, or a Kafka topic. Combined with a
+column's [`reveal`](REVEAL.md), this is a reverse pipeline: read protected
+lake data, reveal it under a vault grant, and deliver the clear values
+on-premises, a card processor's settlement file or a regulator's extract.
+The design is
+[ADR 0004 in artio-ingest, "the reverse path"](https://github.com/xogtatech/artio-ingest/blob/main/docs/adr/0004-the-reverse-path.md),
+sections 5 to 7.
+
+Deliveries run on the Go engine (`artio-etl run`). The PySpark engine refuses
+a document with a delivery target at validation
+(`DELIVERY_REQUIRES_GO_ENGINE`).
+
+## The target
+
+A delivery target carries `block`, `deliver` and optionally `when`, and
+nothing else: no `format`, `catalog`, `table`, `load`, `quality` or
+`guarantees`. A quality gate belongs on the block, since a target gate's dead
+letter would land clear values in the lake.
+
+```json
+{"block": "out", "deliver": {"connection": "settlement_pg", "kind": "database",
+  "table": "settlement.chargebacks", "mode": "append"}}
+
+{"block": "out", "deliver": {"connection": "settlement_files", "kind": "file",
+  "path": "chargebacks/${business_date}.csv", "format": "csv", "mode": "create"}}
+
+{"block": "out", "deliver": {"connection": "settlement_files", "kind": "file",
+  "path": "x.txt", "format": "fixed-width",
+  "widths": {"txn_id": 12, "card_number": 19}, "mode": "replace"}}
+
+{"block": "out", "deliver": {"connection": "settlement_kafka", "kind": "kafka",
+  "topic": "chargebacks", "key": "txn_id"}}
+```
+
+| Field | Kinds | |
+|---|---|---|
+| `connection` | all | an entry in the connections file; never a URL or a credential |
+| `kind` | all | `database`, `file` or `kafka` |
+| `table` | database | `[catalog.][schema.]table` in plain identifiers. The table must exist: a delivery creates nothing, the team that owns it does |
+| `mode` | database | `append`, or `replace`, which deletes the table's rows in the same transaction |
+| `path` | file | relative to the connection's base; may carry `${param}`. An absolute path, a `..` element, a backslash or an empty element is refused, before and after the parameters are expanded |
+| `format` | file | `csv`, `fixed-width` or `parquet` |
+| `widths` | file, fixed-width | the width in bytes of every column of the block, and no others |
+| `mode` | file | `create` (refused if the file exists) or `replace` |
+| `topic` | kafka | the topic; it must exist |
+| `key` | kafka | optional: the column whose value keys each message |
+| `mode` | kafka | absent or `append` |
+
+One destination (connection and table, connection and path, or topic) takes
+one delivery per document.
+
+### What each kind writes
+
+- **database.** The block's columns are matched to the table's by name,
+  exactly or else ignoring case (the database folded an unquoted name). A
+  block column the table lacks refuses the run before anything is read; a
+  table column the block lacks takes its default. Decimals are sent as their
+  exact text, timestamps in UTC, lists, maps and structs as JSON text.
+  - Postgres: `COPY` through pgx's CopyFrom on the transaction.
+  - SQL Server: a bulk copy (`mssql.CopyIn`) prepared on the transaction, with
+    nulls kept and constraints checked.
+  - Oracle: an `INSERT` with one array bound per column (go-ora), 5,000 rows
+    per statement. A bool is sent as 1 or 0.
+  - DB2: multi-row parameterised `INSERT` over ODBC. DB2 needs the ODBC build,
+    `go build -tags odbcsql ./cmd/artio-etl`, as DB2 sources do.
+- **csv.** RFC 4180: a header row of the block's column names, CRLF line
+  ends, a field quoted when it holds a comma, a quote or a line break. A null
+  is an empty field.
+- **fixed-width.** One record per row, ended by a line feed. Each value is
+  left-aligned and padded with spaces to its column's width in bytes; a null
+  is all spaces. A value longer than its width fails the run with
+  `DELIVERY_REFUSED`, naming the row number, the column and the two lengths,
+  never the value: a value is never truncated. A value holding a line break
+  fails the same way.
+- **parquet.** The Parquet target's writer: the same schema mapping,
+  encodings and row groups.
+- **kafka.** One message per row. The value is the row as a JSON object, the
+  same object a `jsonl` line holds; the key is the key column's text, or no
+  key when the column is null or none is named.
+
+Values are rendered as the csv and jsonl targets render them (a timestamp as
+RFC 3339 in UTC, a date as `YYYY-MM-DD`, a decimal exactly).
+
+## Connections
+
+Deliveries use the connections file `--connections-file` already names. A
+`urlRef` or `propertiesRef` resolves a credential from a secrets backend
+(`env:`, `file:`, `vault:`, `awssm:`, `azkv:`), so the file holds references
+rather than passwords. Unless `--allow-env-secrets` is given, `env:NAME` is
+read from the file `NAME_FILE` names, as for sources.
+
+```json
+{"connections": {
+  "settlement_pg": {"urlRef": "env:SETTLEMENT_PG_URL", "egress": "permitted"},
+  "settlement_mssql": {"url": "sqlserver://host:1433?database=settle",
+                       "propertiesRef": {"user": "env:MSSQL_USER", "password": "env:MSSQL_PASSWORD"},
+                       "egress": "permitted"},
+  "settlement_ora": {"urlRef": "env:SETTLEMENT_ORACLE_URL", "egress": "permitted"},
+  "settlement_db2": {"url": "db2://host:50000/SETTLE",
+                     "propertiesRef": {"user": "env:DB2_USER", "password": "env:DB2_PASSWORD"},
+                     "egress": "permitted"},
+  "settlement_files": {"driver": "file", "basePath": "/srv/settlement/outbound",
+                       "properties": {"file_mode": "0640"}, "egress": "permitted"},
+  "settlement_sftp": {"driver": "sftp", "url": "sftp://settle@sftp.internal:22/outbound",
+                      "propertiesRef": {"password": "vault:secret/data/settle#sftp_password"},
+                      "properties": {"known_hosts": "sftp.internal ssh-ed25519 AAAA..."},
+                      "egress": "permitted"},
+  "settlement_kafka": {"driver": "kafka",
+                       "properties": {"brokers": "kafka1.internal:9093,kafka2.internal:9093",
+                                      "sasl_mechanism": "SCRAM-SHA-512", "tls": "1"},
+                       "propertiesRef": {"username": "env:KAFKA_USER", "password": "env:KAFKA_PASSWORD"},
+                       "egress": "permitted"}
+}}
+```
+
+| Kind | Connection |
+|---|---|
+| database | `url` (or `urlRef`) with the dialect's own scheme, exactly as for a database source: `postgres://`, `sqlserver://`, `oracle://host:port/SERVICE`, `db2://host:port/DB`. `user` and `password` may be properties. Other dialects are refused for delivery |
+| file, local | `driver: "file"`, `basePath` an existing directory |
+| file, SFTP | `driver: "sftp"`, `url` (or `urlRef`) `sftp://user@host:port/base/dir`; `password` or `private_key` (PEM, with `private_key_passphrase` if it is encrypted); `known_hosts` required |
+| kafka | `driver: "kafka"`; `brokers` (comma separated); optional `sasl_mechanism` (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`) with `username` and `password`; `tls` `"1"`, with `tls_ca` (PEM) for a private CA; `transaction_timeout` (default `10m`) and `delivery_timeout` (default `2m`) |
+
+File connections take `file_mode`, the octal permission of a delivered file
+(default `0600`).
+
+**SFTP host keys are always verified.** `known_hosts` holds the content of a
+known_hosts file with the server's key (hashed entries work). A server whose
+key does not match, or a host it does not list, is refused before anything is
+sent. The server is asked for the key types `known_hosts` holds for it.
+
+### `egress`
+
+`egress` is the environment's statement about where a connection leads:
+`permitted` says the destination is on-premises, inside the boundary clear
+values may reach; `protected` says only protected values may go there.
+artio-etl reads and keeps the field and does not act on it. Artio Run reads it
+from the same file to decide whether a reverse pipeline may deliver clear
+values to the connection. A document cannot declare it.
+
+## Staging, then commit
+
+A run opens every delivery before it reads anything: it connects, checks that
+the table exists and has the block's columns, that the topic exists, that a
+file to be created does not exist. Each target then writes its rows to a
+staging area at the destination, nothing visible under the final name. Only
+after every target has been written and every quality gate has passed are the
+deliveries committed, in document order. Any failure before that, a source
+error, a vault refusing a reveal part-way through the stream, a value wider
+than its fixed width, a cancelled run, aborts every delivery.
+
+| Kind | Staging | Commit | On failure | After a hard crash |
+|---|---|---|---|---|
+| database | one transaction, begun before the first row (`replace` deletes inside it) | `COMMIT` | `ROLLBACK` | the database rolls back the open transaction when the connection drops; nothing remains |
+| file, local | `.<name>.artio-partial-<run id>` beside the final name, synced to disk when written | `replace`: rename over the final name. `create`: hard link to the final name, which fails if it exists, then remove the partial. The directory is synced | the partial is removed | a `.<name>.artio-partial-<run id>` file can remain, never a file under the final name. Its name says which file and which run it belonged to; remove it |
+| file, SFTP | the same partial name on the server, synced with `fsync@openssh.com` when the server offers it | `replace`: `posix-rename@openssh.com`. `create`: SFTP rename, which OpenSSH refuses when the target exists | the partial is removed | as for a local file |
+| kafka | one producer transaction, transactional id `artio-etl/<pipeline>/<topic>` | `EndTransaction(commit)` | the transaction is aborted | the broker aborts the open transaction at `transaction_timeout`, and the next run under the same id fences the dead producer first |
+
+Readers see the destination as it was until the commit:
+
+- **Database.** Other sessions never see the delivery's rows before the
+  commit. Postgres and Oracle readers see the table as it was; on SQL Server
+  without `READ_COMMITTED_SNAPSHOT`, readers of the table wait for the
+  delivery's locks instead.
+- **File.** Nothing appears under the final name until it is complete; the
+  partial is a hidden file.
+- **Kafka.** A consumer must read with `isolation.level=read_committed` to
+  see only committed deliveries. A `read_uncommitted` consumer (the Java
+  consumer's default) also sees the records of aborted deliveries.
+
+A `create` that finds the file already there refuses when the delivery opens,
+and again at the commit if the file appeared while the run was writing; the
+existing file is left as it was.
+
+Each delivery commits atomically on its own destination; a run with several
+deliveries is not one distributed transaction. If a commit fails, the
+deliveries after it are aborted and those before it stay committed; the run
+result says which (`deliveries[].status`).
+
+`--dry-run` opens no destination and writes nothing; the result lists each
+delivery with status `dry-run` and the rows it would have delivered.
+
+## The run result
+
+`artio-etl run` prints the run's result as JSON on stdout. With
+`--manifest-dir d` it also writes `d/<runId>.json` (the run manifest, in
+`schemas/run-manifest.schema.json`'s shape) and `d/<runId>.detail.json` (the
+result as printed). The exit code is 0 when the run succeeded and 1 when it
+failed, with the result's `status` `failed` and `error.code` saying why. A
+command refused before the run starts (a document that does not validate, a
+connections file that does not load or whose references do not resolve)
+also exits 1, with the code and message on stderr and nothing on stdout. An
+unknown flag exits 2.
+
+`deliveries` lists each delivery:
+
+```json
+"deliveries": [
+  {"target": 1, "block": "out", "connection": "settlement_files", "kind": "file",
+   "destination": "chargebacks/2026-12-19.csv", "format": "csv", "mode": "create",
+   "rowCount": 41210, "bytes": 1873310, "status": "committed"},
+  {"target": 3, "block": "out", "connection": "settlement_kafka", "kind": "kafka",
+   "destination": "chargebacks", "rowCount": 41210, "status": "committed",
+   "transactionalId": "artio-etl/chargebacks_out/chargebacks"}
+]
+```
+
+`status` is `committed`, `aborted` or `dry-run`. In the run manifest a
+delivery is a target whose `table` is `deliver:<connection>/<destination>`.
+
+`reveals` accounts, per revealed column, for what the run asked of the vault
+(see [REVEAL.md](REVEAL.md#accounting)):
+
+```json
+"reveals": [
+  {"block": "out", "name": "card_number", "column": "raw.card_txn.card_number",
+   "protection": "vault-token", "purpose": "chargeback", "class": "pci",
+   "requests": 11, "values": 41210, "requestIds": ["...", "..."]}
+]
+```
+
+| Failure code | | Retryable |
+|---|---|---|
+| `DELIVERY_REFUSED` | the delivery cannot be made as declared: unknown connection, wrong driver, missing table, topic or column, an existing file in `create` mode, a value wider than its fixed width, a host key that does not match | no |
+| `DELIVERY_FAILED` | the destination could not be reached, or a write or commit failed there | yes |
+| `REVEAL_REFUSED`, `REVEAL_FAILED` | a reveal failed; the deliveries were aborted | as in REVEAL.md |
+
+Messages never carry a value: a driver's text can quote a rejected row, so
+only SQLSTATE (Postgres), the error number (SQL Server), and names the
+document already holds are reported.
+
+## Running it
+
+```bash
+export ARTIO_VAULT_URI=https://custody-gateway.internal:8443
+export ARTIO_REVEAL_TOKEN_FILE=/run/artio/identity/token
+artio-etl run --file chargebacks_out.pipeline.json \
+              --connections-file connections.json --catalogs-file catalogs.json \
+              --param business_date=2026-12-19 --manifest-dir runs/
+```
+
+## Tests
+
+- `internal/contract/deliver_test.go`: every form parses; malformed
+  deliveries are refused with a pointer; the shared schema agrees.
+- `internal/deliver/deliver_test.go`: fixed-width padding, blanks and the
+  overflow refusal; RFC 4180 csv; local staging, commit, abort, and `create`
+  never clobbering, at open and at commit; parquet; path checks; the INSERT
+  statements and Oracle arrays.
+- `internal/runner/deliver_test.go`: a revealing run delivers clear values
+  and accounts for every request; a vault refusal after the first batch was
+  staged leaves no file and no partial; a failing second delivery leaves the
+  first uncommitted; a `create` over an existing file is refused before the
+  vault is asked; a dry run writes nothing.
+- `internal/deliver/deliver_live_test.go`, against servers named by
+  environment variables (each test skips without its variable):
+  `ARTIO_DELIVER_PG_URL`, `ARTIO_DELIVER_MSSQL_URL`, `ARTIO_DELIVER_ORACLE_URL`
+  (append invisible until the commit, a failed stream rolled back, replace in
+  one transaction, a missing column refused), `ARTIO_DELIVER_KAFKA_BROKERS`
+  (an aborted delivery invisible to a `read_committed` consumer and present
+  to a `read_uncommitted` one; a producer left open fenced by the next run),
+  and `ARTIO_DELIVER_SFTP_URL` with `ARTIO_DELIVER_SFTP_PASSWORD` and
+  `ARTIO_DELIVER_SFTP_KNOWN_HOSTS` (partial then rename, `create` refusing a
+  file that appeared during the run, replace, wrong and unknown host keys).
+  They ran against `postgres:17-alpine`, `mcr.microsoft.com/mssql/server:2022-latest`
+  (a database with `READ_COMMITTED_SNAPSHOT ON`), `gvenzl/oracle-free:slim`,
+  `apache/kafka:4.1.1` in KRaft mode and `atmoz/sftp` (OpenSSH 8.4). DB2
+  delivery is tested by its statements only.

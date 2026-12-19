@@ -29,6 +29,7 @@ import (
 
 	"github.com/xogtatech/artio-etl/internal/aggregate"
 	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/deliver"
 	"github.com/xogtatech/artio-etl/internal/frame"
 	"github.com/xogtatech/artio-etl/internal/guards"
 	"github.com/xogtatech/artio-etl/internal/joins"
@@ -86,8 +87,17 @@ type Result struct {
 	// Reveal reports, per revealed column, the values revealed, the values
 	// sent to the vault and the requests that carried them: the run's side
 	// of the vault's audit, joined to it by runId (the requests' query_id).
-	Reveal  []reveal.Count `json:"reveal,omitempty"`
-	Failure *Failure       `json:"error,omitempty"`
+	Reveal []reveal.Count `json:"reveal,omitempty"`
+	// Deliveries reports each delivery target (contract 1.13): where it
+	// went, how many rows, and whether it was committed or aborted. A failed
+	// run lists the deliveries it aborted.
+	Deliveries []deliver.Delivered `json:"deliveries,omitempty"`
+	// Reveals is what each revealed column asked of its vault: requests and
+	// values, and the vault's request ids, which join the run to the vault's
+	// audit lines. A failed run carries what was asked before it failed and
+	// the request that failed. Never a value, token or subject.
+	Reveals []reveal.ColumnReveals `json:"reveals,omitempty"`
+	Failure *Failure               `json:"error,omitempty"`
 
 	// settle holds what a streamed quality gate leaves for the end of the run:
 	// waiting for its dead letter to finish writing. See settleGates.
@@ -260,6 +270,8 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		if err != nil {
 			return fail(res, started, reveal.CodeFailed, "", err)
 		}
+		// Whichever way the run ends, the result says what was asked.
+		defer func() { res.Reveals = revealer.Ledger() }()
 	}
 
 	// Every streaming join gets a share of the machine rather than all of it;
@@ -298,6 +310,36 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			res.Reveal = revealer.Stats()
 		}
 	}()
+
+	// Deliveries are opened before anything is read: a destination that is
+	// unreachable, a table without the block's columns or a file that
+	// already exists refuses the run before a value is read or revealed.
+	// Nothing is written yet. Each one is staged by its target below and
+	// committed only once every target and gate has succeeded; any failure
+	// aborts all of them (see the commit step at the end).
+	staged := map[int]*deliver.Staged{}
+	var planned []deliver.Delivered
+	defer func() {
+		var out []deliver.Delivered
+		for i := range doc.Pipeline.Targets {
+			if st := staged[i]; st != nil {
+				st.Abort() // a committed delivery is left as it is
+				out = append(out, st.Result())
+			}
+		}
+		res.Deliveries = append(out, planned...)
+	}()
+	for i, t := range doc.Pipeline.Targets {
+		if !t.IsDelivery() || opts.DryRun {
+			continue
+		}
+		st, err := deliver.Open(opts.Ctx, opts.Connections, i, t, pl.Schema[t.Block],
+			deliver.Run{Pipeline: doc.Pipeline.Name, RunID: res.RunID})
+		if err != nil {
+			return fail(res, started, deliver.CodeFailed, fmt.Sprintf("/pipeline/targets/%d", i), err)
+		}
+		staged[i] = st
+	}
 
 	// --- blocks -----------------------------------------------------------
 	type blockSkipLog struct {
@@ -740,18 +782,45 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	}
 
 	// --- targets ----------------------------------------------------------
-	for _, t := range doc.Pipeline.Targets {
+	for ti, t := range doc.Pipeline.Targets {
 		// A skipped target is absent from the output and from lineage. An edge
 		// into a table nothing was written to would be worse than no edge.
 		if on, err := guards.Evaluate(t.When, params, res.Nodes); err != nil {
 			return fail(res, started, "GUARD_FAILED", "", err)
 		} else if !on {
-			res.Skipped = append(res.Skipped, t.Table)
+			res.Skipped = append(res.Skipped, t.Label())
+			if st := staged[ti]; st != nil {
+				st.Abort()
+				delete(staged, ti)
+			}
 			continue
 		}
 		n, ok := nodes[t.Block]
 		if !ok {
 			return fail(res, started, "UNKNOWN_INPUT", "", fmt.Errorf("%q was not produced", t.Block))
+		}
+		if t.IsDelivery() {
+			// Staged, not delivered: the rows reach the destination's
+			// staging (a transaction, a partial file, an open producer
+			// transaction) and become visible at the commit step.
+			if opts.DryRun {
+				f, err := n.Collect()
+				if err != nil {
+					return fail(res, started, "READ_FAILED", "", err)
+				}
+				planned = append(planned, deliver.Plan(ti, t, f.NumRows()))
+				continue
+			}
+			batches, err := n.Take()
+			if err != nil {
+				return fail(res, started, "READ_FAILED", "", err)
+			}
+			if err := staged[ti].Write(opts.Ctx, n.Fields, batches); err != nil {
+				// The stream's own failure (a read, a vault's refusal) keeps
+				// its code; a delivery's carries DELIVERY_REFUSED or _FAILED.
+				return fail(res, started, "READ_FAILED", fmt.Sprintf("/pipeline/targets/%d", ti), err)
+			}
+			continue
 		}
 		// A target may declare its own format, which wins over the run's
 		// --format default; the flag is a default, not an override.
@@ -873,6 +942,22 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		return failGate(res, started, err)
 	}
 
+	// --- commit -----------------------------------------------------------
+	// Every target has been written and every gate has passed: the staged
+	// deliveries are committed, in declaration order. Each commits whole on
+	// its own destination; if one fails, those after it are aborted, and
+	// those before it, already committed, stay committed (the result says
+	// which).
+	for i := range doc.Pipeline.Targets {
+		st := staged[i]
+		if st == nil {
+			continue
+		}
+		if err := st.Commit(opts.Ctx); err != nil {
+			return fail(res, started, deliver.CodeFailed, fmt.Sprintf("/pipeline/targets/%d", i), err)
+		}
+	}
+
 	// A node that streamed counted its rows as they went past, so it can still
 	// report a count — it just could not report one early enough for a guard,
 	// which is why a counted node is materialised.
@@ -928,6 +1013,12 @@ func fail(res *Result, started time.Time, code, pointer string, err error) (*Res
 	if isReveal {
 		code = revealed.Code()
 	}
+	// A delivery says whether it was refused or failed.
+	var delivered *deliver.Error
+	isDelivery := !isReveal && errors.As(err, &delivered)
+	if isDelivery {
+		code = delivered.Code
+	}
 	res.Status = "failed"
 	res.Duration = fmt.Sprintf("%d", time.Since(started).Milliseconds())
 	res.Failure = &Failure{
@@ -936,7 +1027,8 @@ func fail(res *Result, started time.Time, code, pointer string, err error) (*Res
 		Message: err.Error(),
 		// A read or a write may succeed on a retry; a contract or projection
 		// error will fail identically every time, so saying so saves a retry.
-		Retryable: code == "READ_FAILED" || code == "WRITE_FAILED" || (isReveal && revealed.Retryable()),
+		Retryable: code == "READ_FAILED" || code == "WRITE_FAILED" || (isReveal && revealed.Retryable()) ||
+			(isDelivery && delivered.Retryable()),
 	}
 	return res, err
 }

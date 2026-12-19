@@ -69,6 +69,10 @@ def validate_semantics(
     warnings = ErrorAccumulator(Stage.SEMANTIC)
 
     _check_version(pipeline, errors)
+    if _check_deliveries(pipeline, errors):
+        # Every check after this one reads a target's table and load, which a
+        # delivery does not have; the refusal is the whole answer.
+        return SemanticReport(errors=errors.sorted_errors())
     _check_contract_features(pipeline, errors)
     _check_parameter_names(pipeline, errors)
     producers = _check_unique_dataframe_names(pipeline, errors)
@@ -114,6 +118,27 @@ def _check_version(pipeline: PipelineDefinition, errors: ErrorAccumulator) -> No
             ),
             supported=list(SUPPORTED_VERSIONS),
         )
+
+
+def _check_deliveries(pipeline: PipelineDefinition, errors: ErrorAccumulator) -> bool:
+    """Contract 1.13: a target's `deliver` sends rows to a database, a file or a
+    Kafka topic outside the lake, staged and committed by the Go engine. This
+    engine writes lake tables only, so a document with a delivery is refused
+    here by name rather than run without it."""
+    found = False
+    for index, target in enumerate(pipeline.targets):
+        if not target.is_delivery:
+            continue
+        found = True
+        path = pointer("pipeline", "targets", index, "deliver")
+        _undeclared(pipeline, errors, "1.13", path, "A delivery target")
+        errors.add(
+            ErrorCode.DELIVERY_REQUIRES_GO_ENGINE,
+            path,
+            "Delivery targets run on the Go engine (artio-etl run); this engine writes lake tables only.",
+            kind=target.deliver.get("kind") if target.deliver else None,
+        )
+    return found
 
 
 def _undeclared(

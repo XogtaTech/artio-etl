@@ -128,23 +128,23 @@ func TestTheSchemaDescribesMaintenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	re := regexp.MustCompile(whole.Properties.Version.Pattern)
-	for _, v := range []string{"1.0", "1.9", "1.10", "1.11", "1.12"} {
+	for _, v := range []string{"1.0", "1.9", "1.10", "1.11", "1.12", "1.13"} {
 		if !re.MatchString(v) {
 			t.Errorf("the schema's version pattern rejects %s", v)
 		}
 	}
-	if re.MatchString("1.13") || re.MatchString("1.100") {
+	if re.MatchString("1.14") || re.MatchString("1.100") {
 		t.Error("the schema's version pattern accepts a version that does not exist")
 	}
 	var m json.RawMessage
 	var target struct {
 		Properties map[string]json.RawMessage `json:"properties"`
 	}
-	if err := json.Unmarshal(whole.Defs["target"], &target); err != nil {
+	if err := json.Unmarshal(whole.Defs["tableTarget"], &target); err != nil {
 		t.Fatal(err)
 	}
 	if m = target.Properties["maintenance"]; m == nil {
-		t.Fatal("the schema's target has no maintenance")
+		t.Fatal("the schema's table target has no maintenance")
 	}
 	sch, _ := json.Marshal(json.RawMessage(m))
 	every := `{"compactEvery":"10m","expireEvery":"1d","retention":"7d","keep":3,"targetFileSize":"128MiB"}`
