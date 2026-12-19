@@ -450,6 +450,12 @@ def facts(spark):
     )
 
 
+def spark_has(facts, name):
+    """Whether the running Spark provides `name`: median and any_value (3.4) and
+    listagg (4.0) are not in Spark 3.3, the floor (Cloudera Runtime 7.1.9)."""
+    return bool(facts.sparkSession.sql("SHOW FUNCTIONS LIKE '{}'".format(name)).collect())
+
+
 def aggregate(facts, column, fn, args=(), **extra):
     join = JoinSpec.parse({
         "name": "g", "left": "f", "type": "passthrough", "filters": ["true"], "groupBy": ["region"],
@@ -481,8 +487,10 @@ def test_the_new_aggregates(facts) -> None:
     assert aggregate(facts, "label", "max_by", [colref("x")]) == {"n": "b", "s": None}
     assert aggregate(facts, "label", "min_by", [colref("x")]) == {"n": "a", "s": "c"}
     assert aggregate(facts, "flag", "count_if") == {"n": 2, "s": 1}
-    assert sorted(aggregate(facts, "label", "listagg", [lit("|")])["n"].split("|")) == ["a", "b", "b"]
-    assert aggregate(facts, "label", "any_value", [lit(True)])["s"] == "c"
+    if spark_has(facts, "listagg"):
+        assert sorted(aggregate(facts, "label", "listagg", [lit("|")])["n"].split("|")) == ["a", "b", "b"]
+    if spark_has(facts, "any_value"):
+        assert aggregate(facts, "label", "any_value", [lit(True)])["s"] == "c"
     corr = aggregate(facts, "x", "corr", [colref("y")])
     assert corr["n"] == pytest.approx(0.9999, abs=1e-3)
     # Group "s" holds (4.0, 8.0) and (5.0, 9.9): by hand, population 0.475, sample 0.95.
@@ -628,6 +636,7 @@ def test_a_join_keeps_the_left_columns_in_place_and_appends_the_right_ones(spark
 # --- one grouped node is one aggregation (aggregate_wide: 33 s -> seconds) ---------
 
 def _grouped_frame(facts, aggregates):
+    aggregates = [item for item in aggregates if spark_has(facts, item["fn"])]
     join = JoinSpec.parse({
         "name": "g", "left": "f", "type": "passthrough", "filters": ["true"], "groupBy": ["region"],
         "aggregates": aggregates,

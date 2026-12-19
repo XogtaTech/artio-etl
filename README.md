@@ -96,6 +96,36 @@ lists every change with its upstream status and how to re-sync. This
 repository carries no fork of its own; moving the pin is
 `go get github.com/xogtatech/artio-ingest/third_party/iceberg-go@<commit>`.
 
+## Supported platforms
+
+The on-premises floor is **Cloudera CDP Private Cloud Base 7.1.9** (Runtime
+7.1.9.0-387 and its service packs). Cloudera's binaries are not public, so CI
+proves the floor against the Apache releases of the same versions, in
+containers.
+
+**The Go engine** (`artio-etl`) is a static binary with no JVM or Python. On a
+CDP cluster it reads and writes Iceberg tables through the Hive Metastore
+(`"kind": "hive"`), at `file:`, `hdfs:` or object-store locations. Tables it
+creates are Iceberg format version 2, with `write.parquet.compression-codec`
+`snappy` and `write.parquet.page-version` `1`, and every Parquet file it writes
+records format version 1.0 in its footer: Impala 4.0 refuses a footer that
+says 2, and Hive 3.1 on Apache Hadoop 3.1 cannot decode zstd.
+[tests/cdp-compat](tests/cdp-compat/run.sh) runs in CI: Spark 3.3.2 with
+Iceberg 1.3.0 writes a format v2 source table (day and bucket partitions,
+then a merge-on-read update that leaves a position delete); artio-etl reads it
+and writes an append and an SCD2 history through Apache Hive 3.1.3's
+metastore; Spark 3.3.2 + Iceberg 1.3.0 answers the checks in `read.sql`, and
+Hive 3.1.3 with Iceberg 1.3.0's handler reads every row back.
+
+**The PySpark engine** (`pyspark/`) runs on Spark 3.3.2 and Spark 3.5 with
+Python 3.11 and JDK 17, the combinations CDP 7.1.9 SP2 ships; see
+[pyspark/README.md](pyspark/README.md#supported-platforms).
+
+The floor is JDK 17 and Python 3.11. Nothing Cloudera has deprecated or
+removed is supported: not Spark 2, not RHEL 7.9, not PostgreSQL below 14.
+Kerberos is not supported yet: the Hive Metastore client connects without
+SASL and HDFS uses simple authentication.
+
 ## Install
 
 ```bash

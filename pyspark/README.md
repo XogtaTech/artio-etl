@@ -1,7 +1,7 @@
 # pyspark/ — the PySpark engine
 
 The reference engine for the pipeline document: a generic **PySpark** interpreter
-(Spark 4.2) that reads the same JSON document `artio-etl` runs, with no
+(Spark 3.3.2 through 4.2) that reads the same JSON document `artio-etl` runs, with no
 per-pipeline code. It was a separate repository (`etl-engine`) until
 commit `0203da0`, brought in here as a subtree so that **one repository holds one
 schema and the same document runs on both engines**. The README at the
@@ -11,6 +11,26 @@ repository root has the picture ("Two engines, one document").
  UI (design)  ──save──▶  Bitbucket (JSON, source of truth)  ──fetch──▶  Engine (execute)
                                                                         artio-etl  |  pyspark/engine
 ```
+
+## Supported platforms
+
+The floor is what Cloudera Runtime 7.1.9 (CDP Private Cloud Base) ships; CI runs
+the engine's tests, with the Iceberg Spark runtime, on each row:
+
+| Spark | Python | Java | Iceberg runtime | Cloudera Runtime 7.1.9 |
+|---|---|---|---|---|
+| 3.3.2 | 3.11 | 17 | 1.3.0 | SP2 to CHF3 |
+| 3.5 | 3.11 | 17 | 1.4 | SP2 CHF4 and later |
+| 4.2 | 3.12 | 17 | source build (nightly `live` job) | (newest supported) |
+
+On Spark 3.3 and 3.5 a document may use only the functions that Spark has:
+`median` and `any_value` arrive in 3.4 and `listagg` in 4.0, and a document
+naming one fails analysis there. `etl_engine/compat.py` supplies the newer
+calls the engine itself makes (`call_function`, `array_compact`,
+`timestamp_add`/`timestamp_diff`, `Column.try_cast`), and builds local rows
+(dry-run fixtures, CDC key sets) on the JVM where Spark 3.3's cloudpickle cannot
+ship a Python 3.11 function. The engine has no Python UDFs. Python older than
+3.11, Java older than 17 and Spark 2.4 are not supported.
 
 ## Repository map
 
