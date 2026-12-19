@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.4.2
+
+### Fixed
+
+- Seven conformance cases were never generated, because a repeated key in
+  the case generator's table kept only its last entry: `concat` with three
+  arguments, with a NULL and with an empty string, `reverse` of a non-ASCII
+  string, `repeat` zero times, and two `last_day` dates. They are back, and
+  agree with Spark 4.2: 2,099 cases. The generator now refuses a key written
+  twice, and CI checks the committed cases match the generator.
+
+### Changed
+
+- go-oidc v3.10.0, which uses go-jose v4: go-jose v3 is no longer linked
+  into any binary.
+- Editor toolchain: vite 6.4.6, vitest 4.1.12; fast-uri 3.1.9 in the
+  shipped bundle.
+
 ## v1.4.1
 
 ### Changed
