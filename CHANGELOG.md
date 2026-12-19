@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.5.0
 
 ### Reveal at scale
 
@@ -21,6 +21,8 @@
   that artio-load commits to (artio-ingest `release/estate`), read with a pure
   Go driver. A SQL catalog keeps tables under the catalog's name, so the entry
   is named as the writer named it (`artio-load`).
+- A reveal stream whose consumer stops early no longer reads another batch
+  from the source after the consumer has left.
 
 ### Cloudera Base on premises 7.3.1 SP3 is the on-premises floor
 
@@ -149,6 +151,12 @@
   of each (at most 10,000, then `requestIdsTruncated`), and on a failed run
   the request that failed, whose id the error message also names
   ([docs/REVEAL.md](docs/REVEAL.md#accounting)).
+
+### Changed
+
+- The iceberg-go fork is required at its release tag,
+  `third_party/iceberg-go/v0.8.0-artio.2` (Kerberos), instead of a
+  pseudo-version.
 
 ## v1.4.3
 

@@ -3,7 +3,7 @@
 #
 # Siblings: none. go.mod has no replace directive: artio-ingest's libraries
 # (artio-secrets, artio-catalog) are required at their v1.1.1 module tags, its
-# iceberg-go fork at v0.8.0-artio.1, github.com/xogtatech/gomainframe at
+# iceberg-go fork at v0.8.0-artio.2, github.com/xogtatech/gomainframe at
 # v1.3.0 and github.com/xogtatech/mainframeconv at v1.1.1, all tagged
 # releases from the module proxy, pinned by go.sum.
 #
