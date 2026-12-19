@@ -527,6 +527,20 @@ differently and both answers are pinned. They are described in
 [`docs/SPARK-DIFFERENCES.md`](docs/SPARK-DIFFERENCES.md), which lists every
 known difference from Spark. `docs/PARITY.md` has the per-function detail.
 
+## Platform releases
+
+This repository keeps its own semver releases. Artio is also released as one
+platform, tagged on [artio](https://github.com/xogtatech/artio): `v1.0.0`
+for GA, `v1.0.0.100` for its first service pack, `v1.0.0.101` for that
+service pack's first cumulative hotfix. Every artifact of one platform drop
+carries `<this repository's version>.<platform>.<service pack>-<build>`, the
+way Cloudera Runtime's hadoop-common `3.1.1.7.3.1.700-158` does: v1.4.3 in Artio 1.0.0 GA, build 1, is `1.4.3.1.0.0.0-1`.
+`artio-etl -version` prints it (stamped at link time into
+`internal/version.Version`). Go module tags and the PySpark package keep
+plain semver.
+The build number and every part's release are in the umbrella's
+`platform.json`; `scripts/platform.py` there prints each full version.
+
 ## Licence
 
 **Business Source License 1.1**, converting to Apache-2.0 four years after each version's first public release. You may
