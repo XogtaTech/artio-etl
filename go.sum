@@ -489,8 +489,8 @@ github.com/xogtatech/artio-ingest/artio-catalog v1.1.1 h1:AUQFPuv6J2lp+gSRZ67qIY
 github.com/xogtatech/artio-ingest/artio-catalog v1.1.1/go.mod h1:lywsJG6qC7Q0xq5Icbe/j6PyUnfHqwTVt/xIyUuMSgU=
 github.com/xogtatech/artio-ingest/artio-secrets v1.2.0 h1:T7hEhyaPitx8nvm8wIXYwdsyjlVYqbbP2eYZYnV3Eh0=
 github.com/xogtatech/artio-ingest/artio-secrets v1.2.0/go.mod h1:nbQz+N541YHqg21QxuFVuorEcgUk5OXUygQN2qFmYi8=
-github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.8.0-artio.1.0.20261219173336-43e127560250 h1:xB273zskQQNN25co6l+dDPBY2Ubmf2iWGPHhF0/+yGU=
-github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.8.0-artio.1.0.20261219173336-43e127560250/go.mod h1:QTLk0iFeKCL4SSXhQELkfo+AUJTuyif8IijTqZ5dQbs=
+github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.8.0-artio.2 h1:vOfUWXfbBj86yOegzQQoh0tXCAVncOI0vjR1H1ftBCU=
+github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.8.0-artio.2/go.mod h1:QTLk0iFeKCL4SSXhQELkfo+AUJTuyif8IijTqZ5dQbs=
 github.com/xogtatech/gomainframe v1.3.0 h1:K2Irg0wglIZBG5+M4vXMPZpEbsJItHtGqoAdp2JRxuk=
 github.com/xogtatech/gomainframe v1.3.0/go.mod h1:gtBOOIaXj1RltWrdn71K2Fojh0C8DPomakuM/EV9Vus=
 github.com/xogtatech/mainframeconv v1.1.1 h1:iN+bDMHZpO7W81GqB4JYCjdu3qIdP/0fMzBR3rI/kwc=

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.5.0
 
 ### Reveal at scale
 
@@ -119,6 +119,12 @@
     Scala 2.12 jar against Spark 3.5.4 and runs it on both, against a fake
     vault and then end to end against Artio Custody and Artio Keyring built
     from source (`ci/reveal-e2e.sh`).
+
+### Changed
+
+- The iceberg-go fork is required at its release tag,
+  `third_party/iceberg-go/v0.8.0-artio.2` (Kerberos), instead of a
+  pseudo-version.
 
 ## v1.4.3
 

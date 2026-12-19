@@ -28,7 +28,7 @@ require (
 	// (see artio-ingest/third_party/iceberg-go/ARTIO-PATCHES.md): Unity
 	// Catalog refuses what upstream writes. It has its own module path, so it
 	// is required like any module rather than replaced.
-	github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.8.0-artio.1.0.20261219173336-43e127560250
+	github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.8.0-artio.2
 	github.com/xogtatech/gomainframe v1.3.0
 	github.com/xogtatech/mainframeconv v1.1.1
 	go.mongodb.org/mongo-driver/v2 v2.11.0
