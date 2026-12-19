@@ -103,15 +103,15 @@ func TestReopeningACatalogDoesNotWriteTheNameMappingSwitch(t *testing.T) {
 	}
 }
 
-// sql is in the dependency but not wired here, so it must be refused rather
-// than reaching a constructor nothing has exercised. (hive was in the same
-// position until deploy/hive-test made it testable.)
+// dynamodb is in the dependency but not wired here, so it must be refused
+// rather than reaching a constructor nothing has exercised. (hive and sql were
+// in the same position until a deployment made each testable.)
 func TestAnUnsupportedKindIsRefusedByName(t *testing.T) {
-	err := (CatalogDef{Kind: "sql"}).Validate("lake")
+	err := (CatalogDef{Kind: "dynamodb"}).Validate("lake")
 	if err == nil {
-		t.Fatal("sql must be refused")
+		t.Fatal("dynamodb must be refused")
 	}
-	for _, want := range []string{"UNSUPPORTED_CATALOG", `"lake"`, `"sql"`} {
+	for _, want := range []string{"UNSUPPORTED_CATALOG", `"lake"`, `"dynamodb"`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error %q missing %s", err, want)
 		}

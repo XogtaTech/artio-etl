@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Reveal at scale
+
+- A revealing run reads ahead and reveals several batches at once
+  (`max(2, ARTIO_REVEAL_CONCURRENCY)`), each batch's revealed columns in
+  parallel, and hands them on in the order read. On the rehearsal estate
+  (10M rows, card numbers through Artio Custody and a sealed column through
+  Artio Keyring, eight requests in flight) this took the run from 194k to
+  273k rows/s; before it, a batch's columns were revealed one after the other
+  and nothing was in flight while the source decoded or the target wrote.
+- `ARTIO_REVEAL_CONCURRENCY` defaults to 8, not 2. Two in flight revealed
+  151k rows/s on the same estate; past eight the rate stayed flat and only the
+  vaults' answer times grew.
+- The result carries `reveal`, one entry per revealed column: `cells`
+  revealed, values `sent` after deduplication and the `requests` that carried
+  them. They match the vault's audit lines for the run (`query_id` = `runId`).
+- An Iceberg catalog entry may be `sql`: the installed estate's SQLite catalog
+  that artio-load commits to (artio-ingest `release/estate`), read with a pure
+  Go driver. A SQL catalog keeps tables under the catalog's name, so the entry
+  is named as the writer named it (`artio-load`).
+
 ### Cloudera Base on premises 7.3.1 SP3 is the on-premises floor
 
 - The floor is Cloudera Base on premises 7.3.1 SP3 (7.3.1.500 or later),

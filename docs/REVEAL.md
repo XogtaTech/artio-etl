@@ -59,7 +59,7 @@ The document names no endpoint, credential or key. The run reads:
 | `ARTIO_REVEAL_CA_FILE` | a CA bundle for the vaults' TLS |
 | `ARTIO_REVEAL_CLIENT_CERT`, `ARTIO_REVEAL_CLIENT_KEY` | a client certificate, where a vault requires mutual TLS |
 | `ARTIO_REVEAL_BATCH` | values per request, default 4096 |
-| `ARTIO_REVEAL_CONCURRENCY` | requests in flight across the run, default 2 |
+| `ARTIO_REVEAL_CONCURRENCY` | requests in flight across the run, default 8 |
 | `ARTIO_REVEAL_TIMEOUT` | per request, default `60s` |
 | `ARTIO_REVEAL_ALLOW_PLAINTEXT` | `1` permits `http://` to a host other than loopback (test environments only) |
 
@@ -77,6 +77,20 @@ holds no vault credential and no key.
 Values are sent in batches, each distinct value (for `encrypt`, each
 distinct subject and value) once per batch; nulls and empty strings are not
 sent and stay as they are.
+
+A block's batches are revealed several at a time
+(`max(2, ARTIO_REVEAL_CONCURRENCY)`) while the source reads ahead, and a
+batch's revealed columns at once, so each vault is kept busy while the source
+decodes and the target writes; the batches are handed on in the order they were
+read. `ARTIO_REVEAL_CONCURRENCY` stays the one bound on requests in flight
+across the run.
+
+The run's result carries, under `reveal`, one entry per revealed column: the
+`cells` revealed, the values `sent` to the vault after each batch's
+deduplication, and the `requests` that carried them. They are the run's side
+of the vault's audit: the vault's `reveal` lines whose `query_id` is the run's
+`runId` number `requests` allowed lines, and their `requested` and `returned`
+add up to `sent`.
 
 ```
 POST {ARTIO_VAULT_URI}/v1/reveal/detokenize

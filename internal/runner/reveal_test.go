@@ -227,6 +227,21 @@ func TestARevealedColumnIsClearDownstream(t *testing.T) {
 	if !sawToken || !sawEnc {
 		t.Fatalf("calls %v", v.bodies)
 	}
+	// The run's side of the vault's audit: three cards held (one null), two
+	// distinct sent in one request; three envelopes held (one empty), all
+	// three distinct.
+	wantCounts := []reveal.Count{
+		{Column: "crm.customer.email", Vault: "keyring", Cells: 3, Sent: 3, Requests: 1},
+		{Column: "raw.cards.card_number", Vault: "custody", Cells: 3, Sent: 2, Requests: 1},
+	}
+	if len(res.Reveal) != len(wantCounts) {
+		t.Fatalf("reveal counts %+v", res.Reveal)
+	}
+	for i, w := range wantCounts {
+		if res.Reveal[i] != w {
+			t.Errorf("reveal count %d = %+v, want %+v", i, res.Reveal[i], w)
+		}
+	}
 }
 
 // A filter downstream of the block compares the clear value, and the planner

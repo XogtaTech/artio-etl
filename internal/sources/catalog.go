@@ -35,6 +35,12 @@ import (
 	icecatalog "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog"
 	icetable "github.com/xogtatech/artio-ingest/third_party/iceberg-go/table"
 
+	// The sql catalog opens its database through database/sql, by driver
+	// name. sqlite is the one artio-load registers for the estate's catalog
+	// (a file on the target host), and modernc's is pure Go, so the engine
+	// stays a static binary.
+	_ "modernc.org/sqlite"
+
 	// Registered for their init side effects: each catalog kind adds itself to
 	// the registry that catalog.Load dispatches through.
 	"github.com/xogtatech/artio-ingest/artio-secrets"
@@ -42,6 +48,7 @@ import (
 	_ "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog/hadoop"
 	_ "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog/hive"
 	icerest "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog/rest"
+	_ "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog/sql"
 )
 
 // Access levels a catalog entry may declare.
@@ -62,8 +69,12 @@ const (
 // hadoop and the loader's carrying sql. artio-catalog holds what a provider
 // is; each engine holds which it offers.
 //
-// sql exists in the dependency and is deliberately absent here: surface with
-// no deployment behind it is surface that cannot be tested.
+// sql is the installed estate's catalog: artio-load commits the extract's
+// files to a SQLite file on the target host (release/estate in artio-ingest),
+// and a pipeline reading those tables back, a reveal job among them, opens
+// the same file. The entry carries what artio-load's does: uri (file:<path>),
+// sql.driver and sql.dialect (sqlite), the warehouse and the s3.* FileIO
+// properties. Tested against a SQLite file in catalog_sql_test.go.
 //
 // hive is listed because it is now tested. It is the catalog a bank already
 // has, and the only one here that is not a cloud service — a metastore is
@@ -73,7 +84,7 @@ const (
 // iceberg-hadoop is accepted because documents written against the other
 // engine spell it that way.
 var supportedCatalogKinds = kindsFor(
-	"hadoop", "iceberg-hadoop", "rest", "polaris", "unity", "glue", "hive", "biglake")
+	"hadoop", "iceberg-hadoop", "rest", "polaris", "unity", "glue", "hive", "biglake", "sql")
 
 // kindsFor resolves each kind this engine offers to the type the Iceberg
 // client dispatches on, and panics on one the shared table has never heard of

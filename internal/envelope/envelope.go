@@ -134,7 +134,7 @@ func Boundaries() []Boundary {
 				"The vault decides: the run presents its workload identity token (ARTIO_REVEAL_TOKEN_FILE, read for every " +
 				"request) with the declared purpose, class and column, and the vault checks them against its grant and audits " +
 				"the request. Values are sent deduplicated in batches (ARTIO_REVEAL_BATCH, default 4096, " +
-				"ARTIO_REVEAL_CONCURRENCY in flight, default 2); nulls and empty strings are not sent. A downstream " +
+				"ARTIO_REVEAL_CONCURRENCY in flight, default 8); nulls and empty strings are not sent. A downstream " +
 				"predicate on a revealed column is applied after the reveal, never pushed to the source",
 			Outside: "a refusal (401, 403, 410, 422) fails the run as REVEAL_REFUSED; an unreachable vault, a timeout after " +
 				"bounded retries or a short answer as REVEAL_FAILED; nothing is written and a token is never passed through " +

@@ -27,10 +27,15 @@ import (
 // the catalogs file that reaches it.
 func writeFixtureTable(t *testing.T) Catalogs {
 	t.Helper()
-	ctx := context.Background()
-	warehouse := t.TempDir()
+	return writeFixtureTableIn(t, CatalogDef{Kind: "hadoop", Warehouse: t.TempDir()})
+}
 
-	cats := Catalogs{"lake": {Kind: "hadoop", Warehouse: warehouse}}
+// writeFixtureTableIn is writeFixtureTable against the catalog def describes.
+func writeFixtureTableIn(t *testing.T, def CatalogDef) Catalogs {
+	t.Helper()
+	ctx := context.Background()
+
+	cats := Catalogs{"lake": def}
 	cat, err := openCatalog(ctx, "lake", cats["lake"])
 	if err != nil {
 		t.Fatalf("open catalog: %v", err)
@@ -122,11 +127,11 @@ func TestAnIcebergReadProjectsTheDeclaredColumns(t *testing.T) {
 func TestAnUnsupportedCatalogKindIsRefusedBeforeTheRead(t *testing.T) {
 	src := contract.Source{Kind: "iceberg", Catalog: "lake", Table: "sales.orders"}
 	cols := []contract.Column{{Name: "order_id", Type: "bigint", Keep: true}}
-	cats := Catalogs{"lake": {Kind: "sql", Warehouse: "/tmp/nope"}}
+	cats := Catalogs{"lake": {Kind: "dynamodb", Warehouse: "/tmp/nope"}}
 
 	_, _, err := Read(src, cols, nil, cats)
 	if err == nil {
-		t.Fatal("a sql catalog must be refused")
+		t.Fatal("a dynamodb catalog must be refused")
 	}
 	if !strings.HasPrefix(err.Error(), "UNSUPPORTED_CATALOG:") {
 		t.Fatalf("error = %q, want UNSUPPORTED_CATALOG", err)

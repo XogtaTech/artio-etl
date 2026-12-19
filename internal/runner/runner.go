@@ -83,7 +83,11 @@ type Result struct {
 	// skipped. The run manifest schema has no room for it (it sets
 	// additionalProperties false), so it travels in the detail file.
 	SkippedRecords []SkippedRecords `json:"skippedRecords,omitempty"`
-	Failure        *Failure         `json:"error,omitempty"`
+	// Reveal reports, per revealed column, the values revealed, the values
+	// sent to the vault and the requests that carried them: the run's side
+	// of the vault's audit, joined to it by runId (the requests' query_id).
+	Reveal  []reveal.Count `json:"reveal,omitempty"`
+	Failure *Failure       `json:"error,omitempty"`
 
 	// settle holds what a streamed quality gate leaves for the end of the run:
 	// waiting for its dead letter to finish writing. See settleGates.
@@ -289,6 +293,9 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		// A failed run still closes the dead letters it opened.
 		if err := res.settleGates(); err != nil && res.Status == "succeeded" {
 			failGate(res, started, err)
+		}
+		if revealer != nil {
+			res.Reveal = revealer.Stats()
 		}
 	}()
 
