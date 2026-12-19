@@ -30,6 +30,26 @@
 - README "Supported platforms" in both engines' READMEs: JDK 17, Python 3.11,
   and nothing Cloudera has deprecated (Spark 2, RHEL 7.9, PostgreSQL below 14).
 
+### Kerberos on a Cloudera cluster
+
+- A `hive` catalog reaches a kerberised Hive Metastore and HDFS. Its
+  `properties` name the client configuration directory
+  (`hadoop.conf-dir`: `core-site.xml`, `hdfs-site.xml`, `hive-site.xml`) and
+  the login (`kerberos.principal`, `kerberos.keytab`, `kerberos.krb5-conf`);
+  the metastore is reached over SASL up to `privacy`, HDFS with Kerberos at
+  `privacy`, through an HA nameservice and into encryption zones. This comes
+  from the iceberg-go fork, now pinned at the artio-ingest commit that adds
+  it; README "Supported platforms" shows a catalogs-file entry.
+- `tests/kerberos-cdp/etl.sh`, run in CI by the new `kerberos-cdp` job: it
+  checks artio-ingest out at a pinned commit and runs its
+  `tests/kerberos-cdp/run.sh` (KDC, KMS and HA HDFS on Hadoop 3.1.4 and, in
+  a second job, 3.4.2; Hive 3.1.3's metastore; Java 17; `privacy`; the
+  warehouse an encryption zone)
+  with this step: artio-etl reads the table artio-load committed and writes
+  `cdp.etl_accounts`, Spark 3.5.4 with Iceberg 1.5.2 reads it back value by
+  value, its files are checked to be encrypted on disk, and a wrong keytab is
+  refused with a message that says so.
+
 ### Removed
 
 - `cmd/artio-etl/legacyenv.go`, which copied pre-rename `SNOOK_*` and

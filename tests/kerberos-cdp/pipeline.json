@@ -1,0 +1,29 @@
+{
+  "version": "1.7",
+  "pipeline": {
+    "name": "kerberos_cdp",
+    "description": "Reads the Iceberg table artio-load committed into a kerberised Hive Metastore on HDFS (an HA nameservice, an encryption zone, privacy protection) and writes one back beside it. tests/kerberos-cdp/etl.sh has Spark read it.",
+    "blocks": [
+      {
+        "name": "df_accounts",
+        "source": { "kind": "iceberg", "catalog": "cdp", "table": "cdp.accounts" },
+        "columns": [
+          { "name": "id", "type": "bigint", "keep": true },
+          { "name": "qty", "type": "int", "keep": true },
+          { "name": "balance", "type": "double", "keep": true },
+          { "name": "name", "type": "string", "keep": true },
+          { "name": "load_date", "type": "date", "keep": true }
+        ]
+      }
+    ],
+    "targets": [
+      {
+        "block": "df_accounts",
+        "format": "iceberg",
+        "catalog": "cdp",
+        "table": "cdp.etl_accounts",
+        "load": { "mode": "append" }
+      }
+    ]
+  }
+}
