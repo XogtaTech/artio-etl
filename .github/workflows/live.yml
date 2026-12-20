@@ -29,11 +29,23 @@ on:
   schedule:
     - cron: "0 1 * * *" # 01:00 UTC nightly
   workflow_dispatch:
-    # checkov:skip=CKV_GHA_7: a manual test run picks which database suite to run; the inputs select tests, they do not change a build output, and reach shell steps only through env
+    # checkov:skip=CKV_GHA_7: a manual test run picks which database suite to run and whether -race is on; neither changes a build output. database is a choice from a fixed list and race a boolean, and both reach shell steps only through env
     inputs:
       database:
-        description: "One job (postgres, mysql, mongodb, kafka, sqlserver, oracle, clickhouse, trino, pyspark), or all"
+        description: "One job, or all"
+        type: choice
         default: all
+        options:
+          - all
+          - postgres
+          - mysql
+          - mongodb
+          - kafka
+          - sqlserver
+          - oracle
+          - clickhouse
+          - trino
+          - pyspark
       race:
         description: "Run the Go suites under -race"
         type: boolean
@@ -88,11 +100,14 @@ jobs:
       - name: ci/live.sh ${{ matrix.database }}
         env:
           ARTIO_LIVE_RACE: ${{ (github.event_name == 'workflow_dispatch' && !inputs.race) && '0' || '1' }}
-        run: sh ci/live.sh ${{ matrix.database }}
+          DB: ${{ matrix.database }}
+        run: sh ci/live.sh "$DB"
 
       - name: Database logs on failure
         if: failure()
-        run: docker logs --tail 200 artio-live-${{ matrix.database }} || true
+        env:
+          DB: ${{ matrix.database }}
+        run: docker logs --tail 200 "artio-live-$DB" || true
 
   pyspark:
     name: live pyspark (Spark 4.2 with the Iceberg runtime)

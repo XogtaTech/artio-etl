@@ -118,9 +118,11 @@ jobs:
           java-version: "17"
 
       - name: PySpark venv
+        env:
+          PYSPARK_VERSION: ${{ matrix.pyspark }}
         run: |
           python -m venv pyspark/.venv
-          pyspark/.venv/bin/pip install --quiet "pyspark==${{ matrix.pyspark }}" "pytest==8.3.5" "jsonschema==4.23.0" "requests==2.32.4"
+          pyspark/.venv/bin/pip install --quiet "pyspark==$PYSPARK_VERSION" "pytest==8.3.5" "jsonschema==4.23.0" "requests==2.32.4"
 
       # The Artio reveal jar for this Spark line (Scala 2.12), so the engine's
       # reveal tests run through the JVM functions here too.

@@ -18,6 +18,14 @@
   it already; Spark 3.5 without ANSI mode cast it silently (2^32 + 2 read
   as 2).
 
+### Live-suite dispatch takes a database from a list
+
+- A manual run of `.github/workflows/live.yml` picks `database` from a fixed
+  list (`all`, the eight database jobs, `pyspark`) instead of free text, and
+  the workflows pass matrix values to their shell steps through `env` rather
+  than splicing `${{ }}` into the script, so no dispatch input can reach a
+  shell as code.
+
 ### PySpark image runs as a non-root user
 
 - `pyspark/setup/Dockerfile` runs the API and the engine as uid 10001
