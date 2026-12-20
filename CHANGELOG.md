@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+### Deliveries: a lost commit answer, and Kafka transport
+
+Artio enforces rules within its own boundary and leaves upstream and
+downstream policy to the system's owner, making the choice visible rather
+than forbidden ([ADR 0004](docs/adr/0004-deliveries-enforce-within-artios-boundary.md)).
+
+- A delivery commit whose answer was lost is no longer recorded as
+  `aborted` and retried. Every delivery has a `deliveryId`
+  (`<pipeline>/<run id>/<target index>`). A file delivery reconciles the
+  rename from its staging name and reports `committed` or `aborted` with
+  `reconciled: true`. A database or Kafka delivery cannot be reconciled
+  without objects in the customer's system, which Artio does not create: it
+  is `commit_unknown`, failure `DELIVERY_COMMIT_UNKNOWN`, not retryable, and
+  the message names the delivery id to check. A database commit the server
+  itself refused is still `aborted` and retryable.
+- A run whose commit fails after an earlier delivery committed is not
+  retryable, unless each committed delivery is a file that replaces: a retry
+  would append those rows again.
+- Kafka `tls` is a strict boolean (`true`, `false`, `1`, `0`, any case;
+  absent is false). Any other value, and a `tls_ca` without `tls` true, is a
+  configuration error instead of a silent plaintext connection. TLS always
+  verifies the brokers.
+- A broker's own setup is not refused: a delivery over plaintext, with
+  `PLAIN` or carrying revealed columns, is made. Each kafka delivery records
+  `transport` (`tls` or `plaintext`) and `carriesRevealed`, and revealed
+  columns over plaintext print a warning.
+
 ## v1.5.0
 
 ### Reveal at scale

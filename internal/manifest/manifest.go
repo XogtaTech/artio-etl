@@ -198,7 +198,9 @@ func buildTargets(doc *contract.Document, res *runner.Result) []Target {
 // entry. The table is the delivery's label, deliver:<connection>/<destination>;
 // the manifest's mode vocabulary has append and overwrite, so a replace is an
 // overwrite and a create or a kafka delivery an append. It succeeded only
-// when it was committed.
+// when it was committed. A commit whose outcome is unknown is not a success
+// (the run's error says DELIVERY_COMMIT_UNKNOWN and the result's delivery
+// says commit_unknown).
 func deliveryTarget(i int, t contract.Target, delivered map[int]deliver.Delivered, failedIndex int) Target {
 	mode := "append"
 	if t.Deliver.Mode == "replace" {
@@ -215,7 +217,7 @@ func deliveryTarget(i int, t contract.Target, delivered map[int]deliver.Delivere
 		entry.Status = "succeeded"
 		rows := int(d.RowCount)
 		entry.RowsWritten = &rows
-	case ok && d.Status == deliver.StatusAborted, i == failedIndex:
+	case ok && (d.Status == deliver.StatusAborted || d.Status == deliver.StatusCommitUnknown), i == failedIndex:
 		entry.Status = "failed"
 	}
 	return entry

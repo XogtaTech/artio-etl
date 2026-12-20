@@ -291,12 +291,20 @@ func (s *dbSink) finish(ctx context.Context) error {
 	return nil
 }
 
+// commit sends COMMIT. An error the database itself answered with (a
+// Postgres error or a commit turned into a rollback, a SQL Server error
+// number) means the transaction did not commit. Any other, a connection
+// that dropped or a reply that never came, leaves the outcome open.
 func (s *dbSink) commit(ctx context.Context) error {
 	if s.pgTx != nil {
 		err := s.pgTx.Commit(ctx)
 		s.pgTx = nil
 		if err != nil {
-			return dbFailure("committing", err)
+			var pe *pgconn.PgError
+			if errors.As(err, &pe) || errors.Is(err, pgx.ErrTxCommitRollback) {
+				return dbFailure("committing", err)
+			}
+			return commitUncertain(dbFailure("committing", err))
 		}
 		return nil
 	}
@@ -304,11 +312,27 @@ func (s *dbSink) commit(ctx context.Context) error {
 		err := s.tx.Commit()
 		s.tx = nil
 		if err != nil {
-			return dbFailure("committing", err)
+			var me mssql.Error
+			if errors.As(err, &me) {
+				return dbFailure("committing", err)
+			}
+			return commitUncertain(dbFailure("committing", err))
 		}
 	}
 	return nil
 }
+
+// reconcile cannot settle a database commit whose answer was lost: the
+// delivery writes nothing to the destination but the block's rows, and
+// those cannot be told apart from rows already in the table. The outcome
+// is unknown, and the run is not retried automatically.
+//
+// Artio enforces rules within its own boundary and leaves the design of
+// downstream systems to their owners, so it creates no receipt table, key
+// or other object in the customer's database to make reconciling possible.
+// The choice is made visible instead: commit_unknown in the run's evidence,
+// with the delivery id, and no automatic retry.
+func (s *dbSink) reconcile(context.Context) outcome { return outcomeUnknown }
 
 func (s *dbSink) abort(ctx context.Context) {
 	if s.bulk != nil {

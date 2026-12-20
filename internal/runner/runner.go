@@ -89,8 +89,9 @@ type Result struct {
 	// of the vault's audit, joined to it by runId (the requests' query_id).
 	Reveal []reveal.Count `json:"reveal,omitempty"`
 	// Deliveries reports each delivery target (contract 1.13): where it
-	// went, how many rows, and whether it was committed or aborted. A failed
-	// run lists the deliveries it aborted.
+	// went, how many rows, and whether it was committed, aborted or its
+	// commit's outcome is unknown (commit_unknown). A failed run lists the
+	// deliveries it aborted.
 	Deliveries []deliver.Delivered `json:"deliveries,omitempty"`
 	// Reveals is what each revealed column asked of its vault: requests and
 	// values, and the vault's request ids, which join the run to the vault's
@@ -334,7 +335,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			continue
 		}
 		st, err := deliver.Open(opts.Ctx, opts.Connections, i, t, pl.Schema[t.Block],
-			deliver.Run{Pipeline: doc.Pipeline.Name, RunID: res.RunID})
+			deliver.Run{Pipeline: doc.Pipeline.Name, RunID: res.RunID, Revealed: doc.HasReveal()})
 		if err != nil {
 			return fail(res, started, deliver.CodeFailed, fmt.Sprintf("/pipeline/targets/%d", i), err)
 		}
@@ -954,7 +955,18 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 			continue
 		}
 		if err := st.Commit(opts.Ctx); err != nil {
-			return fail(res, started, deliver.CodeFailed, fmt.Sprintf("/pipeline/targets/%d", i), err)
+			r, ferr := fail(res, started, deliver.CodeFailed, fmt.Sprintf("/pipeline/targets/%d", i), err)
+			// A retry runs every delivery again. One already committed
+			// would be delivered twice unless running it again is safe (a
+			// file that replaces), so the run is then not retryable. Artio
+			// does not reach into the destination to make a retry safe; it
+			// says, in its own evidence, that this one is not.
+			for j := 0; j < i; j++ {
+				if prev := staged[j]; prev != nil && prev.Result().Status == deliver.StatusCommitted && !prev.ReplaySafe() {
+					r.Failure.Retryable = false
+				}
+			}
+			return r, ferr
 		}
 	}
 

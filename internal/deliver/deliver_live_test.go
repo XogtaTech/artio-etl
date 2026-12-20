@@ -16,13 +16,17 @@ package deliver
 // docs/DELIVER.md names the images they were run against.
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -223,6 +227,119 @@ func TestLiveDeliverPostgres(t *testing.T) {
 	l := openLiveDB(t, url, "settlement.chargebacks", "CREATE SCHEMA IF NOT EXISTS settlement", `CREATE TABLE settlement.chargebacks (
 		txn_id bigint, card_number text, amount numeric(12,2), at timestamptz, loaded_at timestamptz DEFAULT now())`)
 	exerciseDatabase(t, l)
+}
+
+// lostCommitProxy forwards a Postgres connection, and once the client sends
+// COMMIT it lets the server have it and then drops the connection instead
+// of passing back the answer: the destination committed, the run never
+// heard.
+func lostCommitProxy(t *testing.T, upstream string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			s, err := net.Dial("tcp", upstream)
+			if err != nil {
+				c.Close()
+				continue
+			}
+			var drop atomic.Bool
+			go func() {
+				buf := make([]byte, 64<<10)
+				for {
+					n, err := c.Read(buf)
+					if n > 0 {
+						if bytes.Contains(bytes.ToLower(buf[:n]), []byte("commit\x00")) {
+							drop.Store(true)
+						}
+						if _, werr := s.Write(buf[:n]); werr != nil {
+							return
+						}
+					}
+					if err != nil {
+						s.Close()
+						return
+					}
+				}
+			}()
+			go func() {
+				buf := make([]byte, 64<<10)
+				for {
+					n, err := s.Read(buf)
+					if n > 0 && drop.Load() {
+						// The server answered the COMMIT; the client never
+						// hears it.
+						c.Close()
+						s.Close()
+						return
+					}
+					if n > 0 {
+						if _, werr := c.Write(buf[:n]); werr != nil {
+							return
+						}
+					}
+					if err != nil {
+						c.Close()
+						return
+					}
+				}
+			}()
+		}
+	}()
+	return ln.Addr().String()
+}
+
+// A commit the database accepted, whose answer was lost: the rows are
+// there, and the delivery says commit_unknown, never aborted, and is not
+// retryable, so nothing runs it again blindly.
+func TestLivePostgresCommitWhoseAnswerIsLostIsUnknown(t *testing.T) {
+	raw := liveEnv(t, "ARTIO_DELIVER_PG_URL")
+	l := openLiveDB(t, raw, "settlement.lost_commit", "CREATE SCHEMA IF NOT EXISTS settlement",
+		`CREATE TABLE settlement.lost_commit (txn_id bigint, card_number text, amount numeric(12,2), at timestamptz)`)
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Host = lostCommitProxy(t, u.Host)
+	q := u.Query()
+	q.Set("sslmode", "disable")
+	u.RawQuery = q.Encode()
+	ctx := context.Background()
+	tgt := contract.Target{Block: "out", Deliver: &contract.Deliver{Connection: "db", Kind: contract.DeliverDatabase, Table: l.table, Mode: "append"}}
+	conns := &contract.Connections{Connections: map[string]contract.Connection{"db": {URL: u.String()}}}
+	f := liveFrame(1, 3)
+	st, err := Open(ctx, conns, 0, tgt, f.Fields, Run{Pipeline: "p", RunID: "lost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Write(ctx, f.Fields, stream(f)); err != nil {
+		t.Fatal(err)
+	}
+	err = st.Commit(ctx)
+	var de *Error
+	if !errors.As(err, &de) || de.Code != CodeCommitUnknown || de.Retryable() || !strings.Contains(err.Error(), "p/lost/0") {
+		t.Fatalf("%v", err)
+	}
+	st.Abort()
+	if r := st.Result(); r.Status != StatusCommitUnknown || r.DeliveryID != "p/lost/0" {
+		t.Fatalf("%+v", r)
+	}
+	// The destination did take it: the outcome really was unknown to the run.
+	deadline := time.Now().Add(10 * time.Second)
+	for l.count(t) != 3 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the destination holds %d rows; the proxy did not let the commit through", l.count(t))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func TestLiveDeliverSQLServer(t *testing.T) {
@@ -541,4 +658,33 @@ func TestLiveDeliverSFTP(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Revealed columns over a plaintext broker connection are delivered, not
+// refused: the broker's security is its owner's decision. The run's
+// evidence records the transport and that the delivery carries revealed
+// values.
+func TestLiveDeliverKafkaRecordsAPlaintextTransport(t *testing.T) {
+	brokers := liveEnv(t, "ARTIO_DELIVER_KAFKA_BROKERS")
+	ctx := context.Background()
+	topic := fmt.Sprintf("artio_deliver_plain_%d", time.Now().UnixNano())
+	createTopic(t, brokers, topic)
+	conns := &contract.Connections{Connections: map[string]contract.Connection{
+		"k": {Driver: "kafka", Properties: map[string]string{"brokers": brokers, "tls": "false"}},
+	}}
+	tgt := contract.Target{Block: "out", Deliver: &contract.Deliver{Connection: "k", Kind: contract.DeliverKafka, Topic: topic}}
+	f := liveFrame(1, 2)
+	st, err := Open(ctx, conns, 0, tgt, f.Fields, Run{Pipeline: "live", RunID: "p", Revealed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Write(ctx, f.Fields, stream(f)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := st.Result(); r.Status != StatusCommitted || r.Transport != TransportPlaintext || !r.CarriesRevealed {
+		t.Fatalf("%+v", r)
+	}
 }

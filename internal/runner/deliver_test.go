@@ -309,3 +309,42 @@ func TestADryRunDeliversNothing(t *testing.T) {
 		t.Fatalf("deliveries %+v", res.Deliveries)
 	}
 }
+
+// A commit that fails after an earlier delivery committed is not retryable:
+// a retry would make the earlier append a second time. It is when the
+// earlier delivery replaces, which a retry makes again without duplicating.
+func TestACommitFailingAfterAnotherCommittedIsNotRetriedBlindly(t *testing.T) {
+	for _, tc := range []struct {
+		firstMode string
+		retryable bool
+	}{{"create", false}, {"replace", true}} {
+		t.Run(tc.firstMode, func(t *testing.T) {
+			cats := deliverLake(t)
+			deliverEnv(t, &countingVault{allow: -1})
+			base := t.TempDir()
+			// The second delivery's final name is a directory with a file
+			// in it, so its rename fails at the commit, after the first
+			// has committed.
+			if err := os.MkdirAll(filepath.Join(base, "blocked.csv", "x"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			first := strings.Replace(csvDelivery, `"mode": "create"`, `"mode": "`+tc.firstMode+`"`, 1)
+			blocked := `{"block": "out", "deliver": {"connection": "settlement_files", "kind": "file",
+			  "path": "blocked.csv", "format": "csv", "mode": "replace"}}`
+			res, err := runDelivery(t, cats, base, false, first, blocked)
+			if err == nil {
+				t.Fatal("the blocked delivery committed")
+			}
+			if res.Failure.Code != deliver.CodeFailed || res.Failure.Pointer != "/pipeline/targets/1" || res.Failure.Retryable != tc.retryable {
+				t.Fatalf("failure %+v", res.Failure)
+			}
+			if len(res.Deliveries) != 2 || res.Deliveries[0].Status != deliver.StatusCommitted ||
+				res.Deliveries[1].Status != deliver.StatusAborted || !res.Deliveries[1].Reconciled {
+				t.Fatalf("deliveries %+v", res.Deliveries)
+			}
+			if !res.Deliveries[0].CarriesRevealed || res.Deliveries[0].DeliveryID != "chargebacks_out/"+res.RunID+"/0" {
+				t.Fatalf("evidence %+v", res.Deliveries[0])
+			}
+		})
+	}
+}

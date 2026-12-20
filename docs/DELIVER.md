@@ -122,10 +122,24 @@ read from the file `NAME_FILE` names, as for sources.
 | database | `url` (or `urlRef`) with the dialect's own scheme, exactly as for a database source: `postgres://`, `sqlserver://`, `oracle://host:port/SERVICE`, `db2://host:port/DB`. `user` and `password` may be properties. Other dialects are refused for delivery |
 | file, local | `driver: "file"`, `basePath` an existing directory |
 | file, SFTP | `driver: "sftp"`, `url` (or `urlRef`) `sftp://user@host:port/base/dir`; `password` or `private_key` (PEM, with `private_key_passphrase` if it is encrypted); `known_hosts` required |
-| kafka | `driver: "kafka"`; `brokers` (comma separated); optional `sasl_mechanism` (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`) with `username` and `password`; `tls` `"1"`, with `tls_ca` (PEM) for a private CA; `transaction_timeout` (default `10m`) and `delivery_timeout` (default `2m`) |
+| kafka | `driver: "kafka"`; `brokers` (comma separated); optional `sasl_mechanism` (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`) with `username` and `password`; `tls` (`true`/`false`, `1`/`0`, any case; absent is false), with `tls_ca` (PEM) for a private CA; `transaction_timeout` (default `10m`) and `delivery_timeout` (default `2m`) |
 
 File connections take `file_mode`, the octal permission of a delivered file
 (default `0600`).
+
+**Kafka `tls` is read strictly.** A value other than `true`, `false`, `1` or
+`0` (in any case) refuses the run as a configuration error, and so does a
+`tls_ca` without `tls` true; a typo never turns into plaintext. TLS always
+verifies the brokers' certificates and host names, against the system roots
+or `tls_ca`; there is no setting that skips it. How the broker is secured is
+its owner's decision: a delivery over plaintext, with `PLAIN` or carrying
+revealed columns, is made, not refused. The run records it instead: each
+kafka delivery reports `transport` (`tls` or `plaintext`) and
+`carriesRevealed`, and a run that delivers revealed columns over plaintext
+prints a warning on stderr. Artio enforces rules within its own boundary and
+leaves upstream and downstream policy to the system's owner, making the
+choice visible rather than forbidden
+([ADR 0004](adr/0004-deliveries-enforce-within-artios-boundary.md)).
 
 **SFTP host keys are always verified.** `known_hosts` holds the content of a
 known_hosts file with the server's key (hashed entries work). A server whose
@@ -178,7 +192,30 @@ existing file is left as it was.
 Each delivery commits atomically on its own destination; a run with several
 deliveries is not one distributed transaction. If a commit fails, the
 deliveries after it are aborted and those before it stay committed; the run
-result says which (`deliveries[].status`).
+result says which (`deliveries[].status`). A retry would make the committed
+ones again, so such a failure is not retryable unless each committed delivery
+is a file that replaces.
+
+### A commit whose answer was lost
+
+A commit is a request to the destination, and the connection can drop after
+the destination committed and before its answer arrived. Such a commit is
+never reported as `aborted`. Every delivery has a delivery id,
+`<pipeline>/<run id>/<target index>` (`deliveries[].deliveryId`):
+
+| Kind | A commit the destination refused | A commit whose answer was lost |
+|---|---|---|
+| database | a Postgres error or a commit turned into a rollback, a SQL Server error number: `aborted`, `DELIVERY_FAILED`, retryable | `commit_unknown`, `DELIVERY_COMMIT_UNKNOWN`, not retryable |
+| file, local or SFTP | the rename did not happen | reconciled on a fresh connection by removing the staging name: removed, the rename did not happen and now cannot (`aborted`, retryable); already gone with the final name there, it did (`committed`). Either way `reconciled` is true. Otherwise `commit_unknown` |
+| kafka | | `commit_unknown`, not retryable |
+
+A database or Kafka commit cannot be reconciled without writing something of
+Artio's own into the customer's system (a receipt table, an idempotency key),
+and Artio creates no objects there. `commit_unknown` is left as it is (an
+abort cannot undo a commit that happened); the error names the delivery id,
+and the operator checks the destination before running the pipeline again.
+
+
 
 `--dry-run` opens no destination and writes nothing; the result lists each
 delivery with status `dry-run` and the rows it would have delivered.
@@ -201,14 +238,19 @@ unknown flag exits 2.
 "deliveries": [
   {"target": 1, "block": "out", "connection": "settlement_files", "kind": "file",
    "destination": "chargebacks/2026-12-19.csv", "format": "csv", "mode": "create",
-   "rowCount": 41210, "bytes": 1873310, "status": "committed"},
+   "rowCount": 41210, "bytes": 1873310, "status": "committed",
+   "deliveryId": "chargebacks_out/<runId>/1", "carriesRevealed": true},
   {"target": 3, "block": "out", "connection": "settlement_kafka", "kind": "kafka",
    "destination": "chargebacks", "rowCount": 41210, "status": "committed",
-   "transactionalId": "artio-etl/chargebacks_out/chargebacks"}
+   "deliveryId": "chargebacks_out/<runId>/3", "carriesRevealed": true,
+   "transactionalId": "artio-etl/chargebacks_out/chargebacks", "transport": "tls"}
 ]
 ```
 
-`status` is `committed`, `aborted` or `dry-run`. In the run manifest a
+`status` is `committed`, `aborted`, `commit_unknown` or `dry-run`;
+`reconciled` is true when a commit's answer was lost and the status was
+settled from the destination. `carriesRevealed` says the run reveals columns;
+`transport` is a kafka delivery's `tls` or `plaintext`. In the run manifest a
 delivery is a target whose `table` is `deliver:<connection>/<destination>`.
 
 `reveals` accounts, per revealed column, for what the run asked of the vault
@@ -225,7 +267,8 @@ delivery is a target whose `table` is `deliver:<connection>/<destination>`.
 | Failure code | | Retryable |
 |---|---|---|
 | `DELIVERY_REFUSED` | the delivery cannot be made as declared: unknown connection, wrong driver, missing table, topic or column, an existing file in `create` mode, a value wider than its fixed width, a host key that does not match | no |
-| `DELIVERY_FAILED` | the destination could not be reached, or a write or commit failed there | yes |
+| `DELIVERY_FAILED` | the destination could not be reached, or a write or commit failed there and did not take effect | yes, unless an earlier delivery of the run committed and is not a file that replaces |
+| `DELIVERY_COMMIT_UNKNOWN` | a commit's answer was lost and the destination could not confirm the outcome; the rows may be there | no: check the destination for the delivery id |
 | `REVEAL_REFUSED`, `REVEAL_FAILED` | a reveal failed; the deliveries were aborted | as in REVEAL.md |
 
 Messages never carry a value: a driver's text can quote a rejected row, so
@@ -250,18 +293,27 @@ artio-etl run --file chargebacks_out.pipeline.json \
   overflow refusal; RFC 4180 csv; local staging, commit, abort, and `create`
   never clobbering, at open and at commit; parquet; path checks; the INSERT
   statements and Oracle arrays.
+- `internal/deliver/commit_test.go`: a refused commit is aborted; a lost
+  commit answer is `commit_unknown` (not aborted, not retryable, not aborted
+  afterwards) or reconciled either way; a file rename whose answer was lost
+  is reconciled as committed, one that did not happen as aborted with the
+  staging name removed; kafka `tls` is a strict boolean.
 - `internal/runner/deliver_test.go`: a revealing run delivers clear values
   and accounts for every request; a vault refusal after the first batch was
   staged leaves no file and no partial; a failing second delivery leaves the
   first uncommitted; a `create` over an existing file is refused before the
-  vault is asked; a dry run writes nothing.
+  vault is asked; a dry run writes nothing; a commit failing after another
+  delivery committed is not retryable unless that one replaces.
 - `internal/deliver/deliver_live_test.go`, against servers named by
   environment variables (each test skips without its variable):
   `ARTIO_DELIVER_PG_URL`, `ARTIO_DELIVER_MSSQL_URL`, `ARTIO_DELIVER_ORACLE_URL`
   (append invisible until the commit, a failed stream rolled back, replace in
-  one transaction, a missing column refused), `ARTIO_DELIVER_KAFKA_BROKERS`
+  one transaction, a missing column refused; on Postgres, a commit the
+  database took whose answer a proxy dropped is `commit_unknown` with the
+  rows present), `ARTIO_DELIVER_KAFKA_BROKERS`
   (an aborted delivery invisible to a `read_committed` consumer and present
-  to a `read_uncommitted` one; a producer left open fenced by the next run),
+  to a `read_uncommitted` one; a producer left open fenced by the next run;
+  revealed columns over plaintext delivered and recorded as `plaintext`),
   and `ARTIO_DELIVER_SFTP_URL` with `ARTIO_DELIVER_SFTP_PASSWORD` and
   `ARTIO_DELIVER_SFTP_KNOWN_HOSTS` (partial then rename, `create` refusing a
   file that appeared during the run, replace, wrong and unknown host keys).
