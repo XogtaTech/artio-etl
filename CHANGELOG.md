@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### `slice` takes INT arguments, as Spark does
+
+- Go engine: `slice(x, start, length)` read start and length as 64-bit
+  integers, so a huge length could overflow `start - 1 + length` and answer
+  an empty array. Both are now Spark INTs: a value outside the INT range is
+  a `CAST_OVERFLOW` error, a negative length is
+  `INVALID_PARAMETER_VALUE.LENGTH`, and a start of 0 is
+  `INVALID_PARAMETER_VALUE.START`, as in Spark. A negative start before the
+  first element answers an empty array (it was clamped to the first
+  element), and a null start or length answers null. The column kernel
+  agrees with the per-row function.
+- PySpark engine: a literal `slice` start or length outside the INT range is
+  refused (`TRANSFORM_ARGUMENT_VALUE`) before Spark runs. Spark 4 raises on
+  it already; Spark 3.5 without ANSI mode cast it silently (2^32 + 2 read
+  as 2).
+
 ### PySpark image runs as a non-root user
 
 - `pyspark/setup/Dockerfile` runs the API and the engine as uid 10001

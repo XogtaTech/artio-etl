@@ -19,6 +19,7 @@ from etl_engine.errors import (
 from etl_engine.models import BlockSpec
 from etl_engine.transforms.apply import (
     apply_block,
+    apply_transform,
     index_registry,
     referenced_columns,
     resolve_function,
@@ -288,3 +289,39 @@ def test_dropped_columns_may_still_feed_a_transform(spark, customers) -> None:
     ])
 
     assert apply_block(customers, spec, REGISTRY).columns == ["utc_ts"]
+
+
+# --- slice: INT arguments ---------------------------------------------------
+
+def slice_transform(start, length):
+    return block([{
+        "name": "tags", "type": "array<string>", "keep": True,
+        "transform": {
+            "fn": "slice",
+            "args": [{"kind": "literal", "value": start}, {"kind": "literal", "value": length}],
+        },
+    }]).columns[0].transform
+
+
+@pytest.mark.parametrize("start, length", [
+    (1, 2 ** 31), (1, 2 ** 32 + 2), (1, -(2 ** 31) - 1), (2 ** 31, 1),
+])
+def test_slice_refuses_an_argument_outside_int(start, length) -> None:
+    # Spark types start and length as INT; Spark 3.5 without ANSI would cast
+    # 2**32 + 2 to 2 silently. Refused before Spark sees it, as the Go engine
+    # refuses it (CAST_OVERFLOW).
+    with pytest.raises(RegistryValidationError) as failure:
+        apply_transform(object(), slice_transform(start, length), FUNCTIONS)
+    assert failure.value.errors[0].code is ErrorCode.TRANSFORM_ARGUMENT_VALUE
+
+
+def test_slice_takes_int_arguments_as_spark_does(spark) -> None:
+    tags = spark.createDataFrame([(["a", "b", "c"],)], "tags array<string>")
+    spec = block([{
+        "name": "tags", "type": "array<string>", "keep": True,
+        "transform": {
+            "fn": "slice",
+            "args": [{"kind": "literal", "value": 2}, {"kind": "literal", "value": 2 ** 31 - 1}],
+        },
+    }])
+    assert apply_block(tags, spec, REGISTRY).collect()[0].tags == ["b", "c"]

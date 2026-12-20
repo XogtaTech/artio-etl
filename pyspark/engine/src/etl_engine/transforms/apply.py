@@ -220,6 +220,27 @@ OWNER_POSITION = {"date_trunc": 1, "date_part": 1, "datepart": 1, "locate": 1, "
 
 SYNTAX_FORMS = frozenset({"cast", "try_cast", "sha256", "timestampadd", "timestampdiff"})
 
+#: Declared argument positions Spark types as INT. A literal outside the INT
+#: range is refused here, as the Go engine refuses it: Spark 4 raises on it,
+#: but Spark 3.5 without ANSI mode casts it silently, so slice(x, 1, 2**32 + 2)
+#: would take 2 elements there.
+INT_ARGUMENTS = {"slice": (0, 1)}
+INT_MIN, INT_MAX = -(2 ** 31), 2 ** 31 - 1
+
+
+def _check_int_arguments(name: str, arguments, path: str) -> None:
+    for position in INT_ARGUMENTS.get(name, ()):
+        if position >= len(arguments) or arguments[position].kind is not ArgumentKind.LITERAL:
+            continue
+        value = arguments[position].value
+        if isinstance(value, int) and not isinstance(value, bool) and not INT_MIN <= value <= INT_MAX:
+            raise RegistryValidationError([ValidationError(
+                ErrorCode.TRANSFORM_ARGUMENT_VALUE, path + pointer("args", position),
+                "Argument {} of {!r} is {}, outside the INT range Spark types it as.".format(
+                    position + 1, name, value),
+                {"function": name, "value": value},
+            )])
+
 
 def apply_transform(
     expression: Any,
@@ -232,6 +253,7 @@ def apply_transform(
     function = resolve_function(transform.function, functions, path + pointer("fn"))
     if transform.function in SYNTAX_FORMS:
         return _syntax_form(transform.function, expression, transform.arguments, path)
+    _check_int_arguments(transform.function, transform.arguments, path)
     arguments = [
         build_argument(argument, position, function, path)
         for position, argument in enumerate(transform.arguments)

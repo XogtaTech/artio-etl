@@ -174,26 +174,12 @@ func init() {
 		}
 		start, ok1 := k.args[0].asInt()
 		length, ok2 := k.args[1].asInt()
-		if !ok1 || !ok2 || length < 0 {
-			return nil, false, nil // the function answers null or reads the arguments its own way
+		if !ok1 || !ok2 || start < math.MinInt32 || start > math.MaxInt32 || length > math.MaxInt32 || sliceArgsValid(start, length) != nil {
+			return nil, false, nil // the function answers null or raises, reading the arguments its own way
 		}
 		return stringListKernel(k, 2, func(_, lo, hi int, l listIn, out *listOut) bool {
-			n := hi - lo
-			s := start
-			if s < 0 {
-				s += n + 1
-			}
-			if s < 1 {
-				s = 1
-			}
-			if s > n {
-				return true
-			}
-			end := s - 1 + length
-			if end > n {
-				end = n
-			}
-			for j := lo + s - 1; j < lo+end; j++ {
+			from, to := sliceBounds(start, length, hi-lo)
+			for j := lo + from; j < lo+to; j++ {
 				if l.elemNull(j) {
 					out.pushNull()
 				} else {
