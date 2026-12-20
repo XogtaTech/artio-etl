@@ -1,0 +1,310 @@
+// Package egress decides where revealed values may go.
+//
+// A column revealed under contract 1.12 is clear from the read on. Artio
+// keeps clear values on premises: a target may receive a revealed column only
+// when the environment states the destination is on premises. This is the
+// rule artio-run applies to a reverse contract (artio-ingest,
+// artio-run/internal/reverse/egress.go), applied here to every target of a
+// document artio-etl runs, so a document run directly is held to it too.
+//
+// Who may say a destination is on premises:
+//
+//   - The environment, in the destination's entry: a connections-file entry
+//     ("egress": "permitted") for a delivery, a catalogs-file entry for a lake
+//     table. A document cannot: it is written by the pipeline's author, who is
+//     the one asking for the values.
+//   - A local directory, a delivery on a "file" connection whose base
+//     (basePath, or a literal url) is an absolute path on the run host, is
+//     permitted unless stated otherwise: the run is already there.
+//   - Anything else is protected until its entry says permitted: a database,
+//     an SFTP host, a Kafka cluster, an object store (a cloud scheme such as
+//     s3:// or abfss:// is never taken for a local directory), and a lake
+//     table, whether in a catalog or landed under --warehouse. A landed table
+//     has no entry, so it never receives a revealed column; a file delivery
+//     to a local directory is how clear values reach a file.
+//   - protected stated anywhere wins: the run's --egress (or $ARTIO_EGRESS)
+//     can only tighten, and an entry saying protected overrides the local
+//     directory default.
+//
+// The check runs in validate and in run before the vault is asked for
+// anything and before a source is opened. It names every revealed column the
+// refused destination would receive; no value has been read to appear in it.
+package egress
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
+)
+
+// Env is the run's egress when --egress is not given. In reverse it can only
+// tighten. artio-run reads the same variable.
+const Env = "ARTIO_EGRESS"
+
+// The two policies.
+const (
+	Permitted = "permitted"
+	Protected = "protected"
+)
+
+// Error codes.
+const (
+	// CodeRefused is a revealed column bound for a protected destination.
+	CodeRefused = "EGRESS_REFUSED"
+	// CodeInvalid is an egress setting that is neither protected nor
+	// permitted.
+	CodeInvalid = "EGRESS_INVALID"
+)
+
+// Error is a refusal, with the document pointer of the destination.
+type Error struct {
+	Code    string
+	Pointer string
+	Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+// cloudSchemes are never a local directory. Anything else holding :// is
+// not one either.
+var cloudSchemes = []string{"s3://", "s3a://", "gs://", "abfs://", "abfss://", "wasb://", "wasbs://", "oss://", "https://", "http://"}
+
+// Decision is the policy one destination is held to and why.
+type Decision struct {
+	// Pointer is the target (or dead letter) in the document.
+	Pointer string `json:"pointer"`
+	// Destination describes where the rows go.
+	Destination string `json:"destination"`
+	Policy      string `json:"policy"`
+	Source      string `json:"source"`
+	// Columns are the revealed columns the destination would receive.
+	Columns []Column `json:"columns"`
+}
+
+// CheckRunEgress refuses a run egress that is neither protected nor
+// permitted (nor empty).
+func CheckRunEgress(runEgress string) error {
+	switch strings.TrimSpace(runEgress) {
+	case "", Protected, Permitted:
+		return nil
+	}
+	return &Error{Code: CodeInvalid, Message: fmt.Sprintf("--egress %q (protected|permitted)", runEgress)}
+}
+
+// ForConnection resolves a delivery's policy from its connections-file entry.
+// conns may be nil (no connections file), which no entry can then permit.
+func ForConnection(conns *contract.Connections, d *contract.Deliver, runEgress string) (policy, source string, err error) {
+	if err := CheckRunEgress(runEgress); err != nil {
+		return "", "", err
+	}
+	var conn contract.Connection
+	found := false
+	if conns != nil {
+		conn, found = conns.Connections[d.Connection]
+	}
+	if found {
+		switch conn.Egress {
+		case "", Protected, Permitted:
+		default:
+			return "", "", &Error{Code: CodeInvalid, Message: fmt.Sprintf("connections entry %q: egress %q (protected|permitted)", d.Connection, conn.Egress)}
+		}
+	}
+	switch {
+	case strings.TrimSpace(runEgress) == Protected:
+		return Protected, "the run's --egress", nil
+	case !found:
+		return Protected, fmt.Sprintf("the default, as connection %q is not in the connections file", d.Connection), nil
+	case conn.Egress == Protected:
+		return Protected, fmt.Sprintf("connections entry %q", d.Connection), nil
+	case conn.Egress == Permitted:
+		return Permitted, fmt.Sprintf("connections entry %q", d.Connection), nil
+	}
+	if conn.Driver == "file" {
+		base := conn.BasePath
+		if base == "" {
+			base = strings.TrimPrefix(conn.LiteralURL(), "file://")
+		}
+		if LocalDir(base) {
+			return Permitted, "the default, as the destination is a directory on the run host", nil
+		}
+		return Protected, fmt.Sprintf("the default, as %q is not a local directory", base), nil
+	}
+	return Protected, fmt.Sprintf("the default, as connections entry %q does not state it is on premises", d.Connection), nil
+}
+
+// ForCatalog resolves a lake table's policy from its catalogs-file entry.
+// A catalog is protected unless its entry says permitted: a warehouse on a
+// local path is not taken for on premises, because the lake is where
+// protected values live.
+func ForCatalog(cats sources.Catalogs, name, runEgress string) (policy, source string, err error) {
+	if err := CheckRunEgress(runEgress); err != nil {
+		return "", "", err
+	}
+	def, found := cats[name]
+	if found {
+		switch def.Egress {
+		case "", Protected, Permitted:
+		default:
+			return "", "", &Error{Code: CodeInvalid, Message: fmt.Sprintf("catalogs entry %q: egress %q (protected|permitted)", name, def.Egress)}
+		}
+	}
+	switch {
+	case strings.TrimSpace(runEgress) == Protected:
+		return Protected, "the run's --egress", nil
+	case strings.TrimSpace(name) == "":
+		return Protected, "the default, as the table names no catalog", nil
+	case !found:
+		return Protected, fmt.Sprintf("the default, as catalog %q is not in the catalogs file", name), nil
+	case def.Egress == Protected:
+		return Protected, fmt.Sprintf("catalogs entry %q", name), nil
+	case def.Egress == Permitted:
+		return Permitted, fmt.Sprintf("catalogs entry %q", name), nil
+	}
+	return Protected, fmt.Sprintf("the default, as catalogs entry %q does not state it is on premises", name), nil
+}
+
+// forWarehouse is a table landed under --warehouse. No entry describes the
+// warehouse, so nothing can state it is on premises.
+func forWarehouse(runEgress string) (policy, source string, err error) {
+	if err := CheckRunEgress(runEgress); err != nil {
+		return "", "", err
+	}
+	if strings.TrimSpace(runEgress) == Protected {
+		return Protected, "the run's --egress", nil
+	}
+	return Protected, "the default, as a landed table is written to the lake under --warehouse, which no entry states is on premises", nil
+}
+
+// LocalDir reports whether p is an absolute path on the run host, not a URL.
+func LocalDir(p string) bool {
+	if p == "" {
+		return false
+	}
+	for _, s := range cloudSchemes {
+		if strings.HasPrefix(strings.ToLower(p), s) {
+			return false
+		}
+	}
+	if strings.Contains(p, "://") {
+		return false
+	}
+	return filepath.IsAbs(p)
+}
+
+// Decide lists every destination of the document that would receive a
+// revealed column, with its policy. A document that reveals nothing has none.
+func Decide(doc *contract.Document, conns *contract.Connections, cats sources.Catalogs, runEgress string) ([]Decision, error) {
+	if !doc.HasReveal() {
+		return nil, nil
+	}
+	if err := CheckRunEgress(runEgress); err != nil {
+		return nil, err
+	}
+	revealed := Revealed(doc)
+	var out []Decision
+	add := func(ptr, dest string, cols []Column, decide func() (string, string, error)) error {
+		if len(cols) == 0 {
+			return nil
+		}
+		policy, source, err := decide()
+		if err != nil {
+			if e, ok := err.(*Error); ok && e.Pointer == "" {
+				e.Pointer = ptr
+			}
+			return err
+		}
+		out = append(out, Decision{Pointer: ptr, Destination: dest, Policy: policy, Source: source, Columns: cols})
+		return nil
+	}
+	deadLetter := func(ptr string, dl contractDeadLetter, cols []Column) error {
+		if dl.Format == "iceberg" || dl.Catalog != "" {
+			return add(ptr, fmt.Sprintf("dead letter table %s in catalog %s", dl.Table, dl.Catalog), cols,
+				func() (string, string, error) { return ForCatalog(cats, dl.Catalog, runEgress) })
+		}
+		return add(ptr, fmt.Sprintf("dead letter table %s under --warehouse", dl.Table), cols,
+			func() (string, string, error) { return forWarehouse(runEgress) })
+	}
+	for i, t := range doc.Pipeline.Targets {
+		ptr := fmt.Sprintf("/pipeline/targets/%d", i)
+		cols := revealed[t.Block].list()
+		switch {
+		case t.Deliver != nil:
+			d := t.Deliver
+			if err := add(ptr, describeDelivery(d), cols,
+				func() (string, string, error) { return ForConnection(conns, d, runEgress) }); err != nil {
+				return out, err
+			}
+		case t.Catalog != "" || t.Format == "iceberg":
+			if err := add(ptr, fmt.Sprintf("iceberg table %s in catalog %s", t.Table, t.Catalog), cols,
+				func() (string, string, error) { return ForCatalog(cats, t.Catalog, runEgress) }); err != nil {
+				return out, err
+			}
+		default:
+			if err := add(ptr, fmt.Sprintf("landed table %s under --warehouse", t.Table), cols,
+				func() (string, string, error) { return forWarehouse(runEgress) }); err != nil {
+				return out, err
+			}
+		}
+		if t.Quality != nil {
+			dl := contractDeadLetter{Format: t.Quality.DeadLetter.Format, Catalog: t.Quality.DeadLetter.Catalog, Table: t.Quality.DeadLetter.Table}
+			if err := deadLetter(ptr+"/quality/deadLetter", dl, cols); err != nil {
+				return out, err
+			}
+		}
+	}
+	for i, b := range doc.Pipeline.Blocks {
+		if b.Quality == nil {
+			continue
+		}
+		dl := contractDeadLetter{Format: b.Quality.DeadLetter.Format, Catalog: b.Quality.DeadLetter.Catalog, Table: b.Quality.DeadLetter.Table}
+		if err := deadLetter(fmt.Sprintf("/pipeline/blocks/%d/quality/deadLetter", i), dl, revealed[b.Name].list()); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+type contractDeadLetter struct{ Format, Catalog, Table string }
+
+// Check refuses a document that would send a revealed column to a protected
+// destination, naming the destination, why it is protected and every
+// revealed column it would receive. It runs before any source is opened and
+// before the vault is asked for anything.
+func Check(doc *contract.Document, conns *contract.Connections, cats sources.Catalogs, runEgress string) error {
+	decisions, err := Decide(doc, conns, cats, runEgress)
+	if err != nil {
+		return err
+	}
+	for _, d := range decisions {
+		if d.Policy == Permitted {
+			continue
+		}
+		return &Error{Code: CodeRefused, Pointer: d.Pointer, Message: Refusal(d)}
+	}
+	return nil
+}
+
+// Refusal is the message for a protected destination, in artio-run's words.
+func Refusal(d Decision) string {
+	names := make([]string, len(d.Columns))
+	for i, c := range d.Columns {
+		names[i] = c.String()
+	}
+	return fmt.Sprintf("egress in reverse: %s is protected (from %s); clear values go only to a destination on premises, and this one would receive %s",
+		d.Destination, d.Source, strings.Join(names, ", "))
+}
+
+func describeDelivery(d *contract.Deliver) string {
+	switch d.Kind {
+	case contract.DeliverDatabase:
+		return fmt.Sprintf("database table %s on connection %s", d.Table, d.Connection)
+	case contract.DeliverFile:
+		return fmt.Sprintf("file %s on connection %s", d.Path, d.Connection)
+	case contract.DeliverKafka:
+		return fmt.Sprintf("kafka topic %s on connection %s", d.Topic, d.Connection)
+	}
+	return d.Connection
+}

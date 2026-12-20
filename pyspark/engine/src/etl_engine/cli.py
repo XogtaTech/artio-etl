@@ -116,15 +116,47 @@ def _load_and_validate(arguments, out: TextIO, err: TextIO):
     return pipeline, report.warnings
 
 
+def _check_egress(arguments, pipeline, err: TextIO):
+    """Egress in reverse (etl_engine.egress): the decisions, or None when refused.
+
+    Read from the catalogs file as written; nothing is resolved and no session
+    exists yet, so a refusal comes before any vault is asked for anything.
+    """
+    from etl_engine import egress
+
+    if not egress.reveals(pipeline):
+        return []
+    path = getattr(arguments, "catalogs_file", None)
+    document = _read_json(Path(path), err) if path else None
+    try:
+        return egress.check(
+            pipeline, egress.catalog_entries(document), egress.run_egress(getattr(arguments, "egress", None))
+        )
+    except egress.EgressError as refused:
+        _report([refused.as_validation_error()], arguments.as_json, err, "egress")
+        return None
+
+
 def command_validate(arguments, out: TextIO, err: TextIO) -> int:
     result = _load_and_validate(arguments, out, err)
     if result is None:
         return EXIT_INVALID
     pipeline, _ = result
+    decisions = _check_egress(arguments, pipeline, err)
+    if decisions is None:
+        return EXIT_INVALID
     if arguments.as_json:
-        print(json.dumps({"valid": True, "pipeline": pipeline.name}, indent=2, sort_keys=True), file=out)
+        report = {"valid": True, "pipeline": pipeline.name}
+        if decisions:
+            report["egress"] = [
+                {"path": d.path, "destination": d.destination, "policy": d.policy, "source": d.source}
+                for d in decisions
+            ]
+        print(json.dumps(report, indent=2, sort_keys=True), file=out)
     else:
         print("{} is valid".format(pipeline.name), file=out)
+        for decision in decisions:
+            print("  egress: {}: {} ({})".format(decision.destination, decision.policy, decision.source), file=out)
     return EXIT_OK
 
 
@@ -496,6 +528,12 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
         _report(report.errors, arguments.as_json, err, "semantic errors")
         return EXIT_INVALID
 
+    # Before the session, and so before any vault is asked for anything: a
+    # revealed column bound for a table whose catalog is not stated on
+    # premises refuses the run.
+    if _check_egress(arguments, pipeline, err) is None:
+        return EXIT_INVALID
+
     resolved_connections = (
         parse_connections(_read_json(Path(arguments.connections_file), err))
         if arguments.connections_file else {}
@@ -851,6 +889,12 @@ def _print_run_id(manifest: Mapping[str, Any], as_json: bool, err: TextIO) -> No
         print("run {} failed".format(manifest["runId"]), file=err)
 
 
+EGRESS_HELP = (
+    "the run's egress policy, protected or permitted (default $ARTIO_EGRESS). It can only tighten: "
+    "protected refuses every revealed column whatever the catalog's entry states; permitted changes nothing"
+)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="etl-engine", description="Validate and plan pipelines")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -863,6 +907,11 @@ def build_parser() -> argparse.ArgumentParser:
     validate = commands.add_parser("validate", help="Structural, semantic and registry checks")
     common(validate)
     validate.add_argument("--parameters-file", help="runtime parameter values as a JSON object")
+    validate.add_argument(
+        "--catalogs-file",
+        help="catalog definitions; a revealed column goes only to a table whose catalog states egress permitted",
+    )
+    validate.add_argument("--egress", help=EGRESS_HELP)
 
     plan = commands.add_parser("plan", help="Validate, then print the execution plan")
     common(plan)
@@ -939,6 +988,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--parameters-file", help="runtime parameter values as a JSON object")
     run.add_argument("--connections-file", help="connection definitions; mount as a secret")
     run.add_argument("--catalogs-file", help="catalog definitions wired into the session")
+    run.add_argument("--egress", help=EGRESS_HELP)
     run.add_argument("--manifest-dir", help="directory to write run manifests to")
     run.add_argument("--artio-orchestra-context", help="non-secret Artio Orchestra execution context JSON")
     run.add_argument(

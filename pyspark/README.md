@@ -128,6 +128,17 @@ are the vault's; the design is
   reason, never a value.
   429, 502, 503, 504 and connection errors are retried, at most four attempts
   inside 90 seconds. A protected value is never written as though it were clear.
+- **Egress.** Every target on this engine is a lake table, and a table may
+  receive a revealed column, or any column computed from one, only when its
+  catalog's entry in the catalogs file says `"egress": "permitted"` (a quality
+  gate's dead letter is held to its own catalog). Anything else, an entry that
+  says nothing, a catalog the file does not hold, or no `--catalogs-file`, is
+  protected, and `validate` and `run` refuse the document with
+  `EGRESS_REFUSED` before a Spark session is built, so before any vault is
+  asked. `--egress protected` (or `ARTIO_EGRESS=protected`) holds every table
+  to protected; it can only tighten. The rule, the message and the shared case
+  list are the Go engine's ([docs/REVEAL.md](../docs/REVEAL.md#egress)).
+  `egress` is not passed to Spark as a catalog setting.
 - **Dry runs reveal nothing.** A dry run calls no vault; the column keeps its
   protected fixture value.
 - **On the JVM.** The reveal runs in the Artio reveal jar (`jvm/reveal`,
@@ -217,7 +228,10 @@ platform projects onto every node. No vault credential goes in the notebook.
 
 The functions are per session and are never in the transform registry: the
 generator refuses every `artio_` name, so a pipeline document cannot call a
-vault except through `reveal`.
+vault except through `reveal`, which the egress rule above covers. Where the
+result of Spark SQL a user runs in their own session is written is outside
+Artio's boundary, and Artio does not check it; the vault's grant and audit
+apply to every value the functions reveal.
 
 ## Key decisions
 

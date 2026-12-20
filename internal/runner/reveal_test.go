@@ -87,8 +87,10 @@ func revealLake(t *testing.T) sources.Catalogs {
 	return cats
 }
 
+// The document delivers to a local directory: clear values go to a file
+// delivery on the run host, never to a table landed in the lake (egress).
 const revealRunDoc = `{
-  "version": "1.12",
+  "version": "1.13",
   "pipeline": {
     "name": "reveal_cards",
     "blocks": [{
@@ -104,7 +106,8 @@ const revealRunDoc = `{
                     "column": "crm.customer.email", "subjectColumn": "customer_id", "subjectType": "customer"}}
       ]
     }]%JOINS%,
-    "targets": [{"block": "%TARGET%", "format": "csv", "table": "out", "load": {"mode": "overwrite"}}]
+    "targets": [{"block": "%TARGET%", "deliver": {"connection": "out", "kind": "file",
+                 "path": "out.csv", "format": "csv", "mode": "create"}}]
   }
 }`
 
@@ -164,22 +167,16 @@ func runReveal(t *testing.T, cats sources.Catalogs, joins, target string) ([]str
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	res, err := Run(doc, Options{Catalogs: cats, Warehouse: out, Format: "csv"})
+	conns := &contract.Connections{Connections: map[string]contract.Connection{
+		"out": {Driver: "file", BasePath: out},
+	}}
+	res, err := Run(doc, Options{Catalogs: cats, Connections: conns, Warehouse: t.TempDir(), Format: "csv"})
 	var rows []string
-	for _, w := range res.Targets {
-		for _, f := range w.Files {
-			if !filepath.IsAbs(f) {
-				f = filepath.Join(out, f)
-			}
-			fh, ferr := os.Open(f)
-			if ferr != nil {
-				t.Fatal(ferr)
-			}
-			recs, _ := csv.NewReader(fh).ReadAll()
-			fh.Close()
-			for _, r := range recs[1:] {
-				rows = append(rows, strings.Join(r, "|"))
-			}
+	if fh, ferr := os.Open(filepath.Join(out, "out.csv")); ferr == nil {
+		recs, _ := csv.NewReader(fh).ReadAll()
+		fh.Close()
+		for _, r := range recs[1:] {
+			rows = append(rows, strings.Join(r, "|"))
 		}
 	}
 	sort.Strings(rows)
@@ -322,5 +319,44 @@ func TestARevealWithoutAnIdentityIsRefusedBeforeReading(t *testing.T) {
 	}
 	if len(v.bodies) != 0 {
 		t.Fatal("the vault was called")
+	}
+}
+
+// Revealed values bound for the lake (a landed table, or a catalog no entry
+// states is on premises) refuse the run before the vault is asked or a
+// source opened; a connection the run's egress tightens does too.
+func TestARevealBoundForAProtectedDestinationIsRefusedBeforeTheVault(t *testing.T) {
+	cats := revealLake(t)
+	v := &revealVault{}
+	revealEnv(t, v)
+	for _, c := range []struct {
+		name, target, runEgress, why string
+	}{
+		{"landed", `"format": "csv", "table": "out", "load": {"mode": "overwrite"}`, "", "landed table out under --warehouse is protected"},
+		{"catalog", `"format": "iceberg", "catalog": "lake", "table": "gold.cards", "load": {"mode": "overwrite"}`, "",
+			`iceberg table gold.cards in catalog lake is protected (from the default, as catalogs entry "lake" does not state it is on premises)`},
+		{"tightened", `"deliver": {"connection": "out", "kind": "file", "path": "out.csv", "format": "csv", "mode": "create"}`, "protected",
+			"file out.csv on connection out is protected (from the run's --egress)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			text := strings.Replace(revealRunDoc, "%JOINS%", "", 1)
+			text = strings.Replace(text, `"deliver": {"connection": "out", "kind": "file",
+                 "path": "out.csv", "format": "csv", "mode": "create"}`, c.target, 1)
+			doc, err := contract.Parse([]byte(strings.Replace(text, "%TARGET%", "df_cards", 1)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			conns := &contract.Connections{Connections: map[string]contract.Connection{
+				"out": {Driver: "file", BasePath: t.TempDir()},
+			}}
+			res, err := Run(doc, Options{Catalogs: cats, Connections: conns, Warehouse: t.TempDir(), Format: "csv", Egress: c.runEgress})
+			if err == nil || res.Failure.Code != "EGRESS_REFUSED" || res.Failure.Pointer != "/pipeline/targets/0" || res.Failure.Retryable ||
+				!strings.Contains(err.Error(), c.why) || len(res.RowsRead) != 0 {
+				t.Fatalf("err %v %+v", err, res.Failure)
+			}
+		})
+	}
+	if len(v.bodies) != 0 {
+		t.Fatalf("the vault was asked %d times", len(v.bodies))
 	}
 }

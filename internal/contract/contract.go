@@ -887,10 +887,17 @@ type Connection struct {
 	// Egress is the environment's statement about where this connection
 	// leads: "permitted" says the destination is on-premises, inside the
 	// boundary clear values may reach; "protected" says only protected
-	// values may go there. artio-etl does not act on it. Artio Run reads it
-	// from the same file to decide whether a reverse pipeline may deliver
-	// clear values to the connection (docs/DELIVER.md).
+	// values may go there. A delivery that would receive a revealed column
+	// is refused unless its connection is permitted, here and in Artio Run,
+	// which reads the same file (internal/egress, docs/DELIVER.md).
 	Egress string `json:"egress,omitempty"`
+
+	// urlFromRef and urlLiteral keep the url as the file wrote it once
+	// Resolve has replaced it with a reference's value: whether a
+	// destination is on premises is read from what the file states, never
+	// from what a reference resolves to (LiteralURL).
+	urlFromRef bool
+	urlLiteral string
 
 	// URLPrevious and PropertiesPrevious hold the version before the last
 	// rotation of each resolved reference, when the backend still has one.
@@ -898,6 +905,15 @@ type Connection struct {
 	// these. Never read from a file and never written to one.
 	URLPrevious        string            `json:"-"`
 	PropertiesPrevious map[string]string `json:"-"`
+}
+
+// LiteralURL is the url the connections file states, before any urlRef was
+// resolved into it.
+func (c Connection) LiteralURL() string {
+	if c.urlFromRef {
+		return c.urlLiteral
+	}
+	return c.URL
 }
 
 // Previous returns the connection as it was before the last rotation of
@@ -931,6 +947,9 @@ func (c *Connections) Resolve(ctx context.Context, r *secrets.Resolver) error {
 			s, err := r.Resolve(ctx, conn.URLRef)
 			if err != nil {
 				return errAt("CONNECTION_SECRET", name, "%v", err)
+			}
+			if !conn.urlFromRef {
+				conn.urlFromRef, conn.urlLiteral = true, conn.URL
 			}
 			conn.URL = s.Value
 			conn.URLPrevious = s.Previous

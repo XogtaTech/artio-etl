@@ -146,6 +146,24 @@ func Boundaries() []Boundary {
 		},
 		{
 			Dimension: DimOperations,
+			Name:      "egress of revealed values",
+			Inside: "a revealed column, and every column computed from one (through a transform argument, a generator, a " +
+				"join, a USING key, an alias, a grouping key or an aggregate), reaches a target only where the environment " +
+				"states the destination is on premises: a delivery whose connections-file entry says egress permitted, a " +
+				"file delivery on a file connection whose base is an absolute path on the run host, or a lake table whose " +
+				"catalogs-file entry says egress permitted. The same rule as Artio Run's reverse contracts, on the same " +
+				"connections file. validate prints each such destination's policy and why",
+			Outside: "anything else is protected and refused (EGRESS_REFUSED) at validate and at run, before a reference is " +
+				"resolved, a vault is asked or a source is opened, naming the destination, why it is protected and every " +
+				"revealed column it would receive: a database, Kafka or SFTP connection, an object store or any url scheme, " +
+				"a relative directory, an entry missing from its file, a catalog table, a table landed under --warehouse, " +
+				"and a quality gate's dead letter. --egress protected (or ARTIO_EGRESS=protected) holds every destination " +
+				"to protected; it can only tighten. An egress that is neither protected nor permitted is EGRESS_INVALID. " +
+				"Raw Spark SQL calling artio_detokenize or artio_decrypt in a user's own session is outside Artio's boundary",
+			How: Refused,
+		},
+		{
+			Dimension: DimOperations,
 			Name:      "deliveries (a target's deliver, contract 1.13)",
 			Inside: "a block's rows delivered outside the lake, staged and committed once every target and quality gate has " +
 				"succeeded: into an existing table on postgres, sqlserver, oracle or db2 (db2 with -tags odbcsql), append or " +

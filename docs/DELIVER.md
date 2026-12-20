@@ -150,10 +150,47 @@ sent. The server is asked for the key types `known_hosts` holds for it.
 
 `egress` is the environment's statement about where a connection leads:
 `permitted` says the destination is on-premises, inside the boundary clear
-values may reach; `protected` says only protected values may go there.
-artio-etl reads and keeps the field and does not act on it. Artio Run reads it
-from the same file to decide whether a reverse pipeline may deliver clear
-values to the connection. A document cannot declare it.
+values may reach; `protected` says only protected values may go there. A
+document cannot declare it: it is written by the pipeline's author, who is the
+one asking for the values.
+
+artio-etl acts on it, with the rule Artio Run applies to a reverse contract,
+read from the same file. A target that would receive a revealed column (one
+the block reveals, or any column computed from one: see
+[REVEAL.md](REVEAL.md#egress)) is held to this policy:
+
+| Destination | Policy |
+|---|---|
+| a connection whose entry says `"egress": "permitted"` | permitted |
+| a `file` connection whose base (`basePath`, or a literal `file://` url) is an absolute path on the run host | permitted, unless its entry says `protected` |
+| a database, Kafka or SFTP connection whose entry says nothing | protected |
+| a `file` connection on an object store or any url scheme (`s3://`, `s3a://`, `gs://`, `abfs://`, `abfss://`, `wasb://`, `wasbs://`, `oss://`, `http(s)://`, anything with `://`), or a relative path | protected |
+| a connection the connections file does not hold (or no `--connections-file`) | protected |
+| any of the above, when the run's `--egress` (or `$ARTIO_EGRESS`) is `protected` | protected |
+
+A url given only by reference (`urlRef`) is never read as a base: whether a
+destination is on premises is what the file states, not what a reference
+resolves to. `--egress permitted` changes nothing; the run's egress can only
+tighten.
+
+A revealed column bound for a protected destination refuses the document
+with `EGRESS_REFUSED`, in `validate` (given `--connections-file` and
+`--catalogs-file`) and in `run`, before a reference is resolved, the vault is
+asked for anything or a source is opened. The message names the destination,
+why it is protected and every revealed column it would receive:
+
+```
+EGRESS_REFUSED: /pipeline/targets/0: egress in reverse: database table app.cards on connection db
+is protected (from the default, as connections entry "db" does not state it is on premises); clear
+values go only to a destination on premises, and this one would receive "card_number" (pci,
+revealed from vault-token)
+```
+
+`validate` prints the policy of every destination that receives a revealed
+column. An `egress` that is neither `protected` nor `permitted`, on an entry
+or `--egress`, is `EGRESS_INVALID`. A target that receives no revealed column
+is not checked. A Kafka delivery's transport is separate: it is recorded and
+warned about, never refused (above).
 
 ## Staging, then commit
 
@@ -270,6 +307,7 @@ delivery is a target whose `table` is `deliver:<connection>/<destination>`.
 | `DELIVERY_FAILED` | the destination could not be reached, or a write or commit failed there and did not take effect | yes, unless an earlier delivery of the run committed and is not a file that replaces |
 | `DELIVERY_COMMIT_UNKNOWN` | a commit's answer was lost and the destination could not confirm the outcome; the rows may be there | no: check the destination for the delivery id |
 | `REVEAL_REFUSED`, `REVEAL_FAILED` | a reveal failed; the deliveries were aborted | as in REVEAL.md |
+| `EGRESS_REFUSED`, `EGRESS_INVALID` | a revealed column was bound for a protected destination, or an egress setting is neither protected nor permitted; refused before anything was opened ([`egress`](#egress)) | no |
 
 Messages never carry a value: a driver's text can quote a rejected row, so
 only SQLSTATE (Postgres), the error number (SQL Server), and names the
@@ -304,6 +342,16 @@ artio-etl run --file chargebacks_out.pipeline.json \
   first uncommitted; a `create` over an existing file is refused before the
   vault is asked; a dry run writes nothing; a commit failing after another
   delivery committed is not retryable unless that one replaces.
+- `internal/egress/egress_test.go`: the egress case list shared with Artio
+  Run (`testdata/egress/conformance.json`), revealed columns followed through
+  transforms, generators, joins and groupings, lake tables and dead letters,
+  and a url given by reference never taken for a local base.
+- `cmd/artio-etl/egress_test.go`: `validate` and `run` refuse a revealed
+  column bound for an unstated database, Kafka, SFTP or `s3://` destination,
+  an unstated catalog, a landed table, an entry stated protected, and a
+  permitted one under `--egress protected` or `ARTIO_EGRESS=protected`, with
+  no request to the vault; they allow a stated-permitted connection or
+  catalog and a local directory, and `run` delivers clear values there.
 - `internal/deliver/deliver_live_test.go`, against servers named by
   environment variables (each test skips without its variable):
   `ARTIO_DELIVER_PG_URL`, `ARTIO_DELIVER_MSSQL_URL`, `ARTIO_DELIVER_ORACLE_URL`

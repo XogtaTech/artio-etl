@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Security
+
+- Egress of revealed values. artio-etl read a connection's `egress` and did
+  not act on it, so `artio-etl validate` and `run` used directly with a
+  document that reveals (contract 1.12) and delivers (1.13) or writes a lake
+  table were never held to the rule Artio Run applies to a reverse contract.
+  They now are, on both engines. A target may receive a revealed column, or
+  any column computed from one (followed through transforms, generators,
+  joins, USING keys, aliases, grouping keys and aggregates, erring towards
+  revealed), only when the environment states its destination is on
+  premises: a delivery whose connections entry says `"egress": "permitted"`,
+  a `file` delivery whose base is an absolute local path and whose entry does
+  not say `protected`, or a lake table (and a quality gate's dead letter)
+  whose catalogs entry says `"egress": "permitted"` (a new catalogs-file
+  field on both engines). Everything else is protected: database, Kafka and
+  SFTP connections, object stores and any url scheme, relative paths, entries
+  missing from their file, unstated catalogs and tables landed under
+  `--warehouse`. A revealed column bound for a protected destination is
+  refused with `EGRESS_REFUSED`, naming the destination, why and every
+  revealed column, at `validate` (which now takes `--connections-file` and
+  `--catalogs-file` and prints each destination's policy) and at `run`,
+  before a reference is resolved, the vault is asked or a source is opened.
+  `--egress protected` or `ARTIO_EGRESS=protected` tightens every
+  destination; nothing loosens one. An egress that is neither protected nor
+  permitted is `EGRESS_INVALID`. A url given only by `urlRef` is never read
+  as a local base. The rule's cases are `testdata/egress/conformance.json`,
+  run by both engines and by Artio Run. The Kafka transport is unchanged:
+  recorded and warned about, refused only when `tls` is malformed. Spark SQL
+  calling `artio_detokenize` or `artio_decrypt` in a user's own session is
+  outside Artio's boundary and is documented as such
+  (docs/REVEAL.md#egress, docs/DELIVER.md#egress, ADR 0004).
+
 ### `slice` takes INT arguments, as Spark does
 
 - Go engine: `slice(x, start, length)` read start and length as 64-bit

@@ -127,6 +127,14 @@ type CatalogDef struct {
 	// file carries the shape of its credentials and never a value. The same
 	// contract a connection's propertiesRef keeps.
 	PropertiesRef map[string]string `json:"propertiesRef,omitempty"`
+
+	// Egress is the environment's statement about where the catalog's
+	// tables live: "permitted" says on premises, where a table may hold
+	// revealed (clear) values; "protected", or nothing, says only protected
+	// values may be written to it. A document that would write a revealed
+	// column to a table of a catalog not stated permitted is refused before
+	// anything is read (internal/egress).
+	Egress string `json:"egress,omitempty"`
 }
 
 // CanWrite reports whether the entry declares itself writable.
@@ -165,6 +173,11 @@ func (d CatalogDef) Validate(name string) error {
 		return fmt.Errorf(
 			"UNSUPPORTED_CATALOG: catalog %q declares access %q; expected %q or %q",
 			name, d.Access, AccessRead, AccessReadWrite)
+	}
+	switch d.Egress {
+	case "", "protected", "permitted":
+	default:
+		return fmt.Errorf("UNSUPPORTED_CATALOG: catalog %q declares egress %q; expected protected or permitted", name, d.Egress)
 	}
 	return nil
 }
