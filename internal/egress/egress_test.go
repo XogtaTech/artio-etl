@@ -37,6 +37,9 @@ func loadConformance(t *testing.T) conformance {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// @ABS@ is an absolute directory on this host, written with forward
+	// slashes so it needs no JSON escaping (a drive path on Windows).
+	raw = []byte(strings.ReplaceAll(string(raw), "@ABS@", strings.TrimSuffix(filepath.ToSlash(t.TempDir()), "/")))
 	var c conformance
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)

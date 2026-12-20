@@ -1,5 +1,5 @@
 {
-  "about": "Egress in reverse: whether a destination may receive revealed (clear) values. One case list, run by artio-etl (internal/egress, Go) and by Artio Run (artio-ingest, artio-run/internal/reverse) for connections, and by the PySpark engine (etl_engine.egress) for catalogs. A copy lives in artio-ingest at artio-run/internal/reverse/testdata/egress-conformance.json and must stay identical. clear is allowed or refused; an egress setting that is neither protected nor permitted is refused.",
+  "about": "Egress in reverse: whether a destination may receive revealed (clear) values. One case list, run by artio-etl (internal/egress, Go) and by Artio Run (artio-ingest, artio-run/internal/reverse) for connections, and by the PySpark engine (etl_engine.egress) for catalogs. A copy lives in artio-ingest at artio-run/internal/reverse/testdata/egress-conformance.json and must stay identical. @ABS@ stands for an absolute directory on the test host (a drive path on Windows); clear is allowed or refused; an egress setting that is neither protected nor permitted is refused.",
   "connections": [
     {"name": "database, unstated", "kind": "database", "entry": {"driver": "postgres", "url": "postgres://db.example/app"}, "clear": "refused"},
     {"name": "database, stated permitted", "kind": "database", "entry": {"driver": "postgres", "url": "postgres://db.example/app", "egress": "permitted"}, "clear": "allowed"},
@@ -11,13 +11,13 @@
     {"name": "kafka, stated permitted", "kind": "kafka", "entry": {"driver": "kafka", "url": "broker.example:9092", "egress": "permitted"}, "clear": "allowed"},
     {"name": "kafka, permitted, run says protected", "kind": "kafka", "entry": {"driver": "kafka", "egress": "permitted"}, "runEgress": "protected", "clear": "refused"},
     {"name": "sftp, unstated", "kind": "file", "entry": {"driver": "sftp", "url": "sftp://files.example/drop"}, "clear": "refused"},
-    {"name": "sftp, absolute basePath, unstated", "kind": "file", "entry": {"driver": "sftp", "url": "sftp://files.example", "basePath": "/drop"}, "clear": "refused"},
+    {"name": "sftp, absolute basePath, unstated", "kind": "file", "entry": {"driver": "sftp", "url": "sftp://files.example", "basePath": "@ABS@/drop"}, "clear": "refused"},
     {"name": "sftp, stated permitted", "kind": "file", "entry": {"driver": "sftp", "url": "sftp://files.example/drop", "egress": "permitted"}, "clear": "allowed"},
-    {"name": "local directory", "kind": "file", "entry": {"driver": "file", "basePath": "/srv/out"}, "clear": "allowed"},
-    {"name": "local directory, run says permitted", "kind": "file", "entry": {"driver": "file", "basePath": "/srv/out"}, "runEgress": "permitted", "clear": "allowed"},
-    {"name": "local directory, stated protected", "kind": "file", "entry": {"driver": "file", "basePath": "/srv/out", "egress": "protected"}, "clear": "refused"},
-    {"name": "local directory, run says protected", "kind": "file", "entry": {"driver": "file", "basePath": "/srv/out"}, "runEgress": "protected", "clear": "refused"},
-    {"name": "local directory by file url", "kind": "file", "entry": {"driver": "file", "url": "file:///srv/out"}, "clear": "allowed"},
+    {"name": "local directory", "kind": "file", "entry": {"driver": "file", "basePath": "@ABS@/out"}, "clear": "allowed"},
+    {"name": "local directory, run says permitted", "kind": "file", "entry": {"driver": "file", "basePath": "@ABS@/out"}, "runEgress": "permitted", "clear": "allowed"},
+    {"name": "local directory, stated protected", "kind": "file", "entry": {"driver": "file", "basePath": "@ABS@/out", "egress": "protected"}, "clear": "refused"},
+    {"name": "local directory, run says protected", "kind": "file", "entry": {"driver": "file", "basePath": "@ABS@/out"}, "runEgress": "protected", "clear": "refused"},
+    {"name": "local directory by file url", "kind": "file", "entry": {"driver": "file", "url": "file://@ABS@/out"}, "clear": "allowed"},
     {"name": "relative directory, unstated", "kind": "file", "entry": {"driver": "file", "basePath": "out"}, "clear": "refused"},
     {"name": "relative directory, stated permitted", "kind": "file", "entry": {"driver": "file", "basePath": "out", "egress": "permitted"}, "clear": "allowed"},
     {"name": "file with no base", "kind": "file", "entry": {"driver": "file"}, "clear": "refused"},
@@ -36,7 +36,7 @@
     {"name": "s3 by url", "kind": "file", "entry": {"driver": "file", "url": "s3://bucket/out"}, "clear": "refused"},
     {"name": "s3, stated permitted", "kind": "file", "entry": {"driver": "file", "basePath": "s3://bucket/out", "egress": "permitted"}, "clear": "allowed"},
     {"name": "entry egress neither protected nor permitted", "kind": "database", "entry": {"driver": "postgres", "egress": "Permitted"}, "clear": "refused"},
-    {"name": "run egress neither protected nor permitted", "kind": "file", "entry": {"driver": "file", "basePath": "/srv/out"}, "runEgress": "open", "clear": "refused"}
+    {"name": "run egress neither protected nor permitted", "kind": "file", "entry": {"driver": "file", "basePath": "@ABS@/out"}, "runEgress": "open", "clear": "refused"}
   ],
   "catalogs": [
     {"name": "catalog, unstated", "entry": {"kind": "hadoop", "warehouse": "/srv/lake"}, "clear": "refused"},
