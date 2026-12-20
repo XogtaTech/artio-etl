@@ -88,25 +88,25 @@ func (a *momentAcc) accumulate(cols []frame.ColumnData, rows, gids []int32) {
 	switch {
 	case a.float && a.hi:
 		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
-				st[gids[j]].add(math.Float64frombits(uint64(fixed[i])), true) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- i is a non-negative int32 row index of this batch; uint(i)&63 only picks its bit in the null word
+				st[gids[j]].add(math.Float64frombits(uint64(fixed[i])), true) // #nosec G115 -- the float column stores IEEE-754 bits in int64; uint64 reinterprets the same 64 bits for Float64frombits
 			}
 		}
 	case a.float:
 		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
-				st[gids[j]].add(math.Float64frombits(uint64(fixed[i])), false) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- i is a non-negative int32 row index of this batch; uint(i)&63 only picks its bit in the null word
+				st[gids[j]].add(math.Float64frombits(uint64(fixed[i])), false) // #nosec G115 -- the float column stores IEEE-754 bits in int64; uint64 reinterprets the same 64 bits for Float64frombits
 			}
 		}
 	case a.hi:
 		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- i is a non-negative int32 row index of this batch; uint(i)&63 only picks its bit in the null word
 				st[gids[j]].add(float64(fixed[i]), true)
 			}
 		}
 	default:
 		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- i is a non-negative int32 row index of this batch; uint(i)&63 only picks its bit in the null word
 				st[gids[j]].add(float64(fixed[i]), false)
 			}
 		}
@@ -145,15 +145,15 @@ func (a *covAcc) accumulate(cols []frame.ColumnData, rows, gids []int32) {
 	x, y := cols[a.sx], cols[a.sy]
 	st := a.st
 	for j, i := range rows {
-		if x.Nulls[i>>6]&(1<<(uint(i)&63)) != 0 || y.Nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		if x.Nulls[i>>6]&(1<<(uint(i)&63)) != 0 || y.Nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- i is a non-negative int32 row index of this batch; uint(i)&63 only picks its bit in the null word
 			continue
 		}
 		xv, yv := float64(x.Fixed[i]), float64(y.Fixed[i])
 		if a.fx {
-			xv = math.Float64frombits(uint64(x.Fixed[i])) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+			xv = math.Float64frombits(uint64(x.Fixed[i])) // #nosec G115 -- the float column stores IEEE-754 bits in int64; uint64 reinterprets the same 64 bits for Float64frombits
 		}
 		if a.fy {
-			yv = math.Float64frombits(uint64(y.Fixed[i])) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+			yv = math.Float64frombits(uint64(y.Fixed[i])) // #nosec G115 -- the float column stores IEEE-754 bits in int64; uint64 reinterprets the same 64 bits for Float64frombits
 		}
 		st[gids[j]].add(xv, yv)
 	}
@@ -193,7 +193,7 @@ func (a *boolAcc) accumulate(cols []frame.ColumnData, rows, gids []int32) {
 	col := cols[a.slot]
 	nulls, fixed, seen := col.Nulls, col.Fixed, a.seen
 	for j, i := range rows {
-		if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- i is a non-negative int32 row index of this batch; uint(i)&63 only picks its bit in the null word
 			if fixed[i] != 0 {
 				seen[gids[j]] |= 1
 			} else {
@@ -263,7 +263,7 @@ func (a *extremeAcc) accumulate(cols []frame.ColumnData, rows, gids []int32) {
 	if a.text_ {
 		text := col.Text
 		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- i is a non-negative int32 row index of this batch; uint(i)&63 only picks its bit in the null word
 				continue
 			}
 			g, v := gids[j], text[i]
@@ -282,7 +282,7 @@ func (a *extremeAcc) accumulate(cols []frame.ColumnData, rows, gids []int32) {
 	}
 	fixed := col.Fixed
 	for j, i := range rows {
-		if nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		if nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- i is a non-negative int32 row index of this batch; uint(i)&63 only picks its bit in the null word
 			continue
 		}
 		g, v := gids[j], fixed[i]
@@ -335,7 +335,7 @@ func (a *firstAcc) accumulate(cols []frame.ColumnData, rows, gids []int32) {
 	col := cols[a.slot]
 	for j, i := range rows {
 		g := gids[j]
-		null := col.Nulls[i>>6]&(1<<(uint(i)&63)) != 0 // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		null := col.Nulls[i>>6]&(1<<(uint(i)&63)) != 0 // #nosec G115 -- i is a non-negative int32 row index of this batch; uint(i)&63 only picks its bit in the null word
 		if null && a.ignoreNulls {
 			continue
 		}
@@ -416,13 +416,13 @@ func cmpFloat(x, y float64) int {
 func (a *byAcc) accumulate(cols []frame.ColumnData, rows, gids []int32) {
 	vc, oc := cols[a.val], cols[a.ord]
 	for j, i := range rows {
-		if oc.Nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		if oc.Nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- i is a non-negative int32 row index of this batch; uint(i)&63 only picks its bit in the null word
 			continue // a NULL ordering value is ignored
 		}
 		s := &a.st[gids[j]]
 		var c int
 		if a.float {
-			o := math.Float64frombits(uint64(oc.Fixed[i])) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+			o := math.Float64frombits(uint64(oc.Fixed[i])) // #nosec G115 -- the float column stores IEEE-754 bits in int64; uint64 reinterprets the same 64 bits for Float64frombits
 			if s.have {
 				c = cmpFloat(o, s.ordF)
 			}
@@ -448,7 +448,7 @@ func (a *byAcc) accumulate(cols []frame.ColumnData, rows, gids []int32) {
 			}
 		}
 		s.have = true
-		s.valNull = vc.Nulls[i>>6]&(1<<(uint(i)&63)) != 0 // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		s.valNull = vc.Nulls[i>>6]&(1<<(uint(i)&63)) != 0 // #nosec G115 -- i is a non-negative int32 row index of this batch; uint(i)&63 only picks its bit in the null word
 		if !s.valNull {
 			if a.text_ {
 				s.valS = vc.Text[i]
@@ -518,14 +518,14 @@ func (a *gatherAcc) accumulate(cols []frame.ColumnData, rows, gids []int32) {
 	nulls := col.Nulls
 	if a.text_ {
 		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- i is a non-negative int32 row index of this batch; uint(i)&63 only picks its bit in the null word
 				a.buf.addText(gids[j], col.Text[i])
 			}
 		}
 		return
 	}
 	for j, i := range rows {
-		if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- i is a non-negative int32 row index of this batch; uint(i)&63 only picks its bit in the null word
 			a.buf.addFixed(gids[j], col.Fixed[i])
 		}
 	}
@@ -652,7 +652,7 @@ func (s *fixedSet) begin(n int) {
 		s.stamp = make([]uint32, c)
 		s.epoch = 0
 	}
-	s.mask = uint64(c - 1) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	s.mask = uint64(c - 1) // #nosec G115 -- c is a power of two >= 16, so c-1 is positive
 	s.epoch++
 	if s.epoch == 0 {
 		clear(s.stamp)
@@ -693,7 +693,7 @@ func (s *textSet) begin(n int) {
 		s.stamp = make([]uint32, c)
 		s.epoch = 0
 	}
-	s.mask = uint64(c - 1) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	s.mask = uint64(c - 1) // #nosec G115 -- c is a power of two >= 16, so c-1 is positive
 	s.epoch++
 	if s.epoch == 0 {
 		clear(s.stamp)
@@ -833,7 +833,7 @@ func (d *sumDistinct) group(g int, r run) {
 	if d.float {
 		var s binned
 		for _, x := range d.buf {
-			s.add(math.Float64frombits(uint64(x))) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+			s.add(math.Float64frombits(uint64(x))) // #nosec G115 -- the float column stores IEEE-754 bits in int64; uint64 reinterprets the same 64 bits for Float64frombits
 		}
 		d.sumF[g] = s.float()
 		return
@@ -917,7 +917,7 @@ func (s *sortShare) get(g int, r run) []float64 {
 	s.g = g
 	v := s.vals[:0]
 	for _, x := range r.f {
-		v = append(v, math.Float64frombits(uint64(x))) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+		v = append(v, math.Float64frombits(uint64(x))) // #nosec G115 -- the float column stores IEEE-754 bits in int64; uint64 reinterprets the same 64 bits for Float64frombits
 	}
 	s.vals = v
 	slices.Sort(v)
@@ -949,7 +949,7 @@ func (d *sketch) group(g int, r run) {
 	if d.median {
 		v := d.vals[:0]
 		for _, x := range r.f {
-			v = append(v, math.Float64frombits(uint64(x))) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+			v = append(v, math.Float64frombits(uint64(x))) // #nosec G115 -- the float column stores IEEE-754 bits in int64; uint64 reinterprets the same 64 bits for Float64frombits
 		}
 		d.vals = v
 		slices.Sort(v)
@@ -979,7 +979,7 @@ func (d *sketch) group(g int, r run) {
 		if d.int_ {
 			vals = append(vals, float64(x))
 		} else {
-			vals = append(vals, math.Float64frombits(uint64(x))) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+			vals = append(vals, math.Float64frombits(uint64(x))) // #nosec G115 -- the float column stores IEEE-754 bits in int64; uint64 reinterprets the same 64 bits for Float64frombits
 		}
 	}
 	d.vals = vals
@@ -1033,7 +1033,7 @@ func (d *collector) group(g int, r run) {
 	if d.text_ {
 		n = len(d.ct)
 	}
-	d.off = append(d.off, int32(n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	d.off = append(d.off, int32(n)) // #nosec G115 -- n counts the values collected, at most one per input row, and input rows are capped at MaxInt32 (vectorisable, FeedPrepared)
 }
 
 func (d *collector) list(g int, out *frame.Column) {

@@ -36,6 +36,51 @@
 - A filter `CAST(... AS DECIMAL(p,s))` whose precision or scale does not fit
   in 32 bits, or whose scale is negative, is refused as `UNSUPPORTED_FILTER`.
   `DECIMAL(4294967306,0)` used to wrap to `DECIMAL(10,0)` and run.
+- The same range check now covers every other place a DECIMAL's precision and
+  scale come from pipeline text in the Go engine: `cast` / `try_cast`,
+  `decimal(x, p, s)` and the `from_csv` schema string. Each
+  refuses precision outside 1..38, a negative scale or a scale above the
+  precision with `INVALID_TYPE` naming the bad parameter.
+  `DECIMAL(4294967306,2)` was read as `DECIMAL(10,2)`, and
+  `DECIMAL(10,4294967295)` wrapped to a scale of -1 and crashed the run with a
+  panic.
+- The PySpark engine checks the parameters of a file source column type and of
+  a `cast` / `try_cast` target before Spark sees them: DECIMAL precision 1..38
+  and scale 0..precision, CHAR/VARCHAR one length that fits an INT, and no
+  parameters on any other type. The error names the contract field.
+- Integer arguments that Spark types as INT are range-checked before they are
+  narrowed. A scale outside the INT range for `round`, `bround`, `floor`,
+  `ceil` and `format_number` is now refused as `DATATYPE_MISMATCH`. Before, it
+  wrapped: `round(123.45, 4294967297)` rounded to one place. `bit_get` /
+  `getbit` refuse a position outside 0..63 (`INVALID_PARAMETER_VALUE`), where
+  they used to answer 0. A rounding scale near the INT limit no longer hangs
+  computing a huge power of ten.
+- `unix_date` and `hash` of a date are right for every date from 0001 to 9999.
+  They used to measure days through `time.Duration`, which saturates about 292
+  years from 1970: `unix_date(DATE'9999-12-31')` was 106751 and not 2932896.
+- The engine's own counters and positions are checked where they are narrowed:
+  - a join side of more than 2^31-1 rows fails with `JOIN_FAILED`;
+  - a list or map column past 2^31-1 child values stops with a named limit,
+    where the offsets used to wrap;
+  - an Iceberg fast-scan batch above 2^31-1 rows is refused;
+  - a streaming aggregation refuses more workers than its 16-bit shard numbers
+    can address.
+- A group-by over two or more integer keys kept apart groups whose key spanned
+  the whole int64 range. Before, the composite key's span wrapped, so
+  `MaxInt64` coded as the null key and the groups merged.
+- Columns and positions a reader takes from a source are checked where they
+  used to wrap:
+  - an Iceberg or Parquet decimal with a negative scale, or a scale above its
+    precision, is refused with `READ_FAILED` and no longer panics;
+  - an EBCDIC fixed decimal wider than its declared precision is read in full,
+    not cut to its low 64 bits;
+  - a MySQL table-map primary-key index out of range is skipped and no longer
+    panics;
+  - a Postgres LSN sequence or distance stops at MaxInt64 instead of turning
+    negative;
+  - an Oracle SCN offset past 2^63-1 is refused;
+  - a MongoDB start position outside the 32-bit cluster-time range is refused
+    as a bad offset.
 - Static-analysis findings that are not defects (gosec, Semgrep, Bandit,
   Checkov, hadolint, ShellCheck, gitleaks) carry an inline suppression
   stating why, one per finding; ShellCheck warnings in the scripts are fixed

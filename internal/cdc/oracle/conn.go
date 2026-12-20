@@ -588,7 +588,7 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 			return nil, nil, failure("reading the current SCN", err)
 		}
 		scn, floor = h.scn, h.floor
-		rows, err = dc.QueryContext(ctx, query, int64(scn)) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
+		rows, err = dc.QueryContext(ctx, query, int64(scn)) // #nosec G115 -- scn is CURRENT_SCN read from V$DATABASE: an SCN Oracle reports stays under its reasonable-SCN limit (at most 96K a second since 1988, about 2^47), and ParseSCN refuses a resumed one at 2^63 or more
 		if err == nil {
 			break
 		}
@@ -1087,7 +1087,7 @@ func (c *conn) mineRange(ctx context.Context, mc *sql.Conn, from, next, end uint
 	// their partitions' numbers, which the name still finds).
 	rows, err := mc.QueryContext(ctx, `SELECT COMMIT_SCN, XID, OPERATION_CODE, CSF, COMMIT_TIMESTAMP, SQL_REDO, START_SCN FROM V$LOGMNR_CONTENTS
 		WHERE ((SEG_OWNER = :1 AND TABLE_NAME = :2) OR DATA_OBJ# = :3) AND SRC_CON_ID = :4 AND OPERATION_CODE IN (1, 2, 3, 5) AND COMMIT_SCN > :5 AND COMMIT_SCN <= :6`,
-		c.owner, c.table, objID, conID, int64(delivered), int64(end)) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
+		c.owner, c.table, objID, conID, int64(delivered), int64(end)) // #nosec G115 -- delivered and end are SCNs read from Oracle or a resumed offset: an SCN Oracle reports stays under its reasonable-SCN limit (at most 96K a second since 1988, about 2^47), and ParseSCN refuses a resumed one at 2^63 or more
 	if err != nil {
 		return 0, c.minerError("reading V$LOGMNR_CONTENTS", err, from)
 	}
@@ -1133,13 +1133,13 @@ func (c *conn) mineRange(ctx context.Context, mc *sql.Conn, from, next, end uint
 		// that began before from (see cycle). The group it belongs to has
 		// not been emitted yet, so nothing of it is handed over.
 		if op != 5 && (!began.Valid || began.Int64 <= 0 || uint64(began.Int64) < from) {
-			return count, &partialError{xid: fmt.Sprintf("%x", xid), commit: uint64(commit.Int64)} // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
+			return count, &partialError{xid: fmt.Sprintf("%x", xid), commit: uint64(commit.Int64)} // #nosec G115 -- commit is COMMIT_SCN scanned into an int64 and filtered COMMIT_SCN > delivered >= 0, so it is positive
 		}
 		var when time.Time
 		if ct.Valid {
 			when = ct.Time
 		}
-		if err := feed.add(minerRow{Commit: uint64(commit.Int64), XID: xid, Op: op, CSF: csf == 1, Time: when, Redo: redo.String}); err != nil { // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
+		if err := feed.add(minerRow{Commit: uint64(commit.Int64), XID: xid, Op: op, CSF: csf == 1, Time: when, Redo: redo.String}); err != nil { // #nosec G115 -- commit is COMMIT_SCN scanned into an int64 and filtered COMMIT_SCN > delivered >= 0, so it is positive
 			return count, err
 		}
 	}
@@ -1311,5 +1311,5 @@ func (c *conn) emit(ctx context.Context, g *group, floor uint64, batcher *cdc.Ba
 func txID(g *group) uint32 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(g.xid))
-	return h.Sum32() ^ uint32(g.commit) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
+	return h.Sum32() ^ uint32(g.commit) // #nosec G115 -- the commit SCN's low 32 bits are mixed into a 32-bit FNV hash on purpose; the id is informational, the full SCN is the transaction's End offset
 }

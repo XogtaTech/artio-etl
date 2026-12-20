@@ -75,9 +75,11 @@ func OpenFiles(ctx context.Context, tbl *icetable.Table, plan iceberg.BooleanExp
 }
 
 func finishRows(ctx context.Context, fast *fastScan) (*TableRows, bool, error) {
-	fields := fieldsFromArrowSchema(fast.want)
+	fields, err := fieldsFromArrowSchema(fast.want)
+	if err != nil {
+		return nil, false, err
+	}
 	fast.fields = fields
-	var err error
 	if fast.index, err = filterIndex(fields, nil, fast.exprs); err != nil {
 		return nil, false, err
 	}

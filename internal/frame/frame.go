@@ -499,11 +499,11 @@ func (v Value) MapKey(i int) Value {
 		return Value{}
 	}
 	c := v.nv.c
-	start := c.offsets[v.nv.row]
-	if start+int32(i) >= c.offsets[v.nv.row+1] { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	start := int(c.offsets[v.nv.row])
+	if i < 0 || i >= int(c.offsets[v.nv.row+1])-start {
 		return Value{}
 	}
-	return c.children[0].At(int(start) + i)
+	return c.children[0].At(start + i)
 }
 
 // MapValue reads one value of a map cell by entry position.
@@ -512,11 +512,11 @@ func (v Value) MapValue(i int) Value {
 		return Value{}
 	}
 	c := v.nv.c
-	start := c.offsets[v.nv.row]
-	if start+int32(i) >= c.offsets[v.nv.row+1] { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	start := int(c.offsets[v.nv.row])
+	if i < 0 || i >= int(c.offsets[v.nv.row+1])-start {
 		return Value{}
 	}
-	return c.children[1].At(int(start) + i)
+	return c.children[1].At(start + i)
 }
 
 // compareKey is equality for dictionary lookups: same kind, same value,

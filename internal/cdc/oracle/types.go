@@ -145,13 +145,13 @@ func numberKind(p, s int) (frame.Kind, int32, int32) {
 		case p-s > decimal.MaxPrecision:
 			return frame.KindString, 0, 0
 		case p-s > decimal.NarrowPrecision:
-			return frame.KindDecimal, int32(p - s), 0 // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
+			return frame.KindDecimal, int32(p - s), 0 // #nosec G115 -- p-s is at most decimal.MaxPrecision (38), checked by the case above
 		}
 		return frame.KindInt, 0, 0
 	case s > p:
 		return frame.KindString, 0, 0
 	}
-	return frame.KindDecimal, int32(p), int32(s) // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
+	return frame.KindDecimal, int32(p), int32(s) // #nosec G115 -- 1 <= p <= decimal.MaxPrecision (38) and 0 < s <= p, checked by the cases above
 }
 
 // key is the type for change detection: what the column is as the engine

@@ -526,7 +526,7 @@ func gatherColumn(idx []int32, owner *frame.Column, ot *tcol, wa winArgs, in *fr
 					}
 				}
 			case j == idxDefault && wa.dflt == dfltColumn:
-				if dt.isNull(int32(r)) { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+				if dt.isNull(int32(r)) { // #nosec G115 -- r is a row of the block being answered, capped at MaxInt32 rows by resolveWindowCalls
 					null = true
 				} else if isText {
 					text[r] = dt.text[r]

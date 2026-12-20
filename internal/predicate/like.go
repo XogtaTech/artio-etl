@@ -397,7 +397,7 @@ func (m *likeMatcher) segFind(i int, seg []likeUnit, s string, pos int, byteMode
 				if seg[0].r >= utf8.RuneSelf {
 					return -1 // the value is ASCII
 				}
-				j := strings.IndexByte(s[p:len(s)-len(seg)+1], byte(seg[0].r)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+				j := strings.IndexByte(s[p:len(s)-len(seg)+1], byte(seg[0].r)) // #nosec G115 -- seg[0].r < utf8.RuneSelf (0x80) is checked two lines above
 				if j < 0 {
 					return -1
 				}

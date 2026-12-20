@@ -89,7 +89,7 @@ func fieldFor(table string, c column, declared string) (frame.Field, error) {
 		return frame.Field{Name: c.Name, Kind: frame.KindFloat}, nil
 	case has("NUMERIC", "DECIMAL", "NUMBER", "MONEY"):
 		if c.HasSize && c.Precision >= 1 && c.Precision <= int64(decimal.MaxPrecision) && c.Scale >= 0 && c.Scale <= c.Precision {
-			return frame.DecimalField(c.Name, int32(c.Precision), int32(c.Scale)), nil // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
+			return frame.DecimalField(c.Name, int32(c.Precision), int32(c.Scale)), nil // #nosec G115 -- precision is in 1..decimal.MaxPrecision (38) and scale in 0..precision, checked on the line above
 		}
 		return frame.Field{Name: c.Name, Kind: frame.KindString}, nil // text keeps every digit
 	case has("INT", "SERIAL") && !has("INTERVAL"):

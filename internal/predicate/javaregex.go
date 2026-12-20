@@ -615,7 +615,7 @@ func (j *jx) hexEscape(kind rune) (rune, error) {
 	if v >= 0xd800 && v <= 0xdfff {
 		return 0, j.unsupported("a surrogate code unit escape (this engine's strings are UTF-8)")
 	}
-	return rune(v), nil // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	return rune(v), nil // #nosec G115 -- v <= 0x10FFFF is checked above
 }
 
 func allHexRunes(rs []rune) bool {

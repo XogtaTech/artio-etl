@@ -48,9 +48,9 @@ docker cp "$JARS/iceberg-spark-runtime-3.5_2.12-$ICEBERG.jar" "$P-spark2:/opt/sp
 wait_for "the Cloudera metastore" 300 docker exec "$P-cdphms" bash -c 'exec 3<>/dev/tcp/127.0.0.1/9083'
 
 # Read by pipeline(), which run.sh defines: it runs against these containers.
-# shellcheck disable=SC2034
+# shellcheck disable=SC2034 # read by pipeline(), defined in run.sh
 SPARK=$P-spark2
-# shellcheck disable=SC2034
+# shellcheck disable=SC2034 # read by pipeline(), defined in run.sh
 HMS=$P-cdphms
 pipeline
 

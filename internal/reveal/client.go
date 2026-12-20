@@ -173,7 +173,7 @@ func ConfigFromEnv() (Config, error) {
 	if ca != "" || cert != "" || key != "" {
 		t := &tls.Config{MinVersion: tlsmin.Version()}
 		if ca != "" {
-			pem, err := os.ReadFile(ca) // #nosec G304 G703 -- the path comes from the operator's flags, environment or configuration; the path comes from the operator's flags or environment; the run id is generated internally
+			pem, err := os.ReadFile(ca) // #nosec G304 G703 -- the CA bundle path from ARTIO_REVEAL_CA_FILE, set by the operator; only read
 			if err != nil {
 				return c, fmt.Errorf("%s: %w", EnvCAFile, err)
 			}

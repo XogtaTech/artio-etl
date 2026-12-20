@@ -86,7 +86,7 @@ func fieldFor(table, name string, t colType, declared string) (frame.Field, erro
 		return frame.Field{Name: name, Kind: frame.KindFloat}, nil
 	case "decimal":
 		if t.Precision >= 1 && t.Precision <= decimal.MaxPrecision && t.Scale >= 0 && t.Scale <= t.Precision {
-			return frame.DecimalField(name, int32(t.Precision), int32(t.Scale)), nil // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
+			return frame.DecimalField(name, int32(t.Precision), int32(t.Scale)), nil // #nosec G115 -- precision is in 1..decimal.MaxPrecision (38) and scale in 0..precision, checked on the line above
 		}
 		return frame.Field{Name: name, Kind: frame.KindString}, nil // text keeps every digit
 	case "date":

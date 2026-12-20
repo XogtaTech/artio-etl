@@ -95,7 +95,7 @@ func (l LSN) Sequence() int64 {
 		}
 		return v
 	}
-	return int64(sat(vlf, 26)<<37 | sat(blk, 26)<<11 | sat(slot, 11)) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
+	return int64(sat(vlf, 26)<<37 | sat(blk, 26)<<11 | sat(slot, 11)) // #nosec G115 -- the three parts saturate at 26, 26 and 11 bits, 63 bits in all, so the packed value is below 2^63
 }
 
 // Increment is sys.fn_cdc_increment_lsn: the next LSN.

@@ -176,7 +176,7 @@ func isNull(nulls []uint64, i int) bool {
 }
 
 func mix(k int64) uint64 {
-	x := uint64(k) + 0x9e3779b97f4a7c15 // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	x := uint64(k) + 0x9e3779b97f4a7c15 // #nosec G115 -- mix scrambles the key's bits; reading int64 as uint64 is intended
 	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
 	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
 	return x ^ (x >> 31)
@@ -201,7 +201,7 @@ func (t *groupTable) resize(capacity int) {
 	old, oldIDs := t.keys, t.ids
 	t.keys = make([]int64, capacity)
 	t.ids = make([]int32, capacity)
-	t.shift = uint(64 - bits.Len64(uint64(capacity-1))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	t.shift = uint(64 - bits.Len64(uint64(capacity-1))) // #nosec G115 -- capacity is a positive power of two (1024, doubled on growth), so capacity-1 >= 0
 	for s, id := range oldIDs {
 		if id != 0 {
 			t.place(old[s], id)
@@ -210,7 +210,7 @@ func (t *groupTable) resize(capacity int) {
 }
 
 func (t *groupTable) place(k int64, id int32) {
-	mask := uint64(len(t.keys) - 1) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+	mask := uint64(len(t.keys) - 1) // #nosec G115 -- len(t.keys) is a positive power of two (resize), so len-1 >= 0
 	s := (mix(k) * 0x9e3779b97f4a7c15) >> t.shift
 	for t.ids[s] != 0 {
 		s = (s + 1) & mask
@@ -221,7 +221,7 @@ func (t *groupTable) place(k int64, id int32) {
 // id returns k's group id, creating the group with the next id when k is new;
 // created reports which.
 func (t *groupTable) id(k int64, next int32) (int32, bool) {
-	mask := uint64(len(t.keys) - 1) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+	mask := uint64(len(t.keys) - 1) // #nosec G115 -- len(t.keys) is a positive power of two (resize), so len-1 >= 0
 	s := (mix(k) * 0x9e3779b97f4a7c15) >> t.shift
 	for {
 		id := t.ids[s]
@@ -309,12 +309,12 @@ func (pt *partition) reserve(n int) {
 func (pt *partition) add(k int64, null bool, row int32) int32 {
 	if null {
 		if pt.table.null == 0 {
-			pt.table.null = int32(len(pt.keys)) + 1 // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+			pt.table.null = int32(len(pt.keys)) + 1 // #nosec G115 -- a partition holds at most one group per row, and rows are capped at MaxInt32 (vectorisable, FeedPrepared)
 			pt.newGroup(k, true, row)
 		}
 		return pt.table.null - 1
 	}
-	g, created := pt.table.id(k, int32(len(pt.keys))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+	g, created := pt.table.id(k, int32(len(pt.keys))) // #nosec G115 -- a partition holds at most one group per row, and rows are capped at MaxInt32 (vectorisable, FeedPrepared)
 	if created {
 		pt.newGroup(k, false, row)
 	}
@@ -365,7 +365,7 @@ func (pt *partition) resolveRange(key frame.ColumnData, cols []frame.ColumnData,
 	for lo < hi {
 		m := min(vectorRows, hi-lo)
 		for j := 0; j < m; j++ {
-			rows[j] = int32(lo + j) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			rows[j] = int32(lo + j) // #nosec G115 -- lo+j < hi <= n, and vectorisable refuses frames over MaxInt32 rows
 		}
 		pt.vector(key, cols, rows[:m], gids[:m])
 		lo += m
@@ -385,7 +385,7 @@ func (pt *partition) vector(key frame.ColumnData, cols []frame.ColumnData, rows,
 		return pt.base + i
 	}
 	for j, i := range rows {
-		if nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		if nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- i is a non-negative int32 row index of this batch; uint(i)&63 only picks its bit in the null word
 			gids[j] = pt.add(0, true, row(i))
 			continue
 		}
@@ -400,7 +400,7 @@ func (pt *partition) vector(key frame.ColumnData, cols []frame.ColumnData, rows,
 	if pt.sink != nil {
 		if pt.sinkKeys {
 			for j, g := range gids {
-				pt.sink[pt.sinkAt+j] = int32(pt.keys[g]) // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
+				pt.sink[pt.sinkAt+j] = int32(pt.keys[g]) // #nosec G115 -- a horizontal partition's key is a shared-dictionary code (an int32 id + 1 from codeWide), so it fits int32
 			}
 			pt.sinkAt += len(gids)
 		} else {
@@ -500,7 +500,7 @@ func mergeByRow(parts []*partition) []ref {
 	for h.Len() > 0 {
 		b := h.idx[0]
 		g := heads[b]
-		out = append(out, ref{int32(b), int32(g), parts[b].firstRow[g]}) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		out = append(out, ref{int32(b), int32(g), parts[b].firstRow[g]}) // #nosec G115 -- b < len(parts), a small partition count, and g < len(parts[b].keys), an int32-numbered group
 		heads[b]++
 		if heads[b] < len(parts[b].keys) {
 			heap.Fix(h, 0)
@@ -645,7 +645,7 @@ func applyVector(
 			for i := lo; i < hi; i++ {
 				b := uint64(0)
 				if !isNull(key.Nulls, i) {
-					b = mix(key.Fixed[i]) % uint64(nparts) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+					b = mix(key.Fixed[i]) % uint64(nparts) // #nosec G115 -- nparts = p*partitionsPerWorker, positive
 				}
 				c[b]++
 			}
@@ -683,11 +683,11 @@ func applyVector(
 				b := uint64(0)
 				knull := isNull(key.Nulls, i)
 				if !knull {
-					b = mix(key.Fixed[i]) % uint64(nparts) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+					b = mix(key.Fixed[i]) % uint64(nparts) // #nosec G115 -- nparts = p*partitionsPerWorker, positive
 				}
 				at := off[b]
 				off[b] = at + 1
-				perm[at] = int32(i) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+				perm[at] = int32(i) // #nosec G115 -- a row index below n, and vectorisable refuses frames over MaxInt32 rows
 				pos[i] = at
 				if knull {
 					skey.null[at] = 1
@@ -937,7 +937,7 @@ func encodeStringKey(key frame.ColumnData, n, workers int) (frame.ColumnData, []
 			}
 			h := maphash.String(dictSeed, text[i])
 			hashes[i] = h
-			c[h%uint64(p)]++ // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			c[h%uint64(p)]++ // #nosec G115 -- p = max(workers, 1), positive
 		}
 		counts[lo/morselRows] = c
 	})
@@ -960,8 +960,8 @@ func encodeStringKey(key frame.ColumnData, n, workers int) (frame.ColumnData, []
 			if isNull(nulls, i) {
 				continue
 			}
-			b := hashes[i] % uint64(p) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
-			perm[off[b]] = int32(i)    // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			b := hashes[i] % uint64(p) // #nosec G115 -- p = max(workers, 1), positive
+			perm[off[b]] = int32(i)    // #nosec G115 -- a row index below n, and vectorisable refuses frames over MaxInt32 rows
 			off[b]++
 		}
 	})
@@ -977,7 +977,7 @@ func encodeStringKey(key frame.ColumnData, n, workers int) (frame.ColumnData, []
 			t := newStringTable(len(rows) / 4)
 			var local []string
 			for _, i := range rows {
-				id, created := t.id(text[i], hashes[i], int32(len(local))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+				id, created := t.id(text[i], hashes[i], int32(len(local))) // #nosec G115 -- local holds at most one string per row of this partition, below n, which vectorisable caps at MaxInt32
 				if created {
 					local = append(local, text[i])
 				}
@@ -998,7 +998,7 @@ func encodeStringKey(key frame.ColumnData, n, workers int) (frame.ColumnData, []
 	forMorsels(n, p, func(_, lo, hi int) {
 		for i := lo; i < hi; i++ {
 			if !isNull(nulls, i) {
-				ids[i] += base[hashes[i]%uint64(p)] // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+				ids[i] += base[hashes[i]%uint64(p)] // #nosec G115 -- p = max(workers, 1), positive
 			}
 		}
 	})
@@ -1025,8 +1025,8 @@ func (t *stringTable) resize(capacity int) {
 	oldK, oldI := t.keys, t.ids
 	t.keys = make([]string, capacity)
 	t.ids = make([]int32, capacity)
-	t.shift = uint(64 - bits.Len64(uint64(capacity-1))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
-	mask := uint64(capacity - 1)                        // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	t.shift = uint(64 - bits.Len64(uint64(capacity-1))) // #nosec G115 -- capacity is a positive power of two (nextPow2, doubled on growth), so capacity-1 >= 0
+	mask := uint64(capacity - 1)                        // #nosec G115 -- capacity is a positive power of two (nextPow2, doubled on growth), so capacity-1 >= 0
 	for s, id := range oldI {
 		if id != 0 {
 			k := oldK[s]
@@ -1040,7 +1040,7 @@ func (t *stringTable) resize(capacity int) {
 }
 
 func (t *stringTable) id(k string, h uint64, next int32) (int32, bool) {
-	mask := uint64(len(t.keys) - 1) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+	mask := uint64(len(t.keys) - 1) // #nosec G115 -- len(t.keys) is a positive power of two (resize), so len-1 >= 0
 	s := (h * 0x9e3779b97f4a7c15) >> t.shift
 	for {
 		id := t.ids[s]

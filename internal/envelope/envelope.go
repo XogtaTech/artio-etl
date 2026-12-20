@@ -279,7 +279,8 @@ func Boundaries() []Boundary {
 			Name:      "exact decimals",
 			Inside: fmt.Sprintf("decimal(p,s) to %d significant digits, as Spark and Iceberg allow: an "+
 				"unscaled int64 up to %d digits and a 128-bit integer past them, with a scale. A bare "+
-				"decimal is decimal(10,0). Arithmetic follows Spark's result types with "+
+				"decimal is decimal(10,0); a written precision outside 1 to 38, or a scale below 0 or above the "+
+				"precision, is refused as INVALID_TYPE. Arithmetic follows Spark's result types with "+
 				"allowPrecisionLoss (the default) and its ANSI overflow error; the try_ forms answer NULL",
 				decimal.MaxPrecision, decimal.NarrowPrecision),
 			Outside: fmt.Sprintf("a decimal wider than %d digits is refused rather than rounded, at the "+

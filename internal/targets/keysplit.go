@@ -22,11 +22,11 @@ import (
 
 // partOfInt places a single integer key.
 func partOfInt(v int64, parts int) int {
-	x := uint64(v) + 0x9e3779b97f4a7c15 // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	x := uint64(v) + 0x9e3779b97f4a7c15 // #nosec G115 -- hash input: the key's 64 bits taken as unsigned for the splitmix64 mix, a reinterpretation not a range change
 	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
 	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
 	x ^= x >> 31
-	return int(x % uint64(parts)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	return int(x % uint64(parts)) // #nosec G115 -- x % parts is in [0, parts), and parts sizes splitByKey's out slice, so it fits an int
 }
 
 // splitByKey lists, per partition, the rows of b that belong to it. A row whose

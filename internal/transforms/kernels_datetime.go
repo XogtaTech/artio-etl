@@ -827,7 +827,7 @@ func parseMicros(s string, ops []parseOp) (int64, bool) {
 // or short value simply fails the plan and goes to the per-cell function.
 func renderInt(buf *[20]byte, v int64) string {
 	i := len(buf)
-	u := uint64(v) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	u := uint64(v) // #nosec G115 -- two's-complement bit pattern of v; a negative v is negated in uint64 just below, so MinInt64 renders exactly
 	if v < 0 {
 		u = -u
 	}

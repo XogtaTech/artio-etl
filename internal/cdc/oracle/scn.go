@@ -147,13 +147,16 @@ func ParseSCN(text string) (SCN, error) {
 	t := strings.TrimSpace(text)
 	bad := cdc.Errorf(cdc.ErrBadOffset, "%q is not an Oracle SCN (expected digits, like 2149537, optionally followed by @ and the floor SCN)", text)
 	c, f, hasFloor := strings.Cut(t, "@")
-	commit, err := strconv.ParseUint(c, 10, 64)
+	// Oracle binds an SCN as a signed NUMBER, and a real one is far below
+	// 2^63; ParseUint at 63 bits refuses a larger one rather than letting it
+	// wrap negative when it is bound into a query.
+	commit, err := strconv.ParseUint(c, 10, 63)
 	if err != nil || commit == 0 {
 		return SCN{}, bad
 	}
 	var floor uint64
 	if hasFloor {
-		if floor, err = strconv.ParseUint(f, 10, 64); err != nil {
+		if floor, err = strconv.ParseUint(f, 10, 63); err != nil {
 			return SCN{}, bad
 		}
 	}

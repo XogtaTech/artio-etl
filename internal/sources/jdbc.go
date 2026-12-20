@@ -309,7 +309,7 @@ func (st *staging) cellAt(c, i int) frame.Value {
 	p := st.fixed[c][i]
 	switch k {
 	case frame.KindFloat:
-		return frame.Float(math.Float64frombits(uint64(p))) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+		return frame.Float(math.Float64frombits(uint64(p))) // #nosec G115 -- a float column's staging cell holds the float64's raw bits (frame.PackFloat); uint64 hands the same bits to Float64frombits
 	case frame.KindBool:
 		return frame.Bool(p != 0)
 	case frame.KindDate:

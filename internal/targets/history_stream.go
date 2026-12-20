@@ -99,7 +99,7 @@ func spillBatch(workers int) int {
 var historySeed = maphash.MakeSeed()
 
 func partOf(sig string, parts int) int {
-	return int(maphash.String(historySeed, sig) % uint64(parts)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	return int(maphash.String(historySeed, sig) % uint64(parts)) // #nosec G115 -- the hash % parts is in [0, parts), and parts sizes splitByKey's out slice, so it fits an int
 }
 
 // mergeWorkers resolves how many partitions are merged at once.

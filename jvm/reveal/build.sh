@@ -30,7 +30,7 @@ case "$scala" in
 	2.12) target="-target:jvm-1.8" ;;
 	*) target="-target:17" ;;
 esac
-# shellcheck disable=SC2046
+# shellcheck disable=SC2046 # one argument per .scala file; the repo's own source tree has no spaces in its paths
 "$java" -cp "$jars/*" scala.tools.nsc.Main -usejavacp -nowarn $target \
 	-d "$classes" $(find "$src" -name '*.scala')
 

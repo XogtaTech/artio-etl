@@ -99,7 +99,7 @@ func andInto(c condition, f *frame.Frame, index map[string]int, n int, live []bo
 		}
 		// v in [lo, hi] is one unsigned compare of v-lo against hi-lo (both
 		// wrap, and the wrap is exact), and nothing is in an empty range.
-		lb, span := uint64(lo.v.I), uint64(hi.v.I)-uint64(lo.v.I) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		lb, span := uint64(lo.v.I), uint64(hi.v.I)-uint64(lo.v.I) // #nosec G115 -- BETWEEN as one unsigned compare: v-lo against hi-lo in wrapping uint64 arithmetic is exact
 		empty := lo.v.I > hi.v.I
 		lv := liveBytes(live)[:len(d.Fixed)]
 		switch {
@@ -108,11 +108,11 @@ func andInto(c condition, f *frame.Frame, index map[string]int, n int, live []bo
 		case empty:
 		case c.negated:
 			for i, v := range d.Fixed {
-				lv[i] &= b2u(uint64(v)-lb > span) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+				lv[i] &= b2u(uint64(v)-lb > span) // #nosec G115 -- BETWEEN as one unsigned compare: v-lo against hi-lo in wrapping uint64 arithmetic is exact
 			}
 		default:
 			for i, v := range d.Fixed {
-				lv[i] &= b2u(uint64(v)-lb <= span) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+				lv[i] &= b2u(uint64(v)-lb <= span) // #nosec G115 -- BETWEEN as one unsigned compare: v-lo against hi-lo in wrapping uint64 arithmetic is exact
 			}
 		}
 		clearWhereNull(live, d.Nulls)

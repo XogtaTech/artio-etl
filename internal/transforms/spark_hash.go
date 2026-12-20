@@ -28,7 +28,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
-	"time"
 
 	"github.com/cespare/xxhash/v2"
 
@@ -65,14 +64,14 @@ func sparkEncode(v frame.Value) ([]byte, int, error) {
 	}
 	switch v.Kind {
 	case frame.KindInt:
-		return le64(uint64(v.I)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		return le64(uint64(v.I)) // #nosec G115 -- Spark hashes a long by its 64-bit two's-complement pattern
 	case frame.KindDecimal:
 		// The type decides, not the value: a decimal(38,2) holding 1.50
 		// hashes as bytes. A value whose type is not known stands in with
 		// its digits, as a literal's precision is.
 		n := v.DecimalNumber()
 		if n.Prec <= decimal.NarrowPrecision {
-			return le64(uint64(v.I)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			return le64(uint64(v.I)) // #nosec G115 -- a decimal of precision <= 18 hashes as its unscaled long's 64-bit pattern, as in Spark
 		}
 		return twosComplementBytes(n.U), encBytes, nil
 	case frame.KindFloat:
@@ -91,8 +90,14 @@ func sparkEncode(v frame.Value) ([]byte, int, error) {
 		}
 		return le32(0)
 	case frame.KindDate:
-		days := int64(math.Floor(v.T.UTC().Sub(time.Unix(0, 0).UTC()).Hours() / 24))
-		return le32(uint32(days)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		// Floor division of Unix seconds: a time.Duration (Sub) saturates
+		// about 292 years from 1970, which flattened every later or earlier
+		// date to one day count.
+		days := floorDiv(v.T.Unix(), 86400)
+		if days < math.MinInt32 || days > math.MaxInt32 {
+			return nil, 0, fmt.Errorf("DATETIME_OVERFLOW: date %s is outside the INT day range Spark hashes", v.T.UTC().Format("2006-01-02"))
+		}
+		return le32(uint32(days)) // #nosec G115 -- days is within int32, checked above; Spark hashes a date as its int32 day count
 	case frame.KindTimestamp:
 		return le64(uint64(v.T.UTC().UnixMicro()))
 	default:
@@ -104,7 +109,7 @@ func sparkEncode(v frame.Value) ([]byte, int, error) {
 // which is what java.math.BigInteger.toByteArray documents returning.
 func twosComplementBytes(u decimal.Int128) []byte {
 	var b [16]byte
-	binary.BigEndian.PutUint64(b[:8], uint64(u.Hi)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	binary.BigEndian.PutUint64(b[:8], uint64(u.Hi)) // #nosec G115 -- high word of the 128-bit two's-complement unscaled value, as BigInteger.toByteArray lays it out
 	binary.BigEndian.PutUint64(b[8:], u.Lo)
 	i := 0
 	// Drop a leading byte while the next one carries the same sign.
@@ -163,9 +168,9 @@ func init() {
 				}
 				switch width {
 				case encInt:
-					seed = sparkHashInt(seed, int32(binary.LittleEndian.Uint32(data))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+					seed = sparkHashInt(seed, int32(binary.LittleEndian.Uint32(data))) // #nosec G115 -- the 4 bytes sparkEncode wrote for an INT-width value, read back as Spark's signed int
 				case encLong:
-					seed = sparkHashLong(seed, int64(binary.LittleEndian.Uint64(data))) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+					seed = sparkHashLong(seed, int64(binary.LittleEndian.Uint64(data))) // #nosec G115 -- the 8 bytes sparkEncode wrote for a LONG-width value, read back as Spark's signed long
 				default:
 					seed = sparkHashBytes(seed, data)
 				}

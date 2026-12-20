@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"iter"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -161,8 +162,8 @@ func (c *conn) readSchema(ctx context.Context, q querier) (*cdc.Schema, error) {
 			rows.Close()
 			return nil, failure("reading the table's columns", err)
 		}
-		fields = append(fields, fieldFor(name, uint32(oid), int32(typmod), c.cfg.Declared[name])) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
-		types[name] = typeKey(uint32(oid), int32(typmod))                                         // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
+		fields = append(fields, fieldFor(name, uint32(oid), int32(typmod), c.cfg.Declared[name])) // #nosec G115 -- oid is pg_attribute.atttypid, an unsigned 32-bit oid cast to int8; typmod is atttypmod, an int4
+		types[name] = typeKey(uint32(oid), int32(typmod))                                         // #nosec G115 -- oid is pg_attribute.atttypid, an unsigned 32-bit oid cast to int8; typmod is atttypmod, an int4
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -518,7 +519,10 @@ func (c *conn) Distance(from, to cdc.Offset) int64 {
 	if !ok1 || !ok2 || b < a {
 		return 0
 	}
-	return int64(b - a) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
+	if d := uint64(b - a); d <= math.MaxInt64 {
+		return int64(d) // #nosec G115 -- d <= MaxInt64, checked on the line above
+	}
+	return math.MaxInt64
 }
 
 // Ack implements cdc.Connector. The standby status update is sent at once

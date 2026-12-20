@@ -158,7 +158,7 @@ func (c *Column) AppendMap(keys, vals []Value) {
 			c.children[1].Append(vals[i])
 		}
 	}
-	c.offsets = append(c.offsets, int32(c.children[0].n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	c.offsets = append(c.offsets, listOffset(c.children[0].n))
 	c.n++
 }
 
@@ -193,7 +193,7 @@ func (c *Column) AppendList(vals []Value) {
 			c.child.Append(v)
 		}
 	}
-	c.offsets = append(c.offsets, int32(c.child.n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	c.offsets = append(c.offsets, listOffset(c.child.n))
 	c.n++
 }
 
@@ -323,13 +323,13 @@ func (c *Column) widenTo(k Kind) {
 		}
 		c.kinds = make([]uint8, c.n, c.n+16)
 		for i := range c.kinds {
-			c.kinds[i] = uint8(c.kind) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			c.kinds[i] = uint8(c.kind) // #nosec G115 -- Kind is the frame iota enum (18 values), so it fits a byte
 		}
 	}
 	for len(c.kinds) < c.n {
-		c.kinds = append(c.kinds, uint8(c.kind)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		c.kinds = append(c.kinds, uint8(c.kind)) // #nosec G115 -- Kind is the frame iota enum (18 values), so it fits a byte
 	}
-	c.kinds = append(c.kinds, uint8(k)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	c.kinds = append(c.kinds, uint8(k)) // #nosec G115 -- Kind is the frame iota enum (18 values), so it fits a byte
 }
 
 // AppendNull appends a null of the column's kind. A null has no contents, so
@@ -343,11 +343,11 @@ func (c *Column) AppendNull() {
 	// left the next cell reading its neighbour's elements.
 	switch c.kind {
 	case KindList:
-		c.offsets = append(c.offsets, int32(c.child.n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		c.offsets = append(c.offsets, listOffset(c.child.n))
 		c.n++
 		return
 	case KindMap:
-		c.offsets = append(c.offsets, int32(c.children[0].n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		c.offsets = append(c.offsets, listOffset(c.children[0].n))
 		c.n++
 		return
 	case KindStruct:
@@ -393,7 +393,7 @@ func (c *Column) Append(v Value) {
 				c.children[0].AppendFrom(src.children[0], j)
 				c.children[1].AppendFrom(src.children[1], j)
 			}
-			c.offsets = append(c.offsets, int32(c.children[0].n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			c.offsets = append(c.offsets, listOffset(c.children[0].n))
 			c.n++
 		}
 		return
@@ -402,7 +402,7 @@ func (c *Column) Append(v Value) {
 		switch {
 		case v.Null || v.nv == nil:
 			// A null cell, or a view-less value standing for an empty list.
-			c.offsets = append(c.offsets, int32(c.child.n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			c.offsets = append(c.offsets, listOffset(c.child.n))
 			if v.Null {
 				c.markNull(c.n)
 			}
@@ -414,7 +414,7 @@ func (c *Column) Append(v Value) {
 			for j := int(start); j < int(end); j++ {
 				c.child.AppendFrom(src.child, j)
 			}
-			c.offsets = append(c.offsets, int32(c.child.n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			c.offsets = append(c.offsets, listOffset(c.child.n))
 			c.n++
 		}
 		return
@@ -507,7 +507,7 @@ func (c *Column) AppendText(vals []string, null func(i int) bool) {
 }
 
 // PackFloat is a float's packed form, for a reader filling a column in bulk.
-func PackFloat(f float64) int64 { return int64(math.Float64bits(f)) } // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+func PackFloat(f float64) int64 { return int64(math.Float64bits(f)) } // #nosec G115 -- IEEE-754 bit pattern stored in the int64 slot: a bit-for-bit reinterpretation, no value range involved
 
 // packed is a non-string value's 8-byte form.
 func packed(v Value) int64 {
@@ -516,7 +516,7 @@ func packed(v Value) int64 {
 		// A decimal is already an integer; its scale is the column's.
 		return v.I
 	case KindFloat:
-		return int64(math.Float64bits(v.F)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		return int64(math.Float64bits(v.F)) // #nosec G115 -- packs the float's IEEE-754 bits into the int64 slot unchanged; Float64frombits undoes it
 	case KindBool:
 		if v.B {
 			return 1
@@ -560,7 +560,7 @@ func (c *Column) At(i int) Value {
 		}
 		return Value{Kind: KindDecimal, I: c.fixedAt(i), Scale: c.scale, Prec: c.prec}
 	case KindFloat:
-		return Value{Kind: KindFloat, F: math.Float64frombits(uint64(c.fixedAt(i)))} // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+		return Value{Kind: KindFloat, F: math.Float64frombits(uint64(c.fixedAt(i)))} // #nosec G115 -- the slot holds a float's IEEE-754 bits packed by packed(); this restores them bit for bit
 	case KindBool:
 		return Value{Kind: KindBool, B: c.fixedAt(i) != 0}
 	default:
@@ -589,7 +589,7 @@ func (c *Column) AppendFrom(src *Column, i int) {
 		for j := int(start); j < int(end); j++ {
 			c.child.AppendFrom(src.child, j)
 		}
-		c.offsets = append(c.offsets, int32(c.child.n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		c.offsets = append(c.offsets, listOffset(c.child.n))
 		c.n++
 		return
 	}
@@ -606,7 +606,7 @@ func (c *Column) AppendFrom(src *Column, i int) {
 			c.children[0].AppendFrom(src.children[0], j)
 			c.children[1].AppendFrom(src.children[1], j)
 		}
-		c.offsets = append(c.offsets, int32(c.children[0].n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		c.offsets = append(c.offsets, listOffset(c.children[0].n))
 		c.n++
 		return
 	}
@@ -771,7 +771,7 @@ func writeKeyWide(b *strings.Builder, k Kind, i, hi int64, s string, scaleOf int
 		b.WriteString(strconv.FormatInt(i, 10))
 	case KindFloat:
 		b.WriteString("f:")
-		b.WriteString(strconv.FormatFloat(math.Float64frombits(uint64(i)), 'g', -1, 64)) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+		b.WriteString(strconv.FormatFloat(math.Float64frombits(uint64(i)), 'g', -1, 64)) // #nosec G115 -- i is a float column's packed IEEE-754 bits; reinterpreted bit for bit to format the float
 	case KindDecimal:
 		// Written in the canonical form — trailing zeros removed from the
 		// unscaled value, the scale reduced to match — so two spellings of one
@@ -1062,4 +1062,16 @@ func ColumnFromData(d ColumnData) (*Column, error) {
 		c.sfields = d.ChildFields
 	}
 	return c, nil
+}
+
+// listOffset is the end offset of the list or map cell just appended: the
+// element count of the column's child so far. Offsets are int32, as in Arrow,
+// so a column whose children pass MaxInt32 elements cannot be represented;
+// wrapping would make every later cell read another cell's elements, so it
+// stops here with the limit named instead.
+func listOffset(n int) int32 {
+	if n < 0 || n > math.MaxInt32 {
+		panic(fmt.Sprintf("frame: a list or map column holds %d elements; its int32 offsets hold at most %d", n, math.MaxInt32))
+	}
+	return int32(n)
 }

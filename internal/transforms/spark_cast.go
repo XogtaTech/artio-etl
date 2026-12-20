@@ -42,45 +42,68 @@ var decimalTypeRE = regexp.MustCompile(`^(?:decimal|dec|numeric)\s*(?:\(\s*(\d+)
 
 // parseCastTarget reads a type name as Spark spells it.
 func parseCastTarget(name string) (castTarget, bool) {
+	t, err := castTargetOf(name)
+	return t, err == nil
+}
+
+// castTargetOf is parseCastTarget with the reason a name is refused: an unknown
+// type, or a DECIMAL whose precision or scale Spark would not accept.
+func castTargetOf(name string) (castTarget, error) {
 	n := strings.ToLower(strings.TrimSpace(name))
 	switch n {
 	case "string", "varchar", "char":
-		return castTarget{name: "string", kind: frame.KindString}, true
+		return castTarget{name: "string", kind: frame.KindString}, nil
 	case "boolean", "bool":
-		return castTarget{name: "boolean", kind: frame.KindBool}, true
+		return castTarget{name: "boolean", kind: frame.KindBool}, nil
 	case "binary":
 		// Carried as a string of bytes: the frame has no binary kind.
-		return castTarget{name: "binary", kind: frame.KindString}, true
+		return castTarget{name: "binary", kind: frame.KindString}, nil
 	case "tinyint", "byte":
-		return castTarget{name: "tinyint", kind: frame.KindInt, bits: 8}, true
+		return castTarget{name: "tinyint", kind: frame.KindInt, bits: 8}, nil
 	case "smallint", "short":
-		return castTarget{name: "smallint", kind: frame.KindInt, bits: 16}, true
+		return castTarget{name: "smallint", kind: frame.KindInt, bits: 16}, nil
 	case "int", "integer":
-		return castTarget{name: "int", kind: frame.KindInt, bits: 32}, true
+		return castTarget{name: "int", kind: frame.KindInt, bits: 32}, nil
 	case "bigint", "long":
-		return castTarget{name: "bigint", kind: frame.KindInt, bits: 64}, true
+		return castTarget{name: "bigint", kind: frame.KindInt, bits: 64}, nil
 	case "double", "float", "real":
-		return castTarget{name: "double", kind: frame.KindFloat}, true
+		return castTarget{name: "double", kind: frame.KindFloat}, nil
 	case "date":
-		return castTarget{name: "date", kind: frame.KindDate}, true
+		return castTarget{name: "date", kind: frame.KindDate}, nil
 	case "timestamp", "timestamp_ltz", "timestamp_ntz":
-		return castTarget{name: "timestamp", kind: frame.KindTimestamp}, true
+		return castTarget{name: "timestamp", kind: frame.KindTimestamp}, nil
 	}
 	if m := decimalTypeRE.FindStringSubmatch(n); m != nil {
-		p, s := int32(10), int32(0)
-		if m[1] != "" {
-			p = int32(atoiDefault(m[1], 10)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
-			s = 0
-			if m[2] != "" {
-				s = int32(atoiDefault(m[2], 0)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
-			}
+		p, s, err := decimalParams(m[1], m[2])
+		if err != nil {
+			return castTarget{}, fmt.Errorf("%w in %q", err, strings.TrimSpace(name))
 		}
-		if p < 1 || p > decimal.MaxPrecision || s > p {
-			return castTarget{}, false
-		}
-		return castTarget{name: "decimal", kind: frame.KindDecimal, prec: p, scale: s}, true
+		return castTarget{name: "decimal", kind: frame.KindDecimal, prec: p, scale: s}, nil
 	}
-	return castTarget{}, false
+	return castTarget{}, fmt.Errorf("UNKNOWN_TYPE: %q is not a type this engine casts to", strings.TrimSpace(name))
+}
+
+// decimalParams range-checks the digits of DECIMAL(p) or DECIMAL(p,s) as
+// written, before anything is narrowed to int32: an int32() of the parsed
+// number first would turn DECIMAL(4294967306,2) into DECIMAL(10,2) and a scale
+// of 4294967295 into -1. A bare DECIMAL is Spark's DECIMAL(10,0).
+func decimalParams(pText, sText string) (int32, int32, error) {
+	if pText == "" {
+		return 10, 0, nil
+	}
+	p, perr := strconv.ParseInt(pText, 10, 64) // nosemgrep: trailofbits.go.string-to-int-signedness-cast.string-to-int-signedness-cast -- range-checked as int64 against [1, 38] and [0, p] before the int32 conversion below
+	s := int64(0)
+	var serr error
+	if sText != "" {
+		s, serr = strconv.ParseInt(sText, 10, 64)
+	}
+	if perr != nil || p < 1 || p > decimal.MaxPrecision {
+		return 0, 0, fmt.Errorf("INVALID_TYPE: DECIMAL precision %s is out of range; it must be between 1 and %d", pText, decimal.MaxPrecision)
+	}
+	if serr != nil || s < 0 || s > p {
+		return 0, 0, fmt.Errorf("INVALID_TYPE: DECIMAL scale %s is out of range; it must be between 0 and the precision %d", sText, p)
+	}
+	return int32(p), int32(s), nil // #nosec G115 -- p is in [1, 38] and s in [0, p], both checked on the lines above
 }
 
 func intRange(bits int) (int64, int64) {
@@ -661,10 +684,9 @@ func init() {
 		if len(args) < 1 {
 			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: cast needs a type name")
 		}
-		t, ok := parseCastTarget(args[0].asString())
-		if !ok {
-			return frame.Value{}, fmt.Errorf(
-				"UNKNOWN_TYPE: %q is not a type this engine casts to", args[0].asString())
+		t, err := castTargetOf(args[0].asString())
+		if err != nil {
+			return frame.Value{}, err
 		}
 		return castValue(o, t)
 	})
@@ -672,10 +694,9 @@ func init() {
 		if len(args) < 1 {
 			return frame.Value{}, fmt.Errorf("ARGUMENT_COUNT: try_cast needs a type name")
 		}
-		t, ok := parseCastTarget(args[0].asString())
-		if !ok {
-			return frame.Value{}, fmt.Errorf(
-				"UNKNOWN_TYPE: %q is not a type this engine casts to", args[0].asString())
+		t, err := castTargetOf(args[0].asString())
+		if err != nil {
+			return frame.Value{}, err
 		}
 		v, err := castValue(o, t)
 		if err != nil {

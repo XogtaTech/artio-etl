@@ -55,7 +55,7 @@ var hashSeed = maphash.MakeSeed()
 // bucketOf places a rendered key. The spilling join uses it too, so the two
 // partitioning schemes agree by construction.
 func bucketOf(key string, p int) int {
-	return int(maphash.String(hashSeed, key) % uint64(p)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	return int(maphash.String(hashSeed, key) % uint64(p)) // #nosec G115 -- p is a partition count >= 1, and the remainder is < p, so both conversions are exact
 }
 
 func stringBucket(k string) uint64 { return maphash.String(hashSeed, k) }
@@ -68,7 +68,7 @@ func stringBucket(k string) uint64 { return maphash.String(hashSeed, k) }
 // join into a serial one with extra bookkeeping. This is splitmix64's
 // finalizer, which avalanches cheaply enough to sit in the loop.
 func intBucket(k int64) uint64 {
-	x := uint64(k) + 0x9e3779b97f4a7c15 // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	x := uint64(k) + 0x9e3779b97f4a7c15 // #nosec G115 -- hash input: the int64 key's bits reinterpreted for splitmix64 mixing
 	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
 	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
 	return x ^ (x >> 31)

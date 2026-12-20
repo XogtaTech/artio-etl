@@ -143,11 +143,11 @@ func init() {
 		return kernelShift(k, func(a, b int64) int64 { return a >> uint(b&63) })
 	}
 	colKernels["shiftrightunsigned"] = func(k *kctx) (*frame.Column, bool, error) {
-		return kernelShift(k, func(a, b int64) int64 { return int64(uint64(a) >> uint(b&63)) }) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		return kernelShift(k, func(a, b int64) int64 { return int64(uint64(a) >> uint(b&63)) }) // #nosec G115 -- shiftrightunsigned is a logical shift: the long's 64-bit pattern shifted, then read back as a long
 	}
 	colKernels["bit_count"] = func(k *kctx) (*frame.Column, bool, error) {
 		return kernelIntUnary(k, func(x int64) (int64, bool) {
-			return int64(bits.OnesCount64(uint64(int64(float64(x))))), true // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			return int64(bits.OnesCount64(uint64(int64(float64(x))))), true // #nosec G115 -- bit_count counts the set bits of the long's two's-complement pattern, as Spark does
 		})
 	}
 	colKernels["factorial"] = func(k *kctx) (*frame.Column, bool, error) {
@@ -270,6 +270,9 @@ func kernelRound(k *kctx, mode decimal.Rounding) (*frame.Column, bool, error) {
 		if scale, ok = k.litInt(0); !ok {
 			return nil, false, nil
 		}
+	}
+	if scale < math.MinInt32 || scale > math.MaxInt32 {
+		return nil, false, nil // the per-cell function refuses a scale outside INT
 	}
 	if (in.isFloat && k.out.Kind != frame.KindFloat) || (!in.isFloat && (k.out.Kind != frame.KindInt || scale < 0)) {
 		return nil, false, nil
@@ -451,7 +454,7 @@ func kernelBin(k *kctx) (*frame.Column, bool, error) {
 			continue
 		}
 		out.open(i)
-		out.buf = strconv.AppendUint(out.buf, uint64(in[i]), 2) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		out.buf = strconv.AppendUint(out.buf, uint64(in[i]), 2) // #nosec G115 -- bin renders the long's two's-complement pattern, as Java's Long.toBinaryString
 		if !out.close(i) {
 			return nil, false, nil
 		}

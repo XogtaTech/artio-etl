@@ -81,6 +81,13 @@ func open(cfg cdc.Config) (cdc.Connector, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !cfg.StartAfter.IsZero() {
+		// A cluster time counts seconds since 1970 in 32 unsigned bits; a
+		// replay time outside that would wrap to an unrelated position.
+		if s := cfg.StartAfter.Unix(); s < 0 || s > math.MaxUint32 {
+			return nil, cdc.Errorf(cdc.ErrBadOffset, "a mongodb cdc source cannot start at %s: a cluster time is seconds from 1970-01-01 to 2106-02-07 UTC", cfg.StartAfter.UTC().Format(time.RFC3339))
+		}
+	}
 	cfg.Batch = cfg.Batch.Defaults()
 	if cfg.RetryMin <= 0 {
 		cfg.RetryMin = 250 * time.Millisecond
@@ -200,7 +207,7 @@ func (c *conn) hello(ctx context.Context) (helloInfo, error) {
 		h.rs = true
 	}
 	w, _ := raw.Lookup("maxWireVersion").AsInt64OK()
-	h.wire = int32(w) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
+	h.wire = int32(min(max(w, 0), math.MaxInt32)) // #nosec G115 -- clamped to [0, MaxInt32] in the same expression; a wire version is a small count (25 for MongoDB 8.0)
 	if t, i, ok := raw.Lookup("$clusterTime", "clusterTime").TimestampOK(); ok {
 		h.cluster = bson.Timestamp{T: t, I: i}
 	} else if t, i, ok := raw.Lookup("operationTime").TimestampOK(); ok {
@@ -573,7 +580,7 @@ func (c *conn) Stream(ctx context.Context, from cdc.Offset) iter.Seq2[cdc.Change
 		if !have {
 			// The source's own position: now, or the time a replay asked for.
 			if !c.cfg.StartAfter.IsZero() {
-				startTime = &bson.Timestamp{T: uint32(c.cfg.StartAfter.Unix())} // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
+				startTime = &bson.Timestamp{T: uint32(c.cfg.StartAfter.Unix())} // #nosec G115 -- open refuses a StartAfter outside a cluster time's 32-bit seconds (1970 to 2106)
 			} else {
 				h, err := c.hello(ctx)
 				if err != nil {

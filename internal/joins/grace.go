@@ -275,7 +275,7 @@ func graceJoinOn[K comparable](
 		if !ok {
 			continue
 		}
-		if err := rightRun.Append(int(bucket(k)%uint64(parts)), right, i, int64(i)); err != nil { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		if err := rightRun.Append(int(bucket(k)%uint64(parts)), right, i, int64(i)); err != nil { // #nosec G115 -- parts is the partition count (>= 1) and the remainder is < parts; int64(i) widens a row index of the right frame
 			return nil, err
 		}
 	}
@@ -295,7 +295,7 @@ func graceJoinOn[K comparable](
 	for i := 0; i < left.NumRows(); i++ {
 		part := parts
 		if k, ok := lkey(i); ok {
-			part = int(bucket(k) % uint64(parts)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			part = int(bucket(k) % uint64(parts)) // #nosec G115 -- parts is the partition count (>= 1), so the remainder is < parts and fits int
 		}
 		if err := leftRun.Append(part, left, i, int64(i)); err != nil {
 			return nil, err
@@ -361,6 +361,9 @@ func joinPartition[K comparable](
 			return held, err
 		}
 		build = loaded
+		if err := rowsFit(build.NumRows(), "right"); err != nil {
+			return held, err
+		}
 		// The key is recomputed from the loaded partition rather than spilled
 		// alongside it: it is derivable from the columns, and writing it would
 		// put the key column on disk twice.
@@ -420,6 +423,9 @@ func joinPartition[K comparable](
 		// one gather per column, then the batch goes to its output partition
 		// whole. Each output row carries the input position of the probe
 		// row that made it, which is how the merge restores input order.
+		if err := rowsFit(probe.NumRows(), "left"); err != nil {
+			return held, err
+		}
 		pr := probeGeneric(tables, hash, bind(probe, lIdx), 0, probe.NumRows(), spec.Type, wantRight, nil)
 		if len(pr.l) == 0 {
 			continue

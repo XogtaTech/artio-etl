@@ -208,9 +208,9 @@ func (e *arithEval) sub(out []int64, l, r intOperand) {
 // 128-bit signed product (the unsigned one, corrected for each negative
 // factor) must be the sign extension of the low word.
 func mulCheck(x, y int64) (lo, bad int64) {
-	hi, l := bits.Mul64(uint64(x), uint64(y)) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
-	sh := int64(hi) - (x>>63)&y - (y>>63)&x   // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
-	return int64(l), sh ^ (int64(l) >> 63)    // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+	hi, l := bits.Mul64(uint64(x), uint64(y)) // #nosec G115 -- unsigned product of the operands' 64-bit patterns; the signed high word is corrected on the next line
+	sh := int64(hi) - (x>>63)&y - (y>>63)&x   // #nosec G115 -- the unsigned high word reinterpreted and corrected for each negative factor (signed 128-bit product)
+	return int64(l), sh ^ (int64(l) >> 63)    // #nosec G115 -- the low 64 bits of the product as a signed long; overflow is reported in the second result
 }
 
 func (e *arithEval) mul(out []int64, l, r intOperand) {

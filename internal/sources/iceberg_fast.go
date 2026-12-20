@@ -32,6 +32,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"runtime"
 	"sort"
@@ -822,6 +823,13 @@ decoding:
 				break
 			}
 		}
+		batchBase := rgBase + startRow
+		keepLocal, kerr := s.keepLocal(batchBase, nrows)
+		if kerr != nil {
+			decodeErr = kerr
+			s.inflight.release()
+			break
+		}
 		s.sem <- struct{}{}
 		if rec != nil {
 			rec.Retain()
@@ -836,8 +844,6 @@ decoding:
 				late[j].queue <- lb
 			}
 		}
-		batchBase := rgBase + startRow
-		keepLocal := s.keepLocal(batchBase, nrows)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -934,18 +940,22 @@ func (s *fastScan) keepsAny(base, n int64) bool {
 }
 
 // keepLocal is the kept rows of the batch of n rows whose first raw position
-// is base, as indices into the batch; nil when every row is kept.
-func (s *fastScan) keepLocal(base int64, n int) []int32 {
+// is base, as indices into the batch; nil when every row is kept. A batch
+// past math.MaxInt32 rows is refused, because its indices are int32.
+func (s *fastScan) keepLocal(base int64, n int) ([]int32, error) {
 	if s.keepRows == nil {
-		return nil
+		return nil, nil
+	}
+	if n > math.MaxInt32 {
+		return nil, fmt.Errorf("READ_FAILED: a batch of %d rows is more than a row selection can index (at most %d)", n, math.MaxInt32)
 	}
 	lo := sort.Search(len(s.keepRows), func(i int) bool { return s.keepRows[i] >= base })
 	hi := sort.Search(len(s.keepRows), func(i int) bool { return s.keepRows[i] >= base+int64(n) })
 	local := make([]int32, hi-lo)
 	for i, p := range s.keepRows[lo:hi] {
-		local[i] = int32(p - base) // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
+		local[i] = int32(p - base) // #nosec G115 -- p is in [base, base+n) by the two sort.Search bounds, and n <= MaxInt32 is checked above
 	}
-	return local
+	return local, nil
 }
 
 // withPositions cuts a converted batch to its kept rows and, when positions
@@ -1017,8 +1027,11 @@ func (s *fastScan) fallback(ctx context.Context, seq int, t icetable.FileScanTas
 		if err == nil {
 			base := at
 			at += int64(rec.NumRows())
-			b = s.withPositions(b, base, s.keepLocal(base, int(rec.NumRows())))
-			b, err = s.keep(b)
+			var keepLocal []int32
+			if keepLocal, err = s.keepLocal(base, int(rec.NumRows())); err == nil {
+				b = s.withPositions(b, base, keepLocal)
+				b, err = s.keep(b)
+			}
 		}
 		if err != nil {
 			ferr = err

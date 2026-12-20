@@ -255,7 +255,7 @@ func appendColumnRange(bld array.Builder, c *frame.Column, k frame.Kind, from, t
 	case frame.KindFloat:
 		vs := make([]float64, n)
 		for i := range vs {
-			vs[i] = math.Float64frombits(uint64(d.Fixed[from+i])) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+			vs[i] = math.Float64frombits(uint64(d.Fixed[from+i])) // #nosec G115 -- a float cell's Fixed slot holds the float64's raw bits (frame.PackFloat); uint64 hands the same bits to Float64frombits
 		}
 		bld.(*array.Float64Builder).AppendValues(vs, valid)
 	case frame.KindBool:

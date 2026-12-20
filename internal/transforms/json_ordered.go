@@ -280,7 +280,7 @@ func (p *jparser) hex4() (rune, error) {
 		return 0, fmt.Errorf("bad \\u escape")
 	}
 	p.pos += 4
-	return rune(n), nil // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	return rune(n), nil // #nosec G115 -- ParseUint of exactly four hex digits, so n <= 0xFFFF
 }
 
 // jsonText renders a node the way Spark's generator writes a copied value:

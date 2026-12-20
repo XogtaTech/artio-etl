@@ -1,8 +1,7 @@
-# gitleaks findings reviewed and accepted, one fingerprint each (no values).
-# Working-tree fingerprints are file:rule:line; history ones are commit:file:rule:line.
-
-# test fixture: the password of a throwaway local Oracle container in a live-test comment
-internal/cdcserve/cdc_oracle_live_test.go:generic-api-key:8
+# gitleaks findings in git history, reviewed and accepted, one fingerprint each
+# (no values): commit:file:rule:line, fixed because a commit never changes.
+# Findings in the working tree are allowlisted by path and pattern in
+# .gitleaks.toml instead.
 # false positive (history only): an actions/cache key name, not a credential
 1471e08f23a21701e7996bbb712be355df869a7b:.github/workflows/ci.yml:generic-api-key:159
 # test fixture: the password of a throwaway local Oracle container in a live-test comment

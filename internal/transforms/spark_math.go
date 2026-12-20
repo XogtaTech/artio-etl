@@ -57,6 +57,26 @@ func bigOf(v frame.Value) (*big.Int, int32) {
 	return big.NewInt(v.I), 0
 }
 
+// checkIntArg refuses a value outside Spark's INT range for an argument Spark
+// types as INT (a rounding scale, a number of decimal places). Spark rejects a
+// bigint there at analysis; narrowing it here would silently wrap it into a
+// different, valid-looking argument.
+func checkIntArg(fn, what string, v int64) error {
+	if v < math.MinInt32 || v > math.MaxInt32 {
+		return fmt.Errorf("DATATYPE_MISMATCH: %s needs an INT %s; %d is outside the INT range", fn, what, v)
+	}
+	return nil
+}
+
+// floatScaleLimit bounds the scale exact float rounding works at. A double's
+// shortest decimal form has fewer than 350 digits after the point and a
+// magnitude below 10^309, so rounding at more than 400 places changes nothing
+// and rounding at fewer than -400 gives what -400 gives; clamping keeps the
+// answer and avoids computing 10^scale for a scale as wide as INT allows.
+const floatScaleLimit = 400
+
+func clampFloatScale(scale int) int { return max(-floatScaleLimit, min(scale, floatScaleLimit)) }
+
 func pow10Big(n int32) *big.Int { return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil) }
 
 func toDecimalValue(x *big.Int, scale int32) (frame.Value, bool) {
@@ -162,7 +182,7 @@ func multiplyValues(a, b frame.Value) (frame.Value, error) {
 		return frame.Float(x * y), nil
 	}
 	if a.Kind == frame.KindInt && b.Kind == frame.KindInt {
-		ua, ub := uint64(a.I), uint64(b.I) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		ua, ub := uint64(a.I), uint64(b.I) // #nosec G115 -- magnitude of an int64 in uint64 (negated below), the input to the checked 128-bit product
 		if a.I < 0 {
 			ua = -ua
 		}
@@ -175,9 +195,9 @@ func multiplyValues(a, b frame.Value) (frame.Value, error) {
 			return frame.Value{}, decimal.ErrOverflow
 		}
 		if neg {
-			return frame.Int(int64(-lo)), nil // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			return frame.Int(int64(-lo)), nil // #nosec G115 -- lo <= 1<<63 for a negative product, checked above; -lo is the exact int64 result
 		}
-		return frame.Int(int64(lo)), nil // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		return frame.Int(int64(lo)), nil // #nosec G115 -- lo <= MaxInt64 for a non-negative product, checked above
 	}
 	return exactArith('*', a, b)
 }
@@ -234,7 +254,8 @@ func roundFloatExact(x float64, scale int, mode decimal.Rounding) float64 {
 
 // ratRound rounds r to scale decimal places and returns it as a float.
 func ratRound(r *big.Rat, scale int, mode decimal.Rounding) float64 {
-	factor := new(big.Rat).SetInt(pow10Big(int32(absScale(scale)))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	scale = clampFloatScale(scale)
+	factor := new(big.Rat).SetInt(pow10Big(int32(absScale(scale)))) // #nosec G115 -- clampFloatScale bounds the scale to +-400 on the line above
 	scaled := new(big.Rat).Set(r)
 	if scale >= 0 {
 		scaled.Mul(scaled, factor)
@@ -283,6 +304,9 @@ func floorCeil(name string, up bool) {
 			if !ok {
 				return frame.Value{}, fmt.Errorf("DATATYPE_MISMATCH: %s needs an integer scale", name)
 			}
+			if err := checkIntArg(name, "scale", t); err != nil {
+				return frame.Value{}, err
+			}
 			target = t
 		}
 		o, err := operandNumber(o)
@@ -328,7 +352,8 @@ func floorCeil(name string, up bool) {
 }
 
 func ratFloorCeil(r *big.Rat, scale int, up bool) float64 {
-	factor := new(big.Rat).SetInt(pow10Big(int32(absScale(scale)))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	scale = clampFloatScale(scale)
+	factor := new(big.Rat).SetInt(pow10Big(int32(absScale(scale)))) // #nosec G115 -- clampFloatScale bounds the scale to +-400 on the line above
 	s := new(big.Rat).Set(r)
 	if scale >= 0 {
 		s.Mul(s, factor)
@@ -355,7 +380,7 @@ func ratFloorCeil(r *big.Rat, scale int, up bool) float64 {
 func roundDecimalInt(u *big.Int, from int32, target int64, up bool) (frame.Value, error) {
 	resultScale := from
 	if target < int64(from) {
-		resultScale = int32(target) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		resultScale = int32(target) // #nosec G115 -- target < from, an int32 scale, and floorCeil refuses a target below MinInt32 (checkIntArg)
 		if resultScale < 0 {
 			resultScale = 0
 		}
@@ -368,13 +393,19 @@ func roundDecimalInt(u *big.Int, from int32, target int64, up bool) (frame.Value
 		}
 		return v, nil
 	}
-	div := pow10Big(int32(drop))                        // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	// u has at most 39 digits (an int64 or a 128-bit unscaled decimal), so
+	// dropping more than 77 gives the same floor as dropping 77: 0 or -1.
+	drop = min(drop, 2*decimal.MaxPrecision+1)
+	div := pow10Big(int32(drop))                        // #nosec G115 -- drop is clamped to 77 on the line above
 	q, rem := new(big.Int).DivMod(u, div, new(big.Int)) // floor
 	if up && rem.Sign() != 0 {
 		q.Add(q, big.NewInt(1))
 	}
-	if target < 0 {
-		q.Mul(q, pow10Big(int32(-target))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	if target < 0 && q.Sign() != 0 {
+		if -target > decimal.MaxPrecision {
+			return frame.Value{}, decimal.ErrOverflow // q * 10^-target has more than 38 digits
+		}
+		q.Mul(q, pow10Big(int32(-target))) // #nosec G115 -- -target is at most MaxPrecision (38), checked on the line above
 	}
 	v, ok := toDecimalValue(q, resultScale)
 	if !ok {
@@ -400,22 +431,22 @@ type xorShift struct {
 func newXorShift(seed int64) *xorShift {
 	var b [8]byte
 	for i := 0; i < 8; i++ {
-		b[i] = byte(uint64(seed) >> (56 - 8*i)) // #nosec G115 -- byte packing: truncation to the low bits is intended
+		b[i] = byte(uint64(seed) >> (56 - 8*i)) // #nosec G115 -- big-endian bytes of the seed for MurmurHash3.bytesHash: truncation to each low byte is intended
 	}
 	// scala.util.hashing.MurmurHash3.bytesHash with its array seed. For eight
 	// bytes there is no tail, so it is the ordinary Murmur3 body.
 	low := sparkHashBytes(0x3c074a61, b[:])
 	high := sparkHashBytes(low, b[:])
-	return &xorShift{seed: int64(uint64(high)<<32 | uint64(uint32(low)))} // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	return &xorShift{seed: int64(uint64(high)<<32 | uint64(uint32(low)))} // #nosec G115 -- XORShiftRandom's seed is the two 32-bit Murmur3 halves packed into one 64-bit pattern
 }
 
 func (r *xorShift) next(nbits uint) int32 {
-	s := uint64(r.seed) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	s := uint64(r.seed) // #nosec G115 -- xorshift operates on the seed's 64-bit pattern
 	s ^= s << 21
 	s ^= s >> 35
 	s ^= s << 4
-	r.seed = int64(s)                // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
-	return int32(s & (1<<nbits - 1)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	r.seed = int64(s)                // #nosec G115 -- xorshift stores the 64-bit pattern back as Java's long seed
+	return int32(s & (1<<nbits - 1)) // #nosec G115 -- the low nbits (callers pass 26, 27 or 32) as Java's signed int, as XORShiftRandom.next returns
 }
 
 func (r *xorShift) nextDouble() float64 {
@@ -1028,7 +1059,7 @@ func init() {
 	binaryInt("shiftright", func(a, b int64) int64 { return a >> uint(b&63) })
 	// shiftrightunsigned is logical: the sign bit shifts like any other.
 	binaryInt("shiftrightunsigned", func(a, b int64) int64 {
-		return int64(uint64(a) >> uint(b&63)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		return int64(uint64(a) >> uint(b&63)) // #nosec G115 -- shiftrightunsigned is a logical shift: the long's 64-bit pattern shifted, then read back as a long
 	})
 
 	// ---- generators ---------------------------------------------------------

@@ -334,6 +334,9 @@ const (
 func newProber(
 	first, right *frame.Frame, rIdx []int, spec Spec,
 ) (func(*frame.Frame) (*frame.Frame, error), error) {
+	if err := rowsFit(right.NumRows(), "right"); err != nil {
+		return nil, err
+	}
 	lIdx, err := resolveKeys(first, spec.LeftKeys, "left")
 	if err != nil {
 		return nil, err
@@ -401,6 +404,9 @@ type prober struct {
 // already happened once, when the check went in at the serial site and the
 // parallel one carried on unbounded.
 func (p *prober) probe(batch *frame.Frame) (*frame.Frame, error) {
+	if err := rowsFit(batch.NumRows(), "left"); err != nil {
+		return nil, err
+	}
 	var pr pairs
 	if p.packed != nil {
 		lk := batch.Col(p.lIdx[0]).Data().WithFullNulls(batch.NumRows())

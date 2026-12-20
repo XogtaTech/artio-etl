@@ -93,7 +93,7 @@ func fieldFor(d colDesc, declared string) frame.Field {
 		return frame.Field{Name: d.Name, Kind: frame.KindFloat}
 	case "decimal":
 		if d.Prec >= 1 && d.Prec <= decimal.MaxPrecision && d.Scale >= 0 && d.Scale <= d.Prec {
-			return frame.DecimalField(d.Name, int32(d.Prec), int32(d.Scale)) // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
+			return frame.DecimalField(d.Name, int32(d.Prec), int32(d.Scale)) // #nosec G115 -- precision is in 1..decimal.MaxPrecision (38) and scale in 0..precision, checked on the line above
 		}
 		return frame.Field{Name: d.Name, Kind: frame.KindString}
 	case "date":
@@ -390,7 +390,7 @@ func normalLog(v any, d colDesc) (any, error) {
 		switch d.Kind {
 		case "bit":
 			if d.Prec >= 64 && x < 0 {
-				return uint64(x), nil // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+				return uint64(x), nil // #nosec G115 -- a BIT(64) value arrives as the int64 holding its 64 bits; uint64 gives back the unsigned bit pattern
 			}
 			return x, nil
 		case "enum":
@@ -408,7 +408,7 @@ func normalLog(v any, d colDesc) (any, error) {
 			return strings.Join(parts, ","), nil
 		}
 		if d.Unsigned && x < 0 {
-			return uint64(x), nil // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+			return uint64(x), nil // #nosec G115 -- an UNSIGNED BIGINT arrives from go-mysql as the int64 with the same 64 bits; uint64 gives back the unsigned value
 		}
 		return x, nil
 	case uint64:

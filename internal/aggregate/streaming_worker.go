@@ -67,7 +67,7 @@ func (w *streamWorker) code(k int, r *Routed, rows []int32, dst []int64, sc *str
 				}
 				c := memo[l]
 				if c == 0 {
-					id, created := tab.id(dict[l], dh[l], int32(len(w.strs[k]))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+					id, created := tab.id(dict[l], dh[l], int32(len(w.strs[k]))) // #nosec G115 -- distinct keys this shard has seen, at most the rows fed, which FeedPrepared caps at MaxInt32
 					if created {
 						w.strs[k] = append(w.strs[k], dict[l])
 					}
@@ -85,7 +85,7 @@ func (w *streamWorker) code(k int, r *Routed, rows []int32, dst []int64, sc *str
 				continue
 			}
 			str := d.Text[i]
-			id, created := tab.id(str, hs[i], int32(len(w.strs[k]))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+			id, created := tab.id(str, hs[i], int32(len(w.strs[k]))) // #nosec G115 -- distinct keys this shard has seen, at most the rows fed, which FeedPrepared caps at MaxInt32
 			if created {
 				w.strs[k] = append(w.strs[k], str)
 			}
@@ -105,7 +105,7 @@ func (w *streamWorker) code(k int, r *Routed, rows []int32, dst []int64, sc *str
 			}
 			c := memo[l]
 			if c == 0 {
-				id, created := tab.id(dict[l], int32(len(w.fixs[k]))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+				id, created := tab.id(dict[l], int32(len(w.fixs[k]))) // #nosec G115 -- distinct keys this shard has seen, at most the rows fed, which FeedPrepared caps at MaxInt32
 				if created {
 					w.fixs[k] = append(w.fixs[k], dict[l])
 				}
@@ -122,7 +122,7 @@ func (w *streamWorker) code(k int, r *Routed, rows []int32, dst []int64, sc *str
 			continue
 		}
 		v := d.Fixed[i]
-		id, created := tab.id(v, int32(len(w.fixs[k]))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+		id, created := tab.id(v, int32(len(w.fixs[k]))) // #nosec G115 -- distinct keys this shard has seen, at most the rows fed, which FeedPrepared caps at MaxInt32
 		if created {
 			w.fixs[k] = append(w.fixs[k], v)
 		}
@@ -159,7 +159,7 @@ func (w *streamWorker) processRows(r *Routed, sc *streamScratch, lo, hi int) {
 				if bits == nil {
 					bits = make([]uint64, (n+63)/64)
 				}
-				bits[i>>6] |= 1 << (uint(i) & 63) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+				bits[i>>6] |= 1 << (uint(i) & 63) // #nosec G115 -- i is a non-negative int32 row index from perm; uint(i)&63 only picks its bit in the null word
 			}
 		}
 		if bits != nil {
@@ -187,7 +187,7 @@ func (w *streamWorker) processRows(r *Routed, sc *streamScratch, lo, hi int) {
 		next := sc.codes[k]
 		for _, i := range rows {
 			pair := acc[i]<<32 | next[i]
-			id, created := lv.t.id(pair, int32(len(lv.uniq))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+			id, created := lv.t.id(pair, int32(len(lv.uniq))) // #nosec G115 -- distinct keys this shard has seen, at most the rows fed, which FeedPrepared caps at MaxInt32
 			if created {
 				lv.uniq = append(lv.uniq, pair)
 			}
@@ -205,7 +205,7 @@ func (w *streamWorker) processRows(r *Routed, sc *streamScratch, lo, hi int) {
 				if bits == nil {
 					bits = make([]uint64, (n+63)/64)
 				}
-				bits[i>>6] |= 1 << (uint(i) & 63) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+				bits[i>>6] |= 1 << (uint(i) & 63) // #nosec G115 -- i is a non-negative int32 row index from perm; uint(i)&63 only picks its bit in the null word
 			}
 		}
 		if bits != nil {
