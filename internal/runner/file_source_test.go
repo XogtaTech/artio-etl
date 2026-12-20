@@ -80,7 +80,7 @@ func TestAnEBCDICFileSourceRunsThroughTheEngine(t *testing.T) {
 	if err := os.MkdirAll(land, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(bin, "-rows", "300", "-out", filepath.Join(land, "txn.dat"),
+	if out, err := exec.Command(bin, "-rows", "300", "-out", filepath.Join(land, "txn.dat"), // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 		"-copybook", filepath.Join(root, "repo", "layouts", "txn.cpy")).CombinedOutput(); err != nil {
 		t.Fatalf("%s", out)
 	}

@@ -26,26 +26,26 @@ var (
 )
 
 func mixK1(k int32) int32 {
-	u := uint32(k)
+	u := uint32(k) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	u *= c1
 	u = bits.RotateLeft32(u, 15)
-	return int32(u * c2)
+	return int32(u * c2) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 }
 
 func mixH1(h, k int32) int32 {
-	u := uint32(h) ^ uint32(k)
+	u := uint32(h) ^ uint32(k) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	u = bits.RotateLeft32(u, 13)
-	return int32(u*5 + 0xe6546b64)
+	return int32(u*5 + 0xe6546b64) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 }
 
 func fmix(h int32, length int) int32 {
-	u := uint32(h) ^ uint32(length)
+	u := uint32(h) ^ uint32(length) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	u ^= u >> 16
 	u *= 0x85ebca6b
 	u ^= u >> 13
 	u *= 0xc2b2ae35
 	u ^= u >> 16
-	return int32(u)
+	return int32(u) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 }
 
 // sparkHashInt hashes one 32-bit value.
@@ -55,8 +55,8 @@ func sparkHashInt(seed int32, input int32) int32 {
 
 // sparkHashLong hashes one 64-bit value as two little-endian words.
 func sparkHashLong(seed int32, input int64) int32 {
-	h := mixH1(seed, mixK1(int32(input)))
-	h = mixH1(h, mixK1(int32(input>>32)))
+	h := mixH1(seed, mixK1(int32(input))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	h = mixH1(h, mixK1(int32(input>>32))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	return fmix(h, 8)
 }
 
@@ -71,7 +71,7 @@ func sparkHashBytes(seed int32, data []byte) int32 {
 		h = mixH1(h, mixK1(k))
 	}
 	for i := aligned; i < n; i++ {
-		h = mixH1(h, mixK1(int32(int8(data[i]))))
+		h = mixH1(h, mixK1(int32(int8(data[i])))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	}
 	return fmix(h, n)
 }

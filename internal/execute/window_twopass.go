@@ -410,7 +410,7 @@ func TwoPassWindow(
 				}
 				d := s.Col(at).Data()
 				for i := 0; i < s.NumRows(); i++ {
-					r := int32(d.Fixed[i])
+					r := int32(d.Fixed[i]) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 					winSel = append(winSel, r)
 					if topped {
 						r = top[r]

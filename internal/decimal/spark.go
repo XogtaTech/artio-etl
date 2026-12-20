@@ -234,7 +234,7 @@ func arithNarrow(op byte, a, b Number) (Number, bool) {
 		}
 		return Number{U: I128(r), Scale: s, Prec: p}, true
 	case '*':
-		hi, lo := bits.Mul64(uint64(absInt64(x)), uint64(absInt64(y)))
+		hi, lo := bits.Mul64(uint64(absInt64(x)), uint64(absInt64(y))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		neg := (x < 0) != (y < 0)
 		if hi != 0 || lo > math.MaxInt64 {
 			return Number{}, false

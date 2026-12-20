@@ -75,7 +75,7 @@ func fieldFor(table, name string, t colType, declared string) (frame.Field, erro
 		return frame.Field{Name: name, Kind: frame.KindFloat}, nil
 	case "decimal", "numeric":
 		if t.Precision >= 1 && t.Precision <= decimal.MaxPrecision && t.Scale >= 0 && t.Scale <= t.Precision {
-			return frame.DecimalField(name, int32(t.Precision), int32(t.Scale)), nil
+			return frame.DecimalField(name, int32(t.Precision), int32(t.Scale)), nil // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
 		}
 		return frame.Field{Name: name, Kind: frame.KindString}, nil // text keeps every digit
 	case "money":

@@ -70,17 +70,17 @@ def main() -> None:
     from duckdb_fnbench import shapes
 
     con = duckdb.connect()
-    con.execute(f"SET threads = {args.threads}")
+    con.execute(f"SET threads = {args.threads}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
     con.execute("SET TimeZone = 'UTC'")
     ev = sorted(glob.glob(os.path.join(args.lake, "lake", "**", "events", "**", "*.parquet"), recursive=True))
     cu = sorted(glob.glob(os.path.join(args.lake, "lake", "**", "customers", "**", "*.parquet"), recursive=True))
-    con.execute(f"CREATE VIEW events AS SELECT * FROM read_parquet({ev!r})")
-    con.execute(f"CREATE VIEW customers AS SELECT * FROM read_parquet({cu!r})")
+    con.execute(f"CREATE VIEW events AS SELECT * FROM read_parquet({ev!r})")  # nosec B608 -- benchmark or CI script over its own generated tables  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query -- benchmark or CI script over its own generated tables
+    con.execute(f"CREATE VIEW customers AS SELECT * FROM read_parquet({cu!r})")  # nosec B608 -- benchmark or CI script over its own generated tables  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query -- benchmark or CI script over its own generated tables
     if args.shape.startswith("postgres"):
         con.execute("INSTALL postgres")
         con.execute("LOAD postgres")
-        con.execute(f"SET pg_enable_filter_pushdown = {args.pg_filter_pushdown}")
-        con.execute(f"ATTACH '{PG}' AS pg (TYPE postgres, READ_ONLY)")
+        con.execute(f"SET pg_enable_filter_pushdown = {args.pg_filter_pushdown}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
+        con.execute(f"ATTACH '{PG}' AS pg (TYPE postgres, READ_ONLY)")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
     os.makedirs(args.out, exist_ok=True)
     session_ms = int((time.monotonic() - T0) * 1000)
 
@@ -88,8 +88,8 @@ def main() -> None:
     n = args.rows
     if args.shape == "quality_gate":
         cols = "event_id, cust_id, amount_cents, updated_at, region, email"
-        outputs = [("events_clean", f"SELECT {cols} FROM events WHERE email IS NOT NULL"),
-                   ("events_rejected", f"SELECT {cols} FROM events WHERE email IS NULL")]
+        outputs = [("events_clean", f"SELECT {cols} FROM events WHERE email IS NOT NULL"),  # nosec B608 -- benchmark or CI script over its own generated tables
+                   ("events_rejected", f"SELECT {cols} FROM events WHERE email IS NULL")]  # nosec B608 -- benchmark or CI script over its own generated tables
     elif args.shape == "postgres_ingest":
         outputs = [("pg_events", "SELECT event_id, cust_id, amount_cents, updated_at, region, email, qty, price FROM pg.bench.events")]
     elif args.shape == "postgres_join_agg":
@@ -109,11 +109,11 @@ def main() -> None:
         paths = []
         for name, sql in outputs:
             path = os.path.join(args.out, f"{fname}.{name}.parquet")
-            con.execute(f"COPY ({sql}) TO '{path}' (FORMAT PARQUET)")
+            con.execute(f"COPY ({sql}) TO '{path}' (FORMAT PARQUET)")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
             paths.append(path)
         ms = (time.monotonic() - start) * 1000
         for path in paths:
-            rows_out += con.execute(f"SELECT count(*) FROM read_parquet('{path}')").fetchone()[0]
+            rows_out += con.execute(f"SELECT count(*) FROM read_parquet('{path}')").fetchone()[0]  # nosec B608 -- benchmark or CI script over its own generated tables  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024  # bytes on macOS
         tsv.write(f"{args.shape}\tduckdb\t{args.shape}\t{rep}\t{rows_out}\t{ms:.0f}\t{session_ms}\t{rss}\n")
         tsv.flush()

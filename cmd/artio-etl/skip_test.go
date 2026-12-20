@@ -39,7 +39,7 @@ func TestRunPrintsTheSkippedRecordCount(t *testing.T) {
 		}
 	}
 	dat := filepath.Join(root, "landing", "txn.dat")
-	if out, err := exec.Command(gen, "-rows", "100", "-out", dat, "-copybook", filepath.Join(root, "repo/layouts/txn.cpy")).CombinedOutput(); err != nil {
+	if out, err := exec.Command(gen, "-rows", "100", "-out", dat, "-copybook", filepath.Join(root, "repo/layouts/txn.cpy")).CombinedOutput(); err != nil { // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 		t.Fatalf("%s", out)
 	}
 	raw, _ := os.ReadFile(dat)
@@ -60,11 +60,11 @@ func TestRunPrintsTheSkippedRecordCount(t *testing.T) {
 	args := []string{"run", "--file", doc, "--connections-file", conns, "--catalogs-file", cats,
 		"--warehouse", filepath.Join(root, "landed"), "--format", "parquet"}
 
-	if out, err := exec.Command(cli, args...).CombinedOutput(); err == nil || !strings.Contains(string(out), "record 40") {
+	if out, err := exec.Command(cli, args...).CombinedOutput(); err == nil || !strings.Contains(string(out), "record 40") { // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 		t.Fatalf("without the flag: %v\n%s", err, out)
 	}
 
-	out, err := exec.Command(cli, append(args, "--skip-bad-records", "3", "--manifest-dir", filepath.Join(root, "m"))...).Output()
+	out, err := exec.Command(cli, append(args, "--skip-bad-records", "3", "--manifest-dir", filepath.Join(root, "m"))...).Output() // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 	if err != nil {
 		t.Fatalf("run: %v\n%s", err, out)
 	}

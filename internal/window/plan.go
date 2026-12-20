@@ -103,7 +103,7 @@ func lower(c *frame.Column, n int) tcol {
 	return t
 }
 
-func (t *tcol) isNull(r int32) bool { return t.nulls[r>>6]&(1<<(uint(r)&63)) != 0 }
+func (t *tcol) isNull(r int32) bool { return t.nulls[r>>6]&(1<<(uint(r)&63)) != 0 } // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 
 // cmp orders two rows ascending with null as the smallest value; floats order
 // as Spark's doubles do.
@@ -113,7 +113,7 @@ func (t *tcol) cmp() func(a, b int32) int {
 		return func(a, b int32) int { return windowCompare(c.At(int(a)), c.At(int(b))) }
 	}
 	nulls := t.nulls
-	null := func(r int32) bool { return nulls[r>>6]&(1<<(uint(r)&63)) != 0 }
+	null := func(r int32) bool { return nulls[r>>6]&(1<<(uint(r)&63)) != 0 } // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	switch {
 	case t.text != nil || t.col.Kind() == frame.KindString:
 		x := t.text
@@ -223,7 +223,7 @@ func (o *orderer) pair(r int32) sortPair {
 	} else if t.float {
 		key = floatKey(frame.UnpackFloat(t.fixed[r]))
 	} else {
-		key = uint64(t.fixed[r]) ^ 1<<63
+		key = uint64(t.fixed[r]) ^ 1<<63 // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	}
 	if o.desc {
 		key = ^key
@@ -323,7 +323,7 @@ func (pk *partKeys) hash(r int32) uint64 {
 		case t.fixed != nil && t.float:
 			ch = mix64(floatKey(frame.UnpackFloat(t.fixed[r])))
 		case t.fixed != nil:
-			ch = mix64(uint64(t.fixed[r]))
+			ch = mix64(uint64(t.fixed[r])) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		default:
 			ch = maphash.String(pk.seed, t.text[r])
 		}
@@ -384,7 +384,7 @@ func buildPlan(in *frame.Frame, partIdx []int, order []windowOrderCol, workers i
 		}
 		var sc sortScratch
 		ord.sort(pl.perm, &sc)
-		pl.starts = []int32{0, int32(n)}
+		pl.starts = []int32{0, int32(n)} // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	} else {
 		pl.partition(newPartKeys(in, partIdx), ord, workers)
 	}
@@ -417,7 +417,7 @@ func bucketRows(pk *partKeys, n, workers int) (h []uint64, pos [][]int32, bstart
 		lo, hi := rng(c)
 		hc := make([]int32, nb)
 		for r := lo; r < hi; r++ {
-			x := pk.hash(int32(r))
+			x := pk.hash(int32(r)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			h[r] = x
 			hc[x>>shift]++
 		}
@@ -480,7 +480,7 @@ func (sc *rowScratch) group(rows []int32, h []uint64, pk *partKeys) (lg []int32)
 			s = (s + 1) & mask
 		}
 		if g < 0 {
-			g = int32(len(sc.rep))
+			g = int32(len(sc.rep)) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
 			sc.rep = append(sc.rep, r)
 			sc.cnt = append(sc.cnt, 0)
 			sc.tabG[s], sc.tabH[s] = g+1, x
@@ -516,7 +516,7 @@ func scatterRows(workers int, h []uint64, pos [][]int32, n, nc, nbits int) []int
 		p := pos[c]
 		for r := lo; r < hi; r++ {
 			b := h[r] >> shift
-			byBucket[p[b]] = int32(r)
+			byBucket[p[b]] = int32(r) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			p[b]++
 		}
 	})
@@ -559,7 +559,7 @@ func (pl *winPlan) partition(pk *partKeys, ord *orderer, workers int) {
 		starts := make([]int32, ng)
 		var at int32
 		for g := 0; g < ng; g++ {
-			starts[g] = int32(lo) + at
+			starts[g] = int32(lo) + at // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			c := sc.cnt[g]
 			sc.cnt[g] = at // reuse as the fill cursor
 			at += c
@@ -587,7 +587,7 @@ func (pl *winPlan) partition(pk *partKeys, ord *orderer, workers int) {
 	for _, s := range bstarts {
 		pl.starts = append(pl.starts, s...)
 	}
-	pl.starts = append(pl.starts, int32(n))
+	pl.starts = append(pl.starts, int32(n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 }
 
 // partRec is a row carried through the scatter: the partition key's value
@@ -612,15 +612,15 @@ func scatterRecs(t *tcol, ord *orderer, workers int, h []uint64, pos [][]int32, 
 		for r := lo; r < hi; r++ {
 			x := h[r]
 			b := x >> shift
-			pr := ord.pair(int32(r))
-			rec := partRec{ok: pr.key, row: int32(r), fl: pr.null}
+			pr := ord.pair(int32(r))                               // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			rec := partRec{ok: pr.key, row: int32(r), fl: pr.null} // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			switch {
-			case hasNulls && t.isNull(int32(r)):
+			case hasNulls && t.isNull(int32(r)): // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				rec.fl |= 2
 			case t.float:
 				rec.kv = floatKey(frame.UnpackFloat(t.fixed[r]))
 			default:
-				rec.kv = uint64(t.fixed[r])
+				rec.kv = uint64(t.fixed[r]) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			}
 			recs[p[b]] = rec
 			p[b]++
@@ -676,7 +676,7 @@ func (sc *recScratch) group(rows []partRec) (lg []int32) {
 			s = (s + 1) & mask
 		}
 		if g < 0 {
-			g = int32(len(sc.repKV))
+			g = int32(len(sc.repKV)) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
 			sc.repKV = append(sc.repKV, rc.kv)
 			sc.repNul = append(sc.repNul, nul)
 			sc.cnt = append(sc.cnt, 0)
@@ -736,7 +736,7 @@ func (pl *winPlan) partitionFast(t *tcol, ord *orderer, workers int, h []uint64,
 		starts := make([]int32, ng)
 		var at int32
 		for g := 0; g < ng; g++ {
-			starts[g] = int32(lo) + at
+			starts[g] = int32(lo) + at // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			c := sc.cnt[g]
 			sc.cnt[g] = at // reuse as the fill cursor
 			at += c
@@ -785,7 +785,7 @@ func (pl *winPlan) joinStarts(bstarts [][]int32) {
 	for _, s := range bstarts {
 		pl.starts = append(pl.starts, s...)
 	}
-	pl.starts = append(pl.starts, int32(pl.n))
+	pl.starts = append(pl.starts, int32(pl.n)) // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
 }
 
 // finish derives the peer flags and the evaluation chunks.

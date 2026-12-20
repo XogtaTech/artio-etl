@@ -19,7 +19,7 @@
 set -eu
 
 db=${1:?usage: ci/live.sh postgres|mysql|mongodb|kafka|sqlserver|oracle|clickhouse|trino}
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
 name=artio-live-$db

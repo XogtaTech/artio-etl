@@ -144,7 +144,7 @@ func TestABlockFilterTheIcebergScanCannotStateIsAppliedByTheEngine(t *testing.T)
 				Targets: []contract.Target{target("ev", "out.kept")},
 			}}
 			out := t.TempDir()
-			res, err := Run(doc, Options{Catalogs: cats, Warehouse: out, Format: "csv"})
+			res, err := Run(doc, Options{Catalogs: cats, Warehouse: out, Format: "csv"}) // nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable -- test code
 			if err != nil {
 				t.Fatalf("run: %v (failure %+v)", err, res.Failure)
 			}

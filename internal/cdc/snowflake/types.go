@@ -88,7 +88,7 @@ func fieldFor(table, name string, t colType, declared string) (frame.Field, erro
 		case t.Scale >= 0 && t.Precision >= 1 && t.Precision <= decimal.MaxPrecision && t.Scale <= t.Precision:
 			// NUMBER(38,0), Snowflake's default integer, is wider than a
 			// bigint: an exact decimal(38,0) keeps every digit.
-			return frame.DecimalField(name, int32(t.Precision), int32(t.Scale)), nil
+			return frame.DecimalField(name, int32(t.Precision), int32(t.Scale)), nil // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
 		}
 		return frame.Field{Name: name, Kind: frame.KindString}, nil // text keeps every digit
 	case "FLOAT":

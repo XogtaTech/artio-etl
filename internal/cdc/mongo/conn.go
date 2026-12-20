@@ -200,7 +200,7 @@ func (c *conn) hello(ctx context.Context) (helloInfo, error) {
 		h.rs = true
 	}
 	w, _ := raw.Lookup("maxWireVersion").AsInt64OK()
-	h.wire = int32(w)
+	h.wire = int32(w) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
 	if t, i, ok := raw.Lookup("$clusterTime", "clusterTime").TimestampOK(); ok {
 		h.cluster = bson.Timestamp{T: t, I: i}
 	} else if t, i, ok := raw.Lookup("operationTime").TimestampOK(); ok {
@@ -573,7 +573,7 @@ func (c *conn) Stream(ctx context.Context, from cdc.Offset) iter.Seq2[cdc.Change
 		if !have {
 			// The source's own position: now, or the time a replay asked for.
 			if !c.cfg.StartAfter.IsZero() {
-				startTime = &bson.Timestamp{T: uint32(c.cfg.StartAfter.Unix())}
+				startTime = &bson.Timestamp{T: uint32(c.cfg.StartAfter.Unix())} // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
 			} else {
 				h, err := c.hello(ctx)
 				if err != nil {

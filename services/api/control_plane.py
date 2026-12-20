@@ -451,6 +451,11 @@ def main():
     global ARGS
     ap = argparse.ArgumentParser()
     ap.add_argument("--pipelines", required=True)
+    # Loopback unless told otherwise. The container image passes 0.0.0.0,
+    # which is its own network namespace; the host side of that is the
+    # published port (pyspark/setup/docker-compose.yml binds it to the host's
+    # loopback). Either way only loopback Host headers are answered (_guard).
+    ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--connections")
     ap.add_argument("--manifests")
@@ -458,7 +463,7 @@ def main():
     ap.add_argument("--git-settings", default=os.path.expanduser("~/.artio-etl/remote.json"))
     ARGS = ap.parse_args()
     ARGS.pipelines = os.path.abspath(ARGS.pipelines)
-    ThreadingHTTPServer(("127.0.0.1", ARGS.port), Handler).serve_forever()
+    ThreadingHTTPServer((ARGS.host, ARGS.port), Handler).serve_forever()
 
 
 if __name__ == "__main__":

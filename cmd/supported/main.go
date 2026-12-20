@@ -22,7 +22,7 @@ func main() {
 		fmt.Print(doc)
 		return
 	}
-	if err := os.WriteFile(*out, []byte(doc), 0o644); err != nil {
+	if err := os.WriteFile(*out, []byte(doc), 0o644); err != nil { // #nosec G306 -- a public output (manifest, JWKS, generated document), readable by intent
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

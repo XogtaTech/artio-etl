@@ -5,13 +5,6 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import pytest
-
-pytest.importorskip(
-    "xogtatech_governance",
-    reason="xogtatech-governance-bindings is private and not installed; see test_governance_optional.py",
-)
-
 from etl_engine.errors import ErrorCode, RuntimeExecutionError, ValidationError
 from etl_engine.governance import ArtioOrchestraContext, load_context, write_evidence
 from etl_engine.interpreter.execute import ExecutionResult, StageResult

@@ -22,8 +22,13 @@ services:
       CONTROL_PLANE_ENGINE_TOKEN: ${CONTROL_PLANE_ENGINE_TOKEN:-local-engine-token}
       CONTROL_PLANE_PIPELINES: /opt/etl-engine/examples
       CONTROL_PLANE_CORS_ORIGINS: ${CONTROL_PLANE_CORS_ORIGINS:-}
+    # Published on the host's loopback only: the control plane authenticates
+    # nobody (services/api/README.md). To reach it from another machine, put
+    # an authenticating proxy on this host in front of 127.0.0.1:8000; do not
+    # widen this to "8000:8000" or 0.0.0.0, which would publish an
+    # unauthenticated API on every interface.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
       interval: 5s

@@ -47,7 +47,7 @@ func (l LSN) Compare(o cdc.Offset) int {
 func (LSN) LagUnit() string { return cdc.LagBytes }
 
 // Sequence implements cdc.Sequenced.
-func (l LSN) Sequence() int64 { return int64(l) }
+func (l LSN) Sequence() int64 { return int64(l) } // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
 
 // Covers implements cdc.Offset.
 func (l LSN) Covers(o cdc.Offset) bool { return l.Compare(o) >= 0 }

@@ -21,7 +21,7 @@ ROWS=${1:-10000000}
 THREADS=${2:-$(sysctl -n hw.ncpu 2>/dev/null || nproc)}
 SINK=${3:-produce}
 COLS=${4:-3}
-HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+HERE=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 PY=$HERE/.bench-venv/bin/python
 ETL_ENGINE=${ETL_ENGINE:-$HERE/../etl-engine}  # a checkout of etl-engine
 SPARK_PY=$ETL_ENGINE/.venv/bin/python

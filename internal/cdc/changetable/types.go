@@ -34,7 +34,7 @@ func (c column) typeKey() string {
 
 // describe reads the columns of a table without reading a row.
 func describe(ctx context.Context, db queryer, d dialect, table string) ([]column, error) {
-	query := "SELECT * FROM " + d.qualified(table) + " WHERE 1 = 0"
+	query := "SELECT * FROM " + d.qualified(table) + " WHERE 1 = 0" // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- identifiers are quoted by dial.quote/dial.qualified; values are bound
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil && ctx.Err() == nil {
 		// A driver that caches the statement (pgx) refuses it once after the
@@ -89,7 +89,7 @@ func fieldFor(table string, c column, declared string) (frame.Field, error) {
 		return frame.Field{Name: c.Name, Kind: frame.KindFloat}, nil
 	case has("NUMERIC", "DECIMAL", "NUMBER", "MONEY"):
 		if c.HasSize && c.Precision >= 1 && c.Precision <= int64(decimal.MaxPrecision) && c.Scale >= 0 && c.Scale <= c.Precision {
-			return frame.DecimalField(c.Name, int32(c.Precision), int32(c.Scale)), nil
+			return frame.DecimalField(c.Name, int32(c.Precision), int32(c.Scale)), nil // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
 		}
 		return frame.Field{Name: c.Name, Kind: frame.KindString}, nil // text keeps every digit
 	case has("INT", "SERIAL") && !has("INTERVAL"):

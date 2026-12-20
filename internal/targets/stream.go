@@ -212,7 +212,7 @@ func newStagingDir(opts Options, table string) (string, error) {
 //
 // The staging directory is 0700 because a half-written table is not that.
 func promote(staging, final string) error {
-	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil { // #nosec G301 -- output directory for manifests, warehouse or spill files meant to be readable by the operator's tools
 		return fmt.Errorf("WRITE_FAILED: %v", err)
 	}
 	trash := fmt.Sprintf("%s.replaced-%d-%d", final,
@@ -303,7 +303,7 @@ func openWriterSpec(fields []frame.Field, table, dir, mode string, opts Options,
 	}
 	if spec != nil {
 		format = "parquet"
-	} else if err := os.MkdirAll(dir, 0o755); err != nil {
+	} else if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 -- output directory for manifests, warehouse or spill files meant to be readable by the operator's tools
 		return nil, fmt.Errorf("WRITE_FAILED: %v", err)
 	}
 	// The sequence number is what makes several writers safe: a nanosecond is
@@ -317,7 +317,7 @@ func openWriterSpec(fields []frame.Field, table, dir, mode string, opts Options,
 		path = spec.path
 		fh, err = spec.create(path)
 	} else {
-		fh, err = os.Create(path)
+		fh, err = os.Create(path) // #nosec G304 -- the path comes from the operator's flags, environment or configuration
 	}
 	if err != nil {
 		return nil, fmt.Errorf("WRITE_FAILED: %v", err)

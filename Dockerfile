@@ -14,6 +14,9 @@
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
 ARG TARGETARCH
 WORKDIR /src
+# Build stage only: the CA bundle and git for module downloads. Alpine drops
+# superseded package versions, so a pin would break the build, not fix it.
+# hadolint ignore=DL3018
 RUN apk add --no-cache ca-certificates git
 COPY go.mod go.sum ./
 RUN go mod download
@@ -40,4 +43,7 @@ WORKDIR /work
 # at run time, so anything this uid must write to has to be mounted writable
 # by it — a volume with fsGroup 65532, or an emptyDir.
 USER 65532:65532
+# A batch job, not a service: it runs a pipeline and exits, so there is
+# nothing to probe while it runs and no shell in scratch to probe with.
+HEALTHCHECK NONE
 ENTRYPOINT ["/artio-etl"]

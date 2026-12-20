@@ -110,7 +110,7 @@ func main() {
 	if err := dec.Decode(&s); err != nil {
 		fatal(err)
 	}
-	if err := os.MkdirAll(s.Warehouse, 0o755); err != nil {
+	if err := os.MkdirAll(s.Warehouse, 0o755); err != nil { // #nosec G301 -- output directory for manifests, warehouse or spill files meant to be readable by the operator's tools
 		fatal(err)
 	}
 	ctx := context.Background()
@@ -169,12 +169,12 @@ func kindOf(name string) (kind, error) {
 		if len(ps) != 2 {
 			break
 		}
-		p, e1 := strconv.Atoi(strings.TrimSpace(ps[0]))
-		sc, e2 := strconv.Atoi(strings.TrimSpace(ps[1]))
+		p, e1 := strconv.ParseInt(strings.TrimSpace(ps[0]), 10, 32)
+		sc, e2 := strconv.ParseInt(strings.TrimSpace(ps[1]), 10, 32)
 		if e1 != nil || e2 != nil {
 			break
 		}
-		dt, err := iceberg.DecimalTypeOf(p, sc)
+		dt, err := iceberg.DecimalTypeOf(int(p), int(sc))
 		if err != nil {
 			return kind{}, err
 		}
@@ -240,7 +240,7 @@ func appendCell(b array.Builder, typ string, cell any) error {
 		return err
 	case *array.Int32Builder:
 		n, err := integer(cell)
-		bb.Append(int32(n))
+		bb.Append(int32(n)) // #nosec G115 -- developer and conformance tool; the values are its own bounded test data
 		return err
 	case *array.Float64Builder:
 		f, err := strconv.ParseFloat(fmt.Sprint(cell), 64)
@@ -406,7 +406,7 @@ func init() { cdc.Register(seqDriver{}) }
 // applyBatch merges one batch of changes into the document's first target.
 func applyBatch(document, inWarehouse, inTable, warehouse string, batch int64) error {
 	ctx := context.Background()
-	raw, err := os.ReadFile(document)
+	raw, err := os.ReadFile(document) // #nosec G304 -- the path comes from the operator's flags, environment or configuration
 	if err != nil {
 		return err
 	}

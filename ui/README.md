@@ -134,9 +134,7 @@ browser stays same-origin and no CORS configuration is needed in development.
 Start it alongside for live pipelines, connections, runs and **Save**:
 
 ```sh
-PYTHONPATH=services/api/src:engine/src \
-CONTROL_PLANE_ENGINE_TOKEN=dev-engine-token \
-  .venv/bin/python -m control_plane.main --port 8000
+python3 services/api/control_plane.py --pipelines examples --port 8000
 ```
 
 When the API is not running the editor loads the two pipelines in `examples/`

@@ -52,7 +52,7 @@ func Serve(ctx context.Context, addr string, c *Collector, o Options) (string, e
 		o.Extra(mux)
 	}
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() {
+	go func() { // #nosec G118 -- deliberately outlives the request: the progress server shuts down after the request's context ends
 		<-ctx.Done()
 		// The run is over; give a connected viewer a moment to receive the
 		// final snapshot rather than cutting it off mid-frame.
@@ -119,7 +119,7 @@ func stream(ctx context.Context, w http.ResponseWriter, c *Collector, every time
 		if err != nil {
 			return false
 		}
-		if _, err := fmt.Fprintf(w, "data: %s\n\n", raw); err != nil {
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", raw); err != nil { // nosemgrep: go.lang.security.audit.xss.no-fprintf-to-responsewriter.no-fprintf-to-responsewriter -- server-sent events carrying JSON, not HTML
 			return false
 		}
 		flusher.Flush()

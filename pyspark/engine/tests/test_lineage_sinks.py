@@ -355,7 +355,7 @@ def test_the_context_namespace_scopes_the_state() -> None:
     production = job_event(parse_pipeline(load()), LineageContext(namespace="production"))
     staging = job_event(parse_pipeline(load()), LineageContext(namespace="staging"))
 
-    publish([production], [FileLineageEmitter(Path("/tmp/unused"))], state, ON_CHANGE)
+    publish([production], [FileLineageEmitter(Path("/tmp/unused"))], state, ON_CHANGE)  # nosec B108 -- test fixture
 
     assert not state.seen("staging.customer_dim_load", fingerprint(staging))
 

@@ -94,7 +94,7 @@ describe('the lineage screen', () => {
   // means is this file's.
   const pick = async (label: string) => {
     fireEvent.change(await screen.findByLabelText('Find'), { target: { value: label } })
-    fireEvent.click(await screen.findByRole('button', { name: new RegExp(label) }))
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(label) })) // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- test code
   }
 
   it('finds a node by name and hands a pipeline to the designer', async () => {

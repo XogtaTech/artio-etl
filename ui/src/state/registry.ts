@@ -236,7 +236,7 @@ const valueProblems = (spec: ArgumentSpec, argument: TransformArg, index: number
       })
     }
   }
-  if (spec.pattern && typeof argument.value === 'string' && !new RegExp(spec.pattern).test(argument.value)) {
+  if (spec.pattern && typeof argument.value === 'string' && !new RegExp(spec.pattern).test(argument.value)) { // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- the pattern comes from the bundled transform registry, not user input
     problems.push({
       code: 'TRANSFORM_ARGUMENT_VALUE',
       message: `Argument '${spec.name}' does not match ${spec.pattern}.`,

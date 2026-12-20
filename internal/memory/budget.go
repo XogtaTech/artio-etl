@@ -144,7 +144,7 @@ func ResolveWithPolicy(size, dir string, policy Policy) (Budget, error) {
 	// space starts empty, and a run that spills must not fail on the first
 	// spill because nobody made the directory first.
 	if dir = strings.TrimSpace(dir); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 -- output directory for manifests, warehouse or spill files meant to be readable by the operator's tools
 			return Budget{}, fmt.Errorf("SPILL_DIR_UNAVAILABLE: %s: %v", dir, err)
 		}
 	}

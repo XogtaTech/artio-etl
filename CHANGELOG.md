@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+### PySpark image runs as a non-root user
+
+- `pyspark/setup/Dockerfile` runs the API and the engine as uid 10001
+  (`artio`), not root. The interpreter, virtualenv and source stay root-owned
+  and read-only to it; it writes only its home (the Ivy cache, which the build
+  now resolves as that user so a start still needs no Maven Central) and the
+  working directory (pipelines saved into `examples/`, a local Hive run's
+  metastore). The image has a `HEALTHCHECK` that probes `/health` when the
+  container serves the API.
+- `pyspark/setup/docker-compose.yml` publishes the API on `127.0.0.1:8000`
+  only. The control plane authenticates nobody; to reach it from elsewhere,
+  put an authenticating proxy on the host in front of it (see
+  `services/api/README.md`).
+- The image's `api` role starts the maintained control plane
+  (`services/api/control_plane.py`); it named a module that no longer exists
+  and could not start. `control_plane.py` takes `--host` (default
+  `127.0.0.1`); the container passes `0.0.0.0` inside its own network
+  namespace, and only loopback `Host` headers are answered either way.
+
+### Governance evidence without an external package
+
+- The `governance` extra (`xogtatech-governance-bindings`) is removed. No
+  index publishes that name, so installing the extra could fetch anybody's
+  package of that name. The evidence file (`--artio-orchestra-context`,
+  `--governance-evidence`) is now always written with types defined in this
+  repository (`etl_engine/governance_contract.py`): the context Artio
+  Orchestra's agent writes and the 1.x bundle its importer reads. Evidence no
+  longer needs anything installed, and its tests run instead of skipping.
+
+### Fixed
+
+- A filter `CAST(... AS DECIMAL(p,s))` whose precision or scale does not fit
+  in 32 bits, or whose scale is negative, is refused as `UNSUPPORTED_FILTER`.
+  `DECIMAL(4294967306,0)` used to wrap to `DECIMAL(10,0)` and run.
+- Static-analysis findings that are not defects (gosec, Semgrep, Bandit,
+  Checkov, hadolint, ShellCheck, gitleaks) carry an inline suppression
+  stating why, one per finding; ShellCheck warnings in the scripts are fixed
+  rather than suppressed where the fix was the script's intent.
+
 ## v1.5.1
 
 ### Deliveries: a lost commit answer, and Kafka transport

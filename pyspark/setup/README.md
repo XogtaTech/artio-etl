@@ -3,13 +3,12 @@
 > **After the integration into artio-etl.** `engine` install, `doctor.py` and the
 > Spark/Iceberg build scripts are current: paths resolve the repository's own
 > `schemas/` and `examples/`, and the engine reads the same pipeline schema as
-> `artio-etl`. The control-plane half is **not ported**: `e2e.sh`, the `api`
-> role, the compose file's `api` service and the UI build were written for the
-> archive's `services/api/src` and `ui/`, which were deleted from `pyspark/`
-> because the repository's top-level `services/` and `ui/` are the maintained
-> copies and differ from them. Their paths are updated to the new layout, but
-> they were not run, and `services/api` here is not laid out as `src/control_plane`.
-> Treat them as a starting point, not as a working lifecycle check.
+> `artio-etl`. The image's `api` role and the compose file's `api` service run
+> the maintained control plane, `services/api/control_plane.py`. `e2e.sh` and
+> the compose file's `e2e` service are **not ported**: they were written for
+> the archive's `services/api/src` control plane, whose run-ingestion API the
+> maintained one does not have. Treat them as a starting point, not as a
+> working lifecycle check.
 > Run from the repository root: `bash pyspark/setup/install.sh`,
 > `python pyspark/setup/doctor.py`.
 
@@ -29,9 +28,10 @@ The same installer logic adapts per target — local dev box, on-prem server, cl
 | `install.sh` | provisions a host: venv, dependencies, UI bundle, `engine.env` |
 | `doctor.py` | reports whether a machine can run pipelines, and what is missing |
 | `e2e.sh` | walks the whole lifecycle and asserts each step's outcome |
-| `Dockerfile` | one image running the engine or the control plane |
+| `Dockerfile` | one image running the engine or the control plane, as a non-root user |
 | `docker-compose.yml` | the local stack, and the end-to-end check against the same image |
-| `entrypoint.sh` | selects the container's role (`api`, `engine`, `doctor`, `e2e`) |
+| `entrypoint.sh` | selects the container's role (`api`, `engine`, `doctor`, `e2e`, `healthcheck`) |
+| `resolve_packages.py` | resolves `ETL_ENGINE_PACKAGES` into the Ivy cache at build time |
 
 ## Installing on a host
 
@@ -100,6 +100,31 @@ without holding anything worth stealing. Pass it with
 `etl-engine run --catalogs-file`; the configuration is applied when the session
 is built, because a jar cannot join a running JVM and a catalog configured late
 does not exist at write time.
+
+## The container image
+
+`Dockerfile` builds one image for the engine and the control plane. It runs as
+uid 10001 (`artio`), never as root: the interpreter, virtualenv and source are
+root-owned and read-only to it, and it writes only its home (`/home/artio`, the
+Ivy cache the build fills so a start needs no Maven Central) and the working
+directory `/opt/etl-engine` (pipelines the API saves into `examples/`, and the
+`metastore_db` a local Hive run creates). A volume mounted for either must be
+writable by uid 10001.
+
+```sh
+docker compose -f pyspark/setup/docker-compose.yml up --build api
+curl http://127.0.0.1:8000/health
+docker run --rm <image> engine validate --file examples/customer_dim_load.pipeline.json
+```
+
+Compose publishes the API on `127.0.0.1:8000` only. The control plane
+authenticates nobody and answers only loopback `Host` headers
+(`services/api/README.md`). To use it from another machine, run an
+authenticating proxy (oauth2-proxy, Pomerium) on the same host in front of
+`127.0.0.1:8000` and set `ARTIO_ETL_ADMIN_GROUP`; do not change the mapping
+to `8000:8000` or `0.0.0.0:8000:8000`, which publishes an unauthenticated API
+on every interface. The image's `HEALTHCHECK` probes `/health` when the
+container serves the API and reports healthy for an engine or doctor run.
 
 ## The end-to-end check
 

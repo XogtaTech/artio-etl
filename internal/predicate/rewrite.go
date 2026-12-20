@@ -325,7 +325,7 @@ func decodeSparkString(body string) (string, error) {
 				if cp > int64(unicode.MaxRune) || (cp >= 0xd800 && cp <= 0xdfff) {
 					return "", fmt.Errorf("UNSUPPORTED_FILTER: the escape \\%c%s in a string literal is not a Unicode scalar value; write the character itself", n, string(rs[i+1:i+1+w]))
 				}
-				b.WriteRune(rune(cp))
+				b.WriteRune(rune(cp)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				i += w
 			default:
 				// \\ \' \" and every other character: the character, backslash dropped.

@@ -121,7 +121,7 @@ func newOraLive(t *testing.T, table string) *oraLive {
 func (e *oraLive) qt() string { return `"` + oraOwner + `"."` + e.table + `"` }
 
 func (e *oraLive) cleanup() {
-	_, _ = e.db.Exec(`DROP TABLE ` + e.qt() + ` PURGE`)
+	_, _ = e.db.Exec(`DROP TABLE ` + e.qt() + ` PURGE`) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 }
 
 func (e *oraLive) exec(q string, args ...any) {
@@ -191,7 +191,7 @@ func (e *oraLive) serve(doc *contract.Document, tune func(*CDCOptions)) *served 
 }
 
 func (e *oraLive) src() map[int64]string {
-	rows, err := e.db.Query(`SELECT id, UPPER(customer), amount FROM ` + e.qt())
+	rows, err := e.db.Query(`SELECT id, UPPER(customer), amount FROM ` + e.qt()) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -755,7 +755,7 @@ func (e *oraLive) proc(t *testing.T, doc *contract.Document) *oraProc {
 }
 
 func (p *oraProc) start() {
-	p.cmd = exec.Command(p.bin, "serve", p.f.doc, "--connections-file", p.f.conns, "--catalogs-file", p.f.cats, "--progress-addr", p.f.addr, "--batch-interval", "100ms")
+	p.cmd = exec.Command(p.bin, "serve", p.f.doc, "--connections-file", p.f.conns, "--catalogs-file", p.f.cats, "--progress-addr", p.f.addr, "--batch-interval", "100ms") // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 	p.logs = &bytes{}
 	p.cmd.Stderr = p.logs
 	if err := p.cmd.Start(); err != nil {
@@ -1182,7 +1182,7 @@ func TestLiveOracleTruncateDropAndRename(t *testing.T) {
 	if l, _ := e.lake(); l[101] == "" {
 		t.Error("a row committed before the rename did not reach the target")
 	}
-	_, _ = e.db.Exec(`DROP TABLE "` + oraOwner + `"."` + e.table + `_R" PURGE`)
+	_, _ = e.db.Exec(`DROP TABLE "` + oraOwner + `"."` + e.table + `_R" PURGE`) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 
 	e2 := newOraLive(t, "cdc_drop2")
 	e2.create(10)

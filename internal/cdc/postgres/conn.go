@@ -161,8 +161,8 @@ func (c *conn) readSchema(ctx context.Context, q querier) (*cdc.Schema, error) {
 			rows.Close()
 			return nil, failure("reading the table's columns", err)
 		}
-		fields = append(fields, fieldFor(name, uint32(oid), int32(typmod), c.cfg.Declared[name]))
-		types[name] = typeKey(uint32(oid), int32(typmod))
+		fields = append(fields, fieldFor(name, uint32(oid), int32(typmod), c.cfg.Declared[name])) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
+		types[name] = typeKey(uint32(oid), int32(typmod))                                         // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -518,7 +518,7 @@ func (c *conn) Distance(from, to cdc.Offset) int64 {
 	if !ok1 || !ok2 || b < a {
 		return 0
 	}
-	return int64(b - a)
+	return int64(b - a) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
 }
 
 // Ack implements cdc.Connector. The standby status update is sent at once

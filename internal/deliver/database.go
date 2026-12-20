@@ -110,7 +110,7 @@ func openDatabase(ctx context.Context, conn contract.Connection, d *contract.Del
 // probe reads the table's columns without reading a row. The table must
 // exist: the delivery creates nothing, the team that owns it does.
 func (s *dbSink) probe(ctx context.Context) ([]string, error) {
-	q := "SELECT * FROM " + s.table + " WHERE 1=0"
+	q := "SELECT * FROM " + s.table + " WHERE 1=0" // #nosec G202 -- the table is validated by deliverTable (internal/contract/deliver.go) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- the table is validated by deliverTable (internal/contract/deliver.go)
 	if s.pg != nil {
 		rows, err := s.pg.Query(ctx, q)
 		if err != nil {
@@ -205,7 +205,7 @@ func (s *dbSink) prepare(ctx context.Context, fields []frame.Field) error {
 		return dbFailure("beginning the transaction", err)
 	}
 	if s.mode == "replace" {
-		if _, err := s.tx.ExecContext(ctx, "DELETE FROM "+s.table); err != nil {
+		if _, err := s.tx.ExecContext(ctx, "DELETE FROM "+s.table); err != nil { // #nosec G202 -- the table is validated by deliverTable (internal/contract/deliver.go)
 			return dbFailure("deleting the table's rows for replace", err)
 		}
 	}

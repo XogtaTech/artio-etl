@@ -2,7 +2,7 @@ package targets
 
 import (
 	"bytes"
-	"math/rand"
+	"math/rand" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- test code
 	"testing"
 
 	"github.com/apache/arrow-go/v18/parquet/compress"

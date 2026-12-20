@@ -11,7 +11,7 @@
 # people find ways not to run.
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
 # A Homebrew Spark ships its own Python and expects a JAVA_HOME that

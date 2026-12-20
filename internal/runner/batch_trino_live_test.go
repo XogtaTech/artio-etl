@@ -203,6 +203,7 @@ func TestLiveTrinoTypesThatAreRefusedOrText(t *testing.T) {
 func (c *trLive) lastQuery(t *testing.T, marker string) string {
 	t.Helper()
 	var q string
+	// nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 	err := c.db.QueryRow(`SELECT query FROM system.runtime.queries
 		WHERE state = 'FINISHED' AND query LIKE '%` + strings.ReplaceAll(marker, "'", "''") + `%' AND query NOT LIKE '%system.runtime%'
 		ORDER BY created DESC LIMIT 1`).Scan(&q)
@@ -407,6 +408,7 @@ func TestLiveTrinoLargeRead(t *testing.T) {
 	var wN, wKey, wDay int64
 	var wCRC uint64
 	var wMoney float64
+	// nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 	err := c.db.QueryRow(fmt.Sprintf(`SELECT count(*), sum(%[1]s), sum(crc32(to_utf8(%[2]s))),
 		sum(date_diff('day', DATE '1970-01-01', %[3]s)), sum(%[4]s) FROM %[5]s`, key, text, day, money, table)).
 		Scan(&wN, &wKey, &wCRC, &wDay, &wMoney)

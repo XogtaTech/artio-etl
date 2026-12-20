@@ -86,7 +86,7 @@ func (d *decoder) feed(ev bson.Raw) ([]cdc.Tx, error) {
 		// txnNumbers, so the pair identifies a transaction; the cluster time
 		// is added so a retried commit under one number cannot merge two.
 		gid = string(ev.Lookup("lsid").Value) + "/" + strconv.FormatInt(n, 10) + "/" + strconv.FormatUint(uint64(pos.T), 10)
-		txn = uint32(n)
+		txn = uint32(n) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
 	}
 
 	var out []cdc.Tx
@@ -151,7 +151,7 @@ func (d *decoder) take() cdc.Tx {
 func (d *decoder) change(op string, ev bson.Raw) (c cdc.Change, keep bool, err error) {
 	c = cdc.Change{Schema: d.schema, Source: cdc.Source{Table: d.table}}
 	if n, ok := ev.Lookup("txnNumber").AsInt64OK(); ok {
-		c.Source.TxID = uint32(n)
+		c.Source.TxID = uint32(n) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
 	}
 	key, _ := ev.Lookup("documentKey").DocumentOK()
 	var before bson.Raw

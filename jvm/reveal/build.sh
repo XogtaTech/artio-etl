@@ -14,8 +14,8 @@
 set -eu
 
 jars=${1:?usage: build.sh <spark jars dir> [<out dir>]}
-out=${2:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/target}
-src=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/src
+out=${2:-$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)/target}
+src=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)/src
 
 lib=$(ls "$jars"/scala-library-*.jar 2>/dev/null | head -1)
 [ -n "$lib" ] || { echo "build.sh: no scala-library jar in $jars" >&2; exit 1; }

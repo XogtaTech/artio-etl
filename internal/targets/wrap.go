@@ -105,7 +105,7 @@ func validityFrom(nulls []uint64, from, n int) (*memory.Buffer, int) {
 	nb := (n + 7) / 8
 	buf := make([]byte, nb)
 	for i := range buf {
-		buf[i] = byte(out[i>>3] >> (uint(i&7) * 8))
+		buf[i] = byte(out[i>>3] >> (uint(i&7) * 8)) // #nosec G115 -- byte packing: truncation to the low bits is intended
 	}
 	return memory.NewBufferBytes(buf), count
 }
@@ -152,7 +152,7 @@ func wrapText(c *frame.Column, from, to int) (arrow.Array, bool) {
 		if a != end || end-baseAddr+uintptr(len(s)) > math.MaxInt32 {
 			return nil, false
 		}
-		offs[i] = int32(a - baseAddr)
+		offs[i] = int32(a - baseAddr) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		end = a + uintptr(len(s))
 	}
 	offs[n] = int32(end - baseAddr)

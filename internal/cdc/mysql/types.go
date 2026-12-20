@@ -93,7 +93,7 @@ func fieldFor(d colDesc, declared string) frame.Field {
 		return frame.Field{Name: d.Name, Kind: frame.KindFloat}
 	case "decimal":
 		if d.Prec >= 1 && d.Prec <= decimal.MaxPrecision && d.Scale >= 0 && d.Scale <= d.Prec {
-			return frame.DecimalField(d.Name, int32(d.Prec), int32(d.Scale))
+			return frame.DecimalField(d.Name, int32(d.Prec), int32(d.Scale)) // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
 		}
 		return frame.Field{Name: d.Name, Kind: frame.KindString}
 	case "date":
@@ -390,7 +390,7 @@ func normalLog(v any, d colDesc) (any, error) {
 		switch d.Kind {
 		case "bit":
 			if d.Prec >= 64 && x < 0 {
-				return uint64(x), nil
+				return uint64(x), nil // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
 			}
 			return x, nil
 		case "enum":
@@ -408,7 +408,7 @@ func normalLog(v any, d colDesc) (any, error) {
 			return strings.Join(parts, ","), nil
 		}
 		if d.Unsigned && x < 0 {
-			return uint64(x), nil
+			return uint64(x), nil // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
 		}
 		return x, nil
 	case uint64:
@@ -468,7 +468,7 @@ func normalQuery(b []byte, d colDesc) (any, error) {
 	switch d.Kind {
 	case "tinyint", "smallint", "mediumint", "int", "bigint", "year":
 		if d.Unsigned && d.Kind == "bigint" {
-			u, err := strconv.ParseUint(s, 10, 64)
+			u, err := strconv.ParseUint(s, 10, 64) // nosemgrep: trailofbits.go.string-to-int-signedness-cast.string-to-int-signedness-cast -- the value is checked against math.MaxInt64 before the conversion
 			if err != nil {
 				return nil, fmt.Errorf("column %q: %q is not an integer", d.Name, s)
 			}

@@ -36,7 +36,7 @@ func (b *listOut) pushNull() {
 	b.text = append(b.text, "")
 }
 
-func (b *listOut) endRow() { b.offsets = append(b.offsets, int32(len(b.text))) }
+func (b *listOut) endRow() { b.offsets = append(b.offsets, int32(len(b.text))) } // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
 
 func (b *listOut) nullRow(i int) {
 	if b.nulls == nil {

@@ -238,7 +238,7 @@ func ParallelPieces(n, workers int, fn func(i int) (*frame.Frame, error)) frame.
 		promised := make(chan chan done, workers)
 		running := make(chan struct{}, workers)
 		quit := make(chan struct{})
-		var wg sync.WaitGroup
+		var wg sync.WaitGroup // nosemgrep: trailofbits.go.waitgroup-add-called-inside-goroutine.waitgroup-add-called-inside-goroutine -- the producer goroutine already holds a count, so Wait cannot return early
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

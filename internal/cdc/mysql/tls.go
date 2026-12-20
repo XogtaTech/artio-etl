@@ -16,5 +16,5 @@ func tlsConfig(host, mode string) *tls.Config {
 	case "true", "required", "verify_ca", "verify_identity":
 		return &tls.Config{ServerName: host, MinVersion: tlsmin.Version()}
 	}
-	return &tls.Config{ServerName: host, InsecureSkipVerify: true, MinVersion: tlsmin.Version()} //nolint:gosec // the operator asked for skip-verify
+	return &tls.Config{ServerName: host, InsecureSkipVerify: true, MinVersion: tlsmin.Version()} // #nosec G402 -- the operator asked for skip-verify: ssl-mode skip-verify/preferred is the customer's MySQL setting, recorded as chosen (artio-etl docs/adr/0004-deliveries-enforce-within-artios-boundary.md) // nosemgrep: problem-based-packs.insecure-transport.go-stdlib.bypass-tls-verification.bypass-tls-verification -- the customer's ssl-mode, see ADR 0004
 }

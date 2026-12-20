@@ -33,7 +33,7 @@ func SelectRows(f *frame.Frame, exprs []*Expr, index map[string]int) ([]int32, e
 			}
 		}
 		if keep {
-			sel = append(sel, int32(i))
+			sel = append(sel, int32(i)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		}
 	}
 	return sel, nil

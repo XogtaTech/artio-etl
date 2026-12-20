@@ -613,7 +613,7 @@ func TestLiveKill9ResumesFromTheCommittedOffset(t *testing.T) {
 	files := e.writeFiles(t, e.doc(replaceLoad("")))
 
 	start := func() (*exec.Cmd, *bytes) {
-		cmd := exec.Command(bin, "serve", files.doc, "--connections-file", files.conns, "--catalogs-file", files.cats,
+		cmd := exec.Command(bin, "serve", files.doc, "--connections-file", files.conns, "--catalogs-file", files.cats, // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 			"--progress-addr", files.addr, "--batch-interval", "100ms")
 		out := &bytes{}
 		cmd.Stderr = out
@@ -655,10 +655,10 @@ func TestLiveKill9ResumesFromTheCommittedOffset(t *testing.T) {
 			default:
 			}
 			n := int64(i)
-			_, _ = conn.Exec(context.Background(), fmt.Sprintf(`INSERT INTO %s VALUES (%d, 'k%d', %d)`, e.table, 100_000+n, n, n))
-			_, _ = conn.Exec(context.Background(), fmt.Sprintf(`UPDATE %s SET amount = amount + 1 WHERE id = %d`, e.table, 1+n%20_000))
+			_, _ = conn.Exec(context.Background(), fmt.Sprintf(`INSERT INTO %s VALUES (%d, 'k%d', %d)`, e.table, 100_000+n, n, n))      // nosemgrep: go.lang.security.audit.sqli.pgx-sqli.pgx-sqli -- test code
+			_, _ = conn.Exec(context.Background(), fmt.Sprintf(`UPDATE %s SET amount = amount + 1 WHERE id = %d`, e.table, 1+n%20_000)) // nosemgrep: go.lang.security.audit.sqli.pgx-sqli.pgx-sqli -- test code
 			if n%3 == 0 {
-				_, _ = conn.Exec(context.Background(), fmt.Sprintf(`DELETE FROM %s WHERE id = %d`, e.table, 100_000+n-30))
+				_, _ = conn.Exec(context.Background(), fmt.Sprintf(`DELETE FROM %s WHERE id = %d`, e.table, 100_000+n-30)) // nosemgrep: go.lang.security.audit.sqli.pgx-sqli.pgx-sqli -- test code
 			}
 			time.Sleep(2 * time.Millisecond)
 		}

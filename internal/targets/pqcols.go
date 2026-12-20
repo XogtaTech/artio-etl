@@ -344,7 +344,7 @@ func (e *parallelEncoder) writeBatch(cols [][]arrow.Array, rows int, keep []*fra
 	var rel *jobRelease
 	if len(keep) > 0 {
 		rel = &jobRelease{keep: keep}
-		rel.left.Store(int32(len(cols)))
+		rel.left.Store(int32(len(cols))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
 	}
 	for i, c := range cols {
 		e.cols[i].ch <- feedItem{arrs: c, rel: rel}

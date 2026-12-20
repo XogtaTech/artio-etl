@@ -171,7 +171,7 @@ def check_control_plane(base_url: Optional[str]) -> Check:
     try:
         import urllib.request
 
-        with urllib.request.urlopen("{}/health".format(base_url.rstrip("/")), timeout=5) as response:
+        with urllib.request.urlopen("{}/health".format(base_url.rstrip("/")), timeout=5) as response:  # nosec B310 -- probes the configured control-plane base URL  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- probes the configured control-plane base URL
             payload = json.loads(response.read())
         return Check("control-plane", OK, "{} v{}".format(base_url, payload.get("apiVersion")), required=False)
     except Exception as failure:  # noqa: BLE001 - reported, not raised

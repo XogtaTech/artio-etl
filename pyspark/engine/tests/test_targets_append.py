@@ -98,8 +98,8 @@ def test_iceberg_write_binds_committed_snapshot_metadata() -> None:
     assert result.details["snapshotId"] == 918273645
     assert result.details["manifestListPath"].endswith("snap-918273645.avro")
     assert spark.queries == [
-        "SELECT snapshot_id FROM {}.`snapshots` LIMIT 0".format(QUALIFIED),
-        "SELECT snapshot_id, manifest_list FROM {}.`snapshots` "
+        "SELECT snapshot_id FROM {}.`snapshots` LIMIT 0".format(QUALIFIED),  # nosec B608 -- test fixture
+        "SELECT snapshot_id, manifest_list FROM {}.`snapshots` "  # nosec B608 -- test fixture
         "ORDER BY committed_at DESC LIMIT 1".format(QUALIFIED)
     ]
 

@@ -241,7 +241,7 @@ func openEBCDIC(src contract.Source, cols []contract.Column, conns *contract.Con
 	if err != nil {
 		return nil, err
 	}
-	cpy, err := os.ReadFile(cpyPath)
+	cpy, err := os.ReadFile(cpyPath) // #nosec G304 -- the path comes from the operator's flags, environment or configuration
 	if err != nil {
 		return nil, fmt.Errorf("SOURCE_SCHEMA_MISMATCH: layout %q: %v", src.FileLayout.Ref, err)
 	}
@@ -253,7 +253,7 @@ func openEBCDIC(src contract.Source, cols []contract.Column, conns *contract.Con
 	if opt.Skip.Enabled() {
 		p.skip = opt.Skip
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- the path comes from the operator's flags, environment or configuration
 	if err != nil {
 		return nil, fmt.Errorf("CONNECTION_UNAVAILABLE: %s: %v", filepath.Base(path), errors.Unwrap(err))
 	}
@@ -531,7 +531,7 @@ func (p *ebcdicPlan) stream(parent context.Context, workers, rows int) frame.Str
 	}
 	return func(yield func(*frame.Frame, error) bool) {
 		ctx, cancel := context.WithCancel(parent)
-		in, err := os.Open(p.path)
+		in, err := os.Open(p.path) // #nosec G703 -- the path comes from the operator's flags or environment; the run id is generated internally
 		if err != nil {
 			yield(nil, fmt.Errorf("CONNECTION_UNAVAILABLE: %s: %v", filepath.Base(p.path), errors.Unwrap(err)))
 			cancel()
@@ -803,7 +803,7 @@ func fixedDecimal(dst *frame.Column, a *array.Decimal128, want frame.Field) bool
 	}
 	vals := make([]int64, a.Len())
 	for i, v := range a.Values() {
-		vals[i] = int64(v.LowBits())
+		vals[i] = int64(v.LowBits()) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	}
 	var null func(int) bool
 	if a.NullN() > 0 {

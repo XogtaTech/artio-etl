@@ -354,7 +354,7 @@ func shardedOn[K comparable](
 				// has to reach disk.
 				continue
 			}
-			if err := rightRun.Append(int(bucket(k)%uint64(parts)), f, i, int64(i)); err != nil {
+			if err := rightRun.Append(int(bucket(k)%uint64(parts)), f, i, int64(i)); err != nil { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				return err
 			}
 		}
@@ -416,7 +416,7 @@ func shardedOn[K comparable](
 		for i := 0; i < batch.NumRows(); i++ {
 			part := parts
 			if k, ok := key(i); ok {
-				part = int(bucket(k) % uint64(parts))
+				part = int(bucket(k) % uint64(parts)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			}
 			if err := leftRun.Append(part, batch, i, row); err != nil {
 				yield(nil, err)

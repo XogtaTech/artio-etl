@@ -172,7 +172,7 @@ func TestADeliveryCommitsClearValuesAndAccountsForTheReveal(t *testing.T) {
 	v := &countingVault{allow: -1}
 	deliverEnv(t, v)
 	base := t.TempDir()
-	res, err := runDelivery(t, cats, base, false, csvDelivery)
+	res, err := runDelivery(t, cats, base, false, csvDelivery) // nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable -- test code
 	if err != nil {
 		t.Fatalf("run: %v %+v", err, res.Failure)
 	}
@@ -298,7 +298,7 @@ func TestADryRunDeliversNothing(t *testing.T) {
 	cats := deliverLake(t)
 	deliverEnv(t, &countingVault{allow: -1})
 	base := t.TempDir()
-	res, err := runDelivery(t, cats, base, true, csvDelivery)
+	res, err := runDelivery(t, cats, base, true, csvDelivery) // nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable -- test code
 	if err != nil {
 		t.Fatalf("%v %+v", err, res.Failure)
 	}

@@ -187,7 +187,7 @@ func (d *decoder) commit(ev *replication.BinlogEvent) *committed {
 	end := d.position(ev.Header.LogPos)
 	var id uint32
 	if tx.gno > 0 {
-		id = uint32(tx.gno)
+		id = uint32(tx.gno) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
 	} else {
 		id = ev.Header.LogPos
 	}
@@ -516,7 +516,7 @@ func (d *decoder) tableMap(e *replication.TableMapEvent) error {
 		if d.shape == nil {
 			return cdc.Errorf(cdc.ErrSchemaMismatch, "the log carries no column names for %s and the table's columns were not read first", d.qname())
 		}
-		if int(e.ColumnCount) != len(d.shape.cols) {
+		if int(e.ColumnCount) != len(d.shape.cols) { // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
 			return cdc.Errorf(cdc.ErrSchemaMismatch,
 				"the log's rows for %s have %d columns and the connector knows %d (%s); the table changed in a way the connector did not see. "+
 					"Run SET GLOBAL binlog_row_metadata = 'FULL' so the log names its columns, and restart with a snapshot",
@@ -565,7 +565,7 @@ func colNames(cols []colDesc) []string {
 // descriptions, the table's primary key, and a signature that changes when
 // anything the connector reads by does.
 func descsFromTableMap(e *replication.TableMapEvent, collation func(uint64) string, table string) ([]colDesc, []string, string, error) {
-	n := int(e.ColumnCount)
+	n := int(e.ColumnCount) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
 	names := e.ColumnNameString()
 	if len(names) != n {
 		return nil, nil, "", cdc.Errorf(cdc.ErrSchemaMismatch, "the log names %d columns of %s but its rows have %d", len(names), table, n)
@@ -652,7 +652,7 @@ func descsFromTableMap(e *replication.TableMapEvent, collation func(uint64) stri
 	}
 	var pk []string
 	for _, i := range e.PrimaryKey {
-		if int(i) < n {
+		if int(i) < n { // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
 			pk = append(pk, names[i])
 		}
 	}
@@ -801,7 +801,7 @@ func sameKey(a, b []frame.Value) bool {
 func unsignedMap(e *replication.TableMapEvent) map[int]bool {
 	out := map[int]bool{}
 	bit := 0
-	for i := 0; i < int(e.ColumnCount); i++ {
+	for i := 0; i < int(e.ColumnCount); i++ { // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
 		if !e.IsNumericColumn(i) && e.ColumnType[i] != mysql.MYSQL_TYPE_YEAR {
 			continue
 		}

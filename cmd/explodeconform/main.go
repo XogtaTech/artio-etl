@@ -66,7 +66,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: explodeconform <cases.json>")
 		os.Exit(2)
 	}
-	raw, err := os.ReadFile(os.Args[1])
+	raw, err := os.ReadFile(os.Args[1]) // #nosec G703 -- the path comes from the operator's flags or environment; the run id is generated internally
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

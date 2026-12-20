@@ -98,7 +98,7 @@ go_run() {
 spark_run() {
   shape=$1; docs=$2; lake=$3
   rm -rf "$ROOT/out/spark"
-  # shellcheck disable=SC1091
+  # shellcheck source=scripts/rivals5m_env.sh
   . "${SPARK_ENV:-$REPO/scripts/rivals5m_env.sh}"
   /usr/bin/time -l "$SPY" scripts/spark_fnbench.py --shape "$shape" --docs "$docs" ${lake:+--lake "$lake"} --out "$ROOT/out/spark" \
     --tsv "$RES/spark.tsv" --reps $REPS --jars "$(jars)" --connections "$CONN" --artifacts bench/rivals5m \

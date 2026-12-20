@@ -69,7 +69,7 @@ func (c *chLive) table(t *testing.T, name, ddl string) {
 	t.Helper()
 	c.exec(t, "DROP TABLE IF EXISTS "+name)
 	c.exec(t, ddl)
-	t.Cleanup(func() { _, _ = c.db.Exec("DROP TABLE IF EXISTS " + name) })
+	t.Cleanup(func() { _, _ = c.db.Exec("DROP TABLE IF EXISTS " + name) }) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 }
 
 // The canonical renderings liveCanon expects, in ClickHouse SQL.
@@ -253,6 +253,7 @@ func TestLiveClickHouseNestedTypesAreRefused(t *testing.T) {
 func (c *chLive) lastQuery(t *testing.T, marker string) (query string, readRows, resultRows int64) {
 	t.Helper()
 	c.exec(t, "SYSTEM FLUSH LOGS")
+	// nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 	err := c.db.QueryRow(`SELECT query, read_rows, result_rows FROM system.query_log
 		WHERE type = 'QueryFinish' AND query_kind = 'Select' AND query LIKE ? AND query NOT LIKE '%system.query_log%'
 		ORDER BY event_time_microseconds DESC LIMIT 1`, "%"+marker+"%").Scan(&query, &readRows, &resultRows)

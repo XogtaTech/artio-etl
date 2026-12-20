@@ -27,7 +27,7 @@ const registerTable = "ASN.IBMSNAP_REGISTER"
 // to run, when the source is not registered or Capture is not running.
 func (c *conn) checkRegister(ctx context.Context) error {
 	owner, name, _ := strings.Cut(c.cfg.Table, ".")
-	q := "SELECT PHYS_CHANGE_OWNER, PHYS_CHANGE_TABLE, BEFORE_IMG_PREFIX, STATE, SYNCHTIME, CURRENT_TIMESTAMP FROM " + registerTable +
+	q := "SELECT PHYS_CHANGE_OWNER, PHYS_CHANGE_TABLE, BEFORE_IMG_PREFIX, STATE, SYNCHTIME, CURRENT_TIMESTAMP FROM " + registerTable + // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- the table is a constant and values are bound with param(n)
 		" WHERE SOURCE_OWNER = " + c.dial.param(1) + " AND SOURCE_TABLE = " + c.dial.param(2) + " AND GLOBAL_RECORD = 'N'"
 	var cdOwner, cdTable, prefix, state sql.NullString
 	var synch, now sql.NullTime

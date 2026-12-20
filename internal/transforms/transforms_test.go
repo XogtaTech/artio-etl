@@ -111,7 +111,7 @@ func TestRoundANegativeBalanceWithAndWithoutScale(t *testing.T) {
 
 func TestMd5MatchesTheStandardDigest(t *testing.T) {
 	const in = "ada@example.com"
-	sum := md5.Sum([]byte(in))
+	sum := md5.Sum([]byte(in)) // nosemgrep: go.lang.security.audit.crypto.use_of_weak_crypto.use-of-md5 -- test code
 	want := hex.EncodeToString(sum[:])
 	if got := apply(t, "md5", frame.Str(in)); got.String() != want {
 		t.Errorf("md5 = %s, want %s", got.String(), want)

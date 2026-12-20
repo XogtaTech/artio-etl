@@ -12,7 +12,7 @@ set -eu
 ROWS=${1:-10000000}
 NGROUPS=${2:-1000}
 THREADS=${3:-$(sysctl -n hw.ncpu 2>/dev/null || nproc)}
-HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+HERE=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 PY=$HERE/.bench-venv/bin/python
 OUT=${RIVALS_OUT:-$HERE/docs/rivals-agg-$(date +%Y%m%d).tsv}
 

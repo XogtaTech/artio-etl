@@ -72,10 +72,10 @@ def run_duckdb(fx):
                 if "pre" in t and t.get("pre") is None and which and t["name"] == "perf":
                     pass
                 if t["name"] == "perf":
-                    c, s = con.execute(f"SELECT count(*), sum(score) {q}").fetchone()
+                    c, s = con.execute(f"SELECT count(*), sum(score) {q}").fetchone()  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
                     status, detail = summarize(c, int(s or 0), t)
                 else:
-                    raw = con.execute(f"SELECT {cols} {q}").fetchall()
+                    raw = con.execute(f"SELECT {cols} {q}").fetchall()  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
                     status, detail = compare(rows_of(raw), t["pre" if which == "pre" else "post"] if which == "pre" else t["post"])
                     # the expected rows are identical before and after compaction
             except Exception as e:

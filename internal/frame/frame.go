@@ -500,7 +500,7 @@ func (v Value) MapKey(i int) Value {
 	}
 	c := v.nv.c
 	start := c.offsets[v.nv.row]
-	if start+int32(i) >= c.offsets[v.nv.row+1] {
+	if start+int32(i) >= c.offsets[v.nv.row+1] { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		return Value{}
 	}
 	return c.children[0].At(int(start) + i)
@@ -513,7 +513,7 @@ func (v Value) MapValue(i int) Value {
 	}
 	c := v.nv.c
 	start := c.offsets[v.nv.row]
-	if start+int32(i) >= c.offsets[v.nv.row+1] {
+	if start+int32(i) >= c.offsets[v.nv.row+1] { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		return Value{}
 	}
 	return c.children[1].At(int(start) + i)

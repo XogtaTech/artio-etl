@@ -7,7 +7,7 @@ def supports_snapshot_metadata(spark: Any, table: str) -> bool:
     """Return whether the existing table exposes Iceberg snapshot metadata."""
     try:
         spark.sql(
-            "SELECT snapshot_id FROM {}.`snapshots` LIMIT 0".format(table)
+            "SELECT snapshot_id FROM {}.`snapshots` LIMIT 0".format(table)  # nosec B608 -- identifiers are validated by qualified_name()/IDENTIFIER_PART and quoted
         ).collect()
     except Exception:  # noqa: BLE001 - capability probe across Spark catalogs
         return False
@@ -16,7 +16,7 @@ def supports_snapshot_metadata(spark: Any, table: str) -> bool:
 
 def committed_snapshot(spark: Any, table: str) -> Dict[str, Any]:
     rows = spark.sql(
-        "SELECT snapshot_id, manifest_list FROM {}.`snapshots` "
+        "SELECT snapshot_id, manifest_list FROM {}.`snapshots` "  # nosec B608 -- identifiers are validated by qualified_name()/IDENTIFIER_PART and quoted
         "ORDER BY committed_at DESC LIMIT 1".format(table)
     ).collect()
     if not rows:

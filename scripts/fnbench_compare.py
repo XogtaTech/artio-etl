@@ -62,8 +62,8 @@ def main() -> int:
             print(f"{shape}: MISSING output ({len(files)} engine files, reference {os.path.exists(ref)})")
             failed = True
             continue
-        con.execute(f"CREATE OR REPLACE TEMP VIEW g AS SELECT * FROM read_parquet({files!r})")
-        con.execute(f"CREATE OR REPLACE TEMP VIEW d AS SELECT * FROM read_parquet('{ref}')")
+        con.execute(f"CREATE OR REPLACE TEMP VIEW g AS SELECT * FROM read_parquet({files!r})")  # nosec B608 -- benchmark or CI script over its own generated tables  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query -- benchmark or CI script over its own generated tables
+        con.execute(f"CREATE OR REPLACE TEMP VIEW d AS SELECT * FROM read_parquet('{ref}')")  # nosec B608 -- benchmark or CI script over its own generated tables  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
         gt = {r[0]: r[1] for r in con.execute("DESCRIBE g").fetchall()}
         dt = {r[0]: r[1] for r in con.execute("DESCRIBE d").fetchall()}
         ng = con.execute("SELECT count(*) FROM g").fetchone()[0]
@@ -109,7 +109,7 @@ def main() -> int:
                     e = f"{a}::VARCHAR IS DISTINCT FROM {b}::VARCHAR"
                 exprs.append(f"count(*) FILTER (WHERE {e}) AS {c}")
             sel = ", ".join(exprs) if exprs else "0 AS none"
-            row = con.execute(f"SELECT count(*) FILTER (WHERE g.{keys[0]} IS NULL) AS only_d, "
+            row = con.execute(f"SELECT count(*) FILTER (WHERE g.{keys[0]} IS NULL) AS only_d, "  # nosec B608 -- benchmark or CI script over its own generated tables
                               f"count(*) FILTER (WHERE d.{keys[0]} IS NULL) AS only_g, {sel} "
                               f"FROM g FULL OUTER JOIN d ON {on}").fetchall()[0]
             only_d, only_g = row[0], row[1]
@@ -124,7 +124,7 @@ def main() -> int:
             if bad:
                 problems.append("mismatched columns " + ", ".join(f"{c}={v}" for c, v in bad.items()))
                 c0 = next(iter(bad))
-                ex = con.execute(f"SELECT {', '.join('g.' + k for k in keys)}, g.{c0}::VARCHAR, d.{c0}::VARCHAR "
+                ex = con.execute(f"SELECT {', '.join('g.' + k for k in keys)}, g.{c0}::VARCHAR, d.{c0}::VARCHAR "  # nosec B608 -- benchmark or CI script over its own generated tables
                                  f"FROM g JOIN d ON {on} WHERE g.{c0}::VARCHAR IS DISTINCT FROM d.{c0}::VARCHAR LIMIT 3").fetchall()
                 problems.append(f"e.g. {c0}: {ex}")
         if shape == "aggregate_wide" and "approx_cust" in dt:

@@ -38,31 +38,31 @@ def main() -> None:
 
     con = duckdb.connect()
     if args.threads > 0:
-        con.execute(f"SET threads = {args.threads}")
+        con.execute(f"SET threads = {args.threads}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
     if args.memory:
-        con.execute(f"SET memory_limit = '{args.memory}'")
+        con.execute(f"SET memory_limit = '{args.memory}'")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
         con.execute("SET temp_directory = '/tmp/duckdb-rivals-spill'")
     session_ms = (time.monotonic() - START) * 1000
 
     right_n = max(args.rows // args.ratio, 1)
     gen_start = time.monotonic()
-    con.execute(
+    con.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
         f"""CREATE TABLE l AS
             SELECT i AS id,
                    CASE WHEN i % 20 = 0 THEN NULL ELSE i % {right_n} END AS key
-            FROM range(0, {args.rows}) t(i)"""
+            FROM range(0, {args.rows}) t(i)"""  # nosec B608 -- benchmark or CI script over its own generated tables
     )
-    con.execute(
+    con.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
         f"""CREATE TABLE r AS
             SELECT i AS key, 'label-value-' || i::VARCHAR AS label
-            FROM range(0, {right_n}) t(i)"""
+            FROM range(0, {right_n}) t(i)"""  # nosec B608 -- benchmark or CI script over its own generated tables
     )
     gen_ms = (time.monotonic() - gen_start) * 1000
 
     join_start = time.monotonic()
-    con.execute(f"COPY (SELECT * FROM l JOIN r USING (key)) TO '{args.out}' (FORMAT PARQUET)")
+    con.execute(f"COPY (SELECT * FROM l JOIN r USING (key)) TO '{args.out}' (FORMAT PARQUET)")  # nosec B608 -- benchmark or CI script over its own generated tables  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
     join_ms = (time.monotonic() - join_start) * 1000
-    out = con.execute(f"SELECT count(*) FROM '{args.out}'").fetchone()[0]
+    out = con.execute(f"SELECT count(*) FROM '{args.out}'").fetchone()[0]  # nosec B608 -- benchmark or CI script over its own generated tables  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
 
     total_ms = (time.monotonic() - START) * 1000
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss

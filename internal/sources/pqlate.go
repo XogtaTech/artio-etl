@@ -420,7 +420,7 @@ func (l *lateReader) finish(a *acc, field frame.Field) *frame.Column {
 func (l *lateReader) compact(full *acc, sel []int32, field frame.Field) *frame.Column {
 	out := &acc{n: len(sel)}
 	var nulls []uint64
-	isNull := func(r int32) bool { return full.nulls != nil && full.nulls[r>>6]>>(uint(r)&63)&1 == 1 }
+	isNull := func(r int32) bool { return full.nulls != nil && full.nulls[r>>6]>>(uint(r)&63)&1 == 1 } // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	if full.nulls != nil {
 		nulls = make([]uint64, (len(sel)+63)/64)
 	}

@@ -106,10 +106,10 @@ func FieldForOwner(fn, ownerName string, in frame.Field, args []Arg, schema func
 		p, s := int32(10), int32(0)
 		if len(args) == 2 {
 			if pv, ok := litInt(args[0]); ok {
-				p = int32(pv)
+				p = int32(pv) // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
 			}
 			if sv, ok := litInt(args[1]); ok {
-				s = int32(sv)
+				s = int32(sv) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			}
 		}
 		if p < 1 || p > decimal.MaxPrecision || s < 0 || s > p {
@@ -119,14 +119,14 @@ func FieldForOwner(fn, ownerName string, in frame.Field, args []Arg, schema func
 	case "to_number", "try_to_number":
 		if len(args) == 1 && args[0].Kind == ArgLiteral {
 			if nf, err := parseNumFormat(fmt.Sprint(args[0].Value)); err == nil {
-				p := int32(nf.nInt + nf.nFrac)
+				p := int32(nf.nInt + nf.nFrac) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				if p < 1 {
 					p = 1
 				}
 				if p > decimal.MaxPrecision {
 					p = decimal.MaxPrecision
 				}
-				return frame.DecimalField("", p, min(int32(nf.nFrac), p)), nil
+				return frame.DecimalField("", p, min(int32(nf.nFrac), p)), nil // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
 			}
 		}
 		return frame.DecimalField("", decimal.MaxPrecision, 0), nil

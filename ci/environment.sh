@@ -11,7 +11,7 @@
 # of environment but a build that should not have been attempted.
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
 echo "go          $(go version 2>/dev/null || echo 'absent')"

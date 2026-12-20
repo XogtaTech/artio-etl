@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by run.sh when CDP_IMPALA=1: Impala 4.4 (Cloudera Base 7.3.1 SP3;
 # 4.5 for 7.3.5) answering read.sql over the Iceberg tables artio-etl wrote.
 #
@@ -46,7 +47,10 @@ docker cp "$WORK/stage/." "$P-spark2:/work/" >/dev/null
 docker cp "$JARS/iceberg-spark-runtime-3.5_2.12-$ICEBERG.jar" "$P-spark2:/opt/spark/jars/" >/dev/null
 wait_for "the Cloudera metastore" 300 docker exec "$P-cdphms" bash -c 'exec 3<>/dev/tcp/127.0.0.1/9083'
 
+# Read by pipeline(), which run.sh defines: it runs against these containers.
+# shellcheck disable=SC2034
 SPARK=$P-spark2
+# shellcheck disable=SC2034
 HMS=$P-cdphms
 pipeline
 

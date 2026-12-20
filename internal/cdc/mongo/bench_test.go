@@ -40,7 +40,7 @@ func TestLiveBenchThroughputAndLatency(t *testing.T) {
 	e.insert(100_000)
 	bin := buildBinary(t)
 	f := e.writeFiles(e.doc(replaceLoad("merge-on-read")))
-	cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats, "--progress-addr", f.addr)
+	cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats, "--progress-addr", f.addr) // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 	logs := &lockedBuf{}
 	cmd.Stderr = logs
 	if err := cmd.Start(); err != nil {

@@ -115,7 +115,7 @@ func timestampAdd(t time.Time, unit string, n int64) (time.Time, error) {
 			n, strings.ToUpper(unit), t.UTC().Format("2006-01-02 15:04:05"))
 	}
 	micros := func(per int64) (time.Time, error) {
-		hi, lo := bits.Mul64(uint64(abs64(n)), uint64(per))
+		hi, lo := bits.Mul64(uint64(abs64(n)), uint64(per)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		if hi != 0 || lo > math.MaxInt64 {
 			return overflow()
 		}

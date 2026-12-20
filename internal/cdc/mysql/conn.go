@@ -319,9 +319,9 @@ func (c *conn) preflight(ctx context.Context, db *sql.DB) (*facts, error) {
 	c.decMu.Lock()
 	c.dec.collation = func(id uint64) string {
 		if cs, ok := collations[id]; ok {
-			return cs
+			return cs // nosemgrep: trailofbits.go.missing-unlock-before-return.missing-unlock-before-return -- every branch unlocks before it returns or launches work
 		}
-		return staticCollation(id)
+		return staticCollation(id) // nosemgrep: trailofbits.go.missing-unlock-before-return.missing-unlock-before-return -- every branch unlocks before it returns or launches work
 	}
 	c.decMu.Unlock()
 	if !strings.EqualFold(rowMeta.String, "FULL") {
@@ -613,7 +613,7 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 			exprs[i] = "CAST(" + ident(col.Name) + " AS DOUBLE)"
 		}
 	}
-	rows, err := b.QueryContext(ctx, "SELECT "+strings.Join(exprs, ", ")+" FROM "+c.qtable())
+	rows, err := b.QueryContext(ctx, "SELECT "+strings.Join(exprs, ", ")+" FROM "+c.qtable()) // #nosec G202 -- the table and expressions are quoted identifiers built by this package
 	if err != nil {
 		return fail(typed("reading the table", err))
 	}

@@ -101,7 +101,7 @@ func sortPairs(p []sortPair, sc *sortScratch) {
 	for _, x := range p {
 		k := x.key
 		for b := 0; b < 8; b++ {
-			hist[b][byte(k>>(8*b))]++
+			hist[b][byte(k>>(8*b))]++ // #nosec G115 -- byte packing: truncation to the low bits is intended
 		}
 		if x.null != 0 {
 			anyNull = true
@@ -109,7 +109,7 @@ func sortPairs(p []sortPair, sc *sortScratch) {
 	}
 	for b := 0; b < 8; b++ {
 		h := &hist[b]
-		if h[byte(src[0].key>>(8*b))] == int32(m) {
+		if h[byte(src[0].key>>(8*b))] == int32(m) { // #nosec G115 -- byte packing: truncation to the low bits is intended
 			continue
 		}
 		var sum int32
@@ -119,7 +119,7 @@ func sortPairs(p []sortPair, sc *sortScratch) {
 			sum += c
 		}
 		for _, x := range src {
-			d := byte(x.key >> (8 * b))
+			d := byte(x.key >> (8 * b)) // #nosec G115 -- byte packing: truncation to the low bits is intended
 			dst[h[d]] = x
 			h[d]++
 		}

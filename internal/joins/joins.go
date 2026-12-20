@@ -287,10 +287,10 @@ func newTable[K comparable](rows []int, n int, key keyFn[K]) *table[K] {
 	// all have to agree on it — two runs of one pipeline produce identical
 	// files or the comparison means nothing.
 	for p := n - 1; p >= 0; p-- {
-		if k, ok := key(t.row(int32(p))); ok {
+		if k, ok := key(t.row(int32(p))); ok { // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
 			s := t.slot(k, t.hash(k))
 			t.next[p] = t.slots[s]
-			t.slots[s] = int32(p) + 1
+			t.slots[s] = int32(p) + 1 // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
 			t.keys[s] = k
 		}
 	}
@@ -307,7 +307,7 @@ func shiftFor(capacity uint64) uint { return uint(64 - bits.Len64(capacity-1)) }
 // both would otherwise be the low bits, and every key in one table would share
 // them.
 func (t *table[K]) slot(k K, h uint64) uint64 {
-	mask := uint64(len(t.keys) - 1)
+	mask := uint64(len(t.keys) - 1) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
 	s := (h * 0x9e3779b97f4a7c15) >> t.shift
 	for t.slots[s] != 0 && t.keys[s] != k {
 		s = (s + 1) & mask

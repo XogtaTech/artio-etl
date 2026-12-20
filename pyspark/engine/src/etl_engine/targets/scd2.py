@@ -391,10 +391,10 @@ def merge_statement(table: str, source: str, columns: Scd2Columns, insert_column
         deleted = ""
 
     return (
-        "MERGE INTO {table} t\n"
+        "MERGE INTO {table} t\n"  # nosec B608 -- identifiers are validated by qualified_name()/IDENTIFIER_PART and quoted
         "USING {source} s\n"
         "ON s.{merge_key} IS NOT NULL AND {on}\n"
-        "WHEN MATCHED AND s.{action} " + actions + " AND t.{flag} = true THEN\n"
+        "WHEN MATCHED AND s.{action} " + actions + " AND t.{flag} = true THEN\n"  # nosec B608 -- identifiers are validated by qualified_name()/IDENTIFIER_PART and quoted
         "  UPDATE SET t.{effective_to} = s.{effective_from}, t.{flag} = false" + deleted + "\n"
         "WHEN NOT MATCHED THEN\n"
         "  INSERT ({projected}) VALUES ({values})"
