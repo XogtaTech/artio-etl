@@ -251,15 +251,14 @@ cd pyspark && .venv/bin/python -m pytest
 (`pip install pyspark==4.2.*` works too.) `ci/check.sh` runs these tests and the
 differential run when the venv and a JDK are present.
 
-### Governance bindings
+### Governance evidence
 
-`xogtatech-governance-bindings==1.1.0` (the Artio Orchestra evidence file, `--artio-orchestra-context`)
-is a private package that is on no index and was on no machine this was
-integrated on. It is an optional extra (`pip install .[governance]`); without it
-the engine runs everything else, `etl_engine.governance` raises
-`GovernanceUnavailable` naming the package when evidence is asked for, and
-`engine/tests/test_governance.py` skips with that reason. Nothing stands in for
-its types: the evidence file is Artio Orchestra's contract, not ours to guess.
+The Artio Orchestra evidence file (`--artio-orchestra-context`,
+`--governance-evidence`) is written with types defined in this repository
+(`etl_engine/governance_contract.py`): the context the Orchestra agent writes
+and the 1.x bundle Orchestra's importer reads. No package from an index is
+involved, and `engine/tests/test_governance_optional.py` checks that a module
+named `xogtatech_governance` on the path is never imported.
 
 ## Differential testing
 

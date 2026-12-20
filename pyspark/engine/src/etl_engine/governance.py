@@ -12,51 +12,23 @@ import json
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
-try:
-    from xogtatech_governance import (
-        Artifact,
-        BUNDLE_SCHEMA_VERSION,
-        Bundle,
-        Context,
-        DatasetVersion,
-        EvidenceEvent,
-        parse_context,
-    )
-
-    GOVERNANCE_AVAILABLE = True
-except ImportError:  # pragma: no cover - exercised only where the package is absent
-    # xogtatech-governance-bindings is a private package that is not on PyPI and
-    # was not on the machine this engine was integrated on. The evidence file is
-    # a Artio Orchestra contract, so there is no honest fallback: its shapes are the
-    # package's to define. Everything else in the engine works without it; only
-    # `--artio-orchestra-context` / `--governance-evidence` need it, and they say so.
-    GOVERNANCE_AVAILABLE = False
-    Artifact = BUNDLE_SCHEMA_VERSION = Bundle = Context = DatasetVersion = EvidenceEvent = None  # type: ignore
-    parse_context = None  # type: ignore
-
-
-class GovernanceUnavailable(ValueError):
-    """Raised when Artio Orchestra evidence is requested without the bindings installed."""
-
-
-def _require_bindings() -> None:
-    if not GOVERNANCE_AVAILABLE:
-        raise GovernanceUnavailable(
-            "Artio Orchestra governance evidence needs the private package "
-            "xogtatech-governance-bindings==1.1.0 (pip install 'etl-engine[governance]' "
-            "from the XogtaTech index); it is not installed."
-        )
-
-
+from etl_engine.governance_contract import (
+    Artifact,
+    BUNDLE_SCHEMA_VERSION,
+    Bundle,
+    Context,
+    DatasetVersion,
+    EvidenceEvent,
+    parse_context,
+)
 from etl_engine.lineage import LineageContext, events_for_manifest
 from etl_engine.lineage_sinks import fingerprint
 from etl_engine.models import PipelineDefinition
 
-ArtioOrchestraContext = Context  # None when the bindings are absent
+ArtioOrchestraContext = Context
 
 
 def load_context(path: Path) -> ArtioOrchestraContext:
-    _require_bindings()
     try:
         document = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -75,7 +47,6 @@ def write_evidence(
     manifest_path: Optional[Path] = None,
 ) -> Mapping[str, Any]:
     """Write API-ready Artio Orchestra records and OpenLineage events for a terminal run."""
-    _require_bindings()
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
 

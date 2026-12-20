@@ -187,8 +187,7 @@ cat <<'GAPS'
     Spark 4.2 Iceberg runtime is present (ETL_ENGINE_ICEBERG_JAR or
     pyspark/.jars/); without it the differential reads an Iceberg table through
     its Parquet data files, captures the PySpark target to Parquet and skips the
-    merge documents, as the step says when it runs. Governance evidence is skipped
-    where the private xogtatech-governance-bindings package is absent. When
+    merge documents, as the step says when it runs. When
     pyspark/.venv or a JDK is missing the whole PySpark step is skipped.
   - A live Spark. The cross-engine comparison IS gated, against answers a real
     Spark 4.2.0 gave for testdata/conformance/cases.json; what is not gated is

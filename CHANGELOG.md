@@ -21,6 +21,16 @@
   `127.0.0.1`); the container passes `0.0.0.0` inside its own network
   namespace, and only loopback `Host` headers are answered either way.
 
+### Governance evidence without an external package
+
+- The `governance` extra (`xogtatech-governance-bindings`) is removed. No
+  index publishes that name, so installing the extra could fetch anybody's
+  package of that name. The evidence file (`--artio-orchestra-context`,
+  `--governance-evidence`) is now always written with types defined in this
+  repository (`etl_engine/governance_contract.py`): the context Artio
+  Orchestra's agent writes and the 1.x bundle its importer reads. Evidence no
+  longer needs anything installed, and its tests run instead of skipping.
+
 ### Fixed
 
 - A filter `CAST(... AS DECIMAL(p,s))` whose precision or scale does not fit

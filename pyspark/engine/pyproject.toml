@@ -12,8 +12,6 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-spark"]
-# Private package; only the Artio Orchestra evidence file (--artio-orchestra-context) needs it.
-governance = ["xogtatech-governance-bindings==1.1.0"]
 
 [project.scripts]
 etl-engine = "etl_engine.main:main"
