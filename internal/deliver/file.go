@@ -69,6 +69,10 @@ type fileSink struct {
 	count   *countingWriter
 	enc     encoder
 	created bool // the partial exists
+
+	// reopen connects to the store again, to reconcile a commit whose
+	// answer was lost on a connection that may be gone.
+	reopen func(context.Context) (fileStore, error)
 }
 
 func openFile(ctx context.Context, conn contract.Connection, d *contract.Deliver, run Run) (*fileSink, error) {
@@ -80,18 +84,23 @@ func openFile(ctx context.Context, conn contract.Connection, d *contract.Deliver
 		return nil, err
 	}
 	var store fileStore
+	var reopen func(context.Context) (fileStore, error)
 	switch strings.ToLower(strings.TrimSpace(conn.Driver)) {
 	case "file":
-		store, err = openLocal(conn)
+		var l *localStore
+		l, err = openLocal(conn)
+		store = l
+		reopen = func(context.Context) (fileStore, error) { return &localStore{base: l.base}, nil }
 	case "sftp":
 		store, err = openSFTP(ctx, conn)
+		reopen = func(ctx context.Context) (fileStore, error) { return openSFTP(ctx, conn) }
 	default:
 		return nil, refused("a file delivery's connection has driver file or sftp, not %q", conn.Driver)
 	}
 	if err != nil {
 		return nil, err
 	}
-	s := &fileSink{store: store, d: d, perm: perm}
+	s := &fileSink{store: store, d: d, perm: perm, reopen: reopen}
 	s.final = joinBase(store, d.Path)
 	s.partial = PartialName(s.final, run.RunID)
 	if d.Mode == "create" {
@@ -187,10 +196,36 @@ func (s *fileSink) commit(context.Context) error {
 		err = s.store.renameReplace(s.partial, s.final)
 	}
 	if err != nil {
-		return failed("moving the staged file to its name failed: %v", err)
+		// The rename may have happened although its answer did not arrive
+		// (an SFTP connection that dropped); reconcile settles it.
+		return commitUncertain(failed("moving the staged file to its name failed: %v", err))
 	}
 	s.created = false
 	return nil
+}
+
+// reconcile settles a rename whose answer was lost, on a fresh connection.
+// The staging name is the run's own and only the commit's rename consumes
+// it, so removing it decides the outcome: removed, the rename did not
+// happen and now cannot; already gone with the final name present, it did.
+// Anything else is unknown.
+func (s *fileSink) reconcile(ctx context.Context) outcome {
+	store, err := s.reopen(ctx)
+	if err != nil {
+		return outcomeUnknown
+	}
+	defer store.close()
+	if err := store.remove(s.partial); err == nil {
+		s.created = false
+		return outcomeNotCommitted
+	}
+	partial, perr := store.exists(s.partial)
+	final, ferr := store.exists(s.final)
+	if perr == nil && ferr == nil && !partial && final {
+		s.created = false
+		return outcomeCommitted
+	}
+	return outcomeUnknown
 }
 
 func (s *fileSink) abort(context.Context) {
@@ -284,7 +319,9 @@ func (l *localStore) renameReplace(from, to string) error {
 
 // renameNoClobber links the staged file under its final name, which fails
 // when the name exists, then removes the staging name. Between the two the
-// file has both names; the final one is already complete.
+// file has both names; the final one is already complete, so once the link
+// is made the delivery is committed, whatever the removal answers (a
+// staging name it could not remove is left, as a crash would leave it).
 func (l *localStore) renameNoClobber(from, to string) error {
 	if err := os.Link(filepath.FromSlash(from), filepath.FromSlash(to)); err != nil {
 		if errors.Is(err, fs.ErrExist) {
@@ -292,9 +329,7 @@ func (l *localStore) renameNoClobber(from, to string) error {
 		}
 		return err
 	}
-	if err := os.Remove(filepath.FromSlash(from)); err != nil {
-		return err
-	}
+	_ = os.Remove(filepath.FromSlash(from))
 	return syncDir(path.Dir(to))
 }
 

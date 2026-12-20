@@ -22,6 +22,21 @@
 //     consumer reading with isolation.level=read_committed sees only
 //     committed deliveries; a producer that died is fenced by the next run.
 //
+// A commit is a request to another system, and its answer can be lost: the
+// destination may hold the rows although the run saw an error. Such a commit
+// is never reported as aborted. Each delivery carries a delivery id
+// (DeliveryID), and a sink reconciles a commit whose answer was lost against
+// what its own staging left at the destination, where it can (reconcile): a
+// file's staging name, which the commit's rename consumes. What it cannot
+// settle is reported as commit_unknown (CodeCommitUnknown), which is never
+// retried automatically. A database or kafka delivery is not reconciled:
+// Artio creates no receipt or other object in the customer's system to make
+// it possible (docs/adr/0004).
+//
+// Artio enforces rules within its own boundary and leaves upstream and
+// downstream policy to the system's owner, making the choice visible rather
+// than forbidden: a kafka broker's transport is recorded, not refused.
+//
 // Errors never carry a value: a driver's text can quote a rejected row, so
 // only codes and names the document already holds are reported.
 package deliver
@@ -30,6 +45,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +62,11 @@ const (
 	// CodeFailed: the destination could not be reached, or a write or commit
 	// failed there. Nothing was left visible; a later run may succeed.
 	CodeFailed = "DELIVERY_FAILED"
+	// CodeCommitUnknown: the commit was sent and its answer was lost, and
+	// the destination's own record could not settle whether it took effect.
+	// The rows may be there. A retry could deliver them twice, so it is
+	// never retryable: the delivery id says what to look for.
+	CodeCommitUnknown = "DELIVERY_COMMIT_UNKNOWN"
 )
 
 // Error is a delivery that did not happen.
@@ -75,6 +96,10 @@ const (
 	StatusCommitted = "committed"
 	StatusAborted   = "aborted"
 	StatusDryRun    = "dry-run"
+	// StatusCommitUnknown: the commit was sent, its answer was lost, and
+	// reconciling did not settle the outcome. The destination may hold the
+	// rows.
+	StatusCommitUnknown = "commit_unknown"
 )
 
 // Delivered is what one delivery target did, as the run result reports it.
@@ -90,16 +115,38 @@ type Delivered struct {
 	RowCount    int64  `json:"rowCount"`
 	Bytes       int64  `json:"bytes,omitempty"`
 	// Status is committed once the destination holds the rows, aborted when
-	// it was left as it was, dry-run when nothing was opened.
+	// it was left as it was, commit_unknown when a commit's answer was lost
+	// and could not be reconciled, dry-run when nothing was opened.
 	Status string `json:"status"`
+	// DeliveryID names this delivery in the run's evidence:
+	// <pipeline>/<run id>/<target index>.
+	DeliveryID string `json:"deliveryId,omitempty"`
+	// Reconciled says the commit's answer was lost and Status was settled
+	// from the destination's own record instead.
+	Reconciled bool `json:"reconciled,omitempty"`
 	// TransactionalID is a kafka delivery's producer transactional id.
 	TransactionalID string `json:"transactionalId,omitempty"`
+	// Transport is a kafka delivery's connection: tls or plaintext.
+	Transport string `json:"transport,omitempty"`
+	// CarriesRevealed says the run reveals columns, so this delivery may
+	// carry clear values.
+	CarriesRevealed bool `json:"carriesRevealed,omitempty"`
 }
 
 // Run identifies the run a delivery belongs to.
 type Run struct {
 	Pipeline string
 	RunID    string
+	// Revealed says the run reveals a column, so its deliveries may carry
+	// clear values. It is recorded, and warned about over plaintext; it
+	// refuses nothing.
+	Revealed bool
+}
+
+// DeliveryID is the id of one delivery target of a run:
+// <pipeline>/<run id>/<target index>.
+func DeliveryID(pipeline, runID string, target int) string {
+	return pipeline + "/" + runID + "/" + strconv.Itoa(target)
 }
 
 // sink is one kind of destination.
@@ -113,7 +160,13 @@ type sink interface {
 	// holds every row, the partial file is synced and closed, the producer
 	// is flushed.
 	finish(ctx context.Context) error
+	// commit makes the delivery visible. An error wrapped by uncertain says
+	// the request was sent and its answer lost: the destination may have
+	// committed. Any other error means it did not.
 	commit(ctx context.Context) error
+	// reconcile settles a commit that returned an uncertain error from the
+	// destination's own record. It answers outcomeUnknown when it cannot.
+	reconcile(ctx context.Context) outcome
 	// abort leaves the destination as it was and releases everything.
 	abort(ctx context.Context)
 	// close releases what commit did not.
@@ -125,11 +178,37 @@ type sink interface {
 // does not hold the run's exit, and what it was staging is never visible.
 const abortTimeout = 30 * time.Second
 
+// reconcileTimeout bounds reconciling a commit whose answer was lost. A
+// destination that cannot answer within it leaves the outcome unknown.
+const reconcileTimeout = 60 * time.Second
+
+// outcome is what reconciling a commit found.
+type outcome int
+
+const (
+	outcomeUnknown outcome = iota
+	outcomeCommitted
+	outcomeNotCommitted
+)
+
+// uncertain wraps a commit error whose request reached, or may have
+// reached, the destination: the commit may have taken effect.
+type uncertain struct{ err error }
+
+func (u *uncertain) Error() string { return u.err.Error() }
+func (u *uncertain) Unwrap() error { return u.err }
+
+func commitUncertain(err error) error { return &uncertain{err: err} }
+
 // Staged is one delivery between its opening and its commit or abort.
 type Staged struct {
-	res   Delivered
-	sink  sink
-	state string // "", written, committed, aborted
+	res  Delivered
+	sink sink
+	// "", written, committed, aborted, unknown
+	state string
+	// replaySafe: running the delivery again does not deliver its rows
+	// twice (a file that replaces).
+	replaySafe bool
 }
 
 // Plan records a delivery a dry run would make, without opening anything.
@@ -163,6 +242,8 @@ func Open(ctx context.Context, conns *contract.Connections, index int, t contrac
 	}
 	d := t.Deliver
 	s := &Staged{res: describe(index, t)}
+	s.res.DeliveryID = DeliveryID(run.Pipeline, run.RunID, index)
+	s.res.CarriesRevealed = run.Revealed
 	var conn contract.Connection
 	ok := false
 	if conns != nil {
@@ -177,12 +258,14 @@ func Open(ctx context.Context, conns *contract.Connections, index int, t contrac
 		s.sink, err = openDatabase(ctx, conn, d)
 	case contract.DeliverFile:
 		s.sink, err = openFile(ctx, conn, d, run)
+		s.replaySafe = d.Mode == "replace"
 	case contract.DeliverKafka:
 		var k *kafkaSink
 		k, err = openKafka(ctx, conn, d, run)
 		if err == nil {
 			s.sink = k
 			s.res.TransactionalID = k.txnID
+			s.res.Transport = k.transport
 		}
 	default:
 		err = refused("%q is not a delivery kind", d.Kind)
@@ -252,27 +335,74 @@ func (s *Staged) Write(ctx context.Context, fields []frame.Field, rows frame.Str
 	return nil
 }
 
+// ReplaySafe reports whether running this delivery again would not deliver
+// its rows a second time: a file that replaces. An append to a database or
+// a topic would be made twice.
+func (s *Staged) ReplaySafe() bool { return s != nil && s.replaySafe }
+
 // Commit makes the staged rows visible under the destination's final name.
+//
+// A commit that fails before the destination could have taken it aborts the
+// delivery (aborted). One whose answer was lost is reconciled against the
+// destination's own record: committed, aborted, or, when that record cannot
+// settle it, commit_unknown, which is left as it is (an abort could not
+// undo a commit that happened) and is never retryable.
 func (s *Staged) Commit(ctx context.Context) error {
 	if s.state != "written" {
 		return s.tag(failed("INTERNAL: commit of a delivery that was not written"))
 	}
-	if err := s.sink.commit(ctx); err != nil {
+	err := s.sink.commit(ctx)
+	if err == nil {
+		s.sink.close()
+		s.state = "committed"
+		s.res.Status = StatusCommitted
+		return nil
+	}
+	var u *uncertain
+	if !errors.As(err, &u) {
 		s.sink.abort(context.WithoutCancel(ctx))
 		s.state = "aborted"
 		s.res.Status = StatusAborted
 		return s.tag(err)
 	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reconcileTimeout)
+	defer cancel()
+	switch s.sink.reconcile(rctx) {
+	case outcomeCommitted:
+		s.sink.close()
+		s.state = "committed"
+		s.res.Status = StatusCommitted
+		s.res.Reconciled = true
+		return nil
+	case outcomeNotCommitted:
+		s.sink.abort(rctx)
+		s.state = "aborted"
+		s.res.Status = StatusAborted
+		s.res.Reconciled = true
+		return s.tag(u.err)
+	}
 	s.sink.close()
-	s.state = "committed"
-	s.res.Status = StatusCommitted
-	return nil
+	s.state = "unknown"
+	s.res.Status = StatusCommitUnknown
+	return s.tag(&Error{Code: CodeCommitUnknown, msg: fmt.Sprintf(
+		"the commit was sent and its answer lost (%s), and the destination could not confirm the outcome; "+
+			"delivery %s may be there: check before running it again", errorText(u.err), s.res.DeliveryID)})
+}
+
+// errorText is a delivery error's message without its code.
+func errorText(err error) string {
+	var de *Error
+	if errors.As(err, &de) {
+		return de.msg
+	}
+	return err.Error()
 }
 
 // Abort leaves the destination as it was. It is safe to call at any point,
-// and more than once; after a commit it does nothing.
+// and more than once; after a commit, or a commit whose outcome is unknown,
+// it does nothing.
 func (s *Staged) Abort() {
-	if s == nil || s.state == "committed" || s.state == "aborted" {
+	if s == nil || s.state == "committed" || s.state == "aborted" || s.state == "unknown" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), abortTimeout)

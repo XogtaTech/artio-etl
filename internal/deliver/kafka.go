@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +36,8 @@ type kafkaSink struct {
 	keyName string
 	txnID   string
 	names   []string
+	// transport is tls or plaintext, as the connection asked.
+	transport string
 
 	began bool
 	n     int64
@@ -65,7 +69,21 @@ func openKafka(ctx context.Context, conn contract.Connection, d *contract.Delive
 	if err != nil {
 		return nil, err
 	}
-	s := &kafkaSink{topic: d.Topic, keyName: d.Key, key: -1, txnID: TransactionalID(run.Pipeline, d.Topic)}
+	s := &kafkaSink{topic: d.Topic, keyName: d.Key, key: -1, txnID: TransactionalID(run.Pipeline, d.Topic), transport: TransportPlaintext}
+	if useTLS, _ := kafkaTLS(conn.Properties); useTLS {
+		s.transport = TransportTLS
+	}
+	// Artio enforces rules within its own boundary and leaves the policy of
+	// systems upstream and downstream to their owners: how the customer's
+	// broker is secured is the customer's decision. A run that reveals and
+	// delivers over plaintext is therefore not refused; the choice is made
+	// visible instead, in a warning and in the run's evidence (transport,
+	// carriesRevealed).
+	if run.Revealed && s.transport == TransportPlaintext {
+		fmt.Fprintf(os.Stderr, "artio-etl: warning: %s delivers revealed columns to kafka topic %s over plaintext "+
+			"(the connection's tls is not true); recorded as transport %q in the run's evidence\n",
+			run.Pipeline, d.Topic, TransportPlaintext)
+	}
 	opts = append(opts,
 		kgo.TransactionalID(s.txnID),
 		kgo.DefaultProduceTopic(d.Topic),
@@ -118,8 +136,41 @@ func topicExists(ctx context.Context, cl *kgo.Client, topic string) error {
 	return refused("the topic %s does not exist; a delivery creates no topic", topic)
 }
 
+// The transports a kafka delivery reports.
+const (
+	TransportTLS       = "tls"
+	TransportPlaintext = "plaintext"
+)
+
+// kafkaTLS reads a kafka connection's tls setting strictly: absent is
+// false; true, false, 1 or 0 in any case; anything else is refused, so a
+// mistyped value never turns into a plaintext connection. A tls_ca without
+// tls is refused for the same reason. TLS always verifies the brokers'
+// certificates and names, against the system roots or tls_ca; there is no
+// setting that skips it.
+func kafkaTLS(p map[string]string) (bool, error) {
+	on := false
+	if v, ok := p["tls"]; ok {
+		switch strings.ToLower(v) {
+		case "true", "1":
+			on = true
+		case "false", "0":
+		default:
+			return false, refused("the kafka connection's tls is %q; it is true or false (or 1 or 0)", v)
+		}
+	}
+	if !on && strings.TrimSpace(p["tls_ca"]) != "" {
+		return false, refused("the kafka connection names a tls_ca but tls is not true; set tls to true")
+	}
+	return on, nil
+}
+
 func kafkaOptions(conn contract.Connection) ([]kgo.Opt, error) {
 	p := conn.Properties
+	useTLS, err := kafkaTLS(p)
+	if err != nil {
+		return nil, err
+	}
 	var brokers []string
 	for _, b := range strings.Split(p["brokers"], ",") {
 		if b = strings.TrimSpace(b); b != "" {
@@ -149,7 +200,9 @@ func kafkaOptions(conn contract.Connection) ([]kgo.Opt, error) {
 		deliveryTimeout = d
 	}
 	opts := []kgo.Opt{kgo.SeedBrokers(brokers...), kgo.TransactionTimeout(timeout), kgo.RecordDeliveryTimeout(deliveryTimeout)}
-	if v := p["tls"]; v == "1" || strings.EqualFold(v, "true") {
+	if useTLS {
+		// InsecureSkipVerify stays false: franz-go verifies the chain and
+		// sets ServerName to the broker's host.
 		cfg := &tls.Config{MinVersion: tlsmin.Version()}
 		if ca := p["tls_ca"]; strings.TrimSpace(ca) != "" {
 			pool := x509.NewCertPool()
@@ -256,11 +309,20 @@ func (s *kafkaSink) commit(ctx context.Context) error {
 		return nil
 	}
 	if err := s.cl.EndTransaction(ctx, kgo.TryCommit); err != nil {
-		return failed("committing the producer transaction failed: %v", err)
+		// The EndTxn request may have reached the coordinator, which then
+		// writes the commit markers whatever happens to the answer.
+		s.began = false
+		return commitUncertain(failed("committing the producer transaction failed: %v", err))
 	}
 	s.began = false
 	return nil
 }
+
+// reconcile cannot settle a kafka commit: a topic keeps nothing this
+// delivery could look up, and the transaction's state on the coordinator
+// is overwritten by the next transaction under the same id. A lost commit
+// answer is commit_unknown, and the run is not retried automatically.
+func (s *kafkaSink) reconcile(context.Context) outcome { return outcomeUnknown }
 
 func (s *kafkaSink) abort(ctx context.Context) {
 	if s.cl == nil {
