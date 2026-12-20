@@ -102,7 +102,7 @@ func (a *colAcc) accumulate(col frame.ColumnData, rows, gids []int32) {
 	switch {
 	case a.countIf:
 		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 {
+			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				a.n[gids[j]]++
 				if col.Fixed[i] != 0 {
 					a.cif[gids[j]]++
@@ -111,7 +111,7 @@ func (a *colAcc) accumulate(col frame.ColumnData, rows, gids []int32) {
 		}
 	case !a.sum && !a.minmax:
 		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 {
+			if nulls[i>>6]&(1<<(uint(i)&63)) == 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				a.n[gids[j]]++
 			}
 		}
@@ -155,7 +155,7 @@ func (a *colAcc) accumulateInt(col frame.ColumnData, rows, gids []int32) {
 	switch {
 	case a.sum && !a.minmax:
 		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 {
+			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				continue
 			}
 			g := gids[j]
@@ -164,7 +164,7 @@ func (a *colAcc) accumulateInt(col frame.ColumnData, rows, gids []int32) {
 		}
 	case !a.sum && a.minmax:
 		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 {
+			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				continue
 			}
 			g := gids[j]
@@ -183,7 +183,7 @@ func (a *colAcc) accumulateInt(col frame.ColumnData, rows, gids []int32) {
 		}
 	default:
 		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 {
+			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				continue
 			}
 			g := gids[j]
@@ -226,29 +226,29 @@ func (a *colAcc) accumulateFloat(col frame.ColumnData, rows, gids []int32) {
 	switch {
 	case a.sum && !a.minmax:
 		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 {
+			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				continue
 			}
 			g := gids[j]
 			a.n[g]++
-			a.sumB[g].add(math.Float64frombits(uint64(col.Fixed[i])))
+			a.sumB[g].add(math.Float64frombits(uint64(col.Fixed[i]))) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
 		}
 	case !a.sum && a.minmax:
 		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 {
+			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				continue
 			}
 			g := gids[j]
-			extremes(g, math.Float64frombits(uint64(col.Fixed[i])), i)
+			extremes(g, math.Float64frombits(uint64(col.Fixed[i])), i) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
 			a.n[g]++
 		}
 	default:
 		for j, i := range rows {
-			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 {
+			if nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				continue
 			}
 			g := gids[j]
-			v := math.Float64frombits(uint64(col.Fixed[i]))
+			v := math.Float64frombits(uint64(col.Fixed[i])) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
 			extremes(g, v, i)
 			a.n[g]++
 			a.sumB[g].add(v)
@@ -272,15 +272,15 @@ func (a *colAcc) merge(d int, src *colAcc, s int) {
 		case a.kind == frame.KindFloat:
 			a.sumB[d].merge(&src.sumB[s])
 		case a.kind == frame.KindDecimal && (a.big[d] || src.big[s]):
-			from := src.wideTotal(int32(s))
+			from := src.wideTotal(int32(s)) // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
 			if !a.big[d] {
 				a.big[d] = true
-				a.addWide(int32(d), decimal.I128(a.sumI[d]))
+				a.addWide(int32(d), decimal.I128(a.sumI[d])) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			}
-			if src.wideLost[int32(s)] {
-				a.loseWide(int32(d))
+			if src.wideLost[int32(s)] { // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
+				a.loseWide(int32(d)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			}
-			a.addWide(int32(d), from)
+			a.addWide(int32(d), from) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		case a.big[d] || src.big[s]:
 			a.sumF[d] = a.total(d) + src.total(s)
 			a.big[d] = true
@@ -291,8 +291,8 @@ func (a *colAcc) merge(d int, src *colAcc, s int) {
 				a.sumI[d] = sum
 			case a.kind == frame.KindDecimal:
 				a.big[d] = true
-				a.addWide(int32(d), decimal.I128(a.sumI[d]))
-				a.addWide(int32(d), decimal.I128(src.sumI[s]))
+				a.addWide(int32(d), decimal.I128(a.sumI[d]))   // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+				a.addWide(int32(d), decimal.I128(src.sumI[s])) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			default:
 				a.big[d] = true
 				a.sumF[d] = float64(a.sumI[d]) + float64(src.sumI[s])
@@ -366,10 +366,10 @@ func (a *colAcc) wideTotal(g int32) decimal.Int128 {
 // decimalResult is group g's decimal sum or avg in its Spark type, and false
 // when there is none: no rows, or a total that does not fit the type.
 func (a *colAcc) decimalResult(fn string, g int, inScale, outPrec, outScale int32) (frame.Value, bool) {
-	if a.n[g] == 0 || a.wideLost[int32(g)] {
+	if a.n[g] == 0 || a.wideLost[int32(g)] { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		return frame.Value{}, false
 	}
-	total := a.wideTotal(int32(g))
+	total := a.wideTotal(int32(g)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	if fn == "sum" || fn == "try_sum" {
 		if !total.FitsPrecision(outPrec) {
 			return frame.Value{}, false

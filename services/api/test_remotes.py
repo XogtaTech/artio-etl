@@ -166,7 +166,7 @@ class SettingsTests(unittest.TestCase):
 
     def test_reject_values_unknown_fields_and_unsafe_refs(self):
         cases = [[], {**config(), "token": SECRET}, {**config(), "api_base": "https://evil.invalid"},
-                 {**config(), "token_file": "/tmp/token"}, {k: v for k, v in config().items() if k != "token_env"}]
+                 {**config(), "token_file": "/tmp/token"}, {k: v for k, v in config().items() if k != "token_env"}]  # nosec B108 -- test fixture
         for field, values in {
             "provider": ["gitlab", {}, None], "repo": ["https://github.com/a/b", "../b", "a/b/c", "a/b?x"],
             "branch": ["-x", "a..b", "a.lock", "a/.b", "a//b", "a/", "a@{x", "a\n"],
@@ -178,7 +178,7 @@ class SettingsTests(unittest.TestCase):
         for candidate in cases:
             with self.subTest(candidate=candidate), self.assertRaises(remotes.RemoteError):
                 remotes.validate_config(candidate)
-        for value in (SECRET, "vault://token", "/tmp/../token", "/tmp/token\n", "/tmp/", "/tmp//token"):
+        for value in (SECRET, "vault://token", "/tmp/../token", "/tmp/token\n", "/tmp/", "/tmp//token"):  # nosec B108 -- test fixture
             candidate = config()
             del candidate["token_env"]
             candidate["token_file"] = value

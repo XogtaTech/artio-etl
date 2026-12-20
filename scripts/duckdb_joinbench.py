@@ -40,9 +40,9 @@ def main() -> None:
 
     con = duckdb.connect()
     if args.threads > 0:
-        con.execute(f"SET threads = {args.threads}")
+        con.execute(f"SET threads = {args.threads}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
     if args.memory:
-        con.execute(f"SET memory_limit = '{args.memory}'")
+        con.execute(f"SET memory_limit = '{args.memory}'")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
         # An in-memory database has nowhere to spill unless told; without this
         # a limit below the working set is an out-of-memory error, not a spill.
         con.execute("SET temp_directory = '/tmp/duckdb-rivals-spill'")
@@ -59,17 +59,17 @@ def main() -> None:
         else:
             payload.append(f"i + {c} AS p{c}")
     extra = ("," + ",".join(payload)) if payload else ""
-    con.execute(
+    con.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
         f"""CREATE TABLE l AS
             SELECT i AS id,
                    CASE WHEN i % 20 = 0 THEN NULL ELSE i % {right_n} END AS key,
                    i * 7 AS amount{extra}
-            FROM range(0, {args.rows}) t(i)"""
+            FROM range(0, {args.rows}) t(i)"""  # nosec B608 -- benchmark or CI script over its own generated tables
     )
-    con.execute(
+    con.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
         f"""CREATE TABLE r AS
             SELECT i AS key, 'label-' || i::VARCHAR AS label
-            FROM range(0, {right_n}) t(i)"""
+            FROM range(0, {right_n}) t(i)"""  # nosec B608 -- benchmark or CI script over its own generated tables
     )
     gen_ms = (time.monotonic() - gen_start) * 1000
 

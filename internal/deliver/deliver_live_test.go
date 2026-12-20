@@ -96,20 +96,20 @@ func openLiveDB(t *testing.T, url, table string, setup ...string) *liveDB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	_, _ = db.Exec("DROP TABLE " + table)
+	_, _ = db.Exec("DROP TABLE " + table) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query, go.lang.security.audit.sqli.gosql-sqli.gosql-sqli -- test code
 	for _, q := range setup {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
-	t.Cleanup(func() { _, _ = db.Exec("DROP TABLE " + table) })
+	t.Cleanup(func() { _, _ = db.Exec("DROP TABLE " + table) }) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query, go.lang.security.audit.sqli.gosql-sqli.gosql-sqli -- test code
 	return &liveDB{url: url, table: table, db: db}
 }
 
 func (l *liveDB) count(t *testing.T) int {
 	t.Helper()
 	var n int
-	if err := l.db.QueryRow("SELECT COUNT(*) FROM " + l.table).Scan(&n); err != nil {
+	if err := l.db.QueryRow("SELECT COUNT(*) FROM " + l.table).Scan(&n); err != nil { // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 		t.Fatal(err)
 	}
 	return n
@@ -147,7 +147,7 @@ func exerciseDatabase(t *testing.T, l *liveDB) {
 			t.Fatalf("after commit: %d rows", n)
 		}
 		var amount string
-		if err := l.db.QueryRow("SELECT CAST(amount AS VARCHAR(20)) FROM " + l.table + " WHERE txn_id = 2").Scan(&amount); err != nil {
+		if err := l.db.QueryRow("SELECT CAST(amount AS VARCHAR(20)) FROM " + l.table + " WHERE txn_id = 2").Scan(&amount); err != nil { // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 			t.Fatal(err)
 		}
 		if strings.TrimSpace(amount) != "123.46" {
@@ -188,7 +188,7 @@ func exerciseDatabase(t *testing.T, l *liveDB) {
 			t.Fatal(err)
 		}
 		var lo int
-		if err := l.db.QueryRow("SELECT MIN(txn_id) FROM " + l.table).Scan(&lo); err != nil {
+		if err := l.db.QueryRow("SELECT MIN(txn_id) FROM " + l.table).Scan(&lo); err != nil { // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 			t.Fatal(err)
 		}
 		if n := l.count(t); n != 2 || lo != 100 {

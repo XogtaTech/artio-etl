@@ -70,7 +70,7 @@ func denseCodes(codes []int64, nulls []uint64) (dense []int64, uniq []int64) {
 		if isNull(nulls, i) {
 			continue
 		}
-		id, created := t.id(c, int32(len(uniq)))
+		id, created := t.id(c, int32(len(uniq))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
 		if created {
 			uniq = append(uniq, c)
 		}
@@ -140,13 +140,13 @@ func compositeKey(f *frame.Frame, keyIdx []int, n, workers int) keyCodec {
 				}
 				lo, hi = min(lo, los[w]), max(hi, his[w])
 			}
-			span := uint64(hi) - uint64(lo) + 2
+			span := uint64(hi) - uint64(lo) + 2 // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			if span <= 1<<32 {
 				kc.lo, kc.radix = lo, int64(span)
 				forMorsels(n, p, func(_, a, b int) {
 					for i := a; i < b; i++ {
 						if !isNull(data.Nulls, i) {
-							kc.codes[i] = int64(uint64(data.Fixed[i])-uint64(lo)) + 1
+							kc.codes[i] = int64(uint64(data.Fixed[i])-uint64(lo)) + 1 // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 						}
 					}
 				})

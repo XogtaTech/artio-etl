@@ -69,7 +69,7 @@ func openBigLake(ctx context.Context, name string, p iceberg.Properties) (catalo
 	var ts oauth2.TokenSource
 	project := p["gcp.project"]
 	if keyPath != "" {
-		key, err := os.ReadFile(keyPath)
+		key, err := os.ReadFile(keyPath) // #nosec G304 G703 -- the path comes from the operator's flags, environment or configuration; the path comes from the operator's flags or environment; the run id is generated internally
 		if err != nil {
 			return nil, true, fmt.Errorf("biglake catalog: %w", err)
 		}

@@ -42,6 +42,7 @@ SPARK_IMAGE=${CDP_SPARK_IMAGE:-apache/spark:3.5.4-scala2.12-java17-ubuntu}
 ICEBERG=${CDP_ICEBERG_VERSION:-1.5.2}
 HIVE_ICEBERG=${CDP_HIVE_ICEBERG_VERSION:-1.5.2}
 HIVE=${CDP_HIVE:-1}
+# shellcheck disable=SC2034 # read by impala.sh, which this script sources
 IMPALA_TAG=${CDP_IMPALA_TAG:-4.4.1}
 MAVEN=https://repo1.maven.org/maven2/org/apache/iceberg
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/artio-etl-cdp.XXXXXX")

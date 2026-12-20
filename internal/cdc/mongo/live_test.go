@@ -765,7 +765,7 @@ func TestLiveKill9ResumesFromTheCommittedOffset(t *testing.T) {
 	bin := buildBinary(t)
 	f := e.writeFiles(e.doc(replaceLoad("")))
 	start := func() (*exec.Cmd, *lockedBuf) {
-		cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats, "--progress-addr", f.addr, "--batch-interval", "100ms")
+		cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats, "--progress-addr", f.addr, "--batch-interval", "100ms") // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 		out := &lockedBuf{}
 		cmd.Stderr = out
 		if err := cmd.Start(); err != nil {

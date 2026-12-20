@@ -30,7 +30,7 @@ func TestExamplesValidateAndLineageRuns(t *testing.T) {
 		t.Fatalf("no examples found: %v", err)
 	}
 	for _, d := range docs {
-		out, err := exec.Command(bin, "validate", "--file", d).CombinedOutput()
+		out, err := exec.Command(bin, "validate", "--file", d).CombinedOutput() // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 		text := string(out)
 		if err == nil {
 			continue
@@ -39,7 +39,7 @@ func TestExamplesValidateAndLineageRuns(t *testing.T) {
 			t.Errorf("validate %s: %v\n%s", filepath.Base(d), err, text)
 		}
 	}
-	if out, err := exec.Command(bin, "lineage", "--dir", filepath.Join("..", "..", "examples")).CombinedOutput(); err != nil {
+	if out, err := exec.Command(bin, "lineage", "--dir", filepath.Join("..", "..", "examples")).CombinedOutput(); err != nil { // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 		t.Errorf("lineage --dir examples: %v\n%s", err, out)
 	}
 }

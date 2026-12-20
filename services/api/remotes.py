@@ -234,7 +234,7 @@ class Transport:
             raise RemoteError(502, "Invalid provider request.")
         context = ssl.create_default_context()
         context.minimum_version = ssl.TLSVersion.TLSv1_2
-        conn = http.client.HTTPSConnection(self.host, timeout=15, context=context)
+        conn = http.client.HTTPSConnection(self.host, timeout=15, context=context)  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected -- verified HTTPS with an explicit TLS >= 1.2 context
         try:
             payload = json.dumps(body).encode() if isinstance(body, dict) else body
             headers = {"Authorization": self.authorization, "Accept": "application/json",

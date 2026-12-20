@@ -122,7 +122,7 @@ for ds, (n, parts, ocard, nullodds, seed) in enumerate(DATASETS):
         "id long, g long, o long, v long, f double, t string, vc long")
     df.createOrReplaceTempView("t")
     exprs = ", ".join(f"{c['sql']} AS c{i}" for i, c in enumerate(cases))
-    res = {row["id"]: row for row in spark.sql(f"SELECT id, {exprs} FROM t").collect()}
+    res = {row["id"]: row for row in spark.sql(f"SELECT id, {exprs} FROM t").collect()}  # nosec B608 -- benchmark or CI script over its own generated tables
     exp = []
     for i, c in enumerate(cases):
         exp.append([res[x["id"]][f"c{i}"] for x in rows])

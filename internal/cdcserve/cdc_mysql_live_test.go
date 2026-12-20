@@ -69,7 +69,7 @@ func newMLive(t *testing.T, table string) *mlive {
 	e.exec(`SET GLOBAL binlog_row_metadata = 'FULL'`)
 	e.exec(fmt.Sprintf(`DROP TABLE IF EXISTS %s`, table))
 	t.Cleanup(func() {
-		_, _ = db.Exec(fmt.Sprintf(`DROP TABLE IF EXISTS %s`, table))
+		_, _ = db.Exec(fmt.Sprintf(`DROP TABLE IF EXISTS %s`, table)) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query, go.lang.security.audit.sqli.gosql-sqli.gosql-sqli -- test code
 		_, _ = db.Exec(`SET GLOBAL binlog_row_metadata = 'FULL'`)
 		db.Close()
 		if os.Getenv("ARTIO_CDC_SCRATCH") != "" {
@@ -168,7 +168,7 @@ func (e *mlive) serve(doc *contract.Document, tune func(*CDCOptions)) *served {
 }
 
 func (e *mlive) src() map[int64]string {
-	rows, err := e.db.Query(fmt.Sprintf(`SELECT id, UPPER(customer), amount FROM %s`, e.table))
+	rows, err := e.db.Query(fmt.Sprintf(`SELECT id, UPPER(customer), amount FROM %s`, e.table)) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -666,7 +666,7 @@ func TestLiveMySQLKill9ResumesFromTheCommittedOffset(t *testing.T) {
 	f := e.writeFiles(t, e.doc(replaceLoad("")))
 
 	start := func() (*exec.Cmd, *bytes) {
-		cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats,
+		cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats, // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 			"--progress-addr", f.addr, "--batch-interval", "100ms")
 		out := &bytes{}
 		cmd.Stderr = out
@@ -703,10 +703,10 @@ func TestLiveMySQLKill9ResumesFromTheCommittedOffset(t *testing.T) {
 			default:
 			}
 			n := int64(i)
-			_, _ = e.db.Exec(fmt.Sprintf(`INSERT INTO %s VALUES (%d, 'k%d', %d)`, e.table, 100_000+n, n, n))
-			_, _ = e.db.Exec(fmt.Sprintf(`UPDATE %s SET amount = amount + 1 WHERE id = %d`, e.table, 1+n%20_000))
+			_, _ = e.db.Exec(fmt.Sprintf(`INSERT INTO %s VALUES (%d, 'k%d', %d)`, e.table, 100_000+n, n, n))      // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
+			_, _ = e.db.Exec(fmt.Sprintf(`UPDATE %s SET amount = amount + 1 WHERE id = %d`, e.table, 1+n%20_000)) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 			if n%3 == 0 {
-				_, _ = e.db.Exec(fmt.Sprintf(`DELETE FROM %s WHERE id = %d`, e.table, 100_000+n-30))
+				_, _ = e.db.Exec(fmt.Sprintf(`DELETE FROM %s WHERE id = %d`, e.table, 100_000+n-30)) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 			}
 			time.Sleep(2 * time.Millisecond)
 		}

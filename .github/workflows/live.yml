@@ -29,6 +29,7 @@ on:
   schedule:
     - cron: "0 1 * * *" # 01:00 UTC nightly
   workflow_dispatch:
+    # checkov:skip=CKV_GHA_7: a manual test run picks which database suite to run; the inputs select tests, they do not change a build output, and reach shell steps only through env
     inputs:
       database:
         description: "One job (postgres, mysql, mongodb, kafka, sqlserver, oracle, clickhouse, trino, pyspark), or all"

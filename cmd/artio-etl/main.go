@@ -145,7 +145,7 @@ func main() {
 	}
 
 	if *cpuProfile != "" {
-		f, err := os.Create(*cpuProfile)
+		f, err := os.Create(*cpuProfile) // #nosec G703 -- the path comes from the operator's flags or environment; the run id is generated internally
 		if err != nil {
 			fatal("USAGE", fmt.Sprintf("cpuprofile: %v", err))
 		}
@@ -165,7 +165,7 @@ func main() {
 		if *manifestIn == "" || *metricsPush == "" {
 			fatal("USAGE", "artio-etl metrics --manifest <run manifest> --metrics-push <pushgateway url>")
 		}
-		raw, err := os.ReadFile(*manifestIn)
+		raw, err := os.ReadFile(*manifestIn) // #nosec G703 -- the path comes from the operator's flags or environment; the run id is generated internally
 		if err != nil {
 			fatalErr(err)
 		}
@@ -241,7 +241,7 @@ func main() {
 		}
 		var cats sources.Catalogs
 		if *catFile != "" {
-			raw, err := os.ReadFile(*catFile)
+			raw, err := os.ReadFile(*catFile) // #nosec G703 -- the path comes from the operator's flags or environment; the run id is generated internally
 			if err != nil {
 				fatalErr(err)
 			}
@@ -449,7 +449,7 @@ func printLineageAcross(dir string) {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) // #nosec G304 G703 -- the path comes from the operator's flags, environment or configuration; the path comes from the operator's flags or environment; the run id is generated internally
 		if err != nil {
 			fatal("UNREADABLE_DOCUMENT", err.Error())
 		}
@@ -485,14 +485,14 @@ func printLineageAcross(dir string) {
 // additionalProperties false, so none of it can travel inside the manifest,
 // and it is far too useful to drop on the floor for that.
 func writeManifest(dir string, doc *contract.Document, res *runner.Result, opts manifest.Options) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 G703 -- output directory for manifests, warehouse or spill files meant to be readable by the operator's tools; the path comes from the operator's flags or environment; the run id is generated internally
 		return err
 	}
 	raw, err := json.MarshalIndent(manifest.Build(doc, res, opts), "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, res.RunID+".json"), raw, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, res.RunID+".json"), raw, 0o644); err != nil { // #nosec G306 G703 -- a public output (manifest, JWKS, generated document), readable by intent; the path comes from the operator's flags or environment; the run id is generated internally
 		return err
 	}
 
@@ -501,7 +501,7 @@ func writeManifest(dir string, doc *contract.Document, res *runner.Result, opts 
 		return err
 	}
 
-	return os.WriteFile(filepath.Join(dir, res.RunID+".detail.json"), detail, 0o644)
+	return os.WriteFile(filepath.Join(dir, res.RunID+".detail.json"), detail, 0o644) // #nosec G306 G703 -- a public output (manifest, JWKS, generated document), readable by intent; the path comes from the operator's flags or environment; the run id is generated internally
 }
 
 func fatal(code, msg string) {

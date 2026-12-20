@@ -124,7 +124,7 @@ func (b *listBuilder) consume(defs, reps []int16, vals []parquet.ByteArray) (too
 			if b.rows == b.n {
 				return j, vi, true
 			}
-			b.offs[b.rows] = int32(len(b.elemEnd))
+			b.offs[b.rows] = int32(len(b.elemEnd)) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
 			b.rows++
 			if d < b.sh.emptyDef {
 				b.setNull(b.rows - 1)
@@ -155,7 +155,7 @@ func (b *listBuilder) consume(defs, reps []int16, vals []parquet.ByteArray) (too
 // finish finishes the batch: the list column's boundaries and nulls and
 // the element cells (views of the batch's buffer).
 func (b *listBuilder) finish() strBatch {
-	b.offs[b.n] = int32(len(b.elemEnd))
+	b.offs[b.n] = int32(len(b.elemEnd)) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
 	k := len(b.elemEnd)
 	cells := make([]string, k)
 	if len(b.buf) > 0 {

@@ -11,7 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/rand"
+	"math/rand" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- test code
 	"net/http"
 	"os"
 	"sort"
@@ -120,7 +120,7 @@ func (e *live) churn(stop <-chan struct{}, wg *sync.WaitGroup, every time.Durati
 		defer conn.Close(context.Background())
 		rng := rand.New(rand.NewSource(seed))
 		present := map[int64]bool{}
-		rows, _ := conn.Query(context.Background(), fmt.Sprintf(`SELECT id FROM %s`, e.table))
+		rows, _ := conn.Query(context.Background(), fmt.Sprintf(`SELECT id FROM %s`, e.table)) // nosemgrep: go.lang.security.audit.sqli.pgx-sqli.pgx-sqli -- test code
 		for rows.Next() {
 			var id int64
 			_ = rows.Scan(&id)

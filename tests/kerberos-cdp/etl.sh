@@ -1,3 +1,5 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2154 # arch is set by artio-ingest tests/kerberos-cdp/run.sh, which sources this file
 # artio-etl against a kerberised cluster shaped like Cloudera Base 7.3.1 SP3.
 # Not run on its own: artio-ingest's tests/kerberos-cdp/run.sh sources it (KRB_EXTRA_STEP) once
 # artio-load has committed cdp.accounts into the kerberised Hive Metastore,

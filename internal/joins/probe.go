@@ -108,12 +108,12 @@ func probeGeneric[K comparable](
 		switch typ {
 		case Semi, Anti:
 			if (typ == Semi) == (entry != 0) {
-				pr.l = append(pr.l, int32(li))
+				pr.l = append(pr.l, int32(li)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			}
 		default:
 			if entry == 0 {
 				if typ == Left || typ == Full {
-					pr.l = append(pr.l, int32(li))
+					pr.l = append(pr.l, int32(li)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 					pr.r = append(pr.r, -1)
 				}
 				continue
@@ -123,8 +123,8 @@ func probeGeneric[K comparable](
 				if matched != nil {
 					matched[ri>>6] |= 1 << (uint(ri) & 63)
 				}
-				pr.l = append(pr.l, int32(li))
-				pr.r = append(pr.r, int32(ri))
+				pr.l = append(pr.l, int32(li)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+				pr.r = append(pr.r, int32(ri)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			}
 		}
 	}

@@ -21,7 +21,7 @@ umask 077
 : "${ARTIO_REVEAL_JAR:?set ARTIO_REVEAL_JAR to the Scala 2.12 reveal jar}"
 [ $# -ge 1 ] || { echo "usage: $0 <python with pyspark> ..." >&2; exit 2; }
 
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 root=$(dirname "$here")
 work=$(mktemp -d)
 pg=reveal-e2e-pg-$$

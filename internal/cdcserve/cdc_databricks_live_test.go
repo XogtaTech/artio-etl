@@ -106,7 +106,7 @@ func (e *dbxLive) table() string { return "cdc_dbx_" + e.name }
 func (e *dbxLive) full() string { return e.prefix + "." + e.table() }
 
 func (e *dbxLive) cleanup() {
-	_, _ = e.db.Exec("DROP TABLE IF EXISTS " + e.full())
+	_, _ = e.db.Exec("DROP TABLE IF EXISTS " + e.full()) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 }
 
 func (e *dbxLive) exec(q string, args ...any) {
@@ -171,7 +171,7 @@ func (e *dbxLive) serve(doc *contract.Document, tune func(*CDCOptions)) *served 
 }
 
 func (e *dbxLive) src() map[int64]string {
-	rows, err := e.db.Query(fmt.Sprintf(`SELECT id, upper(customer), amount FROM %s`, e.full()))
+	rows, err := e.db.Query(fmt.Sprintf(`SELECT id, upper(customer), amount FROM %s`, e.full())) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -481,7 +481,7 @@ func TestLiveDatabricksKill9ResumesFromTheCommittedOffset(t *testing.T) {
 	}
 	f := e.writeFiles(t, doc)
 	start := func() (*exec.Cmd, *bytes) {
-		cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats, "--progress-addr", f.addr, "--batch-interval", "500ms")
+		cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats, "--progress-addr", f.addr, "--batch-interval", "500ms") // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 		out := &bytes{}
 		cmd.Stderr = out
 		if err := cmd.Start(); err != nil {

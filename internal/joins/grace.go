@@ -275,7 +275,7 @@ func graceJoinOn[K comparable](
 		if !ok {
 			continue
 		}
-		if err := rightRun.Append(int(bucket(k)%uint64(parts)), right, i, int64(i)); err != nil {
+		if err := rightRun.Append(int(bucket(k)%uint64(parts)), right, i, int64(i)); err != nil { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			return nil, err
 		}
 	}
@@ -295,7 +295,7 @@ func graceJoinOn[K comparable](
 	for i := 0; i < left.NumRows(); i++ {
 		part := parts
 		if k, ok := lkey(i); ok {
-			part = int(bucket(k) % uint64(parts))
+			part = int(bucket(k) % uint64(parts)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		}
 		if err := leftRun.Append(part, left, i, int64(i)); err != nil {
 			return nil, err

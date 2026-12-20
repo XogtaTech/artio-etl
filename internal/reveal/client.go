@@ -42,7 +42,7 @@ import (
 const (
 	EnvCustodyURI     = "ARTIO_VAULT_URI"
 	EnvKeyringURI     = "ARTIO_KEYRING_URI"
-	EnvTokenFile      = "ARTIO_REVEAL_TOKEN_FILE"
+	EnvTokenFile      = "ARTIO_REVEAL_TOKEN_FILE" // #nosec G101 -- an environment variable, capability or path name, not a credential
 	EnvCAFile         = "ARTIO_REVEAL_CA_FILE"
 	EnvClientCert     = "ARTIO_REVEAL_CLIENT_CERT"
 	EnvClientKey      = "ARTIO_REVEAL_CLIENT_KEY"
@@ -54,7 +54,7 @@ const (
 
 // The vault routes.
 const (
-	DetokenizePath = "/v1/reveal/detokenize"
+	DetokenizePath = "/v1/reveal/detokenize" // #nosec G101 -- an environment variable, capability or path name, not a credential
 	DecryptPath    = "/v1/reveal/decrypt"
 )
 
@@ -173,7 +173,7 @@ func ConfigFromEnv() (Config, error) {
 	if ca != "" || cert != "" || key != "" {
 		t := &tls.Config{MinVersion: tlsmin.Version()}
 		if ca != "" {
-			pem, err := os.ReadFile(ca)
+			pem, err := os.ReadFile(ca) // #nosec G304 G703 -- the path comes from the operator's flags, environment or configuration; the path comes from the operator's flags or environment; the run id is generated internally
 			if err != nil {
 				return c, fmt.Errorf("%s: %w", EnvCAFile, err)
 			}

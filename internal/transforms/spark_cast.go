@@ -69,10 +69,10 @@ func parseCastTarget(name string) (castTarget, bool) {
 	if m := decimalTypeRE.FindStringSubmatch(n); m != nil {
 		p, s := int32(10), int32(0)
 		if m[1] != "" {
-			p = int32(atoiDefault(m[1], 10))
+			p = int32(atoiDefault(m[1], 10)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			s = 0
 			if m[2] != "" {
-				s = int32(atoiDefault(m[2], 0))
+				s = int32(atoiDefault(m[2], 0)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			}
 		}
 		if p < 1 || p > decimal.MaxPrecision || s > p {

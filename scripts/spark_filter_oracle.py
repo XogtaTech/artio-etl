@@ -69,7 +69,7 @@ def main():
     out = {}
     for it in req["items"]:
         try:
-            rows = spark.sql(f"SELECT {id_col} FROM t WHERE {it['expr']}").collect()
+            rows = spark.sql(f"SELECT {id_col} FROM t WHERE {it['expr']}").collect()  # nosec B608 -- benchmark or CI script over its own generated tables
             out[it["key"]] = {"ids": sorted(int(r[0]) for r in rows)}
         except Exception as e:  # AnalysisException, ParseException, ArithmeticException...
             out[it["key"]] = {"err": first_line(e)}

@@ -453,7 +453,7 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 		mark = floor
 	}
 
-	query := fmt.Sprintf("SELECT %s FROM %s.%s", seg.cols, quoteName(c.schema), quoteName(c.table))
+	query := fmt.Sprintf("SELECT %s FROM %s.%s", seg.cols, quoteName(c.schema), quoteName(c.table)) // #nosec G201 -- identifiers are quoted by quoteName and values are bound parameters
 	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
 		_ = tx.Rollback()

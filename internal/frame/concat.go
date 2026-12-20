@@ -161,7 +161,7 @@ func NewFromColumns(fields []Field, cols []*Column) *Frame {
 
 // UnpackFloat is the inverse of PackFloat, for a reader working on a float
 // column's array directly.
-func UnpackFloat(p int64) float64 { return math.Float64frombits(uint64(p)) }
+func UnpackFloat(p int64) float64 { return math.Float64frombits(uint64(p)) } // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
 
 // bulkFill fills an empty flat column from the same column of every batch, the
 // copies spread over workers: the batches land at known offsets, so they need

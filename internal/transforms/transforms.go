@@ -15,7 +15,7 @@
 package transforms
 
 import (
-	"crypto/md5"
+	"crypto/md5" // #nosec G501 -- implements Spark SQL's md5() function, not used for security
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
@@ -618,7 +618,7 @@ func init() {
 
 	// ---- hash ------------------------------------------------------------
 	register("md5", "hash", frame.KindString, false, func(o frame.Value, _ []resolved) (frame.Value, error) {
-		sum := md5.Sum([]byte(o.String()))
+		sum := md5.Sum([]byte(o.String())) // #nosec G401 -- implements Spark SQL's md5()/sha1() functions, not used for security // nosemgrep: go.lang.security.audit.crypto.use_of_weak_crypto.use-of-md5 -- implements Spark SQL's md5() function, not used for security
 		return frame.Str(hex.EncodeToString(sum[:])), nil
 	})
 	// Spark's sha2(expr, numBits) requires the bit length; 0 and 256 both mean
@@ -632,7 +632,7 @@ func init() {
 		}
 		switch bits {
 		case 224:
-			sum := sha256.Sum224([]byte(o.String()))
+			sum := sha256.Sum224([]byte(o.String())) // nosemgrep: go.lang.security.audit.crypto.sha224-hash.sha224-hash -- implements Spark SQL's sha2(x, 224) function, not used for security
 			return frame.Str(hex.EncodeToString(sum[:])), nil
 		case 256:
 			sum := sha256.Sum256([]byte(o.String()))

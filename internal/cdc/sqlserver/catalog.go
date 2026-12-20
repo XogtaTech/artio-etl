@@ -394,8 +394,8 @@ func readCatalog(ctx context.Context, db *sql.DB, schema, table string) (catalog
 
 	full := quoteName(schema) + "." + quoteName(table)
 	var tracked bool
-	err = db.QueryRowContext(ctx, `SELECT t.object_id, t.is_tracked_by_cdc, t.modify_date FROM sys.tables t WHERE t.object_id = OBJECT_ID(@p1)`, full).
-		Scan(&c.ObjectID, &tracked, &c.ModifyDate)
+	err = db.QueryRowContext(ctx, `SELECT t.object_id, t.is_tracked_by_cdc, t.modify_date FROM sys.tables t WHERE t.object_id = OBJECT_ID(@p1)`, full). // nosemgrep: go.lang.security.audit.sqli.gosql-sqli.gosql-sqli -- parameterised: OBJECT_ID(@p1)
+																				Scan(&c.ObjectID, &tracked, &c.ModifyDate)
 	if err == sql.ErrNoRows {
 		return c, nil
 	}

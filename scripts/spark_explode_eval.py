@@ -120,13 +120,13 @@ def queries(c):
     as_sel = " AS (%s)" % ", ".join(alias) if alias else ""
     # SELECT-list: WHERE cannot see a generated column there.
     if not (c.get("filters") and gen_filter_names(c)):
-        qs["select"] = f"SELECT {cols}, {fn}({col}){as_sel} FROM v{where}{limit}"
+        qs["select"] = f"SELECT {cols}, {fn}({col}){as_sel} FROM v{where}{limit}"  # nosec B608 -- benchmark or CI script over its own generated tables
     lv_as = " AS " + ", ".join(alias) if alias else ""
     sel = cols + ", " + (", ".join(alias) if alias else "t.*")
-    qs["lateral"] = f"SELECT {sel} FROM v LATERAL VIEW {fn}({col}) t{lv_as}{where}{limit}"
+    qs["lateral"] = f"SELECT {sel} FROM v LATERAL VIEW {fn}({col}) t{lv_as}{where}{limit}"  # nosec B608 -- benchmark or CI script over its own generated tables
     if fn.endswith("_outer"):
         base = fn[:-6]
-        qs["lateral_outer"] = f"SELECT {sel} FROM v LATERAL VIEW OUTER {base}({col}) t{lv_as}{where}{limit}"
+        qs["lateral_outer"] = f"SELECT {sel} FROM v LATERAL VIEW OUTER {base}({col}) t{lv_as}{where}{limit}"  # nosec B608 -- benchmark or CI script over its own generated tables
     return qs
 
 
@@ -152,7 +152,7 @@ for c in cases:
     bare = ", ".join(x["name"] for x in c["columns"])
     values = ", ".join("(" + ", ".join(lit(v, x["type"]) for v, x in zip(row, c["columns"])) + ")"
                        for row in c["rows"])
-    spark.sql(f"CREATE OR REPLACE TEMP VIEW v AS SELECT {cols} FROM VALUES {values} AS ({bare})")
+    spark.sql(f"CREATE OR REPLACE TEMP VIEW v AS SELECT {cols} FROM VALUES {values} AS ({bare})")  # nosec B608 -- benchmark or CI script over its own generated tables
     go = outcomes[c["name"]]
     if go.get("streamDiffers"):
         stream_bad += 1

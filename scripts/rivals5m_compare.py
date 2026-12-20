@@ -65,7 +65,7 @@ def source(root: str, engine: str, shape: str, name: str, table: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--root", default="/tmp/rivals5m")
+    ap.add_argument("--root", default="/tmp/rivals5m")  # nosec B108 -- benchmark or CI script over its own generated tables
     ap.add_argument("--engine", required=True, help="go, spark, duckdb or polars (the directory under <root>/out)")
     ap.add_argument("--reference", default="go")
     ap.add_argument("--shapes", default="")
@@ -94,8 +94,8 @@ def main() -> int:
             if not eng_src or not ref_src:
                 print(f"{shape:<18} {args.engine:<7} {name}: MISSING output (engine {bool(eng_src)}, reference {bool(ref_src)})")
                 continue
-            con.execute(f"CREATE OR REPLACE TEMP VIEW g AS SELECT * FROM {eng_src}")
-            con.execute(f"CREATE OR REPLACE TEMP VIEW d AS SELECT * FROM {ref_src}")
+            con.execute(f"CREATE OR REPLACE TEMP VIEW g AS SELECT * FROM {eng_src}")  # nosec B608 -- benchmark or CI script over its own generated tables  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
+            con.execute(f"CREATE OR REPLACE TEMP VIEW d AS SELECT * FROM {ref_src}")  # nosec B608 -- benchmark or CI script over its own generated tables  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
             gt = {r[0]: r[1] for r in con.execute("DESCRIBE g").fetchall()}
             dt = {r[0]: r[1] for r in con.execute("DESCRIBE d").fetchall()}
             ng = con.execute("SELECT count(*) FROM g").fetchone()[0]
@@ -151,7 +151,7 @@ def main() -> int:
                         e = f"{a}::VARCHAR IS DISTINCT FROM {b}::VARCHAR"
                     exprs.append(f"count(*) FILTER (WHERE {e}) AS {c}")
                 sel = ", ".join(exprs) if exprs else "0 AS none"
-                row = con.execute(f"SELECT count(*) FILTER (WHERE g.{keys[0]} IS NULL) AS only_d, "
+                row = con.execute(f"SELECT count(*) FILTER (WHERE g.{keys[0]} IS NULL) AS only_d, "  # nosec B608 -- benchmark or CI script over its own generated tables
                                   f"count(*) FILTER (WHERE d.{keys[0]} IS NULL) AS only_g, {sel} "
                                   f"FROM g FULL OUTER JOIN d ON {on}").fetchall()[0]
                 if row[0] or row[1]:
@@ -162,11 +162,11 @@ def main() -> int:
                 if bad:
                     problems.append("mismatched columns " + ", ".join(f"{c}={v}" for c, v in bad.items()))
                     c0 = next(iter(bad))
-                    ex = con.execute(f"SELECT {', '.join('g.' + k for k in keys)}, g.{c0}::VARCHAR, d.{c0}::VARCHAR "
+                    ex = con.execute(f"SELECT {', '.join('g.' + k for k in keys)}, g.{c0}::VARCHAR, d.{c0}::VARCHAR "  # nosec B608 -- benchmark or CI script over its own generated tables
                                      f"FROM g JOIN d ON {on} WHERE g.{c0}::VARCHAR IS DISTINCT FROM d.{c0}::VARCHAR LIMIT 3").fetchall()
                     problems.append(f"e.g. {c0} (key, engine, reference): {ex}")
             if shape == "aggregate_wide" and "approx_cust" in gt and not problems:
-                st = con.execute("SELECT avg(abs(g.approx_cust - d.n_cust) / d.n_cust), max(abs(g.approx_cust - d.n_cust) / d.n_cust), "
+                st = con.execute("SELECT avg(abs(g.approx_cust - d.n_cust) / d.n_cust), max(abs(g.approx_cust - d.n_cust) / d.n_cust), "  # nosec B608 -- benchmark or CI script over its own generated tables
                                  f"count(*) FILTER (WHERE abs(g.approx_cust - d.n_cust) > 0.02 * d.n_cust) FROM g JOIN d ON {on}").fetchone()
                 notes.append(f"approx_count_distinct vs exact: mean error {st[0]:.4f}, max {st[1]:.4f}, groups over 2%: {st[2]}")
             status = "MATCH" if not problems else "MISMATCH"

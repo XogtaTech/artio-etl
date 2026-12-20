@@ -644,7 +644,7 @@ func toNumber(name string, lenient bool) Fn {
 			return frame.Value{}, fmt.Errorf("DECIMAL_PRECISION_EXCEEDS_MAX_PRECISION: decimal precision %d exceeds max precision 38", nf.nInt+nf.nFrac)
 		}
 		// A null answer still has the format's type: decimal(digits, fraction).
-		null := frame.Value{Null: true, Kind: frame.KindDecimal, Scale: int32(nf.nFrac)}
+		null := frame.Value{Null: true, Kind: frame.KindDecimal, Scale: int32(nf.nFrac)} // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		if o.Null {
 			return null, nil
 		}
@@ -655,7 +655,7 @@ func toNumber(name string, lenient bool) Fn {
 			}
 			return frame.Value{}, err
 		}
-		p := int32(max(nf.nInt+nf.nFrac, 1))
+		p := int32(max(nf.nInt+nf.nFrac, 1)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		unscaled, perr := decimal.ParseWide("0"+d+f, 0)
 		if perr != nil || !unscaled.FitsPrecision(p) {
 			return frame.Value{}, outOfRange(d+"."+f, nf.nInt+nf.nFrac, nf.nFrac)
@@ -663,7 +663,7 @@ func toNumber(name string, lenient bool) Fn {
 		if neg {
 			unscaled = unscaled.Neg()
 		}
-		return frame.DecimalOf(unscaled, int32(nf.nFrac), p), nil
+		return frame.DecimalOf(unscaled, int32(nf.nFrac), p), nil // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	}
 }
 

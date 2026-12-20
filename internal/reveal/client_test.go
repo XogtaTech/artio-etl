@@ -193,7 +193,7 @@ func TestARefusalIsNotRetriedAndCarriesNoValue(t *testing.T) {
 func TestAShortOrNullAnswerFailsClosed(t *testing.T) {
 	for _, body := range []string{`{"values":["x"]}`, `{"values":["x",null]}`, `not json`} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte(body))
+			_, _ = w.Write([]byte(body)) // nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter -- test code
 		}))
 		tok := filepath.Join(t.TempDir(), "t")
 		_ = os.WriteFile(tok, []byte("t"), 0o600)
@@ -228,7 +228,7 @@ func TestARedirectIsRefused(t *testing.T) {
 	other := httptest.NewServer(&fakeVault{})
 	defer other.Close()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect) // nosemgrep: go.lang.security.injection.open-redirect.open-redirect -- test code
 	}))
 	defer srv.Close()
 	tok := filepath.Join(t.TempDir(), "t")

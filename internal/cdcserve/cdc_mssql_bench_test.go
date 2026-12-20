@@ -85,7 +85,7 @@ func msBenchOnce(t *testing.T, phase string) {
 	}
 	f := e.writeFiles(t, doc)
 	start := func() (*exec.Cmd, func() int) {
-		cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats, "--progress-addr", f.addr)
+		cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats, "--progress-addr", f.addr) // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 		cmd.Stderr = &bytes{}
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)

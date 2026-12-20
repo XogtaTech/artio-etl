@@ -158,7 +158,7 @@ func (c *Column) AppendMap(keys, vals []Value) {
 			c.children[1].Append(vals[i])
 		}
 	}
-	c.offsets = append(c.offsets, int32(c.children[0].n))
+	c.offsets = append(c.offsets, int32(c.children[0].n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	c.n++
 }
 
@@ -193,7 +193,7 @@ func (c *Column) AppendList(vals []Value) {
 			c.child.Append(v)
 		}
 	}
-	c.offsets = append(c.offsets, int32(c.child.n))
+	c.offsets = append(c.offsets, int32(c.child.n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	c.n++
 }
 
@@ -323,13 +323,13 @@ func (c *Column) widenTo(k Kind) {
 		}
 		c.kinds = make([]uint8, c.n, c.n+16)
 		for i := range c.kinds {
-			c.kinds[i] = uint8(c.kind)
+			c.kinds[i] = uint8(c.kind) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		}
 	}
 	for len(c.kinds) < c.n {
-		c.kinds = append(c.kinds, uint8(c.kind))
+		c.kinds = append(c.kinds, uint8(c.kind)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	}
-	c.kinds = append(c.kinds, uint8(k))
+	c.kinds = append(c.kinds, uint8(k)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 }
 
 // AppendNull appends a null of the column's kind. A null has no contents, so
@@ -343,11 +343,11 @@ func (c *Column) AppendNull() {
 	// left the next cell reading its neighbour's elements.
 	switch c.kind {
 	case KindList:
-		c.offsets = append(c.offsets, int32(c.child.n))
+		c.offsets = append(c.offsets, int32(c.child.n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		c.n++
 		return
 	case KindMap:
-		c.offsets = append(c.offsets, int32(c.children[0].n))
+		c.offsets = append(c.offsets, int32(c.children[0].n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		c.n++
 		return
 	case KindStruct:
@@ -393,7 +393,7 @@ func (c *Column) Append(v Value) {
 				c.children[0].AppendFrom(src.children[0], j)
 				c.children[1].AppendFrom(src.children[1], j)
 			}
-			c.offsets = append(c.offsets, int32(c.children[0].n))
+			c.offsets = append(c.offsets, int32(c.children[0].n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			c.n++
 		}
 		return
@@ -402,7 +402,7 @@ func (c *Column) Append(v Value) {
 		switch {
 		case v.Null || v.nv == nil:
 			// A null cell, or a view-less value standing for an empty list.
-			c.offsets = append(c.offsets, int32(c.child.n))
+			c.offsets = append(c.offsets, int32(c.child.n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			if v.Null {
 				c.markNull(c.n)
 			}
@@ -414,7 +414,7 @@ func (c *Column) Append(v Value) {
 			for j := int(start); j < int(end); j++ {
 				c.child.AppendFrom(src.child, j)
 			}
-			c.offsets = append(c.offsets, int32(c.child.n))
+			c.offsets = append(c.offsets, int32(c.child.n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			c.n++
 		}
 		return
@@ -507,7 +507,7 @@ func (c *Column) AppendText(vals []string, null func(i int) bool) {
 }
 
 // PackFloat is a float's packed form, for a reader filling a column in bulk.
-func PackFloat(f float64) int64 { return int64(math.Float64bits(f)) }
+func PackFloat(f float64) int64 { return int64(math.Float64bits(f)) } // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 
 // packed is a non-string value's 8-byte form.
 func packed(v Value) int64 {
@@ -516,7 +516,7 @@ func packed(v Value) int64 {
 		// A decimal is already an integer; its scale is the column's.
 		return v.I
 	case KindFloat:
-		return int64(math.Float64bits(v.F))
+		return int64(math.Float64bits(v.F)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	case KindBool:
 		if v.B {
 			return 1
@@ -560,7 +560,7 @@ func (c *Column) At(i int) Value {
 		}
 		return Value{Kind: KindDecimal, I: c.fixedAt(i), Scale: c.scale, Prec: c.prec}
 	case KindFloat:
-		return Value{Kind: KindFloat, F: math.Float64frombits(uint64(c.fixedAt(i)))}
+		return Value{Kind: KindFloat, F: math.Float64frombits(uint64(c.fixedAt(i)))} // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
 	case KindBool:
 		return Value{Kind: KindBool, B: c.fixedAt(i) != 0}
 	default:
@@ -589,7 +589,7 @@ func (c *Column) AppendFrom(src *Column, i int) {
 		for j := int(start); j < int(end); j++ {
 			c.child.AppendFrom(src.child, j)
 		}
-		c.offsets = append(c.offsets, int32(c.child.n))
+		c.offsets = append(c.offsets, int32(c.child.n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		c.n++
 		return
 	}
@@ -606,7 +606,7 @@ func (c *Column) AppendFrom(src *Column, i int) {
 			c.children[0].AppendFrom(src.children[0], j)
 			c.children[1].AppendFrom(src.children[1], j)
 		}
-		c.offsets = append(c.offsets, int32(c.children[0].n))
+		c.offsets = append(c.offsets, int32(c.children[0].n)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		c.n++
 		return
 	}
@@ -771,7 +771,7 @@ func writeKeyWide(b *strings.Builder, k Kind, i, hi int64, s string, scaleOf int
 		b.WriteString(strconv.FormatInt(i, 10))
 	case KindFloat:
 		b.WriteString("f:")
-		b.WriteString(strconv.FormatFloat(math.Float64frombits(uint64(i)), 'g', -1, 64))
+		b.WriteString(strconv.FormatFloat(math.Float64frombits(uint64(i)), 'g', -1, 64)) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
 	case KindDecimal:
 		// Written in the canonical form — trailing zeros removed from the
 		// unscaled value, the scale reduced to match — so two spellings of one

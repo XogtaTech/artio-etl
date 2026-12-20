@@ -496,7 +496,7 @@ type Deletes struct {
 
 // LoadDocument reads and validates a pipeline document from disk.
 func LoadDocument(path string) (*Document, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- the path comes from the operator's flags, environment or configuration
 	if err != nil {
 		return nil, err
 	}
@@ -958,7 +958,7 @@ func (c *Connections) Resolve(ctx context.Context, r *secrets.Resolver) error {
 
 // LoadConnections reads the connections file.
 func LoadConnections(path string) (*Connections, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- the path comes from the operator's flags, environment or configuration
 	if err != nil {
 		return nil, err
 	}

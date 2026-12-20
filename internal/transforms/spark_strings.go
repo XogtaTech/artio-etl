@@ -339,7 +339,7 @@ func charsetEncode(s, charset string) (string, error) {
 			if r > 255 {
 				return "", fmt.Errorf("MALFORMED_CHARACTER_CODING: cannot encode %q as ISO-8859-1", string(r))
 			}
-			out = append(out, byte(r))
+			out = append(out, byte(r)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		}
 		return string(out), nil
 	case "UTF-16BE", "UTF-16LE", "UTF-16":
@@ -351,9 +351,9 @@ func charsetEncode(s, charset string) (string, error) {
 		}
 		for _, u := range utf16Encode(s) {
 			if little {
-				out = append(out, byte(u), byte(u>>8))
+				out = append(out, byte(u), byte(u>>8)) // #nosec G115 -- byte packing: truncation to the low bits is intended
 			} else {
-				out = append(out, byte(u>>8), byte(u))
+				out = append(out, byte(u>>8), byte(u)) // #nosec G115 -- byte packing: truncation to the low bits is intended
 			}
 		}
 		return string(out), nil
@@ -366,9 +366,9 @@ func utf16Encode(s string) []uint16 {
 	for _, r := range s {
 		if r >= 0x10000 {
 			r -= 0x10000
-			out = append(out, uint16(0xD800+(r>>10)), uint16(0xDC00+(r&0x3FF)))
+			out = append(out, uint16(0xD800+(r>>10)), uint16(0xDC00+(r&0x3FF))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		} else {
-			out = append(out, uint16(r))
+			out = append(out, uint16(r)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		}
 	}
 	return out
@@ -433,7 +433,7 @@ func charsetDecode(bs, charset string) (string, error) {
 // hexOf is hex(): an integer's two's-complement digits, or a string's bytes.
 func hexOf(o frame.Value) string {
 	if o.Kind == frame.KindInt {
-		return strings.ToUpper(strconv.FormatUint(uint64(o.I), 16))
+		return strings.ToUpper(strconv.FormatUint(uint64(o.I), 16)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	}
 	return strings.ToUpper(hex.EncodeToString([]byte(o.String())))
 }
@@ -501,11 +501,11 @@ func roundedPlain(o frame.Value, d int) (string, error) {
 		}
 		return s, nil
 	case frame.KindDecimal:
-		u, err := decimal.RoundWide(o.Unscaled(), o.Scale, int32(d), decimal.HalfEven)
+		u, err := decimal.RoundWide(o.Unscaled(), o.Scale, int32(d), decimal.HalfEven) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		if err != nil {
 			return "", err
 		}
-		return decimal.FormatWide(u, int32(d)), nil
+		return decimal.FormatWide(u, int32(d)), nil // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	}
 	x, ok := o.AsApproximate()
 	if !ok {
@@ -1072,7 +1072,7 @@ func init() {
 		if !ok {
 			return frame.NullOf(frame.KindString), nil
 		}
-		return frame.Str(strconv.FormatUint(uint64(n), 2)), nil
+		return frame.Str(strconv.FormatUint(uint64(n), 2)), nil // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	})
 	register("conv", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
 		if len(args) < 2 {

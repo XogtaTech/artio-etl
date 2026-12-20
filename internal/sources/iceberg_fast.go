@@ -943,7 +943,7 @@ func (s *fastScan) keepLocal(base int64, n int) []int32 {
 	hi := sort.Search(len(s.keepRows), func(i int) bool { return s.keepRows[i] >= base+int64(n) })
 	local := make([]int32, hi-lo)
 	for i, p := range s.keepRows[lo:hi] {
-		local[i] = int32(p - base)
+		local[i] = int32(p - base) // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
 	}
 	return local
 }

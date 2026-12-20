@@ -90,7 +90,7 @@ SELECT event_id, cust_id, email, region, created_at, discount,
   try_cast(code AS INTEGER) AS k_try_int,
   amount_cents::VARCHAR AS k_str
 FROM events
-""",
+""",  # nosec B608 -- benchmark or CI script over its own generated tables
         "scalar_extra": """
 SELECT event_id, email, region, price, qty, discount, amount_cents, code, tags,
   reverse(email) AS e_reverse,
@@ -188,7 +188,7 @@ WHERE event_id >= 1000 AND event_id < {n - 1000}
   AND CASE WHEN amount_cents IS NULL THEN 0 WHEN amount_cents < 0 THEN 1 ELSE 2 END <> 1
   AND discount IS DISTINCT FROM 0.05
   AND (amount_cents * qty) % 3 = 0
-""",
+""",  # nosec B608 -- benchmark or CI script over its own generated tables
         # last_value and nth_value use the default frame (`OVER w`), which is
         # Spark's and the Go engine's (docs/PARITY.md section 9). Null order is
         # stated (Spark: ASC nulls first, DESC nulls last); DuckDB's default is
@@ -240,7 +240,7 @@ SELECT region, updated_at::DATE AS day,
 FROM events WHERE event_id >= 0
 GROUP BY region, updated_at::DATE
 HAVING count(DISTINCT cust_id) > {having}
-""",
+""",  # nosec B608 -- benchmark or CI script over its own generated tables
         "explode_agg": """
 SELECT tag, count(event_id) AS n, count(DISTINCT event_id) AS n_events, sum(price) AS sum_price
 FROM (SELECT event_id, unnest(tags) AS tag, price FROM events)
@@ -287,7 +287,7 @@ SELECT home_region, mon,
 FROM kept JOIN customers USING (cust_id)
 GROUP BY home_region, mon
 HAVING count(cust_id) > 0
-""",
+""",  # nosec B608 -- benchmark or CI script over its own generated tables
     }
 
 
@@ -306,10 +306,10 @@ def main() -> None:
     if not ev or not cu:
         raise SystemExit(f"no data files under {args.dir}/lake; run the Go test first")
     con = duckdb.connect()
-    con.execute(f"SET threads = {args.threads}")
+    con.execute(f"SET threads = {args.threads}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
     con.execute("SET TimeZone = 'UTC'")
-    con.execute(f"CREATE VIEW events AS SELECT * FROM read_parquet({ev!r})")
-    con.execute(f"CREATE VIEW customers AS SELECT * FROM read_parquet({cu!r})")
+    con.execute(f"CREATE VIEW events AS SELECT * FROM read_parquet({ev!r})")  # nosec B608 -- benchmark or CI script over its own generated tables  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query -- benchmark or CI script over its own generated tables
+    con.execute(f"CREATE VIEW customers AS SELECT * FROM read_parquet({cu!r})")  # nosec B608 -- benchmark or CI script over its own generated tables  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query -- benchmark or CI script over its own generated tables
     n = con.execute("SELECT count(*) FROM events").fetchone()[0]
     want = {s for s in args.shapes.split(",") if s}
     out = os.path.join(args.dir, "out-fn", "duckdb")
@@ -323,9 +323,9 @@ def main() -> None:
             if os.path.exists(path):
                 os.remove(path)
             start = time.monotonic()
-            con.execute(f"COPY ({sql}) TO '{path}' (FORMAT PARQUET)")
+            con.execute(f"COPY ({sql}) TO '{path}' (FORMAT PARQUET)")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
             ms = (time.monotonic() - start) * 1000
-            rows_out = con.execute(f"SELECT count(*) FROM read_parquet('{path}')").fetchone()[0]
+            rows_out = con.execute(f"SELECT count(*) FROM read_parquet('{path}')").fetchone()[0]  # nosec B608 -- benchmark or CI script over its own generated tables  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
             rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
             tsv.write(f"{name}\t{rep}\t{n}\t{rows_out}\t{ms:.0f}\t{n / (ms / 1000):.0f}\t{rss}\n")
             tsv.flush()

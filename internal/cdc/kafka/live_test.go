@@ -16,7 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/rand"
+	"math/rand" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- test code
 	"net"
 	"net/http"
 	"os"
@@ -517,7 +517,7 @@ func (e *kenv) writeFiles(doc *contract.Document) files {
 }
 
 func startBinary(t *testing.T, bin string, f files) (*exec.Cmd, *syncBuf) {
-	cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats, "--progress-addr", f.addr, "--batch-interval", "100ms")
+	cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats, "--progress-addr", f.addr, "--batch-interval", "100ms") // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 	out := &syncBuf{}
 	cmd.Stderr = out
 	if err := cmd.Start(); err != nil {
@@ -577,7 +577,7 @@ func TestLiveKill9ResumesFromTheCommittedOffset(t *testing.T) {
 	_ = cmd.Process.Signal(syscall.SIGTERM)
 	_, _ = cmd.Process.Wait()
 	// `cdc status` through the CLI prints the vector.
-	out, err := exec.Command(bin, "cdc", "status", f.doc, "--catalogs-file", f.cats).CombinedOutput()
+	out, err := exec.Command(bin, "cdc", "status", f.doc, "--catalogs-file", f.cats).CombinedOutput() // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 	if err != nil || !strings.Contains(string(out), `kafka:[{\"partition\":0,\"last\":`) {
 		t.Errorf("cdc status: %v\n%s", err, out)
 	}

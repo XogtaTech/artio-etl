@@ -260,7 +260,7 @@ func kernelElementAt(k *kctx) (*frame.Column, bool, error) {
 	default:
 		return nil, false, nil
 	}
-	if pos == 0 || pos != int64(int32(pos)) {
+	if pos == 0 || pos != int64(int32(pos)) { // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
 		return nil, false, nil
 	}
 	b := newOutBuf(k.out, k.n)
@@ -318,7 +318,7 @@ func kernelArraySort(k *kctx) (*frame.Column, bool, error) {
 				nulls = make([]uint64, (k.n+63)/64)
 			}
 			nulls[i>>6] |= 1 << uint(i&63)
-			offsets = append(offsets, int32(len(text)))
+			offsets = append(offsets, int32(len(text))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
 			continue
 		}
 		lo, hi := int(l.offsets[i]), int(l.offsets[i+1])
@@ -360,7 +360,7 @@ func kernelArraySort(k *kctx) (*frame.Column, bool, error) {
 				text = append(text, c.s)
 			}
 		}
-		offsets = append(offsets, int32(len(text)))
+		offsets = append(offsets, int32(len(text))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
 	}
 	child := frame.AdoptText(*k.out.Elem, text, elemNulls)
 	return frame.AdoptList(k.out, offsets, child, nulls), true, nil

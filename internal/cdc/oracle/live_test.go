@@ -118,11 +118,11 @@ func newHookedStream(t *testing.T, table string, hooks testHooks) *hookedStream 
 	}
 	t.Cleanup(func() { db.Close() })
 	s := &hookedStream{t: t, db: db, qt: `"C##ARTIOCDC"."` + table + `"`, seen: map[int64]int{}, ended: make(chan error, 1)}
-	_, _ = db.Exec(`DROP TABLE ` + s.qt + ` PURGE`)
+	_, _ = db.Exec(`DROP TABLE ` + s.qt + ` PURGE`) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query, go.lang.security.audit.sqli.gosql-sqli.gosql-sqli -- test code
 	s.exec(`CREATE TABLE ` + s.qt + ` (id NUMBER(18) PRIMARY KEY, v VARCHAR2(20))`)
 	s.exec(`ALTER TABLE ` + s.qt + ` ADD SUPPLEMENTAL LOG DATA (ALL) COLUMNS`)
 	s.exec(`INSERT INTO ` + s.qt + ` VALUES (0, 'seed')`)
-	t.Cleanup(func() { _, _ = db.Exec(`DROP TABLE ` + s.qt + ` PURGE`) })
+	t.Cleanup(func() { _, _ = db.Exec(`DROP TABLE ` + s.qt + ` PURGE`) }) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query, go.lang.security.audit.sqli.gosql-sqli.gosql-sqli -- test code
 
 	c, err := open(cdc.Config{Block: "b", Table: "C##ARTIOCDC." + table, Connection: contract.Connection{URL: dsn, Driver: "oracle"},
 		Options: cdc.Options{OptPDB: "FREEPDB1", cdc.OptPollInterval: "50ms"}, Batch: cdc.BatchOptions{MaxRows: 1, MaxWait: 20 * time.Millisecond}})

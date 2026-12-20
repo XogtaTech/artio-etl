@@ -342,7 +342,7 @@ def _urllib_transport(url: str, payload: bytes, headers: Mapping[str, str]) -> T
     import urllib.request
 
     request = urllib.request.Request(url, data=payload, headers=dict(headers), method="POST")
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with urllib.request.urlopen(request, timeout=30) as response:  # nosec B310 -- operator-configured lineage endpoint (http/https)  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- operator-configured lineage endpoint (http/https)
         return response.status, response.read()
 
 

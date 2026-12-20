@@ -110,7 +110,7 @@ func BenchmarkDriverScanOnly(b *testing.B) {
 	for i, c := range cols {
 		names[i], _ = quoteIdent(c.Name)
 	}
-	query := "SELECT " + names[0]
+	query := "SELECT " + names[0] // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test code
 	for _, n := range names[1:] {
 		query += ", " + n
 	}
@@ -301,7 +301,7 @@ func benchmarkParallelRead(b *testing.B, parts int) {
 				defer conn.Close(ctx)
 				q := fmt.Sprintf("%s WHERE cust_id > %d AND cust_id <= %d",
 					benchQuery(cols), lo, hi)
-				rows, err := conn.Query(ctx, q)
+				rows, err := conn.Query(ctx, q) // nosemgrep: go.lang.security.audit.sqli.pgx-sqli.pgx-sqli -- test code
 				if err != nil {
 					b.Error(err)
 					return

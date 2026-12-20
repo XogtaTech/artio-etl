@@ -3,7 +3,7 @@ package aggregate
 import (
 	"math"
 	"math/big"
-	"math/rand"
+	"math/rand" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- test code
 	"testing"
 )
 

@@ -7,7 +7,11 @@ Local processes are trusted. Host/Origin checks mitigate browser attacks; they
 are not user authentication. Artio Ingest authentication is not used or changed.
 
 Run the existing control-plane script with `--pipelines`, optionally
-`--artio-etl`, `--port`, and the new `--git-settings` argument. Git settings default
+`--artio-etl`, `--port`, `--host` (default `127.0.0.1`), and the new
+`--git-settings` argument. `--host` exists for the container image
+(`pyspark/setup/`), which binds `0.0.0.0` inside its own network namespace
+and is published on the host's loopback only; on a host, leave it at the
+default. Git settings default
 to the current user's `.artio-etl/remote.json` in their home directory. Direct
 script execution and namespace-package imports are both supported. Only the
 Python standard library is required.

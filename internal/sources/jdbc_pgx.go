@@ -113,22 +113,22 @@ func (c pgCol) decode(raw []byte) (p int64, null, ok bool) {
 		if len(raw) != 8 {
 			return 0, false, false
 		}
-		return int64(binary.BigEndian.Uint64(raw)), false, true
+		return int64(binary.BigEndian.Uint64(raw)), false, true // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
 	case pgInt4:
 		if len(raw) != 4 {
 			return 0, false, false
 		}
-		return int64(int32(binary.BigEndian.Uint32(raw))), false, true
+		return int64(int32(binary.BigEndian.Uint32(raw))), false, true // #nosec G115 -- reinterprets a big-endian two's-complement integer from the Postgres binary protocol
 	case pgInt2:
 		if len(raw) != 2 {
 			return 0, false, false
 		}
-		return int64(int16(binary.BigEndian.Uint16(raw))), false, true
+		return int64(int16(binary.BigEndian.Uint16(raw))), false, true // #nosec G115 -- reinterprets a big-endian two's-complement integer from the Postgres binary protocol
 	case pgFloat8:
 		if len(raw) != 8 {
 			return 0, false, false
 		}
-		return int64(binary.BigEndian.Uint64(raw)), false, true
+		return int64(binary.BigEndian.Uint64(raw)), false, true // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
 	case pgFloat4:
 		if len(raw) != 4 {
 			return 0, false, false
@@ -138,17 +138,17 @@ func (c pgCol) decode(raw []byte) (p int64, null, ok bool) {
 		if len(raw) != 8 {
 			return 0, false, false
 		}
-		return frame.PackFloat(float64(int64(binary.BigEndian.Uint64(raw)))), false, true
+		return frame.PackFloat(float64(int64(binary.BigEndian.Uint64(raw)))), false, true // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
 	case pgInt4AsFloat:
 		if len(raw) != 4 {
 			return 0, false, false
 		}
-		return frame.PackFloat(float64(int32(binary.BigEndian.Uint32(raw)))), false, true
+		return frame.PackFloat(float64(int32(binary.BigEndian.Uint32(raw)))), false, true // #nosec G115 -- reinterprets a big-endian two's-complement integer from the Postgres binary protocol
 	case pgInt2AsFloat:
 		if len(raw) != 2 {
 			return 0, false, false
 		}
-		return frame.PackFloat(float64(int16(binary.BigEndian.Uint16(raw)))), false, true
+		return frame.PackFloat(float64(int16(binary.BigEndian.Uint16(raw)))), false, true // #nosec G115 -- reinterprets a big-endian two's-complement integer from the Postgres binary protocol
 	case pgBool:
 		if len(raw) != 1 {
 			return 0, false, false
@@ -161,7 +161,7 @@ func (c pgCol) decode(raw []byte) (p int64, null, ok bool) {
 		if len(raw) != 8 {
 			return 0, false, false
 		}
-		v := int64(binary.BigEndian.Uint64(raw))
+		v := int64(binary.BigEndian.Uint64(raw)) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
 		if v == math.MaxInt64 || v == math.MinInt64 {
 			return 0, true, true
 		}
@@ -170,7 +170,7 @@ func (c pgCol) decode(raw []byte) (p int64, null, ok bool) {
 		if len(raw) != 4 {
 			return 0, false, false
 		}
-		d := int32(binary.BigEndian.Uint32(raw))
+		d := int32(binary.BigEndian.Uint32(raw)) // #nosec G115 -- reinterprets a big-endian two's-complement integer from the Postgres binary protocol
 		if d == math.MaxInt32 || d == math.MinInt32 {
 			return 0, true, true
 		}

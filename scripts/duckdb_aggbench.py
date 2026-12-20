@@ -31,18 +31,18 @@ def main() -> None:
 
     con = duckdb.connect()
     if args.threads > 0:
-        con.execute(f"SET threads = {args.threads}")
+        con.execute(f"SET threads = {args.threads}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
     if args.memory:
-        con.execute(f"SET memory_limit = '{args.memory}'")
+        con.execute(f"SET memory_limit = '{args.memory}'")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
     session_ms = (time.monotonic() - START) * 1000
 
     gen_start = time.monotonic()
-    con.execute(
+    con.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- benchmark or CI script over its own generated tables
         f"""CREATE TABLE t AS
             SELECT (i * 7919) % {args.groups} AS key,
                    CASE WHEN i % 20 = 0 THEN NULL ELSE i % 1000 END AS amount,
                    ((i % 10000) + 1)::DECIMAL(18,2) / 100 AS price
-            FROM range(0, {args.rows}) t(i)"""
+            FROM range(0, {args.rows}) t(i)"""  # nosec B608 -- benchmark or CI script over its own generated tables
     )
     gen_ms = (time.monotonic() - gen_start) * 1000
 

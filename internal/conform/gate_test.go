@@ -42,7 +42,7 @@ func TestGoMatchesPinnedSpark(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("building cmd/conformance: %v\n%s", err, out)
 	}
-	raw, err := exec.Command(bin, filepath.Join(dir, "cases.json")).Output()
+	raw, err := exec.Command(bin, filepath.Join(dir, "cases.json")).Output() // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 	if err != nil {
 		t.Fatalf("running cmd/conformance: %v", err)
 	}

@@ -436,9 +436,9 @@ func unistr(s string) (string, error) {
 			r, n := utf8.DecodeRuneInString(s[i:])
 			if r >= 0x10000 {
 				r1, r2 := utf16.EncodeRune(r)
-				units = append(units, uint16(r1), uint16(r2))
+				units = append(units, uint16(r1), uint16(r2)) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
 			} else {
-				units = append(units, uint16(r))
+				units = append(units, uint16(r)) // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
 			}
 			i += n
 			continue

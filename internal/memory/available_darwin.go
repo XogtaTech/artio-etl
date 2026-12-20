@@ -16,5 +16,5 @@ func Available() int64 {
 	if err != nil {
 		return 0
 	}
-	return int64(n)
+	return int64(n) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 }

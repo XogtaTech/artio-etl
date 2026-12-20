@@ -171,7 +171,7 @@ func (a *assembler) finish() (*cdc.Tx, error) {
 
 	end := Version(a.cur)
 	tx := &cdc.Tx{
-		ID:         uint32(a.cur),
+		ID:         uint32(a.cur), // #nosec G115 -- a field the source database's protocol defines at this width (ids, offsets, typmods, SCNs below 2^63)
 		CommitTime: a.commit,
 		End:        end,
 		Changes:    make([]cdc.Change, 0, len(deletes)+len(updates)+len(inserts)),

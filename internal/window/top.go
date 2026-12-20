@@ -88,7 +88,7 @@ func (wt *Top) Select(lo, hi int) ([]int32, []*frame.Column) {
 	rows := make([]int32, 0, kept)
 	for i, v := range seg {
 		if v != 0 {
-			rows = append(rows, int32(lo+i))
+			rows = append(rows, int32(lo+i)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		}
 	}
 	cols := make([]*frame.Column, len(wt.fields))
@@ -217,7 +217,7 @@ func topSlots(buf *[]int32, cnt []int32, k int) (off []int32, total int) {
 	at := int32(0)
 	for g, c := range cnt {
 		off[g] = at
-		at += min(c, int32(k))
+		at += min(c, int32(k)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		cnt[g] = 0
 	}
 	off[len(cnt)] = at
@@ -238,7 +238,7 @@ func topUnpartitioned(rank []uint8, ord *orderer, k, workers int) {
 	firsts := make([][]int32, nc)
 	parallelFor(nc, workers, func(c int) {
 		top := make([]int32, 0, k)
-		for r := int32(min(c*span, n)); r < int32(min((c+1)*span, n)); r++ {
+		for r := int32(min(c*span, n)); r < int32(min((c+1)*span, n)); r++ { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			m := len(top)
 			if m == k {
 				if !less(r, top[m-1]) {

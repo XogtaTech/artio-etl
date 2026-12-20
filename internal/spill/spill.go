@@ -115,7 +115,7 @@ func NewRun(dir, name string, parts int, fields []frame.Field, batch int) (*Run,
 		// OS temp dir: --spill-dir points a run at whatever an operator gives
 		// it, and on a shared volume the parent's mode is theirs to set, not
 		// ours.
-		f, err := os.OpenFile(filepath.Join(root, fmt.Sprintf("p%04d.gob", i)),
+		f, err := os.OpenFile(filepath.Join(root, fmt.Sprintf("p%04d.gob", i)), // #nosec G304 -- the path comes from the operator's flags, environment or configuration
 			os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			r.Close()

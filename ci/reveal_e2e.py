@@ -38,7 +38,7 @@ ROWS = 2000
 def _post(url, body, auth):
     request = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                      headers={"Content-Type": "application/json", "Authorization": auth})
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with urllib.request.urlopen(request, timeout=60) as response:  # nosec B310 -- benchmark or CI script over its own generated tables  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- benchmark or CI script over its own generated tables
         return json.load(response)
 
 

@@ -108,7 +108,7 @@ func newDistinctDealt(s *StreamingAggregator, specs []dealtSpec, nw int) *distin
 
 // pairHash is the hash of a (group, value) pair: its top bits name the bucket,
 // the bits below those the sub-bucket, its low bits the table slot.
-func pairHash(g int64, x int64) uint64 { return mix(x + int64(uint64(g)*distinctSalt)) }
+func pairHash(g int64, x int64) uint64 { return mix(x + int64(uint64(g)*distinctSalt)) } // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 
 // deal appends every non-null value of the morsel, with its row's group, to
 // the bucket the pair's hash names, a shard's rows at a time (the rows of a
@@ -129,17 +129,17 @@ func (d *dealer) deal(r *Routed) {
 			}
 			if sp.text {
 				for j, i := range rows {
-					if nulls[i>>6]&(1<<(uint(i)&63)) != 0 {
+					if nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 						continue
 					}
 					g, str := tag|int64(gs[j]), col.Text[i]
-					h := pairHash(g, int64(maphash.String(dictSeed, str)))
+					h := pairHash(g, int64(maphash.String(dictSeed, str))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 					bufs[h>>(64-distinctBucketBits)].addText(g, str, h)
 				}
 				continue
 			}
 			for j, i := range rows {
-				if nulls[i>>6]&(1<<(uint(i)&63)) != 0 {
+				if nulls[i>>6]&(1<<(uint(i)&63)) != 0 { // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 					continue
 				}
 				g, x := tag|int64(gs[j]), keyBits(sp.float, col.Fixed[i])
@@ -163,7 +163,7 @@ func (dl *dealer) rebase(si int, text bool, p int, remap []int64) {
 				if int(g>>32) >= p {
 					x := remap[int(g&0xffffffff)]
 					if text {
-						h := pairHash(x, int64(maphash.String(dictSeed, pb.tx[c][i])))
+						h := pairHash(x, int64(maphash.String(dictSeed, pb.tx[c][i]))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 						moved[h>>(64-distinctBucketBits)].addText(x, pb.tx[c][i], h)
 					} else {
 						moved[pairHash(x, pb.fx[c][i])>>(64-distinctBucketBits)].addFixed(x, pb.fx[c][i])
@@ -378,7 +378,7 @@ func (s *pairSet) begin(n int, text bool) {
 	if !text && len(s.fx) < c {
 		s.fx = make([]int64, len(s.gid))
 	}
-	s.mask = uint64(c - 1)
+	s.mask = uint64(c - 1) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	s.epoch++
 	if s.epoch == 0 {
 		clear(s.stamp)

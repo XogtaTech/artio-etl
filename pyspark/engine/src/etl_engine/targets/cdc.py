@@ -449,7 +449,7 @@ def merge_statement(table: str, source: str, columns: CdcColumns, insert_columns
     if columns.soft:
         flag = quote(columns.deleted_flag)
         return (
-            "MERGE INTO {table} t\n"
+            "MERGE INTO {table} t\n"  # nosec B608 -- identifiers are validated by qualified_name()/IDENTIFIER_PART and quoted
             "USING {source} s\n"
             "ON {on}\n"
             "WHEN MATCHED AND s.{operation} = 'delete' THEN UPDATE SET t.{flag} = true\n"
@@ -467,7 +467,7 @@ def merge_statement(table: str, source: str, columns: CdcColumns, insert_columns
         )
 
     return (
-        "MERGE INTO {table} t\n"
+        "MERGE INTO {table} t\n"  # nosec B608 -- identifiers are validated by qualified_name()/IDENTIFIER_PART and quoted
         "USING {source} s\n"
         "ON {on}\n"
         "WHEN MATCHED AND s.{operation} = 'delete' THEN DELETE\n"

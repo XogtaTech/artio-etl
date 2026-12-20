@@ -869,7 +869,7 @@ def STR_NULL():
 def jt(n):
     cols = ", ".join("'c%d', c%d" % (i, i) for i in range(n))
     args = ", ".join("{%d}" % (i + 1) for i in range(n))
-    return "(select named_struct(%s) from (select json_tuple({0}, %s)))" % (cols, args)
+    return "(select named_struct(%s) from (select json_tuple({0}, %s)))" % (cols, args)  # nosec B608 -- benchmark or CI script over its own generated tables
 
 
 NESTED = {

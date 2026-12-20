@@ -87,7 +87,7 @@ func ctBenchOnce(t *testing.T, v ctVariant, phase string) {
 	bin := buildBinary(t, e.dir)
 	f := e.writeFiles(t, e.doc(replaceLoad("merge-on-read")))
 	start := func() (*exec.Cmd, *bytes, func() int) {
-		cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats, "--progress-addr", f.addr)
+		cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats, "--progress-addr", f.addr) // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 		logs := &bytes{}
 		cmd.Stderr = logs
 		if err := cmd.Start(); err != nil {

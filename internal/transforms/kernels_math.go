@@ -143,11 +143,11 @@ func init() {
 		return kernelShift(k, func(a, b int64) int64 { return a >> uint(b&63) })
 	}
 	colKernels["shiftrightunsigned"] = func(k *kctx) (*frame.Column, bool, error) {
-		return kernelShift(k, func(a, b int64) int64 { return int64(uint64(a) >> uint(b&63)) })
+		return kernelShift(k, func(a, b int64) int64 { return int64(uint64(a) >> uint(b&63)) }) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	}
 	colKernels["bit_count"] = func(k *kctx) (*frame.Column, bool, error) {
 		return kernelIntUnary(k, func(x int64) (int64, bool) {
-			return int64(bits.OnesCount64(uint64(int64(float64(x))))), true
+			return int64(bits.OnesCount64(uint64(int64(float64(x))))), true // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		})
 	}
 	colKernels["factorial"] = func(k *kctx) (*frame.Column, bool, error) {
@@ -451,7 +451,7 @@ func kernelBin(k *kctx) (*frame.Column, bool, error) {
 			continue
 		}
 		out.open(i)
-		out.buf = strconv.AppendUint(out.buf, uint64(in[i]), 2)
+		out.buf = strconv.AppendUint(out.buf, uint64(in[i]), 2) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		if !out.close(i) {
 			return nil, false, nil
 		}

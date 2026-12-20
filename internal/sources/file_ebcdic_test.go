@@ -41,12 +41,12 @@ func generated(t *testing.T) (dir string, expected [][]string) {
 			genErr = &exec.ExitError{Stderr: out}
 			return
 		}
-		if out, err := exec.Command(bin, "-rows", "300", "-out", filepath.Join(genDir, "txn.dat"),
+		if out, err := exec.Command(bin, "-rows", "300", "-out", filepath.Join(genDir, "txn.dat"), // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 			"-copybook", filepath.Join(genDir, "txn.cpy")).CombinedOutput(); err != nil {
 			genErr = &exec.ExitError{Stderr: out}
 			return
 		}
-		out, err := exec.Command(bin, "-check", "300").Output()
+		out, err := exec.Command(bin, "-check", "300").Output() // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 		if err != nil {
 			genErr = err
 			return

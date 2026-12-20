@@ -1,8 +1,8 @@
 package transforms
 
 import (
-	"crypto/md5"
-	"crypto/sha1"
+	"crypto/md5"  // #nosec G501 -- implements Spark SQL's md5() function, not used for security
+	"crypto/sha1" // #nosec G505 -- implements Spark SQL's sha1() function, not used for security
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
@@ -398,7 +398,7 @@ func init() {
 			return nil, false, nil
 		}
 		return k.mapText(func(dst []byte, s string) ([]byte, bool) {
-			sum := md5.Sum(bytesOf(s))
+			sum := md5.Sum(bytesOf(s)) // #nosec G401 -- implements Spark SQL's md5()/sha1() functions, not used for security // nosemgrep: go.lang.security.audit.crypto.use_of_weak_crypto.use-of-md5 -- implements Spark SQL's md5() function, not used for security
 			return appendHex(dst, sum[:], hexLower), true
 		}, 32)
 	}
@@ -407,7 +407,7 @@ func init() {
 			return nil, false, nil
 		}
 		return k.mapText(func(dst []byte, s string) ([]byte, bool) {
-			sum := sha1.Sum(bytesOf(s))
+			sum := sha1.Sum(bytesOf(s)) // #nosec G401 -- implements Spark SQL's md5()/sha1() functions, not used for security // nosemgrep: go.lang.security.audit.crypto.use_of_weak_crypto.use-of-sha1 -- implements Spark SQL's sha1() function, not used for security
 			return appendHex(dst, sum[:], hexLower), true
 		}, 40)
 	}
@@ -431,7 +431,7 @@ func init() {
 			b := bytesOf(s)
 			switch bits {
 			case 224:
-				sum := sha256.Sum224(b)
+				sum := sha256.Sum224(b) // nosemgrep: go.lang.security.audit.crypto.sha224-hash.sha224-hash -- implements Spark SQL's sha2(x, 224) function, not used for security
 				return appendHex(dst, sum[:], hexLower), true
 			case 256:
 				sum := sha256.Sum256(b)
@@ -550,7 +550,7 @@ func kernelTranslate(k *kctx) (*frame.Column, bool, error) {
 			case t == -1:
 				dst = append(dst, s[i])
 			case t >= 0:
-				dst = append(dst, byte(t))
+				dst = append(dst, byte(t)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			}
 		}
 		return dst, true

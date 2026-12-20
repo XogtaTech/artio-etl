@@ -367,7 +367,7 @@ func TestSQLInventory(t *testing.T) {
 		if _, err := os.Stat(py); err != nil {
 			t.Skip("DuckDB oracle interpreter absent: " + py)
 		}
-		if out, err := exec.Command(py, "-I", "-c", "import duckdb").CombinedOutput(); err != nil {
+		if out, err := exec.Command(py, "-I", "-c", "import duckdb").CombinedOutput(); err != nil { // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 			t.Skipf("duckdb not importable: %s", out)
 		}
 	}
@@ -631,7 +631,7 @@ for it in req["items"]:
         out[it["key"]] = {"err": str(e)}
 print(json.dumps(out))
 `
-	return exec.Command(py, "-I", "-c", script)
+	return exec.Command(py, "-I", "-c", script) // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 }
 
 const sparkInstall = "brew install openjdk@17 apache-spark"
@@ -661,7 +661,7 @@ func sparkJavaHome() string {
 // with a program speaking the same JSON.
 func locateSpark(venvPy string) (func() *exec.Cmd, string) {
 	if fake := os.Getenv("SQL_INVENTORY_SPARK_CMD"); fake != "" {
-		return func() *exec.Cmd { return exec.Command(fake) }, ""
+		return func() *exec.Cmd { return exec.Command(fake) }, "" // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 	}
 	script, err := filepath.Abs("../../scripts/spark_filter_oracle.py")
 	if err != nil {
@@ -696,15 +696,15 @@ func locateSpark(venvPy string) (func() *exec.Cmd, string) {
 			pp += string(os.PathListSeparator) + old
 		}
 		return func() *exec.Cmd {
-			c := exec.Command(py, script)
+			c := exec.Command(py, script) // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 			c.Env = append(append([]string{}, env...), "PYTHONPATH="+pp)
 			return c
 		}, ""
 	}
 	if _, err := os.Stat(venvPy); err == nil {
-		if exec.Command(venvPy, "-I", "-c", "import pyspark").Run() == nil {
+		if exec.Command(venvPy, "-I", "-c", "import pyspark").Run() == nil { // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 			return func() *exec.Cmd {
-				c := exec.Command(venvPy, script)
+				c := exec.Command(venvPy, script) // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 				c.Env = env
 				return c
 			}, ""

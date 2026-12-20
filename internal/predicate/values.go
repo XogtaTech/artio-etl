@@ -424,7 +424,7 @@ func numberLiteral(text string) frame.Value {
 	if !strings.ContainsAny(text, "eE") {
 		body := strings.TrimPrefix(strings.TrimPrefix(text, "-"), "+")
 		_, frac, _ := strings.Cut(body, ".")
-		scale := int32(len(frac))
+		scale := int32(len(frac)) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
 		if scale <= decimal.MaxPrecision && body != "" && body != "." {
 			if u, err := decimal.ParseWide(text, scale); err == nil {
 				// A literal's precision is its digit count, as Spark types it:
@@ -505,7 +505,7 @@ func arith(op string, a, b frame.Value) (frame.Value, error) {
 			}
 			return frame.Int(r), nil
 		case "*":
-			hi, lo := bits.Mul64(uint64(absInt(a.I)), uint64(absInt(b.I)))
+			hi, lo := bits.Mul64(uint64(absInt(a.I)), uint64(absInt(b.I))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			neg := (a.I < 0) != (b.I < 0)
 			if hi != 0 || (!neg && lo > math.MaxInt64) || (neg && lo > 1<<63) {
 				return frame.Value{}, intOverflow(op, a, b)
@@ -576,7 +576,7 @@ func narrowDecimalArith(op string, a, b *frame.Value) (frame.Value, bool) {
 		}
 		return frame.Value{Kind: frame.KindDecimal, I: r, Scale: a.Scale, Prec: p}, true
 	case "*":
-		hi, lo := bits.Mul64(uint64(absInt(x)), uint64(absInt(y)))
+		hi, lo := bits.Mul64(uint64(absInt(x)), uint64(absInt(y))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		if hi != 0 || lo > math.MaxInt64 || a.Scale+b.Scale > decimal.MaxPrecision {
 			return frame.Value{}, false
 		}

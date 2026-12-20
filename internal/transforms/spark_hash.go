@@ -22,7 +22,7 @@ package transforms
 //     which is what Spark's own accumulator does.
 
 import (
-	"crypto/sha1"
+	"crypto/sha1" // #nosec G505 -- implements Spark SQL's sha1() function, not used for security
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -65,14 +65,14 @@ func sparkEncode(v frame.Value) ([]byte, int, error) {
 	}
 	switch v.Kind {
 	case frame.KindInt:
-		return le64(uint64(v.I))
+		return le64(uint64(v.I)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	case frame.KindDecimal:
 		// The type decides, not the value: a decimal(38,2) holding 1.50
 		// hashes as bytes. A value whose type is not known stands in with
 		// its digits, as a literal's precision is.
 		n := v.DecimalNumber()
 		if n.Prec <= decimal.NarrowPrecision {
-			return le64(uint64(v.I))
+			return le64(uint64(v.I)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		}
 		return twosComplementBytes(n.U), encBytes, nil
 	case frame.KindFloat:
@@ -92,7 +92,7 @@ func sparkEncode(v frame.Value) ([]byte, int, error) {
 		return le32(0)
 	case frame.KindDate:
 		days := int64(math.Floor(v.T.UTC().Sub(time.Unix(0, 0).UTC()).Hours() / 24))
-		return le32(uint32(days))
+		return le32(uint32(days)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	case frame.KindTimestamp:
 		return le64(uint64(v.T.UTC().UnixMicro()))
 	default:
@@ -104,7 +104,7 @@ func sparkEncode(v frame.Value) ([]byte, int, error) {
 // which is what java.math.BigInteger.toByteArray documents returning.
 func twosComplementBytes(u decimal.Int128) []byte {
 	var b [16]byte
-	binary.BigEndian.PutUint64(b[:8], uint64(u.Hi))
+	binary.BigEndian.PutUint64(b[:8], uint64(u.Hi)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	binary.BigEndian.PutUint64(b[8:], u.Lo)
 	i := 0
 	// Drop a leading byte while the next one carries the same sign.
@@ -163,9 +163,9 @@ func init() {
 				}
 				switch width {
 				case encInt:
-					seed = sparkHashInt(seed, int32(binary.LittleEndian.Uint32(data)))
+					seed = sparkHashInt(seed, int32(binary.LittleEndian.Uint32(data))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				case encLong:
-					seed = sparkHashLong(seed, int64(binary.LittleEndian.Uint64(data)))
+					seed = sparkHashLong(seed, int64(binary.LittleEndian.Uint64(data))) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
 				default:
 					seed = sparkHashBytes(seed, data)
 				}
@@ -184,7 +184,7 @@ func init() {
 	// ---- hash ---------------------------------------------------------------
 	// Spark spells the SHA-1 digest both sha(expr) and sha1(expr).
 	sha1Hex := func(o frame.Value, _ []resolved) (frame.Value, error) {
-		sum := sha1.Sum([]byte(o.String()))
+		sum := sha1.Sum([]byte(o.String())) // #nosec G401 -- implements Spark SQL's md5()/sha1() functions, not used for security // nosemgrep: go.lang.security.audit.crypto.use_of_weak_crypto.use-of-sha1 -- implements Spark SQL's sha1() function, not used for security
 		return frame.Str(hex.EncodeToString(sum[:])), nil
 	}
 	register("sha", "hash", frame.KindString, false, sha1Hex)

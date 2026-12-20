@@ -271,7 +271,7 @@ func (c *conn) Head(ctx context.Context) (cdc.Offset, error) {
 	}
 	seq := c.dial.quote(m.cols[m.seq].Name)
 	var raw any
-	if err := c.db.QueryRowContext(ctx, "SELECT MAX("+seq+") FROM "+c.dial.qualified(c.lay.changeTable)).Scan(&raw); err != nil {
+	if err := c.db.QueryRowContext(ctx, "SELECT MAX("+seq+") FROM "+c.dial.qualified(c.lay.changeTable)).Scan(&raw); err != nil { // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- identifiers are quoted by dial.quote/dial.qualified; values are bound
 		return nil, failure("reading the change table's end", err)
 	}
 	if raw == nil {
@@ -378,7 +378,7 @@ func (c *conn) Resumable(ctx context.Context, from cdc.Offset) error {
 	}
 	seq := c.dial.quote(m.cols[m.seq].Name)
 	var raw any
-	if err := c.db.QueryRowContext(ctx, "SELECT MIN("+seq+") FROM "+c.dial.qualified(c.lay.changeTable)).Scan(&raw); err != nil {
+	if err := c.db.QueryRowContext(ctx, "SELECT MIN("+seq+") FROM "+c.dial.qualified(c.lay.changeTable)).Scan(&raw); err != nil { // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- identifiers are quoted by dial.quote/dial.qualified; values are bound
 		return failure("reading the change table's start", err)
 	}
 	if raw == nil {
@@ -625,7 +625,7 @@ func (c *conn) startPosition(ctx context.Context, m *meta) (pos Offset, inclusiv
 		}
 	}
 	var raw any
-	if err := c.db.QueryRowContext(ctx, "SELECT MAX("+seq+") FROM "+tbl).Scan(&raw); err != nil {
+	if err := c.db.QueryRowContext(ctx, "SELECT MAX("+seq+") FROM "+tbl).Scan(&raw); err != nil { // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- identifiers are quoted by dial.quote/dial.qualified; values are bound
 		return Offset{}, false, failure("reading the change table's end", err)
 	}
 	if raw == nil {

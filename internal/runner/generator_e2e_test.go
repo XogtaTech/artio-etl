@@ -81,7 +81,7 @@ func TestAGeneratorRunsEndToEndOverAnIcebergArray(t *testing.T) {
 		out := t.TempDir()
 		d := genDoc(blk)
 		d.Pipeline.Targets[0].Format = "csv"
-		res, err := Run(d, Options{Catalogs: cats, Warehouse: out, Format: "csv"})
+		res, err := Run(d, Options{Catalogs: cats, Warehouse: out, Format: "csv"}) // nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable -- test code
 		if err != nil {
 			t.Fatalf("run: %v %+v", err, res.Failure)
 		}

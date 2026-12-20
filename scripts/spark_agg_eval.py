@@ -114,7 +114,7 @@ for c in cases:
     casts = ", ".join(
         f"CAST({col['name']} AS {sql_type(col['type'])}) AS {col['name']}"
         for col in c["columns"])
-    spark.sql(f"CREATE OR REPLACE TEMP VIEW {view} AS SELECT {casts} "
+    spark.sql(f"CREATE OR REPLACE TEMP VIEW {view} AS SELECT {casts} "  # nosec B608 -- benchmark or CI script over its own generated tables
               f"FROM VALUES {', '.join(values)} AS ({bare})")
 
     keys = ", ".join(c["groupBy"])
@@ -124,7 +124,7 @@ for c in cases:
         exprs.append(f"{call} AS {agg['alias']}" if agg.get("alias") else call)
     order = ", ".join(c["groupBy"])
     where = f" WHERE {c['notNull']} IS NOT NULL" if c.get("notNull") else ""
-    q = (f"SELECT {keys}, {', '.join(exprs)} FROM {view}{where} "
+    q = (f"SELECT {keys}, {', '.join(exprs)} FROM {view}{where} "  # nosec B608 -- benchmark or CI script over its own generated tables
          f"GROUP BY {keys} ORDER BY {order}")
 
     n_out = len(c["groupBy"]) + len(c["aggs"])

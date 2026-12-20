@@ -95,4 +95,4 @@ def _warehouse_of(spark: Any) -> str:
     try:
         return str(spark.conf.get("spark.sql.warehouse.dir"))
     except Exception:  # noqa: BLE001 - a session without the setting
-        return "/tmp"
+        return "/tmp"  # nosec B108 -- fallback only when no Spark warehouse directory is configured

@@ -77,7 +77,7 @@ func (fp *filePool) write(b *frame.Frame) error {
 	if b == nil || b.NumRows() == 0 {
 		return nil
 	}
-	pw := fp.ws[int(fp.next.Add(1)-1)%len(fp.ws)]
+	pw := fp.ws[int(fp.next.Add(1)-1)%len(fp.ws)] // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	pw.mu.Lock()
 	defer pw.mu.Unlock()
 	return pw.w.write(b)

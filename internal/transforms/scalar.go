@@ -330,7 +330,7 @@ func init() {
 	// ---- bitwise and base conversion ---------------------------------------
 	intUnary("bit_count", "math", func(v frame.Value) int64 {
 		x, _ := v.AsFloat()
-		return int64(bits.OnesCount64(uint64(int64(x))))
+		return int64(bits.OnesCount64(uint64(int64(x)))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	})
 	getBit := func(o frame.Value, args []resolved) (frame.Value, error) {
 		x, ok := o.AsFloat()
@@ -338,7 +338,7 @@ func init() {
 			return frame.NullOf(frame.KindInt), nil
 		}
 		pos, _ := args[0].asInt()
-		return frame.Int(int64((uint64(int64(x)) >> uint(pos)) & 1)), nil
+		return frame.Int(int64((uint64(int64(x)) >> uint(pos)) & 1)), nil // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	}
 	register("bit_get", "math", frame.KindInt, false, getBit)
 	register("getbit", "math", frame.KindInt, false, getBit)

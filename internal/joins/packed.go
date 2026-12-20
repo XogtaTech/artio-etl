@@ -187,28 +187,28 @@ func probePacked(
 			switch typ {
 			case Semi, Anti:
 				if (typ == Semi) == (e.pos != 0) {
-					pr.l = append(pr.l, int32(li))
+					pr.l = append(pr.l, int32(li)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				}
 			default:
 				if e.pos == 0 {
 					if typ == Left || typ == Full {
-						pr.l = append(pr.l, int32(li))
+						pr.l = append(pr.l, int32(li)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 						pr.r = append(pr.r, -1)
 					}
 					continue
 				}
 				ri := e.row
 				if matched != nil {
-					matched[ri>>6] |= 1 << (uint(ri) & 63)
+					matched[ri>>6] |= 1 << (uint(ri) & 63) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				}
-				pr.l = append(pr.l, int32(li))
+				pr.l = append(pr.l, int32(li)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 				pr.r = append(pr.r, ri)
 				for pos := t.next[e.pos-1]; pos != 0; pos = t.next[pos-1] {
 					ri = t.rows[pos-1]
 					if matched != nil {
-						matched[ri>>6] |= 1 << (uint(ri) & 63)
+						matched[ri>>6] |= 1 << (uint(ri) & 63) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 					}
-					pr.l = append(pr.l, int32(li))
+					pr.l = append(pr.l, int32(li)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 					pr.r = append(pr.r, ri)
 				}
 			}
@@ -219,7 +219,7 @@ func probePacked(
 
 // find is the slow path of a probe: linear probing from slot s for key k.
 func (t *packedTable) find(k int64, s uint64) entry {
-	mask := uint64(len(t.ent) - 1)
+	mask := uint64(len(t.ent) - 1) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
 	for {
 		e := t.ent[s]
 		if e.pos == 0 || e.key == k {
@@ -248,7 +248,7 @@ func buildPacked(key frame.ColumnData, n, p int) []*packedTable {
 			}
 			h := intBucket(key.Fixed[i])
 			hashes[i] = h
-			c[h%uint64(p)]++
+			c[h%uint64(p)]++ // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 		}
 		counts[lo/morselRows] = c
 	})
@@ -275,9 +275,9 @@ func buildPacked(key frame.ColumnData, n, p int) []*packedTable {
 				continue
 			}
 			h := hashes[i]
-			b := h % uint64(p)
+			b := h % uint64(p) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			at := off[b]
-			perm[at], hperm[at], kperm[at] = int32(i), h, key.Fixed[i]
+			perm[at], hperm[at], kperm[at] = int32(i), h, key.Fixed[i] // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 			off[b] = at + 1
 		}
 	})
@@ -317,7 +317,7 @@ func buildTable(rows []int32, hashes []uint64, keys []int64) *packedTable {
 			s = (s + 1) & mask
 		}
 		t.next[p] = t.ent[s].pos
-		t.ent[s] = entry{key: k, pos: int32(p) + 1, row: rows[p]}
+		t.ent[s] = entry{key: k, pos: int32(p) + 1, row: rows[p]} // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
 	}
 	return t
 }

@@ -38,13 +38,13 @@ type Int128 struct {
 }
 
 // I128 widens an int64.
-func I128(v int64) Int128 { return Int128{Hi: v >> 63, Lo: uint64(v)} }
+func I128(v int64) Int128 { return Int128{Hi: v >> 63, Lo: uint64(v)} } // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 
 // IsInt64 reports whether the value fits an int64.
-func (x Int128) IsInt64() bool { return x.Hi == int64(x.Lo)>>63 }
+func (x Int128) IsInt64() bool { return x.Hi == int64(x.Lo)>>63 } // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 
 // Int64 is the low word read as a signed integer; meaningful when IsInt64.
-func (x Int128) Int64() int64 { return int64(x.Lo) }
+func (x Int128) Int64() int64 { return int64(x.Lo) } // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 
 // Sign is -1, 0 or +1.
 func (x Int128) Sign() int {
@@ -89,7 +89,7 @@ func (x Int128) Cmp(y Int128) int {
 // Add128 is x+y, and false when the sum leaves the 128-bit range.
 func Add128(x, y Int128) (Int128, bool) {
 	lo, carry := bits.Add64(x.Lo, y.Lo, 0)
-	hi := x.Hi + y.Hi + int64(carry)
+	hi := x.Hi + y.Hi + int64(carry) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	// Signed overflow: both operands share a sign the result does not.
 	if (x.Hi >= 0) == (y.Hi >= 0) && (hi >= 0) != (x.Hi >= 0) {
 		return Int128{}, false
@@ -100,7 +100,7 @@ func Add128(x, y Int128) (Int128, bool) {
 // Sub128 is x-y, and false on overflow.
 func Sub128(x, y Int128) (Int128, bool) {
 	lo, borrow := bits.Sub64(x.Lo, y.Lo, 0)
-	hi := x.Hi - y.Hi - int64(borrow)
+	hi := x.Hi - y.Hi - int64(borrow) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	if (x.Hi >= 0) != (y.Hi >= 0) && (hi >= 0) != (x.Hi >= 0) {
 		return Int128{}, false
 	}
@@ -113,7 +113,7 @@ type u128 struct{ hi, lo uint64 }
 func (x Int128) mag() (u128, bool) {
 	if x.Hi < 0 {
 		n := x.Neg()
-		return u128{uint64(n.Hi), n.Lo}, true
+		return u128{uint64(n.Hi), n.Lo}, true // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	}
 	return u128{uint64(x.Hi), x.Lo}, false
 }
@@ -124,7 +124,7 @@ func signed(m u128, neg bool) (Int128, bool) {
 	if m.hi>>63 != 0 {
 		return Int128{}, false
 	}
-	v := Int128{Hi: int64(m.hi), Lo: m.lo}
+	v := Int128{Hi: int64(m.hi), Lo: m.lo} // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	if neg {
 		v = v.Neg()
 	}
@@ -249,7 +249,7 @@ var pow10x = func() [39]u128 {
 // Pow10 is 10^n for n in 0..38.
 func Pow10(n int32) Int128 {
 	m := pow10x[n]
-	return Int128{Hi: int64(m.hi), Lo: m.lo}
+	return Int128{Hi: int64(m.hi), Lo: m.lo} // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 }
 
 // Digits is the number of decimal digits in |x|; zero has one.
@@ -261,7 +261,7 @@ func (x Int128) Digits() int32 {
 	if m.hi == 0 {
 		bl = 64 - bits.LeadingZeros64(m.lo)
 	}
-	d := int32(bl*1233>>12) + 1 // floor(bl*log10(2)) + 1
+	d := int32(bl*1233>>12) + 1 // #nosec G115 -- floor(bl*log10(2)) + 1, with bl at most 128
 	if d > 39 {
 		d = 39
 	}
@@ -422,12 +422,12 @@ func FromParts(hi, lo int64) Int128 {
 	if lo < 0 {
 		hi--
 	}
-	return Int128{Hi: hi, Lo: uint64(lo)}
+	return Int128{Hi: hi, Lo: uint64(lo)} // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 }
 
 // Parts is FromParts's inverse.
 func (x Int128) Parts() (hi, lo int64) {
-	lo = int64(x.Lo)
+	lo = int64(x.Lo) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	hi = x.Hi
 	if lo < 0 {
 		hi++
@@ -466,7 +466,7 @@ func (x Int128) String() string {
 func itoa(v int64) string {
 	var buf [20]byte
 	i := len(buf)
-	u := uint64(v)
+	u := uint64(v) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
 	if v < 0 {
 		u = -u
 	}

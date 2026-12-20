@@ -95,15 +95,16 @@ func parseCastType(raw string) (castSpec, error) {
 	if to == "decimal" {
 		c.p, c.s = 10, 0 // Spark's bare DECIMAL is DECIMAL(10,0)
 		if p1 != "" {
-			p, _ := strconv.Atoi(p1)
-			c.p, c.s = int32(p), 0
+			// Parsed at 32 bits: Atoi then int32() wrapped DECIMAL(4294967306)
+			// to DECIMAL(10). An unparseable or out-of-range value becomes -1,
+			// which the bounds check below refuses.
+			c.p, c.s = parseInt32(p1), 0
 			if p2 != "" {
-				s, _ := strconv.Atoi(p2)
-				c.s = int32(s)
+				c.s = parseInt32(p2)
 			}
 		}
-		if c.p < 1 || c.p > decimal.MaxPrecision || c.s > c.p {
-			return castSpec{}, fmt.Errorf("UNSUPPORTED_FILTER: CAST to %s: Spark needs 1 <= precision <= 38 and scale <= precision", strings.ToUpper(raw))
+		if c.p < 1 || c.p > decimal.MaxPrecision || c.s < 0 || c.s > c.p {
+			return castSpec{}, fmt.Errorf("UNSUPPORTED_FILTER: CAST to %s: Spark needs 1 <= precision <= 38 and 0 <= scale <= precision", strings.ToUpper(raw))
 		}
 	}
 	return c, nil
@@ -347,4 +348,14 @@ func castDecimal(c castSpec, v frame.Value) (frame.Value, error) {
 		return frame.Value{}, outOfRange()
 	}
 	return frame.DecimalOf(u, c.s, c.p), nil
+}
+
+// parseInt32 reads a DECIMAL precision or scale, or -1 when it is not a 32-bit
+// integer.
+func parseInt32(v string) int32 {
+	n, err := strconv.ParseInt(v, 10, 32)
+	if err != nil {
+		return -1
+	}
+	return int32(n)
 }
