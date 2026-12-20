@@ -1,6 +1,8 @@
 package transforms
 
 import (
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -171,5 +173,58 @@ func TestArrayInsertFollowsSpark(t *testing.T) {
 	if _, err := Apply(Call{Fn: "array_insert", Args: []Arg{lit(0), lit(9)}}, ints(1), nil, map[string]int{}); err == nil ||
 		!strings.HasPrefix(err.Error(), "INVALID_INDEX_OF_ZERO") {
 		t.Errorf("pos 0 error = %v", err)
+	}
+}
+
+// slice types start and length as INT, as Spark does: a length outside that
+// range is an overflow error, not a number that wraps (a huge length once
+// overflowed start-1+length and answered an empty array). A negative length
+// and a start of 0 raise, and a start before the first element answers an
+// empty array, as in Spark.
+func TestSliceArgumentsAreSparkInts(t *testing.T) {
+	arr := ListOf([]frame.Value{frame.Str("a"), frame.Str("b"), frame.Str("c")})
+	slice := func(start, length any) (frame.Value, error) {
+		return Apply(Call{Fn: "slice", Args: []Arg{lit(start), lit(length)}}, arr, nil, nil)
+	}
+	for _, tc := range []struct {
+		start, length any
+		want          []string
+	}{
+		{2, math.MaxInt32, []string{"b", "c"}},
+		{1, 2, []string{"a", "b"}},
+		{-2, 5, []string{"b", "c"}},
+		{-3, 1, []string{"a"}},
+		{-4, 2, nil}, // before the first element: empty, not clamped to it
+		{4, 1, nil},
+		{1, 0, nil},
+	} {
+		v, err := slice(tc.start, tc.length)
+		if err != nil {
+			t.Fatalf("slice(%v, %v): %v", tc.start, tc.length, err)
+		}
+		if got := listElemsOf(t, v); fmt.Sprint(got) != fmt.Sprint(tc.want) && !(len(got) == 0 && len(tc.want) == 0) {
+			t.Errorf("slice(%v, %v) = %v, want %v", tc.start, tc.length, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		start, length any
+		class         string
+	}{
+		{1, int64(math.MaxInt32) + 1, "CAST_OVERFLOW"},
+		{1, int64(math.MaxInt64), "CAST_OVERFLOW"},
+		{2, int64(math.MaxInt64), "CAST_OVERFLOW"},
+		{1, int64(math.MinInt32) - 1, "CAST_OVERFLOW"},
+		{int64(math.MaxInt32) + 1, 1, "CAST_OVERFLOW"},
+		{1, -1, "INVALID_PARAMETER_VALUE.LENGTH"},
+		{0, 1, "INVALID_PARAMETER_VALUE.START"},
+	} {
+		v, err := slice(tc.start, tc.length)
+		if err == nil || !strings.HasPrefix(err.Error(), tc.class+":") {
+			t.Errorf("slice(%v, %v) = %v, %v; want a %s error", tc.start, tc.length, v, err, tc.class)
+		}
+	}
+	// A null start or length answers null.
+	if v, err := Apply(Call{Fn: "slice", Args: []Arg{lit(nil), lit(1)}}, arr, nil, nil); err != nil || !v.Null {
+		t.Errorf("slice(null, 1) = %v, %v; want null", v, err)
 	}
 }

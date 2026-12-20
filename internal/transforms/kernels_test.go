@@ -2,6 +2,7 @@ package transforms
 
 import (
 	"fmt"
+	"math"
 	"math/rand" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- test code
 	"os"
 	"sort"
@@ -152,11 +153,11 @@ func TestKernelsMatchPerCell(t *testing.T) {
 		{"array_sort", nil},
 		{"array_remove", lit1("t3")}, {"array_remove", lit1("")}, {"array_compact", nil}, {"array_distinct", nil},
 		{"array_append", lit1("zz")}, {"array_append", lit1("t3")},
-		{"slice", lit1(1, 2)}, {"slice", lit1(2, 5)}, {"slice", lit1(-2, 2)}, {"slice", lit1(0, 1)}, {"slice", lit1(9, 1)}, {"slice", lit1(1, 0)},
+		{"slice", lit1(1, 2)}, {"slice", lit1(2, 5)}, {"slice", lit1(-2, 2)}, {"slice", lit1(0, 1)}, {"slice", lit1(9, 1)}, {"slice", lit1(1, 0)}, {"slice", lit1(-9, 2)}, {"slice", lit1(2, math.MaxInt32)}, // slice(0, 1): the per-cell function raises
 		{"array_max", nil}, {"array_min", nil}, {"array_position", lit1("t3")}, {"array_position", lit1("zzz")},
 	} {
 		label := tc.fn + fmt.Sprint(tc.args)
-		if tc.fn == "try_element_at" && tc.args[0].Value == 0 {
+		if (tc.fn == "try_element_at" || tc.fn == "slice") && tc.args[0].Value == 0 {
 			label += " fallback"
 		}
 		compareToPerCell(t, label, tc.fn, tc.args, lists, lcol, lists.Fields[0])

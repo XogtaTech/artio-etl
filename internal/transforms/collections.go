@@ -8,6 +8,7 @@ package transforms
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -248,29 +249,22 @@ func init() {
 
 	register("slice", "array", frame.KindList, false, func(o frame.Value, args []resolved) (frame.Value, error) {
 		elems, ok := listElems(o)
-		if !ok || len(args) < 2 {
+		if !ok || len(args) < 2 || args[0].isNull() || args[1].isNull() {
 			return frame.NullOf(frame.KindList), nil
 		}
-		start, _ := args[0].asInt()
-		length, _ := args[1].asInt()
-		if length < 0 {
-			return frame.NullOf(frame.KindList), nil
+		start, err := sliceIntArg(args[0], "start")
+		if err != nil {
+			return frame.Value{}, err
 		}
-		if start < 0 { // negative start counts from the end, as Spark does
-			start += len(elems) + 1
+		length, err := sliceIntArg(args[1], "length")
+		if err != nil {
+			return frame.Value{}, err
 		}
-		if start < 1 {
-			start = 1
+		if err := sliceArgsValid(start, length); err != nil {
+			return frame.Value{}, err
 		}
-		if start > len(elems) {
-			return listValueTyped(nil, elemFieldOf(elems)), nil
-		}
-		end := start - 1 + length
-		if end > len(elems) {
-			end = len(elems)
-		}
-		// start is a 1-based position; the slice underneath is 0-based.
-		return listValueTyped(elems[start-1:end], elemFieldOf(elems)), nil
+		lo, hi := sliceBounds(start, length, len(elems))
+		return listValueTyped(elems[lo:hi], elemFieldOf(elems)), nil
 	})
 
 	// sequence(start, stop): ascending (or descending) whole numbers inclusive
@@ -344,4 +338,46 @@ func init() {
 		return frame.Str(string(r)), nil
 	})
 
+}
+
+// sliceIntArg reads one of slice's start and length. Spark types both as INT,
+// so a value outside the INT range is the overflow Spark's cast raises rather
+// than a number wrapped or widened.
+func sliceIntArg(r resolved, name string) (int, error) {
+	n, ok := r.asInt()
+	if !ok {
+		return 0, fmt.Errorf("DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE: the %s of slice must be an INT", name)
+	}
+	if n < math.MinInt32 || n > math.MaxInt32 {
+		return 0, fmt.Errorf("CAST_OVERFLOW: the %s of slice, %dL of the type \"BIGINT\", cannot be cast to \"INT\" due to an overflow", name, n)
+	}
+	return n, nil
+}
+
+// sliceArgsValid raises what Spark raises for a start of 0 (array positions
+// start at 1) or a negative length.
+func sliceArgsValid(start, length int) error {
+	if start == 0 {
+		return fmt.Errorf("INVALID_PARAMETER_VALUE.START: the value of parameter(s) `start` in `slice` is invalid: expects a positive or a negative value for `start`, but got 0")
+	}
+	if length < 0 {
+		return fmt.Errorf("INVALID_PARAMETER_VALUE.LENGTH: the value of parameter(s) `length` in `slice` is invalid: expects `length` greater than or equal to 0, but got %d", length)
+	}
+	return nil
+}
+
+// sliceBounds is the 0-based [lo, hi) slice(x, start, length) takes from n
+// elements, as Spark computes it: a positive start is a 1-based position, a
+// negative one counts from the end, and a start before the first or after the
+// last element answers an empty array. start and length are INT-range and
+// sliceArgsValid holds, so nothing here overflows.
+func sliceBounds(start, length, n int) (lo, hi int) {
+	idx := start - 1
+	if start < 0 {
+		idx = start + n
+	}
+	if idx < 0 || idx >= n {
+		return 0, 0
+	}
+	return idx, idx + min(length, n-idx)
 }
