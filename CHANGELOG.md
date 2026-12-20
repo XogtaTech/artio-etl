@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.5.1
 
 ### Deliveries: a lost commit answer, and Kafka transport
 
