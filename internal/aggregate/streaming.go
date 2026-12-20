@@ -238,8 +238,8 @@ func (t *localTable) code(d frame.ColumnData, h []uint64, n int) (local []int32,
 				}
 				dict = append(dict, d.Text[i])
 				dhash = append(dhash, hv)
-				t.ids[at] = int32(len(dict))    // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
-				local[i] = int32(len(dict) - 1) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+				t.ids[at] = int32(len(dict))    // #nosec G115 -- len(dict) <= localMax (4096), checked just above
+				local[i] = int32(len(dict) - 1) // #nosec G115 -- len(dict) <= localMax (4096), checked just above
 				break
 			}
 			if dhash[id-1] == hv && dict[id-1] == d.Text[i] {
@@ -274,6 +274,10 @@ func NewStreamingAggregator(in []frame.Field, groupBy []string, specs []Spec, wo
 	s.p = s.nw
 	if s.nw > 1 {
 		s.p = s.nw * shardsPerWorker
+	}
+	// Prepare deals each row to its shard as a uint16.
+	if s.p > maxShards {
+		return nil, fmt.Errorf("aggregate: %d workers make %d shards, more than the %d a streaming aggregation can deal to", s.nw, s.p, maxShards)
 	}
 	s.plan.bucketedDistinct()
 	s.raw = len(keyIdx) == 1 && in[keyIdx[0]].Kind != frame.KindString
@@ -355,6 +359,9 @@ func (s *StreamingAggregator) release(r *Routed) {
 // from one queue, spread that tail.
 const shardsPerWorker = 4
 
+// maxShards is the most shards Prepare can deal to: a row's shard is a uint16.
+const maxShards = 1 << 16
+
 // streamScratch is one goroutine's buffers, shared by the shards it folds.
 type streamScratch struct {
 	codes   [][]int64
@@ -398,8 +405,8 @@ func (t *localTable) codeFixed(d frame.ColumnData, n int) (local []int32, dict [
 					return nil, nil
 				}
 				dict = append(dict, v)
-				t.ids[at] = int32(len(dict))    // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
-				local[i] = int32(len(dict) - 1) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+				t.ids[at] = int32(len(dict))    // #nosec G115 -- len(dict) <= localMax (4096), checked just above
+				local[i] = int32(len(dict) - 1) // #nosec G115 -- len(dict) <= localMax (4096), checked just above
 				break
 			}
 			if dict[id-1] == v {
@@ -424,7 +431,7 @@ func (s *StreamingAggregator) codeWide(r *Routed, rows []int32, dst []int64, sc 
 			dict, dh := r.dict[0], r.dhash[0]
 			r.wideCodes = make([]int32, len(dict))
 			for l, str := range dict {
-				id, created := wd.stab[0].id(str, dh[l], int32(len(wd.strs[0]))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+				id, created := wd.stab[0].id(str, dh[l], int32(len(wd.strs[0]))) // #nosec G115 -- shared dictionary of distinct keys, at most the rows fed, which FeedPrepared caps at MaxInt32
 				if created {
 					wd.strs[0] = append(wd.strs[0], str)
 				}
@@ -435,7 +442,7 @@ func (s *StreamingAggregator) codeWide(r *Routed, rows []int32, dst []int64, sc 
 		dict := r.fdict[0]
 		r.wideCodes = make([]int32, len(dict))
 		for l, v := range dict {
-			id, created := wd.ftab[0].id(v, int32(len(wd.fixs[0]))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+			id, created := wd.ftab[0].id(v, int32(len(wd.fixs[0]))) // #nosec G115 -- shared dictionary of distinct keys, at most the rows fed, which FeedPrepared caps at MaxInt32
 			if created {
 				wd.fixs[0] = append(wd.fixs[0], v)
 			}
@@ -486,7 +493,7 @@ func (s *StreamingAggregator) mergeHorizontal() {
 							h = mix(wd.fixs[0][code-1])
 						}
 					}
-					b = int(((h >> 32) * uint64(s.p)) >> 32) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+					b = int(((h >> 32) * uint64(s.p)) >> 32) // #nosec G115 -- (h>>32)*p>>32 < p, the shard count, so it fits int
 					if s.raw {
 						var k int64
 						if code != 0 {
@@ -499,7 +506,7 @@ func (s *StreamingAggregator) mergeHorizontal() {
 					remap[code] = int64(b)<<32 | int64(gid)
 				}
 				x := remap[code]
-				w, gid := s.workers[x>>32], int32(x&0xffffffff) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+				w, gid := s.workers[x>>32], int32(x&0xffffffff) // #nosec G115 -- the low 32 bits of remap hold an int32 group id returned by pt.add or adopt
 				if row < w.pt.firstRow[gid] {
 					w.pt.firstRow[gid] = row
 				}
@@ -537,10 +544,10 @@ func (s *StreamingAggregator) shardOf(hp *streamWorker, codes []int64) int {
 		case k == 0:
 			hash = h
 		default:
-			hash = mix(int64(hash ^ h)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			hash = mix(int64(hash ^ h)) // #nosec G115 -- hash bits reinterpreted as int64 to feed mix; no magnitude, wrapping is intended
 		}
 	}
-	return int(((hash >> 32) * uint64(s.p)) >> 32) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	return int(((hash >> 32) * uint64(s.p)) >> 32) // #nosec G115 -- (hash>>32)*p>>32 < p, the shard count, so it fits int
 }
 
 // adopt codes a key given as another worker's codes into this shard's
@@ -552,14 +559,14 @@ func (w *streamWorker) adopt(hp *streamWorker, codes []int64, row int32) int32 {
 		if c != 0 {
 			if tab := w.stab[k]; tab != nil {
 				str := hp.strs[k][c-1]
-				id, created := tab.id(str, maphash.String(dictSeed, str), int32(len(w.strs[k]))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+				id, created := tab.id(str, maphash.String(dictSeed, str), int32(len(w.strs[k]))) // #nosec G115 -- distinct keys this shard has seen, at most the rows fed, which FeedPrepared caps at MaxInt32
 				if created {
 					w.strs[k] = append(w.strs[k], str)
 				}
 				code = int64(id) + 1
 			} else {
 				v := hp.fixs[k][c-1]
-				id, created := w.ftab[k].id(v, int32(len(w.fixs[k]))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+				id, created := w.ftab[k].id(v, int32(len(w.fixs[k]))) // #nosec G115 -- distinct keys this shard has seen, at most the rows fed, which FeedPrepared caps at MaxInt32
 				if created {
 					w.fixs[k] = append(w.fixs[k], v)
 				}
@@ -572,7 +579,7 @@ func (w *streamWorker) adopt(hp *streamWorker, codes []int64, row int32) int32 {
 		}
 		lv := w.levels[k-1]
 		pair := acc<<32 | code
-		id, created := lv.t.id(pair, int32(len(lv.uniq))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+		id, created := lv.t.id(pair, int32(len(lv.uniq))) // #nosec G115 -- distinct keys this shard has seen, at most the rows fed, which FeedPrepared caps at MaxInt32
 		if created {
 			lv.uniq = append(lv.uniq, pair)
 		}
@@ -591,6 +598,11 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 		return nil, fmt.Errorf("aggregate: batch has %d columns, the schema %d", batch.NumCols(), len(s.in))
 	}
 	n := batch.NumRows()
+	// Rows are numbered by int32 from here on (perm, starts, the groups'
+	// first rows); FeedPrepared bounds the running total the same way.
+	if int64(n) > math.MaxInt32 {
+		return nil, fmt.Errorf("aggregate: a batch of %d rows, more than %d", n, math.MaxInt32)
+	}
 	r := &Routed{n: n, keys: make([]frame.ColumnData, len(s.keyIdx)), hashes: make([][]uint64, len(s.keyIdx))}
 	if s.dealt != nil {
 		r.gids = getBuf[int32](&u32Pool, n)
@@ -618,7 +630,7 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 	}
 	part := getBuf[uint16](&u16Pool, n)
 	defer putBuf(&u16Pool, part)
-	p := uint64(s.p) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	p := uint64(s.p) // #nosec G115 -- s.p is workers*shardsPerWorker, positive
 	counts := make([]int32, s.p+1)
 	for k, ki := range s.keyIdx {
 		col := batch.Col(ki)
@@ -646,7 +658,7 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 			few = few && r.local[k] != nil
 			if hash == nil {
 				for i, hv := range h {
-					b := uint16(((hv >> 32) * p) >> 32) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+					b := uint16(((hv >> 32) * p) >> 32) // #nosec G115 -- (h>>32)*p>>32 < p, and NewStreamingAggregator refuses p over 1<<16, so it fits uint16
 					part[i] = b
 					counts[b+1]++
 				}
@@ -678,7 +690,7 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 					if !isNull(d.Nulls, i) {
 						hv = mix(d.Fixed[i])
 					}
-					b := uint16(((hv >> 32) * p) >> 32) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+					b := uint16(((hv >> 32) * p) >> 32) // #nosec G115 -- (h>>32)*p>>32 < p, and NewStreamingAggregator refuses p over 1<<16, so it fits uint16
 					part[i] = b
 					counts[b+1]++
 				}
@@ -704,7 +716,7 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 		s.sawWide.Store(true)
 		r.starts = make([]int32, s.nw+1)
 		for g := 1; g <= s.nw; g++ {
-			r.starts[g] = int32(n * g / s.nw) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			r.starts[g] = int32(n * g / s.nw) // #nosec G115 -- n*g/nw <= n, and Prepare refuses a batch over MaxInt32 rows
 		}
 		r.perm = getBuf[int32](&u32Pool, n)
 		for i := range r.perm {
@@ -714,7 +726,7 @@ func (s *StreamingAggregator) Prepare(batch *frame.Frame) (*Routed, error) {
 	}
 	if hash != nil {
 		for i := 0; i < n; i++ {
-			b := uint16(((hash[i] >> 32) * p) >> 32) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			b := uint16(((hash[i] >> 32) * p) >> 32) // #nosec G115 -- (h>>32)*p>>32 < p, and NewStreamingAggregator refuses p over 1<<16, so it fits uint16
 			part[i] = b
 			counts[b+1]++
 		}
@@ -744,7 +756,7 @@ func combineFixed(hash []uint64, d frame.ColumnData, n, k int) {
 		if k == 0 {
 			hash[i] = h
 		} else {
-			hash[i] = mix(int64(hash[i] ^ h)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			hash[i] = mix(int64(hash[i] ^ h)) // #nosec G115 -- hash bits reinterpreted as int64 to feed mix; no magnitude, wrapping is intended
 		}
 	}
 }
@@ -752,9 +764,9 @@ func combineFixed(hash []uint64, d frame.ColumnData, n, k int) {
 func combineHash(hash, h []uint64, k int) {
 	for i := range hash {
 		if k == 0 {
-			hash[i] = mix(int64(h[i])) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			hash[i] = mix(int64(h[i])) // #nosec G115 -- hash bits reinterpreted as int64 to feed mix; no magnitude, wrapping is intended
 		} else {
-			hash[i] = mix(int64(hash[i] ^ h[i])) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+			hash[i] = mix(int64(hash[i] ^ h[i])) // #nosec G115 -- hash bits reinterpreted as int64 to feed mix; no magnitude, wrapping is intended
 		}
 	}
 }
@@ -778,7 +790,7 @@ func (s *StreamingAggregator) FeedPrepared(r *Routed) error {
 	if s.rows+int64(r.n) > math.MaxInt32 {
 		return fmt.Errorf("aggregate: more than %d rows", math.MaxInt32)
 	}
-	r.base = int32(s.rows) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+	r.base = int32(s.rows) // #nosec G115 -- s.rows+r.n <= MaxInt32, checked on the line above
 	s.rows += int64(r.n)
 	var to []int
 	for g := 0; g < s.nw; g++ {
@@ -795,7 +807,7 @@ func (s *StreamingAggregator) FeedPrepared(r *Routed) error {
 			}
 		}
 	}
-	r.refs.Store(int32(len(to))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+	r.refs.Store(int32(len(to))) // #nosec G115 -- len(to) <= s.nw, the worker count, which NewStreamingAggregator bounds by 1<<16 shards
 	if len(to) == 0 {
 		r.recycle()
 	}

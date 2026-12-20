@@ -552,7 +552,10 @@ func fieldOfIceberg(n iceberg.NestedField) (frame.Field, error) {
 	if err != nil {
 		return frame.Field{}, fmt.Errorf("WRITE_FAILED: column %q: %v", n.Name, err)
 	}
-	got := sources.FieldsFromArrowSchema(arrow.NewSchema([]arrow.Field{{Name: n.Name, Type: at, Nullable: true}}, nil))
+	got, err := sources.FieldsFromArrowSchema(arrow.NewSchema([]arrow.Field{{Name: n.Name, Type: at, Nullable: true}}, nil))
+	if err != nil {
+		return frame.Field{}, err
+	}
 	return got[0], nil
 }
 

@@ -11,7 +11,7 @@ import (
 
 // FieldsFromArrowSchema reads an Arrow schema as the frame fields a scan of it
 // would produce.
-func FieldsFromArrowSchema(s *arrow.Schema) []frame.Field { return fieldsFromArrowSchema(s) }
+func FieldsFromArrowSchema(s *arrow.Schema) ([]frame.Field, error) { return fieldsFromArrowSchema(s) }
 
 // ParseText reads a driver's text for a value into the field's type, as a
 // JDBC read does: an unreadable value is null.

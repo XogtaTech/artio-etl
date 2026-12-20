@@ -35,12 +35,12 @@ func newTextOut(n, sizeHint int) *textOut {
 // open marks the start of cell i's bytes; the caller appends to t.buf and
 // closes it. ok is false when the buffer outgrew int32 offsets, in which case
 // the kernel declines the column.
-func (t *textOut) open(i int) { t.start[i] = int32(len(t.buf)) } // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+func (t *textOut) open(i int) { t.start[i] = int32(len(t.buf)) } // #nosec G115 -- open follows a close() that returned true (len(t.buf) < MaxInt32), or an empty buffer; a false close declines the kernel
 func (t *textOut) close(i int) bool {
 	if len(t.buf) >= math.MaxInt32 {
 		return false
 	}
-	t.end[i] = int32(len(t.buf)) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+	t.end[i] = int32(len(t.buf)) // #nosec G115 -- len(t.buf) < MaxInt32 is checked on the line above
 	return true
 }
 

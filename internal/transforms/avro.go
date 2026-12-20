@@ -108,7 +108,7 @@ func avroTypeOf(node any) (avroType, error) {
 // ---- wire format -----------------------------------------------------------
 
 func avroWriteLong(out *[]byte, n int64) {
-	un := uint64(n>>63) ^ uint64(n)<<1 // #nosec G115 -- zigzag encoding: reinterpreting the sign bits is the format
+	un := uint64(n>>63) ^ uint64(n)<<1 // #nosec G115 -- Avro zigzag encoding of a long: the sign bit is reinterpreted by definition of the format
 	for un >= 0x80 {
 		*out = append(*out, byte(un)|0x80)
 		un >>= 7

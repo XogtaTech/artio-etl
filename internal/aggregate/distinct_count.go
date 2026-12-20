@@ -109,7 +109,7 @@ func countDistinctText(vals []string) int {
 	hs := make([]uint64, len(vals))
 	starts := make([]int32, nb+1)
 	for i, x := range vals {
-		h := mix(int64(maphash.String(dictSeed, x))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		h := mix(int64(maphash.String(dictSeed, x))) // #nosec G115 -- maphash output reinterpreted as int64 to feed mix; hash bits, no magnitude
 		hs[i] = h
 		starts[(h>>shift)+1]++
 	}

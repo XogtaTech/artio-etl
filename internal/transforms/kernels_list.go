@@ -1,6 +1,10 @@
 package transforms
 
-import "github.com/xogtatech/artio-etl/internal/frame"
+import (
+	"math"
+
+	"github.com/xogtatech/artio-etl/internal/frame"
+)
 
 // Kernels over lists of strings that answer a list or one element of it. They
 // read the owner's offsets and element array directly and write the answer's
@@ -36,14 +40,23 @@ func (b *listOut) pushNull() {
 	b.text = append(b.text, "")
 }
 
-func (b *listOut) endRow() { b.offsets = append(b.offsets, int32(len(b.text))) } // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+// endRow closes the current row. It is false when the elements written so far
+// no longer fit the column's int32 offsets (array_append adds one per row, so
+// the answer can outgrow its input); the kernel then declines the column.
+func (b *listOut) endRow() bool {
+	if len(b.text) > math.MaxInt32 {
+		return false
+	}
+	b.offsets = append(b.offsets, int32(len(b.text))) // #nosec G115 -- len(b.text) <= MaxInt32 is checked on the line above
+	return true
+}
 
-func (b *listOut) nullRow(i int) {
+func (b *listOut) nullRow(i int) bool {
 	if b.nulls == nil {
 		b.nulls = make([]uint64, (b.n+63)/64)
 	}
 	b.nulls[i>>6] |= 1 << uint(i&63)
-	b.endRow()
+	return b.endRow()
 }
 
 func (b *listOut) column(field frame.Field) *frame.Column {
@@ -61,13 +74,14 @@ func stringListKernel(k *kctx, nargs int, op func(i, lo, hi int, l listIn, out *
 	out := newListOut(k.n, int(l.offsets[k.n]-l.offsets[0]))
 	for i := 0; i < k.n; i++ {
 		if k.owner.IsNull(i) {
-			out.nullRow(i)
+			if !out.nullRow(i) {
+				return nil, false, nil
+			}
 			continue
 		}
-		if !op(i, int(l.offsets[i]), int(l.offsets[i+1]), l, out) {
+		if !op(i, int(l.offsets[i]), int(l.offsets[i+1]), l, out) || !out.endRow() {
 			return nil, false, nil
 		}
-		out.endRow()
 	}
 	return out.column(k.out), true, nil
 }

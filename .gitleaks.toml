@@ -1,0 +1,15 @@
+# gitleaks configuration: the default rules, plus narrow allowlists for reviewed
+# test fixtures. Each entry is scoped to one file and one pattern, so it keeps
+# matching when the file grows (a line-pinned fingerprint does not).
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+# test fixture: the password of a throwaway local Oracle container, in the
+# docker run line of a live-test comment
+description = "throwaway local Oracle container password in a live-test comment"
+condition = "AND"
+paths = ['''^internal/cdcserve/cdc_oracle_live_test\.go$''']
+regexTarget = "line"
+regexes = ['''^//\s+docker run -d --name artio-cdc-oracle .* -e ORACLE_PASSWORD=\S+ \\$''']

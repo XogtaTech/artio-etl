@@ -138,7 +138,7 @@ func Format(unscaled int64, scale int32) string {
 		sign = "-"
 		// Negating math.MinInt64 overflows, so the digits are taken from the
 		// unsigned magnitude instead.
-		return sign + formatMagnitude(uint64(-(u+1))+1, scale) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		return sign + formatMagnitude(uint64(-(u+1))+1, scale) // #nosec G115 -- u < 0 here, so -(u+1) is in [0, MaxInt64] and the uint64 add yields |u| even for MinInt64
 	}
 
 	return sign + formatMagnitude(uint64(u), scale)

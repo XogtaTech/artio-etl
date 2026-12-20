@@ -305,9 +305,9 @@ func integerOf(v any) (i int64, isInt, fits bool) {
 	case uint32:
 		return int64(t), true, true
 	case uint64:
-		return int64(t), true, t <= math.MaxInt64 // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		return int64(t), true, t <= math.MaxInt64 // #nosec G115 -- fits is t <= MaxInt64, and its only caller returns a null rather than the int64 when fits is false
 	case uint:
-		return int64(t), true, uint64(t) <= math.MaxInt64 // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		return int64(t), true, uint64(t) <= math.MaxInt64 // #nosec G115 -- fits is t <= MaxInt64, and its only caller returns a null rather than the int64 when fits is false
 	case big.Int:
 		return t.Int64(), true, t.IsInt64()
 	}

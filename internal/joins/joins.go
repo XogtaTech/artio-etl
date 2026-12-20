@@ -287,10 +287,10 @@ func newTable[K comparable](rows []int, n int, key keyFn[K]) *table[K] {
 	// all have to agree on it — two runs of one pipeline produce identical
 	// files or the comparison means nothing.
 	for p := n - 1; p >= 0; p-- {
-		if k, ok := key(t.row(int32(p))); ok { // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
+		if k, ok := key(t.row(int32(p))); ok { // #nosec G115 -- p < n, a build side that rowsFit has capped at MaxInt32 rows before any table is built
 			s := t.slot(k, t.hash(k))
 			t.next[p] = t.slots[s]
-			t.slots[s] = int32(p) + 1 // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
+			t.slots[s] = int32(p) + 1 // #nosec G115 -- p < n, a build side that rowsFit has capped at MaxInt32 rows before any table is built
 			t.keys[s] = k
 		}
 	}
@@ -307,7 +307,7 @@ func shiftFor(capacity uint64) uint { return uint(64 - bits.Len64(capacity-1)) }
 // both would otherwise be the low bits, and every key in one table would share
 // them.
 func (t *table[K]) slot(k K, h uint64) uint64 {
-	mask := uint64(len(t.keys) - 1) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+	mask := uint64(len(t.keys) - 1) // #nosec G115 -- capacity is a power of two >= 2 sized from the row count; non-negative, so the mask is exact
 	s := (h * 0x9e3779b97f4a7c15) >> t.shift
 	for t.slots[s] != 0 && t.keys[s] != k {
 		s = (s + 1) & mask
@@ -402,6 +402,12 @@ func execute(left, right *frame.Frame, spec Spec) (*Result, error) {
 	}
 	rIdx, err := resolveKeys(right, spec.RightKeys, "right")
 	if err != nil {
+		return nil, err
+	}
+	if err := rowsFit(left.NumRows(), "left"); err != nil {
+		return nil, err
+	}
+	if err := rowsFit(right.NumRows(), "right"); err != nil {
 		return nil, err
 	}
 
@@ -699,4 +705,17 @@ func applyAliases(f *frame.Frame, aliases map[string]string) *frame.Frame {
 // the data itself.
 func cloneFrame(f *frame.Frame, aliases map[string]string) *frame.Frame {
 	return f.Clone(aliasFields(append([]frame.Field{}, f.Fields...), aliases))
+}
+
+// rowsFit refuses a join input whose row count does not fit the int32 row
+// positions that the hash tables, their chains and the probe's index pairs
+// hold. Every path checks its frames here before it builds or probes, so a
+// position never wraps and pairs a row with another row's match.
+func rowsFit(n int, side string) error {
+	if n > math.MaxInt32 {
+		return fmt.Errorf(
+			"JOIN_FAILED: the %s side of a join holds %d rows in one frame; a join indexes at most %d rows a side, so filter it or give the join a memory budget to partition it",
+			side, n, math.MaxInt32)
+	}
+	return nil
 }

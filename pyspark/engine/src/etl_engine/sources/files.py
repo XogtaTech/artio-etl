@@ -35,6 +35,7 @@ from etl_engine.models import BlockSpec, ColumnSpec, FileFormat, FileSource
 from etl_engine.parameters import TypedValue, render_path
 from etl_engine.sources.connections import Connection, ConnectionResolver
 from etl_engine.sources.options import option_errors, render_options
+from etl_engine.type_names import SAFE_TYPE, type_parameter_error
 
 #: Formats with a native Spark reader in v1.
 NATIVE_FORMATS: Tuple[FileFormat, ...] = (
@@ -47,11 +48,10 @@ NATIVE_FORMATS: Tuple[FileFormat, ...] = (
 #: Formats whose schema comes from the file rather than the block.
 SELF_DESCRIBING = frozenset({FileFormat.PARQUET, FileFormat.ORC, FileFormat.AVRO})
 
-#: A column type is pasted into a DDL string, so it is restricted to a simple
-#: named type with optional numeric parameters: `string`, `decimal(12,2)`.
-#: Anything richer is rejected rather than trusted to Spark's DDL parser, which
-#: would happily accept `int, injected string` as two columns.
-SAFE_TYPE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\s*\(\s*\d+\s*(,\s*\d+\s*)?\))?$")
+# A column type is pasted into a DDL string, so it is restricted (SAFE_TYPE) to
+# a simple named type with optional numeric parameters: `string`, `decimal(12,2)`.
+# Anything richer is rejected rather than trusted to Spark's DDL parser, which
+# would happily accept `int, injected string` as two columns.
 
 #: Backtick-quoting makes any other character safe, but a backtick or a control
 #: character in a column name cannot be quoted at all.
@@ -166,6 +166,15 @@ def build_schema_ddl(columns: Tuple[ColumnSpec, ...], path: str = "") -> str:
                 ErrorCode.SOURCE_SCHEMA_MISMATCH,
                 column_path + pointer("type"),
                 "Column type {!r} is not a supported Spark type.".format(column.data_type),
+                {"column": column.name, "type": column.data_type},
+            ))
+            continue
+        problem = type_parameter_error(column.data_type)
+        if problem is not None:
+            errors.append(ValidationError(
+                ErrorCode.SOURCE_SCHEMA_MISMATCH,
+                column_path + pointer("type"),
+                "Column type {!r}: {}".format(column.data_type, problem),
                 {"column": column.name, "type": column.data_type},
             ))
             continue

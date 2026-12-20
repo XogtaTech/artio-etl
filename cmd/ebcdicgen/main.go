@@ -92,7 +92,7 @@ func text(dst []byte, s string) {
 // zoned writes an unsigned display number with leading zeros.
 func zoned(dst []byte, v int64) {
 	for i := len(dst) - 1; i >= 0; i-- {
-		dst[i] = 0xF0 | byte(v%10) // #nosec G115 -- byte packing: truncation to the low bits is intended
+		dst[i] = 0xF0 | byte(v%10) // #nosec G115 -- v%10 is one decimal digit (callers pass non-negative v), so it fits a byte
 		v /= 10
 	}
 }
@@ -123,12 +123,12 @@ func packed(dst []byte, v int64) {
 	if neg {
 		sign = 0x0D
 	}
-	dst[len(dst)-1] = byte(v%10)<<4 | sign // #nosec G115 -- byte packing: truncation to the low bits is intended
+	dst[len(dst)-1] = byte(v%10)<<4 | sign // #nosec G115 -- v was made non-negative above, so v%10 is a digit 0-9
 	v /= 10
 	for i := len(dst) - 2; i >= 0; i-- {
-		lo := byte(v % 10) // #nosec G115 -- byte packing: truncation to the low bits is intended
+		lo := byte(v % 10) // #nosec G115 -- non-negative v, so v%10 is a digit 0-9
 		v /= 10
-		hi := byte(v % 10) // #nosec G115 -- byte packing: truncation to the low bits is intended
+		hi := byte(v % 10) // #nosec G115 -- non-negative v, so v%10 is a digit 0-9 for the high nibble
 		v /= 10
 		dst[i] = hi<<4 | lo
 	}
@@ -208,7 +208,7 @@ func encode(dst []byte, r rec) {
 	text(next(6), r.teller)
 	packed(next(4), r.rate)
 	text(next(10), "")
-	binary(next(4), uint64(r.seq)) // #nosec G115 -- developer and conformance tool; the values are its own bounded test data
+	binary(next(4), uint64(r.seq)) // #nosec G115 -- seq is i % 1e9, non-negative and below 2^32, so it fits the 4-byte field
 	if p != recordLen {
 		panic(fmt.Sprintf("record is %d bytes, expected %d", p, recordLen))
 	}
@@ -243,7 +243,7 @@ func main() {
 		return
 	}
 	if *cpy != "" {
-		if err := os.WriteFile(*cpy, []byte(copybook), 0o644); err != nil { // #nosec G306 -- a public output (manifest, JWKS, generated document), readable by intent
+		if err := os.WriteFile(*cpy, []byte(copybook), 0o644); err != nil { // #nosec G306 -- developer tool: the generated copybook, a test fixture meant to be read; path from its -copybook flag
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

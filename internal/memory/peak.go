@@ -42,7 +42,7 @@ func StartPeakProfile(path string) (stop func()) {
 	// in bytes, for reading the heap's course against the run's phases.
 	var trace *os.File
 	if tp := os.Getenv("ARTIO_MEMTRACE"); tp != "" {
-		trace, _ = os.Create(tp) // #nosec G304 G703 -- the path comes from the operator's flags, environment or configuration; the path comes from the operator's flags or environment; the run id is generated internally
+		trace, _ = os.Create(tp) // #nosec G304 G703 -- ARTIO_MEMTRACE, a diagnostic file the operator names to receive heap samples
 	}
 	t0 := time.Now()
 	done := make(chan struct{})
@@ -74,7 +74,7 @@ func StartPeakProfile(path string) (stop func()) {
 		if lastWritten > 0 && peakInuse < lastWritten+lastWritten/20 {
 			return
 		}
-		f, err := os.Create(path + ".tmp") // #nosec G304 -- the path comes from the operator's flags, environment or configuration
+		f, err := os.Create(path + ".tmp") // #nosec G304 -- ARTIO_MEMPROFILE, a diagnostic file the operator names to receive the heap profile
 		if err != nil {
 			return
 		}

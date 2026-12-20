@@ -69,7 +69,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: conformance <cases.json>")
 		os.Exit(2)
 	}
-	raw, err := os.ReadFile(os.Args[1]) // #nosec G703 -- the path comes from the operator's flags or environment; the run id is generated internally
+	raw, err := os.ReadFile(os.Args[1]) // #nosec G703 -- developer tool: the cases file named on its command line; only read
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -220,8 +220,12 @@ func decimalScale(text string) (int32, bool) {
 	if dot < 0 {
 		return 0, false
 	}
-
-	return int32(len(text) - dot - 1), true // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+	scale := len(text) - dot - 1
+	if scale < 0 || scale > decimal.MaxPrecision {
+		// More fractional digits than any decimal holds: not a decimal literal.
+		return 0, false
+	}
+	return int32(scale), true
 }
 
 // expr renders the equivalent SQL, which the Spark side runs verbatim. Keeping

@@ -58,7 +58,7 @@ func fillProbe(f *frame.Frame, start, end, right, text, match int) {
 	for i := range buf {
 		row := start + i
 		switch {
-		case int(uint64(row)*7919%100) >= match: // #nosec G115 -- developer and conformance tool; the values are its own bounded test data
+		case int(uint64(row)*7919%100) >= match: // #nosec G115 -- row is a non-negative probe row of a benchmark sized in millions, and the %100 result is below 100
 			// An orphan: a key above every key the build side holds.
 			buf[i] = int64(right + row)
 		default:

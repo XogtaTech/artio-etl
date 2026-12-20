@@ -428,7 +428,10 @@ func ScanTableBatches(ctx context.Context, tbl *icetable.Table, filter iceberg.B
 	if err != nil {
 		return fmt.Errorf("READ_FAILED: %v", err)
 	}
-	fields := fieldsFromArrowSchema(schema)
+	fields, err := fieldsFromArrowSchema(schema)
+	if err != nil {
+		return err
+	}
 
 	var scanErr error
 	records(func(rec arrow.RecordBatch, err error) bool {
@@ -450,7 +453,7 @@ func ScanTableBatches(ctx context.Context, tbl *icetable.Table, filter iceberg.B
 	return scanErr
 }
 
-func fieldsFromArrowSchema(schema *arrow.Schema) []frame.Field {
+func fieldsFromArrowSchema(schema *arrow.Schema) ([]frame.Field, error) {
 	fields := make([]frame.Field, len(schema.Fields()))
 	for i, f := range schema.Fields() {
 		if isContainerArrow(f.Type) {
@@ -463,6 +466,12 @@ func fieldsFromArrowSchema(schema *arrow.Schema) []frame.Field {
 		kind := kindFromArrow(f.Type)
 		if kind == frame.KindDecimal {
 			precision, scale := arrowDecimalType(f.Type)
+			if precision < 1 || scale < 0 || scale > precision {
+				// Arrow allows a negative scale; Parquet and Iceberg do not, and
+				// frame.DecimalField panics on one. A file that breaks the spec
+				// is refused rather than crashing the read.
+				return nil, fmt.Errorf("READ_FAILED: column %q is decimal(%d,%d): precision must be at least 1 and scale between 0 and the precision", f.Name, precision, scale)
+			}
 			if precision > decimal.MaxPrecision {
 				// A Decimal256 past 38 digits has no exact form here; its
 				// text keeps every digit.
@@ -475,7 +484,7 @@ func fieldsFromArrowSchema(schema *arrow.Schema) []frame.Field {
 		}
 		fields[i] = frame.Field{Name: f.Name, Kind: kind}
 	}
-	return fields
+	return fields, nil
 }
 
 // UnsupportedDecimals names any column in a schema whose decimal is wider than
@@ -507,7 +516,7 @@ func scanFields(ctx context.Context, tbl *icetable.Table, filter iceberg.Boolean
 	if err != nil {
 		return nil, fmt.Errorf("READ_FAILED: %v", err)
 	}
-	return fieldsFromArrowSchema(schema), nil
+	return fieldsFromArrowSchema(schema)
 }
 
 // arrowDecimalType reads an Arrow decimal's precision and scale; zero for any

@@ -97,36 +97,38 @@ func FieldForOwner(fn, ownerName string, in frame.Field, args []Arg, schema func
 	case "cast", "try_cast":
 		if len(args) > 0 && args[0].Kind == ArgLiteral {
 			if name, ok := args[0].Value.(string); ok {
-				if t, ok := parseCastTarget(name); ok && t.kind == frame.KindDecimal {
+				t, err := castTargetOf(name)
+				if err == nil && t.kind == frame.KindDecimal {
 					return frame.DecimalField("", t.prec, t.scale), nil
+				}
+				if err != nil && decimalTypeRE.MatchString(strings.ToLower(strings.TrimSpace(name))) {
+					return frame.Field{}, err
 				}
 			}
 		}
 	case "decimal":
-		p, s := int32(10), int32(0)
+		// Checked as int, before any narrowing: int32() first turned
+		// decimal(x, 4294967306, 2) into decimal(10,2).
+		p, s := 10, 0
 		if len(args) == 2 {
 			if pv, ok := litInt(args[0]); ok {
-				p = int32(pv) // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
+				p = pv
 			}
 			if sv, ok := litInt(args[1]); ok {
-				s = int32(sv) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+				s = sv
 			}
 		}
 		if p < 1 || p > decimal.MaxPrecision || s < 0 || s > p {
-			return frame.Field{}, fmt.Errorf("INVALID_TYPE: decimal(%d,%d) is not a type: precision must be at least 1 and scale between 0 and the precision", p, s)
+			return frame.Field{}, fmt.Errorf("INVALID_TYPE: decimal(%d,%d) is not a type: precision must be between 1 and %d and scale between 0 and the precision", p, s, decimal.MaxPrecision)
 		}
-		return frame.DecimalField("", p, s), nil
+		return frame.DecimalField("", int32(p), int32(s)), nil // #nosec G115 -- p is in [1, 38] and s in [0, p], checked on the line above
 	case "to_number", "try_to_number":
 		if len(args) == 1 && args[0].Kind == ArgLiteral {
 			if nf, err := parseNumFormat(fmt.Sprint(args[0].Value)); err == nil {
-				p := int32(nf.nInt + nf.nFrac) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
-				if p < 1 {
-					p = 1
-				}
-				if p > decimal.MaxPrecision {
-					p = decimal.MaxPrecision
-				}
-				return frame.DecimalField("", p, min(int32(nf.nFrac), p)), nil // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
+				// Clamped as int before narrowing: digit counts of the format string.
+				p := min(max(nf.nInt+nf.nFrac, 1), decimal.MaxPrecision)
+				sc := min(nf.nFrac, p)
+				return frame.DecimalField("", int32(p), int32(sc)), nil // #nosec G115 -- p is clamped to [1, 38] and sc to [0, p] on the lines above
 			}
 		}
 		return frame.DecimalField("", decimal.MaxPrecision, 0), nil

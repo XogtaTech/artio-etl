@@ -113,22 +113,22 @@ func (c pgCol) decode(raw []byte) (p int64, null, ok bool) {
 		if len(raw) != 8 {
 			return 0, false, false
 		}
-		return int64(binary.BigEndian.Uint64(raw)), false, true // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+		return int64(binary.BigEndian.Uint64(raw)), false, true // #nosec G115 -- int8's binary send form is 8 big-endian two's-complement bytes; this reads them back as the signed value
 	case pgInt4:
 		if len(raw) != 4 {
 			return 0, false, false
 		}
-		return int64(int32(binary.BigEndian.Uint32(raw))), false, true // #nosec G115 -- reinterprets a big-endian two's-complement integer from the Postgres binary protocol
+		return int64(int32(binary.BigEndian.Uint32(raw))), false, true // #nosec G115 -- int4's binary send form is 4 big-endian two's-complement bytes; int32 reads them as the signed value
 	case pgInt2:
 		if len(raw) != 2 {
 			return 0, false, false
 		}
-		return int64(int16(binary.BigEndian.Uint16(raw))), false, true // #nosec G115 -- reinterprets a big-endian two's-complement integer from the Postgres binary protocol
+		return int64(int16(binary.BigEndian.Uint16(raw))), false, true // #nosec G115 -- int2's binary send form is 2 big-endian two's-complement bytes; int16 reads them as the signed value
 	case pgFloat8:
 		if len(raw) != 8 {
 			return 0, false, false
 		}
-		return int64(binary.BigEndian.Uint64(raw)), false, true // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+		return int64(binary.BigEndian.Uint64(raw)), false, true // #nosec G115 -- float8's 8 bytes are carried as raw bits in the int64 staging cell (the float column reads them back with Float64frombits), not converted as a number
 	case pgFloat4:
 		if len(raw) != 4 {
 			return 0, false, false
@@ -138,17 +138,17 @@ func (c pgCol) decode(raw []byte) (p int64, null, ok bool) {
 		if len(raw) != 8 {
 			return 0, false, false
 		}
-		return frame.PackFloat(float64(int64(binary.BigEndian.Uint64(raw)))), false, true // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+		return frame.PackFloat(float64(int64(binary.BigEndian.Uint64(raw)))), false, true // #nosec G115 -- int8's binary send form is 8 big-endian two's-complement bytes; this reads the signed value before widening it to a float
 	case pgInt4AsFloat:
 		if len(raw) != 4 {
 			return 0, false, false
 		}
-		return frame.PackFloat(float64(int32(binary.BigEndian.Uint32(raw)))), false, true // #nosec G115 -- reinterprets a big-endian two's-complement integer from the Postgres binary protocol
+		return frame.PackFloat(float64(int32(binary.BigEndian.Uint32(raw)))), false, true // #nosec G115 -- int4's binary send form is 4 big-endian two's-complement bytes; int32 reads the signed value before widening it to a float
 	case pgInt2AsFloat:
 		if len(raw) != 2 {
 			return 0, false, false
 		}
-		return frame.PackFloat(float64(int16(binary.BigEndian.Uint16(raw)))), false, true // #nosec G115 -- reinterprets a big-endian two's-complement integer from the Postgres binary protocol
+		return frame.PackFloat(float64(int16(binary.BigEndian.Uint16(raw)))), false, true // #nosec G115 -- int2's binary send form is 2 big-endian two's-complement bytes; int16 reads the signed value before widening it to a float
 	case pgBool:
 		if len(raw) != 1 {
 			return 0, false, false
@@ -161,7 +161,7 @@ func (c pgCol) decode(raw []byte) (p int64, null, ok bool) {
 		if len(raw) != 8 {
 			return 0, false, false
 		}
-		v := int64(binary.BigEndian.Uint64(raw)) // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+		v := int64(binary.BigEndian.Uint64(raw)) // #nosec G115 -- timestamp's binary send form is a signed int64 of microseconds since 2000-01-01, 8 big-endian two's-complement bytes
 		if v == math.MaxInt64 || v == math.MinInt64 {
 			return 0, true, true
 		}
@@ -170,7 +170,7 @@ func (c pgCol) decode(raw []byte) (p int64, null, ok bool) {
 		if len(raw) != 4 {
 			return 0, false, false
 		}
-		d := int32(binary.BigEndian.Uint32(raw)) // #nosec G115 -- reinterprets a big-endian two's-complement integer from the Postgres binary protocol
+		d := int32(binary.BigEndian.Uint32(raw)) // #nosec G115 -- date's binary send form is a signed int32 of days since 2000-01-01, 4 big-endian two's-complement bytes
 		if d == math.MaxInt32 || d == math.MinInt32 {
 			return 0, true, true
 		}

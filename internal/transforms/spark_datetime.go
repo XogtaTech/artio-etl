@@ -115,7 +115,7 @@ func timestampAdd(t time.Time, unit string, n int64) (time.Time, error) {
 			n, strings.ToUpper(unit), t.UTC().Format("2006-01-02 15:04:05"))
 	}
 	micros := func(per int64) (time.Time, error) {
-		hi, lo := bits.Mul64(uint64(abs64(n)), uint64(per)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		hi, lo := bits.Mul64(uint64(abs64(n)), uint64(per)) // #nosec G115 -- magnitudes in uint64 (abs64 of MinInt64 is exactly 2^63) into a checked 128-bit product
 		if hi != 0 || lo > math.MaxInt64 {
 			return overflow()
 		}
@@ -462,7 +462,9 @@ func init() {
 		if o.Kind != frame.KindDate {
 			return frame.Value{}, fmt.Errorf("DATATYPE_MISMATCH: unix_date needs a date, found %s", o.Kind)
 		}
-		return frame.Int(int64(math.Floor(o.T.UTC().Sub(time.Unix(0, 0).UTC()).Hours() / 24))), nil
+		// Floor division of Unix seconds: a time.Duration (Sub) saturates
+		// about 292 years from 1970.
+		return frame.Int(floorDiv(o.T.Unix(), 86400)), nil
 	})
 
 	// ---- the clock ----------------------------------------------------------

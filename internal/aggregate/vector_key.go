@@ -70,7 +70,7 @@ func denseCodes(codes []int64, nulls []uint64) (dense []int64, uniq []int64) {
 		if isNull(nulls, i) {
 			continue
 		}
-		id, created := t.id(c, int32(len(uniq))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+		id, created := t.id(c, int32(len(uniq))) // #nosec G115 -- uniq holds at most one value per row, and vectorisable caps rows at MaxInt32
 		if created {
 			uniq = append(uniq, c)
 		}
@@ -140,13 +140,18 @@ func compositeKey(f *frame.Frame, keyIdx []int, n, workers int) keyCodec {
 				}
 				lo, hi = min(lo, los[w]), max(hi, his[w])
 			}
-			span := uint64(hi) - uint64(lo) + 2 // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
-			if span <= 1<<32 {
-				kc.lo, kc.radix = lo, int64(span)
+			// hi >= lo, so the unsigned difference is the exact width of the
+			// range even when it spans more than MaxInt64 (MinInt64..MaxInt64
+			// is 2^64-1). The radix is that width plus the null code and the
+			// value itself, tested before adding so it cannot wrap.
+			diff := uint64(hi) - uint64(lo) // #nosec G115 -- hi >= lo, so the modular difference is the exact non-negative width of the range
+			if diff <= 1<<32-2 {
+				span := diff + 2
+				kc.lo, kc.radix = lo, int64(span) // #nosec G115 -- span <= 1<<32, checked on the line above
 				forMorsels(n, p, func(_, a, b int) {
 					for i := a; i < b; i++ {
 						if !isNull(data.Nulls, i) {
-							kc.codes[i] = int64(uint64(data.Fixed[i])-uint64(lo)) + 1 // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+							kc.codes[i] = int64(uint64(data.Fixed[i])-uint64(lo)) + 1 // #nosec G115 -- v-lo < span <= 1<<32 (checked above), so the offset fits int64
 						}
 					}
 				})

@@ -330,7 +330,7 @@ func init() {
 	// ---- bitwise and base conversion ---------------------------------------
 	intUnary("bit_count", "math", func(v frame.Value) int64 {
 		x, _ := v.AsFloat()
-		return int64(bits.OnesCount64(uint64(int64(x)))) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		return int64(bits.OnesCount64(uint64(int64(x)))) // #nosec G115 -- bit_count counts the set bits of the long's two's-complement pattern, as Spark does
 	})
 	getBit := func(o frame.Value, args []resolved) (frame.Value, error) {
 		x, ok := o.AsFloat()
@@ -338,7 +338,10 @@ func init() {
 			return frame.NullOf(frame.KindInt), nil
 		}
 		pos, _ := args[0].asInt()
-		return frame.Int(int64((uint64(int64(x)) >> uint(pos)) & 1)), nil // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		if pos < 0 || pos > 63 {
+			return frame.Value{}, fmt.Errorf("INVALID_PARAMETER_VALUE.BIT_POSITION_RANGE: the value of parameter `pos` in `bit_get` is invalid: expects an integer value in [0, 64), but got %d", pos)
+		}
+		return frame.Int(int64((uint64(int64(x)) >> uint(pos)) & 1)), nil // #nosec G115 -- uint64(int64(x)) is x's two's-complement bit pattern, which bit_get reads; pos is in [0, 63], checked above
 	}
 	register("bit_get", "math", frame.KindInt, false, getBit)
 	register("getbit", "math", frame.KindInt, false, getBit)

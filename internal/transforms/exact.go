@@ -99,6 +99,9 @@ func roundTo(name string, mode decimal.Rounding) {
 		scale := 0
 		if len(args) > 0 {
 			if s, ok := args[0].asInt(); ok {
+				if err := checkIntArg(name, "scale", int64(s)); err != nil {
+					return frame.Value{}, err
+				}
 				scale = int(s)
 			}
 		}

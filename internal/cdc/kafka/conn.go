@@ -239,7 +239,7 @@ func (c *conn) info(ctx context.Context) (topicInfo, error) {
 		}
 		found = true
 		for _, p := range t.Partitions {
-			ti.parts = append(ti.parts, int32(p.ID)) // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
+			ti.parts = append(ti.parts, int32(p.ID)) // #nosec G115 -- a Kafka partition id is an INT32 in the metadata response; kafka-go widens it to int
 		}
 	}
 	if !found || len(ti.parts) == 0 {
@@ -272,7 +272,7 @@ func (c *conn) offsets(ctx context.Context, ti *topicInfo, byTime map[int32]int6
 		if po.Error != nil {
 			return failure(fmt.Sprintf("kafka offsets of partition %d", po.Partition), po.Error)
 		}
-		ti.first[int32(po.Partition)], ti.last[int32(po.Partition)] = po.FirstOffset, po.LastOffset // #nosec G115 -- DECIMAL precision and scale, at most 38 by the source type
+		ti.first[int32(po.Partition)], ti.last[int32(po.Partition)] = po.FirstOffset, po.LastOffset // #nosec G115 -- a Kafka partition id is an INT32 in the ListOffsets response; kafka-go widens it to int
 	}
 	for _, p := range ti.parts {
 		if _, ok := ti.first[p]; !ok {

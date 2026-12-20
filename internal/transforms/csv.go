@@ -129,8 +129,11 @@ func parseDDLSchema(fn, ddl string) ([]csvCol, error) {
 		case "array", "map", "struct", "void", "interval", "variant":
 			return nil, fmt.Errorf("UNSUPPORTED_DATATYPE: unsupported data type %q in %s's schema", strings.ToUpper(rest), fn)
 		}
-		t, ok := parseCastTarget(rest)
-		if !ok {
+		t, err := castTargetOf(rest)
+		if err != nil {
+			if decimalTypeRE.MatchString(strings.ToLower(rest)) {
+				return nil, fmt.Errorf("%w in %s's schema", err, fn)
+			}
 			return nil, fmt.Errorf("UNSUPPORTED_DATATYPE: unsupported data type %q in %s's schema", strings.ToUpper(rest), fn)
 		}
 		c := csvCol{name: name, t: t, float: strings.EqualFold(m[1], "float") || strings.EqualFold(m[1], "real")}

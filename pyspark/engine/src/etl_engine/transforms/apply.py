@@ -35,6 +35,7 @@ from etl_engine.errors import (
 )
 from etl_engine.models import GENERATOR_FUNCTIONS, ArgumentKind, BlockSpec, ColumnSpec, TransformSpec
 from etl_engine.parameters import render_sql
+from etl_engine.type_names import SAFE_TYPE, type_parameter_error
 from etl_engine.transforms.window import (
     problems as window_problems,
     referenced_columns as window_columns,
@@ -163,8 +164,6 @@ TIMESTAMP_UNITS = frozenset({
     "YEAR", "QUARTER", "MONTH", "WEEK", "DAY", "DAYOFYEAR", "HOUR", "MINUTE", "SECOND",
     "MILLISECOND", "MICROSECOND",
 })
-#: `string`, `decimal(12,2)`: a plain named type with optional numeric parameters.
-SAFE_TYPE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\s*\(\s*\d+\s*(,\s*\d+\s*)?\))?$")
 
 
 def _literal(arguments, position, name, path, check=None):
@@ -192,6 +191,12 @@ def _syntax_form(name: str, expression: Any, arguments, path: str):
 
     if name in {"cast", "try_cast"}:
         target = _literal(arguments, 0, name, path, lambda v: isinstance(v, str) and SAFE_TYPE.match(v.strip()))
+        problem = type_parameter_error(target)
+        if problem is not None:
+            raise RegistryValidationError([ValidationError(
+                ErrorCode.TRANSFORM_ARGUMENT_VALUE, path + pointer("args", 0),
+                "Argument 1 of {!r}: {}".format(name, problem), {"function": name, "type": target.strip()},
+            )])
         return compat.try_cast(expression, target.strip()) if name == "try_cast" else expression.cast(target.strip())
     if name == "sha256":
         return F.sha2(expression, 256)

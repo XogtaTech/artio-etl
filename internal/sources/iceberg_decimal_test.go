@@ -193,7 +193,10 @@ func TestTheScanPathKeepsTheStoredScale(t *testing.T) {
 		{Name: "wide", Type: &arrow.Decimal128Type{Precision: 30, Scale: 2}, Nullable: true},
 	}, nil)
 
-	fields := fieldsFromArrowSchema(arrowSchema)
+	fields, err := fieldsFromArrowSchema(arrowSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if fields[0].Kind != frame.KindDecimal || fields[0].Scale() != 2 || fields[0].Precision() != 11 {
 		t.Fatalf("amount = %v(%d,%d), want decimal(11,2)",
 			fields[0].Kind, fields[0].Precision(), fields[0].Scale())
@@ -237,5 +240,28 @@ func TestADeclarationTooNarrowForTheDataIsNotRounded(t *testing.T) {
 	}
 	if cell := f.Col(0).At(0); !cell.Null {
 		t.Fatalf("value = %s, want a null rather than a rounded 123.5", cell.String())
+	}
+}
+
+// Arrow allows a decimal with a negative scale, or a scale above its precision;
+// Parquet and Iceberg do not, and frame.DecimalField panics on either. A file
+// that breaks the spec must be refused, not crash the read.
+func TestTheScanPathRefusesADecimalOutsideTheSpec(t *testing.T) {
+	for _, dt := range []arrow.DataType{
+		&arrow.Decimal128Type{Precision: 10, Scale: -1},
+		&arrow.Decimal128Type{Precision: 5, Scale: 6},
+		&arrow.Decimal256Type{Precision: 40, Scale: -2},
+	} {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("%s panicked: %v", dt, r)
+				}
+			}()
+			schema := arrow.NewSchema([]arrow.Field{{Name: "d", Type: dt, Nullable: true}}, nil)
+			if _, err := fieldsFromArrowSchema(schema); err == nil {
+				t.Errorf("%s: want an error", dt)
+			}
+		}()
 	}
 }

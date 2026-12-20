@@ -344,7 +344,7 @@ func (e *parallelEncoder) writeBatch(cols [][]arrow.Array, rows int, keep []*fra
 	var rel *jobRelease
 	if len(keep) > 0 {
 		rel = &jobRelease{keep: keep}
-		rel.left.Store(int32(len(cols))) // #nosec G115 -- length of an in-memory buffer, bounded well below the target width
+		rel.left.Store(int32(len(cols))) // #nosec G115 -- len(cols) is the target's column count; a Parquet footer records num_children as int32, so a writable schema has fewer than 2^31 columns
 	}
 	for i, c := range cols {
 		e.cols[i].ch <- feedItem{arrs: c, rel: rel}

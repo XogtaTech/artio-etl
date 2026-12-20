@@ -132,7 +132,7 @@ func (wo *Ordered) Get(c int) (*frame.Frame, []*frame.Column, error) {
 	sp := &winPlan{n: n, perm: wo.ident[:n], seq: true, chunks: []planChunk{{0, ch.p1 - ch.p0}}}
 	sp.starts = make([]int32, ch.p1-ch.p0+1)
 	for p := ch.p0; p <= ch.p1; p++ {
-		sp.starts[p-ch.p0] = pl.starts[p] - int32(lo) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+		sp.starts[p-ch.p0] = pl.starts[p] - int32(lo) // #nosec G115 -- lo is pl.starts[ch.p0] read back as int, so it was an int32 already
 	}
 	if pl.peer != nil {
 		sp.peer = pl.peer[lo:hi]

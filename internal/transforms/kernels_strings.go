@@ -550,7 +550,7 @@ func kernelTranslate(k *kctx) (*frame.Column, bool, error) {
 			case t == -1:
 				dst = append(dst, s[i])
 			case t >= 0:
-				dst = append(dst, byte(t)) // #nosec G115 -- column-kernel width conversion: the value is bounded by the column's type, a row index or an in-memory length
+				dst = append(dst, byte(t)) // #nosec G115 -- t >= 0 in this case, and the table holds only bytes of an ASCII literal (or -1/-2)
 			}
 		}
 		return dst, true

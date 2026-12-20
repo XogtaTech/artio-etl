@@ -110,7 +110,7 @@ func main() {
 	if err := dec.Decode(&s); err != nil {
 		fatal(err)
 	}
-	if err := os.MkdirAll(s.Warehouse, 0o755); err != nil { // #nosec G301 -- output directory for manifests, warehouse or spill files meant to be readable by the operator's tools
+	if err := os.MkdirAll(s.Warehouse, 0o755); err != nil { // #nosec G301 -- developer tool: the warehouse directory named in its own spec file, read by the comparison afterwards
 		fatal(err)
 	}
 	ctx := context.Background()
@@ -239,8 +239,8 @@ func appendCell(b array.Builder, typ string, cell any) error {
 		bb.Append(n)
 		return err
 	case *array.Int32Builder:
-		n, err := integer(cell)
-		bb.Append(int32(n)) // #nosec G115 -- developer and conformance tool; the values are its own bounded test data
+		n, err := integer32(cell)
+		bb.Append(n)
 		return err
 	case *array.Float64Builder:
 		f, err := strconv.ParseFloat(fmt.Sprint(cell), 64)
@@ -289,6 +289,16 @@ func appendCell(b array.Builder, typ string, cell any) error {
 
 func integer(cell any) (int64, error) {
 	return strconv.ParseInt(fmt.Sprint(cell), 10, 64)
+}
+
+// integer32 parses a cell bound for an int column; a value outside int32 is
+// an error, not a wrapped number.
+func integer32(cell any) (int32, error) {
+	n, err := strconv.ParseInt(fmt.Sprint(cell), 10, 32)
+	if err != nil {
+		return 0, err
+	}
+	return int32(n), nil
 }
 
 // openCatalog opens a hadoop catalog over a directory.
@@ -406,7 +416,7 @@ func init() { cdc.Register(seqDriver{}) }
 // applyBatch merges one batch of changes into the document's first target.
 func applyBatch(document, inWarehouse, inTable, warehouse string, batch int64) error {
 	ctx := context.Background()
-	raw, err := os.ReadFile(document) // #nosec G304 -- the path comes from the operator's flags, environment or configuration
+	raw, err := os.ReadFile(document) // #nosec G304 -- developer tool: the pipeline document named in its own spec file; only read
 	if err != nil {
 		return err
 	}

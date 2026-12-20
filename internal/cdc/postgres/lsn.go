@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/jackc/pglogrepl"
 
@@ -47,7 +48,14 @@ func (l LSN) Compare(o cdc.Offset) int {
 func (LSN) LagUnit() string { return cdc.LagBytes }
 
 // Sequence implements cdc.Sequenced.
-func (l LSN) Sequence() int64 { return int64(l) } // #nosec G115 -- reinterprets the same 64 bits as the format defines (two's complement)
+// An LSN past math.MaxInt64 (only a hand-written offset can be one; it is
+// 8 EiB of WAL) saturates, so the sequence never turns negative.
+func (l LSN) Sequence() int64 {
+	if uint64(l) > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(l) // #nosec G115 -- l <= MaxInt64, checked on the line above
+}
 
 // Covers implements cdc.Offset.
 func (l LSN) Covers(o cdc.Offset) bool { return l.Compare(o) >= 0 }
