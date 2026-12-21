@@ -18,10 +18,12 @@
 //     permitted unless stated otherwise: the run is already there.
 //   - Anything else is protected until its entry says permitted: a database,
 //     an SFTP host, a Kafka cluster, an object store (a cloud scheme such as
-//     s3:// or abfss:// is never taken for a local directory), and a lake
-//     table, whether in a catalog or landed under --warehouse. A landed table
-//     has no entry, so it never receives a revealed column; a file delivery
-//     to a local directory is how clear values reach a file.
+//     s3:// or abfss:// is never taken for a local directory, and nor is a
+//     network share, \\server\share, //server/share or \\?\UNC\..., on any
+//     OS), and a lake table, whether in a catalog or landed under
+//     --warehouse. A landed table has no entry, so it never receives a
+//     revealed column; a file delivery to a local directory is how clear
+//     values reach a file.
 //   - protected stated anywhere wins: the run's --egress (or $ARTIO_EGRESS)
 //     can only tighten, and an entry saying protected overrides the local
 //     directory default.
@@ -178,9 +180,16 @@ func forWarehouse(runEgress string) (policy, source string, err error) {
 	return Protected, "the default, as a landed table is written to the lake under --warehouse, which no entry states is on premises", nil
 }
 
-// LocalDir reports whether p is an absolute path on the run host, not a URL.
+// LocalDir reports whether p is an absolute path on the run host, not a URL
+// and not a network share. A path that starts with two separators, either
+// way round (\\server\share, //server/share, \\?\UNC\server\share,
+// \\.\UNC\...), names another host or a device namespace on Windows and is
+// implementation-defined on POSIX; it is never a local directory, on any OS.
 func LocalDir(p string) bool {
 	if p == "" {
+		return false
+	}
+	if len(p) >= 2 && isSeparator(p[0]) && isSeparator(p[1]) {
 		return false
 	}
 	for _, s := range cloudSchemes {
@@ -193,6 +202,8 @@ func LocalDir(p string) bool {
 	}
 	return filepath.IsAbs(p)
 }
+
+func isSeparator(c byte) bool { return c == '/' || c == '\\' }
 
 // Decide lists every destination of the document that would receive a
 // revealed column, with its policy. A document that reveals nothing has none.

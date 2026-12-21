@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -380,5 +381,41 @@ func TestAGeneratorOverARevealedColumnRevealsWhatItGenerates(t *testing.T) {
 	// A generator over a plain column reveals nothing new.
 	if got := names(Revealed(block(&contract.Generator{Fn: "inline", Column: "id"})).Columns("b")); got != "pan,parts" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// A network share is never a local directory, on any OS: whichever way its
+// separators lean, and in Windows' long-path and device forms.
+func TestANetworkShareIsNotALocalDirectory(t *testing.T) {
+	for _, p := range []string{
+		`\\server\share`, `\\server\share\out`, `//server/share`, `//server/share/out`,
+		`\\?\UNC\server\share\out`, `//?/UNC/server/share`, `\\.\UNC\server\share`,
+		`\/server/share`, `/\server\share`,
+	} {
+		if LocalDir(p) {
+			t.Errorf("%q is taken for a local directory", p)
+		}
+		conns := &contract.Connections{Connections: map[string]contract.Connection{
+			"share": {Driver: "file", BasePath: p},
+		}}
+		policy, why, err := ForConnection(conns, &contract.Deliver{Connection: "share", Kind: "file"}, "")
+		if err != nil || policy != Protected || !strings.Contains(why, "is not a local directory") {
+			t.Errorf("basePath %q: %s (%s, %v)", p, policy, why, err)
+		}
+	}
+	// A file url naming a share is one too.
+	conns, err := contract.ParseConnections([]byte(`{"connections":{"share":{"driver":"file","url":"file:////server/share/out"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if policy, why, _ := ForConnection(conns, &contract.Deliver{Connection: "share", Kind: "file"}, ""); policy != Protected {
+		t.Errorf("file:////server/share/out: %s (%s)", policy, why)
+	}
+	local := "/srv/out"
+	if runtime.GOOS == "windows" {
+		local = `C:\srv\out`
+	}
+	if !LocalDir(local) {
+		t.Errorf("%q is not taken for a local directory", local)
 	}
 }

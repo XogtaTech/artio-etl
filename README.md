@@ -406,8 +406,14 @@ tests and `ci/check.sh` compare with artio-ingest's copy.
 - A file that cannot be read or parsed, or that is not an object, is an
   error; it is never taken for an empty file.
 
-The PySpark engine's catalogs file is a different, Spark-options format,
-read by that engine.
+The PySpark engine reads the same connections file with the same lists and
+refuses the same way (`MALFORMED_CONNECTIONS`, naming the file and the key).
+It does not resolve secret references, so an entry with `urlRef` or
+`propertiesRef` is refused there rather than run without the value; give it
+in `url` or `properties` (the file is a mounted secret), or run the pipeline
+on artio-etl. `basePath`, when given, is a file source's base, as here. Its
+catalogs file is a different, Spark-options format, read strictly by that
+engine.
 
 ## Catalogs
 

@@ -156,6 +156,7 @@ func Boundaries() []Boundary {
 			Outside: "anything else is protected and refused (EGRESS_REFUSED) at validate and at run, before a reference is " +
 				"resolved, a vault is asked or a source is opened, naming the destination, why it is protected and every " +
 				"revealed column it would receive: a database, Kafka or SFTP connection, an object store or any url scheme, " +
+				"a network share (a path that starts with two slashes or backslashes, UNC included, on any OS), " +
 				"a relative directory, an entry missing from its file, a catalog table, a table landed under --warehouse, " +
 				"and a quality gate's dead letter. --egress protected (or ARTIO_EGRESS=protected) holds every destination " +
 				"to protected; it can only tighten. An egress that is neither protected nor permitted is EGRESS_INVALID. " +
