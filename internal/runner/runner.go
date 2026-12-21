@@ -1043,16 +1043,18 @@ func newResult(doc *contract.Document, started time.Time) *Result {
 }
 
 // CheckEgress answers the egress rule as Run does, for a caller that checks
-// before resolving the connections' references; a refusal comes back as the
-// failed result Run would have returned. conns are the connections as the
-// file states them.
-func CheckEgress(doc *contract.Document, conns *contract.Connections, cats sources.Catalogs, runEgress string) (*Result, error) {
+// before resolving the connections' references. It returns nil when the
+// document may run, and otherwise the failed result Run would have returned,
+// whose Failure carries the code and message. conns are the connections as
+// the file states them.
+func CheckEgress(doc *contract.Document, conns *contract.Connections, cats sources.Catalogs, runEgress string) *Result {
 	err := egress.Check(doc, conns, cats, runEgress)
 	if err == nil {
-		return nil, nil
+		return nil
 	}
 	started := time.Now().UTC()
-	return failEgress(newResult(doc, started), started, err)
+	refused, _ := failEgress(newResult(doc, started), started, err)
+	return refused
 }
 
 func failEgress(res *Result, started time.Time, err error) (*Result, error) {
