@@ -15,6 +15,11 @@ set -eu
 # Credentials and keys are written below; the services refuse any file that
 # group or other can read.
 umask 077
+# Every link here is plain http on 127.0.0.1 (gateway, vaultsvc, tokenize,
+# Keyring and the reveal client). Artio's own links are https only; plain
+# http to a loopback address is the development exception, opted into here
+# for every service this script starts.
+export ARTIO_ALLOW_LOOPBACK_HTTP=1
 
 : "${CUSTODY_SRC:?set CUSTODY_SRC to an artio-custody checkout}"
 : "${KEYRING_SRC:?set KEYRING_SRC to an artio-keyring checkout}"
@@ -164,9 +169,7 @@ python3 "$here/reveal_e2e.py" protect --custody "http://$gw" --keyring "http://$
 
 for py in "$@"; do
 	say "reveal on $("$py" -c 'import pyspark, sys; print("pyspark", pyspark.__version__, "python", sys.version.split()[0])')"
-	# The vaults listen on 127.0.0.1 over plain http, which a reveal accepts
-	# only with the development flag.
-	ARTIO_ALLOW_LOOPBACK_HTTP=1 "$py" "$here/reveal_e2e.py" reveal --custody "http://$gw" --keyring "http://$kr" --jar "$ARTIO_REVEAL_JAR" \
+	"$py" "$here/reveal_e2e.py" reveal --custody "http://$gw" --keyring "http://$kr" --jar "$ARTIO_REVEAL_JAR" \
 		--data "$data" --tokens "$tokens" --engine-src "$root/pyspark/engine/src"
 done
 
