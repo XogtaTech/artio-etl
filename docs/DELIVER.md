@@ -162,11 +162,34 @@ the block reveals, or any column computed from one: see
 | Destination | Policy |
 |---|---|
 | a connection whose entry says `"egress": "permitted"` | permitted |
-| a `file` connection whose base (`basePath`, or a literal `file://` url) is an absolute path on the run host | permitted, unless its entry says `protected` |
+| a `file` connection whose base (`basePath`, or a literal `file://` url) is an absolute path on a local disk of the run host | permitted, unless its entry says `protected` |
+| a `file` connection whose base, or the directory a file is written in, is on a network or FUSE filesystem (NFS, SMB/CIFS, 9p, Ceph, an S3 or other FUSE mount), or on a filesystem not recognised as a local disk, however the path reaches it | protected |
 | a database, Kafka or SFTP connection whose entry says nothing | protected |
 | a `file` connection on an object store or any url scheme (`s3://`, `s3a://`, `gs://`, `abfs://`, `abfss://`, `wasb://`, `wasbs://`, `oss://`, `http(s)://`, anything with `://`), a network share (`\\server\share`, `//server/share`, `\\?\UNC\...`, any path that starts with two slashes or backslashes, on any OS), or a relative path | protected |
 | a connection the connections file does not hold (or no `--connections-file`) | protected |
 | any of the above, when the run's `--egress` (or `$ARTIO_EGRESS`) is `protected` | protected |
+
+**A local directory is a local disk.** Whether a base is on premises is
+decided by the filesystem that holds it, not by how its path is spelt. The
+base is inspected in `validate` and `run` when it exists, and at delivery the
+directory each file is written in is opened once, beneath the base, and
+inspected by its open descriptor (`fstatfs`): again immediately before the
+rename or link that makes the file visible, so a mount made over the
+directory, or a directory swapped for a link, while the run writes does not
+move the file. On Linux the local disks are ext2/3/4, xfs, btrfs, zfs, f2fs,
+bcachefs, reiserfs, jfs, vfat, exfat, ntfs, tmpfs, ramfs and overlayfs; on
+macOS apfs, hfs, msdos, exfat and ufs on a local mount. Anything else
+(including every filesystem on an OS where the type is not inspected) is not
+taken for a local disk: a revealing delivery there is refused with
+`DELIVERY_REFUSED`, naming the filesystem, unless the connection's entry
+states `"egress": "permitted"`.
+
+**A delivery's path is written beneath the base, never through a link.**
+`deliver.path` is relative to the base, and each directory on it is opened
+one element at a time without following symbolic links (`os.Root`, `openat`
+with `O_NOFOLLOW` per element). A directory on the path that is a symbolic
+link, leading outside the base or not, refuses the delivery before anything
+is written. The base itself may be a link: it is the environment's setting.
 
 A url given only by reference (`urlRef`) is never read as a base: whether a
 destination is on premises is what the file states, not what a reference
@@ -243,7 +266,7 @@ never reported as `aborted`. Every delivery has a delivery id,
 | Kind | A commit the destination refused | A commit whose answer was lost |
 |---|---|---|
 | database | a Postgres error or a commit turned into a rollback, a SQL Server error number: `aborted`, `DELIVERY_FAILED`, retryable | `commit_unknown`, `DELIVERY_COMMIT_UNKNOWN`, not retryable |
-| file, local or SFTP | the rename did not happen | reconciled on a fresh connection by removing the staging name: removed, the rename did not happen and now cannot (`aborted`, retryable); already gone with the final name there, it did (`committed`). Either way `reconciled` is true. Otherwise `commit_unknown` |
+| file, local or SFTP | the rename did not happen | reconciled on a fresh connection by content, against the commit record (`bytes` and `sha256`): the final name holding the run's bytes is `committed` (a staging name left beside it is removed); otherwise the staging name holding them is removed, and the rename did not happen and now cannot (`aborted`, retryable). Either way `reconciled` is true. Anything else, such as a final name holding a file the run did not write, is `commit_unknown` |
 | kafka | | `commit_unknown`, not retryable |
 
 A database or Kafka commit cannot be reconciled without writing something of
@@ -275,7 +298,7 @@ unknown flag exits 2.
 "deliveries": [
   {"target": 1, "block": "out", "connection": "settlement_files", "kind": "file",
    "destination": "chargebacks/2026-12-19.csv", "format": "csv", "mode": "create",
-   "rowCount": 41210, "bytes": 1873310, "status": "committed",
+   "rowCount": 41210, "bytes": 1873310, "sha256": "<hex>", "status": "committed",
    "deliveryId": "chargebacks_out/<runId>/1", "carriesRevealed": true},
   {"target": 3, "block": "out", "connection": "settlement_kafka", "kind": "kafka",
    "destination": "chargebacks", "rowCount": 41210, "status": "committed",
@@ -286,7 +309,8 @@ unknown flag exits 2.
 
 `status` is `committed`, `aborted`, `commit_unknown` or `dry-run`;
 `reconciled` is true when a commit's answer was lost and the status was
-settled from the destination. `carriesRevealed` says the run reveals columns;
+settled from the destination. A file delivery's `bytes` and `sha256` are its
+commit record: the size and SHA-256 of the file as written. `carriesRevealed` says the run reveals columns;
 `transport` is a kafka delivery's `tls` or `plaintext`. In the run manifest a
 delivery is a target whose `table` is `deliver:<connection>/<destination>`.
 
@@ -336,6 +360,16 @@ artio-etl run --file chargebacks_out.pipeline.json \
   afterwards) or reconciled either way; a file rename whose answer was lost
   is reconciled as committed, one that did not happen as aborted with the
   staging name removed; kafka `tls` is a strict boolean.
+- `internal/deliver/localdir_test.go`: a directory on the path that is a
+  symbolic link, outside the base or beneath it, is never written through; a
+  directory swapped for a link mid-run does not redirect the write; a
+  revealing delivery to a network filesystem is refused unless its entry
+  says permitted, and the filesystem is checked again before the rename;
+  reconcile goes by content (a link whose answer was lost is committed, not
+  retried; a final name holding another file is not the run's commit); the
+  commit record carries the checksum.
+- `internal/localfs`: the filesystem types taken for a local disk on Linux
+  and macOS, and a temporary directory of the test host is one.
 - `internal/runner/deliver_test.go`: a revealing run delivers clear values
   and accounts for every request; a vault refusal after the first batch was
   staged leaves no file and no partial; a failing second delivery leaves the
@@ -345,7 +379,9 @@ artio-etl run --file chargebacks_out.pipeline.json \
 - `internal/egress/egress_test.go`: the egress case list shared with Artio
   Run (`testdata/egress/conformance.json`), revealed columns followed through
   transforms, generators, joins and groupings, lake tables and dead letters,
-  and a url given by reference never taken for a local base.
+  and a url given by reference never taken for a local base;
+  `localfs_test.go`: a base on (or linked to) a network filesystem, or one not
+  recognised, is protected.
 - `cmd/artio-etl/egress_test.go`: `validate` and `run` refuse a revealed
   column bound for an unstated database, Kafka, SFTP or `s3://` destination,
   an unstated catalog, a landed table, an entry stated protected, and a

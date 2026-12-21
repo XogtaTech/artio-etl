@@ -97,9 +97,17 @@ engine runs:
 
 - A delivery may receive a revealed column when its connections entry says
   `"egress": "permitted"`, or when it is a `file` connection whose base is an
-  absolute path on the run host and its entry does not say `protected`.
-  Database, Kafka, SFTP, object-store and relative-path connections are
-  protected until stated.
+  absolute path on a local disk of the run host and its entry does not say
+  `protected`. Database, Kafka, SFTP, object-store and relative-path
+  connections are protected until stated.
+- "A local disk" is decided by the filesystem, not the path (2026-12-21,
+  pentest B-01/E-7): a base or delivery directory on a network or FUSE
+  filesystem, or one not recognised as a local disk, is protected, and it is
+  checked by the open directory's descriptor at delivery, again just before
+  the file is made visible. A delivery's path is opened beneath the base
+  without following symbolic links. These are Artio's own rules about where
+  it writes clear values; a customer who mounts a share there states
+  `"egress": "permitted"` for it, which is honoured.
 - A lake table, in a catalog or landed under `--warehouse`, and a quality
   gate's dead letter, may receive one only when its catalogs entry says
   `"egress": "permitted"`. A landed table has no entry and never does.
