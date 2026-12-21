@@ -39,7 +39,7 @@ def qualified_table_name(source: TableSource, index: int = 0) -> str:
             ))
     if errors:
         raise SemanticValidationError(errors)
-    return ".".join("`{}`".format(part) for part in parts)
+    return ".".join("`{}`".format(part.replace("`", "``")) for part in parts)
 
 
 def build_read_plan(source: TableSource, path: str = "") -> TableRead:

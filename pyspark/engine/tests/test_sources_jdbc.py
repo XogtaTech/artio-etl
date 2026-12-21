@@ -85,6 +85,40 @@ def test_table_mode_sets_dbtable() -> None:
     assert "query" not in options
 
 
+@pytest.mark.parametrize("table", [
+    "customers,secrets",
+    "CRM.CUSTOMERS,CRM.SECRETS",
+    "CUSTOMERS/**/JOIN/**/SECRETS/**/ON/**/1=1",
+    "CUSTOMERS/*",
+    "CUSTOMERS--",
+    "CUSTOMERS WHERE 1=1",
+    "(SELECT * FROM SECRETS) s",
+    "a.b.c.d",
+    '"CUSTOMERS',
+    '""',
+    "CUSTOMERS\x00",
+])
+def test_a_table_name_that_is_sql_is_refused(table) -> None:
+    # Spark writes dbtable into SELECT ... FROM <dbtable> WHERE ...: a comma or
+    # a comment there is a second table joined in, or the pushed WHERE gone.
+    with pytest.raises(SemanticValidationError) as caught:
+        build_read_options(table_source(table=table).source, CONNECTION)
+    assert caught.value.errors[0].code is ErrorCode.UNSUPPORTED_SOURCE_COMBINATION
+
+
+@pytest.mark.parametrize("url, table, expected", [
+    ("jdbc:oracle:thin:@h:1521/S", "CRM.CUSTOMERS", "CRM.CUSTOMERS"),
+    ("jdbc:postgresql://h/db", 'sales."Order Items"', 'sales."Order Items"'),
+    ("jdbc:postgresql://h/db", '"we""ird".t', '"we""ird".t'),
+    ("jdbc:mysql://h/db", "shop.`order items`", "shop.`order items`"),
+    ("jdbc:sqlserver://h", "dbo.[Order Items]", "dbo.[Order Items]"),
+    ("jdbc:sqlserver://h", 'dbo."a]b"', "dbo.[a]]b]"),
+])
+def test_a_quoted_table_part_is_requoted_per_dialect(url, table, expected) -> None:
+    connection = Connection(name="c", url=url)
+    assert build_read_options(table_source(table=table).source, connection)["dbtable"] == expected
+
+
 def test_sql_mode_uses_query_not_dbtable() -> None:
     # dbtable wraps the statement in a subquery, which several drivers reject
     # for a statement carrying a CTE.

@@ -214,7 +214,7 @@ class DeequEvaluator:
         values are numbers or a pattern the author wrote — the same trust
         boundary as a join filter.
         """
-        column = "`{}`".format(rule.column)
+        column = "`{}`".format(rule.column.replace("`", "``"))
         if rule.kind is RuleKind.MATCHES:
             return "{} IS NULL OR {} RLIKE '{}'".format(
                 column, column, str(rule.pattern).replace("'", "''")

@@ -66,3 +66,32 @@ def test_hive_provider_reads_show_partitions_and_describe_statistics_only() -> N
     assert [item.row_count for item in slices] == [25, 25]
     assert len(spark.queries) == 3
     assert all("SELECT" not in query for query in spark.queries)
+
+def test_a_hostile_partition_column_name_stays_one_identifier() -> None:
+    # The partition column name comes from the metastore (escaped in the
+    # SHOW PARTITIONS path), not from the pipeline: a backtick in it must be
+    # doubled, never close the identifier and become SQL.
+    class Result:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def collect(self):
+            return self._rows
+
+    class Spark:
+        queries = []
+
+        def sql(self, statement):
+            self.queries.append(statement)
+            if statement.startswith("SHOW PARTITIONS"):
+                return Result([("d%60%2C (SELECT 1) AS %60y=2026-08-01",)])
+            return Result([("Statistics", "1024 bytes, 25 rows")])
+
+    spark = Spark()
+    SparkHivePartitionMetadata(spark).partitions("`hive`.`sales`.`orders`")
+
+    describe = spark.queries[1]
+    assert describe == (
+        "DESCRIBE EXTENDED `hive`.`sales`.`orders` PARTITION "
+        "(`d``, (SELECT 1) AS ``y`='2026-08-01')"
+    ), describe

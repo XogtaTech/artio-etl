@@ -92,7 +92,7 @@ class FixtureSourceReader:
         if isinstance(document, Mapping) and "ddl" in document:
             return str(document["ddl"])
         columns = _fixture_columns(document, block.name)
-        return ", ".join("`{}` {}".format(name, data_type) for name, data_type in columns)
+        return ", ".join("`{}` {}".format(name.replace("`", "``"), data_type) for name, data_type in columns)
 
     def _read_rows(self, block: BlockSpec, names: Sequence[str]) -> List[tuple]:
         path = self._root / "{}{}".format(block.name, ROWS_SUFFIX)

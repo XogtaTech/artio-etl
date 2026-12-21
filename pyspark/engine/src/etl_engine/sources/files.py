@@ -178,7 +178,7 @@ def build_schema_ddl(columns: Tuple[ColumnSpec, ...], path: str = "") -> str:
                 {"column": column.name, "type": column.data_type},
             ))
             continue
-        fields.append("`{}` {}".format(column.name, column.data_type.strip()))
+        fields.append("`{}` {}".format(column.name.replace("`", "``"), column.data_type.strip()))
     if errors:
         raise ResolutionError(errors)
     return ", ".join(fields)

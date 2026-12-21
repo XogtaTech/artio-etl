@@ -240,6 +240,9 @@ func init() {
 		if !ok || n < 0 {
 			return frame.Str(""), nil
 		}
+		if n >= float64(MaxValueBytes())+1 {
+			return frame.Value{}, checkGrowth("space", MaxValueBytes()+1, 1)
+		}
 		return frame.Str(strings.Repeat(" ", int(n))), nil
 	})
 	// A negative count yields the empty string rather than an error.
@@ -253,7 +256,11 @@ func init() {
 		if n <= 0 {
 			return frame.Str(""), nil
 		}
-		return frame.Str(strings.Repeat(o.String(), n)), nil
+		s := o.String()
+		if err := checkGrowth("repeat", int64(n), int64(len(s))); err != nil && s != "" {
+			return frame.Value{}, err
+		}
+		return frame.Str(strings.Repeat(s, n)), nil
 	})
 	register("left", "string", frame.KindString, false, func(o frame.Value, args []resolved) (frame.Value, error) {
 		return sideCut(o, args, true)
