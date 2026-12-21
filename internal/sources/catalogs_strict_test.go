@@ -46,6 +46,11 @@ func TestTheCatalogsFileIsStrict(t *testing.T) {
 		{`{"lake": {"kind": "rest", "egress": "yes"}}`, `catalogs entry "lake": egress "yes"`},
 		{`{"lake": {"kind": "rest", "properties": {"rest.tls.skip-verify": "on"}}}`, `"on"; it is true or false`},
 		{`{"lake": {"kind": "rest", "warehouse": 1}}`, `catalogs entry "lake"`},
+		{`{"lake": {"kind": "rest", "propertiesRef": {"rest.tls.skip-verify": "env:SKIP"}}}`, `is a setting, not a secret`},
+		{`not json`, `MALFORMED_CATALOGS`},
+		{``, `MALFORMED_CATALOGS`},
+		{`null`, `MALFORMED_CATALOGS`},
+		{`{"lake": null}`, `catalogs entry "lake" is not an object`},
 	} {
 		_, err := ParseCatalogs([]byte(c.body))
 		if err == nil || !strings.Contains(err.Error(), c.want) {

@@ -36,6 +36,9 @@ func ParseConnections(raw []byte) (*Connections, error) {
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return nil, errAt("MALFORMED_CONNECTIONS", "", "%v", err)
 	}
+	if top == nil {
+		return nil, errAt("MALFORMED_CONNECTIONS", "", "the connections file is not an object")
+	}
 	if err := onlyKeys("the connections file", top, ConnectionsFileKeys); err != nil {
 		return nil, err
 	}
@@ -51,6 +54,9 @@ func ParseConnections(raw []byte) (*Connections, error) {
 		var keys map[string]json.RawMessage
 		if err := json.Unmarshal(entries[name], &keys); err != nil {
 			return nil, errAt("MALFORMED_CONNECTIONS", "/connections/"+name, "%s: %v", where, err)
+		}
+		if keys == nil {
+			return nil, errAt("MALFORMED_CONNECTIONS", "/connections/"+name, "%s is not an object", where)
 		}
 		if err := onlyKeys(where, keys, ConnectionEntryKeys); err != nil {
 			return nil, err

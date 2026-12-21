@@ -25,6 +25,9 @@ func ParseCatalogs(raw []byte) (Catalogs, error) {
 	if err := json.Unmarshal(raw, &entries); err != nil {
 		return nil, fmt.Errorf("MALFORMED_CATALOGS: %v", err)
 	}
+	if entries == nil {
+		return nil, fmt.Errorf("MALFORMED_CATALOGS: the catalogs file is not an object of catalogs")
+	}
 	names := make([]string, 0, len(entries))
 	for n := range entries {
 		names = append(names, n)
@@ -36,6 +39,9 @@ func ParseCatalogs(raw []byte) (Catalogs, error) {
 		var keys map[string]json.RawMessage
 		if err := json.Unmarshal(entries[name], &keys); err != nil {
 			return nil, fmt.Errorf("MALFORMED_CATALOGS: %s: %v", where, err)
+		}
+		if keys == nil {
+			return nil, fmt.Errorf("MALFORMED_CATALOGS: %s is not an object", where)
 		}
 		ks := make([]string, 0, len(keys))
 		for k := range keys {

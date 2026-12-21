@@ -63,6 +63,11 @@ func TestTheConnectionsFileIsStrict(t *testing.T) {
 		{`{"connections": {"out": {"driver": "file", "basePath": "/srv", "properties": {"mode": "0640"}}}}`, `unknown properties key "mode" for driver "file"`},
 		{`{"connections": {"drop": {"driver": "sftp", "properties": {"knownhosts": "x"}}}}`, `unknown properties key "knownhosts" for driver "sftp"`},
 		{`{"connections": {"db": {"url": "postgres://h/d", "properties": {"user": 1}}}}`, `connections entry "db"`},
+		{`not json`, `MALFORMED_CONNECTIONS`},
+		{``, `MALFORMED_CONNECTIONS`},
+		{`null`, `MALFORMED_CONNECTIONS`},
+		{`{"connections": {"db": null}}`, `connections entry "db" is not an object`},
+		{`{"connections": null, "x": 1}`, `unknown key "x"`},
 	} {
 		_, err := ParseConnections([]byte(c.body))
 		if err == nil || !strings.Contains(err.Error(), c.want) {

@@ -400,7 +400,11 @@ tests and `ci/check.sh` compare with artio-ingest's copy.
   `access` (`read`, the default, or `readwrite`), `properties`,
   `propertiesRef`, `egress`, and `landing` and `also`, which belong to Artio
   Run and are accepted and ignored here. Properties pass through to the
-  catalog, except `rest.tls.skip-verify` (below).
+  catalog, except `rest.tls.skip-verify` (below), which is accepted only in
+  `properties`: it is a setting, not a secret, and the run must see it to
+  record it.
+- A file that cannot be read or parsed, or that is not an object, is an
+  error; it is never taken for an empty file.
 
 The PySpark engine's catalogs file is a different, Spark-options format,
 read by that engine.

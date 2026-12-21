@@ -416,6 +416,10 @@ const RESTSkipVerify = "rest.tls.skip-verify"
 // iceberg-go reads every value but "true" as verify, so a typo must not be
 // passed through to mean something the author did not write.
 func (d CatalogDef) TLSSkipVerify(name string) (bool, error) {
+	if _, ref := d.PropertiesRef[RESTSkipVerify]; ref {
+		return false, fmt.Errorf("UNSUPPORTED_CATALOG: catalog %q gives %s in propertiesRef; it is a setting, not a secret: "+
+			"set it in properties, where the run can see it to record it", name, RESTSkipVerify)
+	}
 	v, ok := d.Properties[RESTSkipVerify]
 	if !ok {
 		return false, nil

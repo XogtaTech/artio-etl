@@ -22,7 +22,8 @@
   from `username`, like a kafka delivery (`user` only from an entry with no
   driver).
 - An Iceberg REST catalog's `rest.tls.skip-verify` is `true` or `false`, any
-  case; anything else is refused (`UNSUPPORTED_CATALOG`) before anything is
+  case, in `properties` only (in `propertiesRef` it is refused: a setting,
+  not a secret); anything else is refused (`UNSUPPORTED_CATALOG`) before anything is
   read, where iceberg-go read every value but `true` as verify. `true` is
   allowed, the catalog being the customer's, recorded in the run's result
   (`transport`) and in `serve`'s report (`catalogs`), and warned.
