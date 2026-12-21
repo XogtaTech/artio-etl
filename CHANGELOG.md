@@ -34,6 +34,15 @@
   `ARTIO_REVEAL_ALLOW_PLAINTEXT`, which allowed http to any host, is removed,
   and so is the silent acceptance of http to loopback without the flag. The
   Spark conf key is `spark.artio.reveal.allowLoopbackHttp`.
+- PySpark engine: its catalogs file is read strictly. An entry takes
+  `kind`, `uri`, `warehouse`, `token`, `credential`, `egress` and `options`;
+  any other key is refused before a session is built, naming the entry and
+  the key. Other Spark settings go under `options`, which pass through,
+  except a TLS skip option (a key with `skip-verify`, `skip_verify` or
+  `insecure`): `true` or `false` only, `true` warned and recorded in the run
+  manifest's new optional `catalogTls`. A catalogs file that is not an object
+  of catalogs is an error, never no catalogs. `egress` is no longer passed to
+  Spark as a catalog setting either way.
 
 - Egress of revealed values. artio-etl read a connection's `egress` and did
   not act on it, so `artio-etl validate` and `run` used directly with a
