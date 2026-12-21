@@ -379,7 +379,7 @@ func TestACatalogThatSkipsVerificationIsRecorded(t *testing.T) {
 	cats["lake"] = def
 	res, err := Run(doc, Options{Catalogs: cats, Warehouse: t.TempDir(), Format: "csv"})
 	if err != nil {
-		t.Fatalf("%v %+v", err, res.Failure)
+		t.Fatalf("%v %+v", err, res)
 	}
 	if len(res.Transport) != 1 || res.Transport[0].Catalog != "lake" || res.Transport[0].TLS != "unverified" {
 		t.Fatalf("transport %+v", res.Transport)
@@ -387,7 +387,7 @@ func TestACatalogThatSkipsVerificationIsRecorded(t *testing.T) {
 	def.Properties[sources.RESTSkipVerify] = "yes"
 	cats["lake"] = def
 	res, err = Run(doc, Options{Catalogs: cats, Warehouse: t.TempDir(), Format: "csv"})
-	if err == nil || res.Failure.Code != "UNSUPPORTED_CATALOG" || len(res.RowsRead) != 0 || !strings.Contains(err.Error(), `"yes"`) {
+	if err == nil || res == nil || res.Failure.Code != "UNSUPPORTED_CATALOG" || len(res.RowsRead) != 0 || !strings.Contains(err.Error(), `"yes"`) {
 		t.Fatalf("%v %+v", err, res.Failure)
 	}
 }
