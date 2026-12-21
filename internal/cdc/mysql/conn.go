@@ -151,6 +151,9 @@ func parseConnection(cfg cdc.Config) (host, port, user, pass, tlsName string, pr
 	if tlsName == "" {
 		tlsName = u.Query().Get("ssl-mode")
 	}
+	if _, err := tlsMode(tlsName); err != nil {
+		return "", "", "", "", "", nil, err
+	}
 	return host, port, user, pass, tlsName, c.Properties, nil
 }
 
@@ -212,14 +215,11 @@ func (c *conn) dsnConfig() *mysqldriver.Config {
 	cfg.AllowNativePasswords = true
 	cfg.MaxAllowedPacket = 0
 	cfg.Params = map[string]string{"time_zone": "'+00:00'", "sql_mode": "''"}
-	switch strings.ToLower(c.tlsName) {
-	case "", "false", "disable", "disabled":
-	case "true", "required", "verify_ca", "verify_identity":
+	switch m, _ := tlsMode(c.tlsName); m {
+	case tlsVerified:
 		cfg.TLSConfig = "true"
-	case "skip-verify", "preferred":
+	case tlsUnverified:
 		cfg.TLSConfig = "skip-verify"
-	default:
-		cfg.TLSConfig = c.tlsName
 	}
 	return cfg
 }
@@ -1000,11 +1000,7 @@ func (c *conn) syncerConfig() replication.BinlogSyncerConfig {
 		DiscardGTIDSet:          true,
 		Logger:                  slog.New(slog.NewTextHandler(discard{}, nil)),
 	}
-	switch strings.ToLower(c.tlsName) {
-	case "", "false", "disable", "disabled":
-	default:
-		cfg.TLSConfig = tlsConfig(c.host, c.tlsName)
-	}
+	cfg.TLSConfig = tlsConfig(c.host, c.tlsName)
 	return cfg
 }
 
@@ -1126,3 +1122,7 @@ func (c *conn) seen(y cdc.Offset, t *committed) bool {
 	}
 	return false
 }
+
+// Transport says how the connector reaches the server, for the run's
+// evidence (cdc.TransportReporter).
+func (c *conn) Transport() cdc.Transport { return transport(c.tlsName) }

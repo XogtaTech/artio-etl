@@ -261,17 +261,19 @@ func main() {
 		// for a destination not stated on premises refuses the run before a
 		// reference is resolved, a vault is asked or a source is opened.
 		// Run answers it again with the resolved files, identically.
-		if res, err := runner.CheckEgress(doc, conns, cats, *egressFlag); err != nil {
+		// A refusal is the failed run result itself, printed like any
+		// run's.
+		if refused := runner.CheckEgress(doc, conns, cats, *egressFlag); refused != nil {
 			if *manifestDir != "" {
-				if err := writeManifest(*manifestDir, doc, res, manifest.Options{
+				if err := writeManifest(*manifestDir, doc, refused, manifest.Options{
 					CommitSha: *commitSha, DryRun: *dryRun,
 				}); err != nil {
 					fmt.Fprintf(os.Stderr, "warning: could not write manifest: %v\n", err)
 				}
 			}
-			out, _ := json.MarshalIndent(res, "", "  ")
+			out, _ := json.MarshalIndent(refused, "", "  ")
 			fmt.Println(string(out))
-			fmt.Fprintf(os.Stderr, "%s: %v\n", res.Failure.Code, err)
+			fmt.Fprintf(os.Stderr, "%s: %s\n", refused.Failure.Code, refused.Failure.Message)
 			os.Exit(1)
 		}
 		// urlRef and propertiesRef resolve here, against every backend the
@@ -547,13 +549,13 @@ func readCatalogs(path string) sources.Catalogs {
 	if path == "" {
 		return nil
 	}
-	raw, err := os.ReadFile(path) // #nosec G703 -- --catalogs-file: the catalogs file the operator names; only read
+	raw, err := os.ReadFile(path) // #nosec G304 G703 -- path is --catalogs-file, the catalogs file the operator names on the command line; it is only read and parsed strictly
 	if err != nil {
 		fatalErr(err)
 	}
-	var cats sources.Catalogs
-	if err := json.Unmarshal(raw, &cats); err != nil {
-		fatal("MALFORMED_CATALOGS", err.Error())
+	cats, err := sources.ParseCatalogs(raw)
+	if err != nil {
+		fatalErr(err)
 	}
 	return cats
 }

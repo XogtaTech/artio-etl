@@ -103,3 +103,27 @@ type Connector interface {
 
 	Close() error
 }
+
+// How a connector reaches its source, for the run's evidence.
+const (
+	// TLSOff: no TLS.
+	TLSOff = "off"
+	// TLSVerified: TLS with the server's certificate and name verified.
+	TLSVerified = "verified"
+	// TLSUnverified: TLS without verifying the server, chosen explicitly
+	// for the customer's source. Recorded and warned, not refused (ADR 0004).
+	TLSUnverified = "unverified"
+)
+
+// Transport is how a connector reaches its source.
+type Transport struct {
+	TLS  string `json:"tls"`
+	Note string `json:"note,omitempty"`
+}
+
+// TransportReporter is a connector that can say how it reaches its source.
+// The serving loop records it in the block's report and warns when the
+// server is not verified.
+type TransportReporter interface {
+	Transport() Transport
+}

@@ -107,9 +107,14 @@ The document names no endpoint, credential or key. The run reads:
 | `ARTIO_REVEAL_BATCH` | values per request, default 4096 |
 | `ARTIO_REVEAL_CONCURRENCY` | requests in flight across the run, default 8 |
 | `ARTIO_REVEAL_TIMEOUT` | per request, default `60s` |
-| `ARTIO_REVEAL_ALLOW_PLAINTEXT` | `1` permits `http://` to a host other than loopback (test environments only) |
+| `ARTIO_ALLOW_LOOPBACK_HTTP` | `1` permits `http://` to a loopback address, for a development or test vault on the same host; `1` or unset, anything else is refused |
 
-A missing vault address for a protection the document uses, or a missing
+A vault is reached over `https://` only, its certificate and name verified.
+Plain `http://` is refused, except to a loopback address (`localhost`,
+`127.0.0.0/8` or `::1`, named literally; a host name is not resolved) with
+`ARTIO_ALLOW_LOOPBACK_HTTP=1`, which prints a warning on stderr. Nothing
+permits `http://` to another host. A missing vault address for a protection
+the document uses, a vault address that breaks these rules, or a missing
 token file, refuses the run before any source opens. TLS uses the estate's
 floor (`ARTIO_TLS_MIN`, TLS 1.3 by default). Redirects are not followed.
 
