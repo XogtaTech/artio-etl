@@ -124,22 +124,27 @@ are the vault's; the design is
   `127.0.0.0/8`, `::1`, named literally) with `ARTIO_ALLOW_LOOPBACK_HTTP=1`
   for a development or test vault on the same host, which prints a warning.
   Nothing permits `http://` to any other host.
-- **Proxies.** The JDK client reads only its own proxy properties, so the jar
-  maps `HTTPS_PROXY` (or `https_proxy`, or `spark.artio.reveal.httpsProxy`) and
-  `NO_PROXY` (or `spark.artio.reveal.noProxy`) onto `https.proxyHost`,
-  `https.proxyPort` and `http.nonProxyHosts`. They are read on the driver,
-  carried in the plan and applied on each executor, so an executor needs none
-  of the variables. An explicit `-Dhttps.proxyHost` (and the others) wins; one
-  that disagrees is warned. Loopback, link-local and metadata addresses and the
-  in-cluster Kubernetes API are always direct. A malformed value, or a scheme
-  other than `http`, is refused naming the variable. The proxy is warned once
-  per JVM on stderr. TLS is end to end through the proxy's `CONNECT` tunnel and
-  verified against the vault's name. The JDK client sends no proxy credentials
+- **Proxies.** The jar applies the estate's one proxy rule (artio-ingest's
+  `docs/PROXY.md`, and every case of `testdata/proxy-conformance.json` for the
+  JVM) to its own client, through a `ProxySelector`: `HTTPS_PROXY` (or
+  `https_proxy`, or `spark.artio.reveal.httpsProxy`), `HTTP_PROXY` (or
+  `http_proxy`) and `NO_PROXY` (or `no_proxy`, or `spark.artio.reveal.noProxy`).
+  They are read on the driver, carried in the plan and applied on each
+  executor, so an executor needs none of the variables. The JVM's system
+  properties are not changed, so no other client in the JVM is affected; a
+  `-Dhttps.proxyHost` is used only when the variables name no proxy, and one
+  that disagrees with them is warned. `NO_PROXY` takes names (`.name` and
+  `*.name` for subdomains only), addresses, CIDR ranges of any length and
+  `:port`. Loopback, link-local and metadata addresses and the in-cluster
+  Kubernetes API are always direct. A malformed value, a malformed `NO_PROXY`
+  entry, both spellings set to different values, or a proxy scheme other than
+  `http` (in either variable) is refused naming the variable. A missing port is
+  80. The proxy is warned once per JVM on stderr. TLS is end to end through the
+  proxy's `CONNECT` tunnel and verified against the vault's name. The JDK client sends no proxy credentials
   taken from a URL: the user and password of `HTTPS_PROXY` are dropped (never
   logged or carried in the plan), so a proxy that requires them answers 407
   and the reveal fails closed; give such a JVM its credentials through the
-  JDK's own proxy authentication. `NO_PROXY` CIDR ranges are carried on octet
-  boundaries (`/8`, `/16`, `/24`, `/32`); another range is warned and proxied.
+  JDK's own proxy authentication.
 - **Fails closed.** A refusal (401, 403, 410, 422) fails the run with
   `REVEAL_REFUSED`. A vault that cannot be reached, another error status
   or an answer of the wrong length fails it with `REVEAL_FAILED`. These are

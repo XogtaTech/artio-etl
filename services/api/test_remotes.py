@@ -496,10 +496,11 @@ class ProxyTests(unittest.TestCase):
                             ("HTTPS_PROXY", "http://"),
                             ("HTTPS_PROXY", "http://proxy.corp:3128/path"),
                             ("HTTPS_PROXY", "socks5://proxy.corp:1080"),
-                            ("https_proxy", "http://proxy.corp:")):
+                            ("https_proxy", "http://proxy.corp:"),
+                            ("HTTP_PROXY", "socks5://proxy.corp:1080")):
             with self.assertRaises(remotes.RemoteError) as caught:
                 remotes.https_proxy("api.github.com", {name: value})
-            self.assertTrue(caught.exception.detail.startswith(name + " is not a valid proxy URL"), caught.exception.detail)
+            self.assertTrue(caught.exception.detail.startswith(name + " is not a usable proxy URL"), caught.exception.detail)
             self.assertNotIn("pa55word", caught.exception.detail)
             if len(value) > len("http://"):
                 self.assertNotIn(value, caught.exception.detail)
@@ -517,7 +518,7 @@ class ProxyTests(unittest.TestCase):
             remotes.https_proxy("api.github.com", environ)
         said = stderr.getvalue()
         self.assertEqual(said.count("WARNING"), 1)
-        self.assertIn("http://***@proxy.corp:3128 (HTTPS_PROXY)", said)
+        self.assertIn("http://REDACTED@proxy.corp:3128 (HTTPS_PROXY)", said)
         self.assertIn("NO_PROXY=vault.corp", said)
         self.assertIn("verified against the provider", said)
         self.assertNotIn("pa55word", said)

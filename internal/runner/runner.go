@@ -106,8 +106,9 @@ type Result struct {
 	// server's certificate (rest.tls.skip-verify true): the customer's
 	// choice for its own catalog, allowed and warned.
 	Transport []sources.CatalogTransport `json:"transport,omitempty"`
-	// Proxy is the HTTPS proxy the run's HTTP clients went through, as
-	// host:port (never its credentials), or null for direct connections.
+	// Proxy is the proxy the run's HTTP clients went through, as
+	// scheme://host:port with any credentials REDACTED ("https:<a> http:<b>"
+	// when HTTPS_PROXY and HTTP_PROXY differ), or null for direct connections.
 	// Loopback, link-local and metadata addresses are direct either way.
 	// The proxy chose the address each proxied connection reached; TLS was
 	// still verified against the destination.

@@ -48,16 +48,16 @@ func runDetail(t *testing.T, e *egressEnv, extraEnv ...string) (map[string]json.
 }
 
 // A proxy in use is warned once, without its credentials, and recorded in
-// the run's detail as host:port. The vault here is on loopback, which is
+// the run's detail as scheme://host:port, credentials REDACTED. The vault here is on loopback, which is
 // reached directly whatever HTTPS_PROXY says (proxy.invalid cannot even
 // resolve, so a proxied request would fail the run).
 func TestARunRecordsAndWarnsTheProxyAndKeepsLoopbackDirect(t *testing.T) {
 	e := newEgressEnv(t)
 	detail, stderr := runDetail(t, e, "HTTPS_PROXY=http://ops:pa55word@proxy.invalid:3128", "NO_PROXY=vault.corp")
-	if got := string(detail["proxy"]); got != `"proxy.invalid:3128"` {
+	if got := string(detail["proxy"]); got != `"http://REDACTED@proxy.invalid:3128"` {
 		t.Errorf("detail proxy %s", got)
 	}
-	if strings.Count(stderr, "goes through a proxy") != 1 || !strings.Contains(stderr, "http://***@proxy.invalid:3128") {
+	if strings.Count(stderr, "goes through a proxy") != 1 || !strings.Contains(stderr, "http://REDACTED@proxy.invalid:3128") {
 		t.Errorf("warning:\n%s", stderr)
 	}
 	if strings.Contains(stderr, "pa55word") {
