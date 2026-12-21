@@ -294,11 +294,9 @@ jobs:
           KRB_EXTRA_STEP: ${{ github.workspace }}/tests/kerberos-cdp/etl.sh
         run: artio-ingest/tests/kerberos-cdp/run.sh
 
-  # Modelled on artio-ingest's vulnerability scan. Fails on a reachable
-  # vulnerability that has a fixed release: upgrade it (a standard-library
-  # fix means raising the go directive in go.mod, which this job builds
-  # with). One with no fixed release yet (Fixed in: N/A) is a warning, so it
-  # stays visible without failing every run until upstream ships a fix.
+  # Fails on any reachable vulnerability, fixed release or not: upgrade it
+  # (a standard-library fix means raising the go directive in go.mod, which
+  # this job builds with), or stop calling the vulnerable code.
   govulncheck:
     name: govulncheck
     runs-on: ubuntu-24.04
@@ -317,6 +315,5 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           out=$("$(go env GOPATH)/bin/govulncheck" ./... 2>&1) || true
           echo "$out"
-          if echo "$out" | grep -q '^govulncheck:'; then echo "::error::govulncheck could not run"; exit 1; fi
-          if echo "$out" | grep -qE 'Fixed in: [^N]'; then echo "::error::a reachable vulnerability has a fixed release; upgrade it"; exit 1; fi
-          if echo "$out" | grep -q '^Vulnerability #'; then echo "::warning::reachable vulnerabilities with no fixed release yet (listed above)"; fi
+          if echo "$out" | grep '^govulncheck:' >/dev/null; then echo "::error::govulncheck could not run"; exit 1; fi
+          if echo "$out" | grep '^Vulnerability #' >/dev/null; then echo "::error::reachable vulnerabilities (listed above)"; exit 1; fi
