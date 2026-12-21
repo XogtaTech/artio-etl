@@ -119,7 +119,7 @@ read from the file `NAME_FILE` names, as for sources.
 
 | Kind | Connection |
 |---|---|
-| database | `url` (or `urlRef`) with the dialect's own scheme, exactly as for a database source: `postgres://`, `sqlserver://`, `oracle://host:port/SERVICE`, `db2://host:port/DB`. `user` and `password` may be properties. Other dialects are refused for delivery |
+| database | `url` (or `urlRef`) with the dialect's own scheme, exactly as for a database source: `postgres://`, `sqlserver://`, `oracle://host:port/SERVICE`, `db2://host:port/DB`. `user` and `password` may be properties. TLS is the dialect's own URL setting, read strictly ([below](#database-transport)). Other dialects are refused for delivery |
 | file, local | `driver: "file"`, `basePath` an existing directory |
 | file, SFTP | `driver: "sftp"`, `url` (or `urlRef`) `sftp://user@host:port/base/dir`; `password` or `private_key` (PEM, with `private_key_passphrase` if it is encrypted); `known_hosts` required |
 | kafka | `driver: "kafka"`; `brokers` (comma separated); optional `sasl_mechanism` (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`) with `username` and `password`; `tls` (`true`/`false`, `1`/`0`, any case; absent is false), with `tls_ca` (PEM) for a private CA; `transaction_timeout` (default `10m`) and `delivery_timeout` (default `2m`) |
@@ -140,6 +140,38 @@ prints a warning on stderr. Artio enforces rules within its own boundary and
 leaves upstream and downstream policy to the system's owner, making the
 choice visible rather than forbidden
 ([ADR 0004](adr/0004-deliveries-enforce-within-artios-boundary.md)).
+
+### Database transport
+
+A database delivery's TLS is the dialect's own setting in the connection's
+URL, read strictly: a value not in the list below, a name in the wrong case,
+or the same setting given twice refuses the delivery as `DELIVERY_REFUSED`
+before anything is opened, naming the setting and never its value. A typo
+never weakens it, and the driver's other spellings (`encrypt=mandatory`,
+`SSL=enable`, `secure=1`) are refused rather than guessed at.
+
+| Dialect | Setting | `transport` recorded |
+|---|---|---|
+| postgres | `sslmode` (in the URL, or in `properties`; both must agree): `disable`; `allow`, `prefer`; `require`; `verify-ca`, `verify-full`. Unset is `prefer`, the driver's default, stated explicitly so `PGSSLMODE` cannot change it | `plaintext`; what the server agreed (`tls-unverified` or `plaintext`); `tls-unverified`; `tls-verified` |
+| sqlserver | `encrypt`: unset or `false` (only the login is encrypted), `disable`; `true`; `strict`. `TrustServerCertificate`: `true` or `false` | `plaintext`; `tls-verified`, or `tls-unverified` with `TrustServerCertificate=true`; `tls-verified` |
+| oracle | `SSL`: `true` or `false` (unset); `SSL VERIFY`: `true` (the default) or `false`, only with `SSL=true`. `ENCRYPTION=REQUIRED` (native network encryption, which does not authenticate the server) is recorded `tls-unverified`. A `connStr` is refused: it would replace the URL's address and protocol | `tls-verified`, `tls-unverified`, `plaintext` |
+| db2 | `Security=SSL`, or unset | `tls-verified` (against the connection's keystore or `SSLServerCertificate`), `plaintext` |
+
+`require` is recorded `tls-unverified` even with `sslrootcert`: only
+`verify-ca` and `verify-full` check the server's certificate in every
+client. The same strict reading applies to a database source's connection,
+and to mysql (`tls` or `ssl-mode`, the values mysql cdc accepts, which now
+reach the driver; any other mysql URL parameter is refused, since the driver
+would never see it) and clickhouse (`secure`, `skip_verify`: `true` or
+`false`, `skip_verify` only with `secure=true`).
+
+How the customer's database is secured is its owner's decision, as for
+Kafka: a delivery over `plaintext` or `tls-unverified` is made, not refused.
+Each database delivery reports `transport` and `transportSetting` (what it
+was read from, e.g. `sslmode=prefer (unset; the driver's default); the
+server declined TLS`), and a run that reveals columns and delivers them over
+anything but `tls-verified` prints a warning on stderr naming the table, the
+transport and the setting ([ADR 0004](adr/0004-deliveries-enforce-within-artios-boundary.md)).
 
 **SFTP host keys are always verified.** `known_hosts` holds the content of a
 known_hosts file with the server's key (hashed entries work). A server whose
@@ -189,8 +221,8 @@ revealed from vault-token)
 `validate` prints the policy of every destination that receives a revealed
 column. An `egress` that is neither `protected` nor `permitted`, on an entry
 or `--egress`, is `EGRESS_INVALID`. A target that receives no revealed column
-is not checked. A Kafka delivery's transport is separate: it is recorded and
-warned about, never refused (above).
+is not checked. A database or Kafka delivery's transport is separate: it is
+recorded and warned about, never refused (above).
 
 ## Staging, then commit
 
@@ -287,7 +319,10 @@ unknown flag exits 2.
 `status` is `committed`, `aborted`, `commit_unknown` or `dry-run`;
 `reconciled` is true when a commit's answer was lost and the status was
 settled from the destination. `carriesRevealed` says the run reveals columns;
-`transport` is a kafka delivery's `tls` or `plaintext`. In the run manifest a
+`transport` is a database delivery's `tls-verified`, `tls-unverified` or
+`plaintext` ([Database transport](#database-transport)), or a kafka
+delivery's `tls` (always verified) or `plaintext`; `transportSetting` is the
+setting it was read from. In the run manifest a
 delivery is a target whose `table` is `deliver:<connection>/<destination>`.
 
 `reveals` accounts, per revealed column, for what the run asked of the vault
@@ -336,6 +371,14 @@ artio-etl run --file chargebacks_out.pipeline.json \
   afterwards) or reconciled either way; a file rename whose answer was lost
   is reconciled as committed, one that did not happen as aborted with the
   staging name removed; kafka `tls` is a strict boolean.
+- `internal/deliver/transport_test.go` and
+  `internal/sources/transport_test.go`: every dialect's TLS setting
+  classified as `tls-verified`, `tls-unverified` or `plaintext`; malformed,
+  aliased, wrongly cased and repeated settings refused without the value in
+  the message; postgres no longer defaults to `sslmode=disable` and reads
+  `properties.sslmode`; mysql `tls` reaches the driver; a revealing run over
+  an unverified transport is warned about, a verified one is not; a
+  negotiated postgres transport is settled from the connection made.
 - `internal/runner/deliver_test.go`: a revealing run delivers clear values
   and accounts for every request; a vault refusal after the first batch was
   staged leaves no file and no partial; a failing second delivery leaves the
@@ -358,7 +401,8 @@ artio-etl run --file chargebacks_out.pipeline.json \
   (append invisible until the commit, a failed stream rolled back, replace in
   one transaction, a missing column refused; on Postgres, a commit the
   database took whose answer a proxy dropped is `commit_unknown` with the
-  rows present), `ARTIO_DELIVER_KAFKA_BROKERS`
+  rows present, and the transport recorded as the server agreed it, run
+  against a server without TLS and one with it), `ARTIO_DELIVER_KAFKA_BROKERS`
   (an aborted delivery invisible to a `read_committed` consumer and present
   to a `read_uncommitted` one; a producer left open fenced by the next run;
   revealed columns over plaintext delivered and recorded as `plaintext`),

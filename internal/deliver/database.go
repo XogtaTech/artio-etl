@@ -2,9 +2,11 @@ package deliver
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -50,15 +52,23 @@ type dbSink struct {
 	bulk *sql.Stmt // sqlserver's CopyIn
 
 	rows int64
+
+	// transport is how the rows travel, from the connection's TLS settings
+	// and, for a postgres sslmode that negotiates, from the connection made.
+	transport sources.Transport
 }
 
-func openDatabase(ctx context.Context, conn contract.Connection, d *contract.Deliver) (*dbSink, error) {
+func openDatabase(ctx context.Context, conn contract.Connection, d *contract.Deliver, run Run) (*dbSink, error) {
 	driver, target, err := sources.DSN(conn)
 	if err != nil {
 		// The DSN error names the scheme and never the URL.
 		return nil, refused("%s", strings.TrimPrefix(err.Error(), "CONNECTION_UNAVAILABLE: "))
 	}
-	s := &dbSink{table: d.Table, mode: d.Mode}
+	tr, err := sources.DSNTransport(conn)
+	if err != nil {
+		return nil, refused("%s", strings.TrimPrefix(err.Error(), "CONNECTION_UNAVAILABLE: "))
+	}
+	s := &dbSink{table: d.Table, mode: d.Mode, transport: tr}
 	switch driver {
 	case "pgx":
 		s.dialect = dialectPostgres
@@ -89,6 +99,7 @@ func openDatabase(ctx context.Context, conn contract.Connection, d *contract.Del
 		if s.pg, err = pgx.ConnectConfig(cctx, cfg); err != nil {
 			return nil, dbFailure("connecting", err)
 		}
+		s.transport = negotiated(s.transport, s.pg.PgConn().Conn())
 	} else {
 		if s.db, err = sql.Open(driver, target); err != nil {
 			return nil, dbFailure("connecting", err)
@@ -104,7 +115,27 @@ func openDatabase(ctx context.Context, conn contract.Connection, d *contract.Del
 		s.close()
 		return nil, err
 	}
+	// How the customer's database is reached is its owner's decision
+	// (ADR 0004): plaintext or an unverified certificate is not refused,
+	// it is warned about when the rows may be clear and recorded.
+	warnTransport(run, "database table "+d.Table, s.transport)
 	return s, nil
+}
+
+// negotiated settles a postgres sslmode that negotiates (allow, prefer)
+// from the connection made: TLS stays unverified, a server that declined
+// it leaves plaintext.
+func negotiated(t sources.Transport, c net.Conn) sources.Transport {
+	if !t.Negotiated {
+		return t
+	}
+	if _, ok := c.(*tls.Conn); ok {
+		t.Setting += "; the server accepted TLS"
+		return t
+	}
+	t.Mode = sources.TransportPlaintext
+	t.Setting += "; the server declined TLS"
+	return t
 }
 
 // probe reads the table's columns without reading a row. The table must

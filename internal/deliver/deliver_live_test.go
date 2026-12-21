@@ -688,3 +688,34 @@ func TestLiveDeliverKafkaRecordsAPlaintextTransport(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// The transport of a database delivery is in its result: with sslmode unset
+// (prefer), whatever the server agreed, and the setting it was read from.
+func TestLivePostgresDeliveryRecordsItsTransport(t *testing.T) {
+	raw := liveEnv(t, "ARTIO_DELIVER_PG_URL")
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Del("sslmode")
+	u.RawQuery = q.Encode()
+	l := openLiveDB(t, u.String(), "settlement.transport_probe", "CREATE SCHEMA IF NOT EXISTS settlement",
+		"CREATE TABLE settlement.transport_probe (txn_id bigint)")
+	tgt, conns := l.target("append")
+	st, err := Open(context.Background(), conns, 0, tgt, nil, Run{Pipeline: "p", RunID: "r", Revealed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := st.Result()
+	st.Abort()
+	switch {
+	case r.Transport == sources.TransportPlaintext && strings.Contains(r.TransportSetting, "declined"):
+	case r.Transport == sources.TransportUnverified && strings.Contains(r.TransportSetting, "accepted"):
+	default:
+		t.Fatalf("transport %q, setting %q", r.Transport, r.TransportSetting)
+	}
+	if !strings.HasPrefix(r.TransportSetting, "sslmode=prefer") {
+		t.Fatalf("setting %q", r.TransportSetting)
+	}
+}

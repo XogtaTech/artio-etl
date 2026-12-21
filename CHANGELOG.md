@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Database deliveries: the transport was invisible. Postgres defaulted to
+  `sslmode=disable`, sqlserver, oracle and clickhouse took any of their
+  drivers' aliases (`encrypt=mandatory`, `SSL=enable`, `secure=1`) without a
+  word, and a mysql `tls=` never reached the driver, so revealed values
+  could be delivered in plaintext or over an unverified certificate with
+  nothing in the run's evidence. Each dialect's TLS setting is now read
+  strictly (an unknown, malformed, wrongly cased or repeated value is
+  `DELIVERY_REFUSED` before anything is opened, naming the setting, never
+  its value); postgres unset is the driver's `prefer`, stated explicitly,
+  and `properties.sslmode` is honoured; mysql `tls`/`ssl-mode` reach the
+  driver and any other mysql URL parameter, which the driver never saw, is
+  refused. Each database delivery records `transport` (`tls-verified`,
+  `tls-unverified` or `plaintext`, for postgres `prefer` as the server
+  agreed it) and `transportSetting`, and a run that reveals columns and
+  delivers them over anything but verified TLS warns on stderr. The
+  customer's choice is not refused (ADR 0004). Kafka deliveries also record
+  `transportSetting`.
 - UI test dependency: jsdom 25 to 31.3, which takes parse5 from 7.3.0
   (GHSA-wp8c-jm64-5g84) to 8.1.1. Test-only; nothing shipped changes. jsdom
   31 needs Node 22.22.2 or later (CI's Node 22 line).
