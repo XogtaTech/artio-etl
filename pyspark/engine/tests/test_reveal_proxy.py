@@ -1,10 +1,13 @@
-"""HTTPS_PROXY and NO_PROXY reach the Artio reveal jar's HTTP client.
+"""HTTPS_PROXY, HTTP_PROXY and NO_PROXY reach the Artio reveal jar's HTTP client.
 
-The JDK client reads only its own proxy properties, so the jar maps the
-variables onto them (com.xogtatech.artio.reveal.ProxyEnv): read where the plan
-is made, carried in it without credentials, applied on each executor unless the
-JVM was given its own -Dhttps.proxyHost. Like test_reveal_floor, this needs only
-pyspark and the jar:
+The JDK client reads only its own proxy properties, and http.nonProxyHosts
+cannot say the estate's proxy rule, so the jar applies the rule itself
+(com.xogtatech.artio.reveal.ProxyEnv): read where the plan is made, carried in
+it without credentials, and given to each executor's client as a
+ProxySelector. The rule is artio-ingest's docs/PROXY.md; testdata/
+proxy-conformance.json is this repository's copy of its test vectors, and the
+jar passes every case for the jvm runtime. Like test_reveal_floor, this needs
+only pyspark and the jar:
 
     ARTIO_REVEAL_JAR=.../artio-reveal-spark_2.12.jar \\
         pytest --noconftest tests/test_reveal_proxy.py
@@ -12,7 +15,9 @@ pyspark and the jar:
 
 from __future__ import annotations
 
+import json
 import os
+import pathlib
 import socket
 import sys
 import threading
@@ -68,51 +73,50 @@ def clean_properties(session):
             system.setProperty(key, value)
 
 
-def _plan(session, proxy, no_proxy=None, kubernetes=None, current=None):
+SPEC = json.loads((pathlib.Path(__file__).resolve().parents[3] / "testdata" / "proxy-conformance.json")
+                  .read_text(encoding="utf-8"))
+RUNTIME = "jvm"
+
+
+def _jmap(session, values):
     jmap = session._jvm.java.util.HashMap()
-    for key, value in (current or {}).items():
+    for key, value in (values or {}).items():
         jmap.put(key, value)
-    return dict(session._jvm.com.xogtatech.artio.reveal.ProxyEnv.planJava(proxy, no_proxy, kubernetes, jmap))
+    return jmap
 
 
-def test_the_proxy_maps_onto_the_jvm_properties(session) -> None:
-    plan = _plan(session, "http://ops:pa55word@proxy.corp:3128", ".corp.example,vault.local:8200,10.0.0.0/8",
-                 kubernetes="10.96.0.1")
-    assert plan["https.proxyHost"] == "proxy.corp"
-    assert plan["https.proxyPort"] == "3128"
-    hosts = plan["http.nonProxyHosts"].split("|")
-    # NO_PROXY, in the JDK's pattern language.
-    for pattern in ("*.corp.example", "corp.example", "vault.local", "*.vault.local", "10.*"):
-        assert pattern in hosts
-    # Always direct: loopback, link-local, metadata and the in-cluster API.
-    for pattern in ("localhost", "127.*", "[::1]", "169.254.*", "metadata.google.internal",
-                    "[fd00:ec2::254]", "10.96.0.1"):
-        assert pattern in hosts
-    assert not any("pa55word" in value for value in plan.values())
-    assert _plan(session, None) == {}
-    assert _plan(session, "http://proxy.corp:3128", "*") == {}
+def test_the_jvm_reaches_proxies_over_the_schemes_the_spec_names(session) -> None:
+    proxy_env = session._jvm.com.xogtatech.artio.reveal.ProxyEnv
+    assert list(proxy_env.schemesJava()) == SPEC["runtimes"][RUNTIME]["proxy_schemes"]
 
 
-def test_an_explicit_property_wins_and_a_disagreement_is_warned(session) -> None:
-    plan = _plan(session, "http://proxy.corp:3128", current={"https.proxyHost": "other.corp"})
-    assert "https.proxyHost" not in plan
-    assert plan["https.proxyPort"] == "3128"
-    assert any("-Dhttps.proxyHost=other.corp is set explicitly and wins" in value
-               for key, value in plan.items() if key.startswith("warning."))
-    agreeing = _plan(session, "http://proxy.corp:3128", current={"https.proxyHost": "proxy.corp"})
-    assert "https.proxyHost" not in agreeing
-    assert not [key for key in agreeing if key.startswith("warning.")]
+@pytest.mark.parametrize("case", SPEC["cases"], ids=[c["name"] for c in SPEC["cases"]])
+def test_conformance(session, case) -> None:
+    proxy_env = session._jvm.com.xogtatech.artio.reveal.ProxyEnv
+    want = case.get("expect_by_runtime", {}).get(RUNTIME, case["expect"])
+    got = proxy_env.decideJava(_jmap(session, case["env"]), case["url"])
+    if got.startswith("refused "):
+        message = got[len("refused "):]
+        assert MARKER in message
+        if case.get("must_not_contain"):
+            assert case["must_not_contain"] not in message
+        assert want.startswith("refused "), "refused ({}); want {}".format(message, want)
+        assert want.split(" ", 1)[1] in message
+        return
+    assert got == want
+    if "record" in case:
+        assert proxy_env.recordJava(_jmap(session, case["env"])) == case["record"]
 
 
-@pytest.mark.parametrize("value", ["http://", "http://proxy.corp:99999", "http://proxy.corp:port",
-                                   "https://proxy.corp:443", "http://proxy.corp:3128/path",
-                                   "http://ops:pa55word@proxy.corp:0"])
-def test_a_malformed_proxy_is_refused_naming_the_variable(session, value) -> None:
-    with pytest.raises(Exception) as raised:
-        _plan(session, value)
-    text = str(raised.value)
-    assert MARKER + " HTTPS_PROXY is not a valid proxy URL" in text
-    assert "pa55word" not in text
+def test_a_jvm_property_that_disagrees_is_warned(session) -> None:
+    proxy_env = session._jvm.com.xogtatech.artio.reveal.ProxyEnv
+    warned = list(proxy_env.disagreementsJava("http://proxy.corp:3128", _jmap(session, {"https.proxyHost": "other.corp"})))
+    assert warned == ["-Dhttps.proxyHost=other.corp is set and is not used for vault requests: HTTPS_PROXY (proxy.corp) is"]
+    # The JDK's own default for https.proxyPort is 443; the rule's is the scheme's, 80.
+    assert list(proxy_env.disagreementsJava("http://proxy.corp", _jmap(session, {"https.proxyPort": "443"}))) == [
+        "-Dhttps.proxyPort=443 is set and is not used for vault requests: HTTPS_PROXY (80) is"]
+    assert list(proxy_env.disagreementsJava("http://proxy.corp:3128", _jmap(session, {
+        "https.proxyHost": "proxy.corp", "https.proxyPort": "3128"}))) == []
 
 
 class ConnectRecorder:
@@ -159,8 +163,10 @@ def test_the_vault_request_goes_through_the_connect_tunnel(session, clean_proper
         assert all(r.startswith("CONNECT vault.example.test:8200 HTTP/1.1") for r in proxy.requests)
         # The vault token travels inside the TLS tunnel, never to the proxy.
         assert not any("workload-token" in r or "Authorization: Bearer" in r for r in proxy.requests)
-        assert clean_properties.getProperty("https.proxyHost") == "127.0.0.1"
-        assert "vault.direct.test" in clean_properties.getProperty("http.nonProxyHosts").split("|")
+        # Applied to the reveal client only: the JVM's own proxy properties,
+        # which every other client in this JVM reads, are left alone.
+        for key in PROPERTIES:
+            assert clean_properties.getProperty(key) is None
     finally:
         session.conf.unset("spark.artio.reveal.httpsProxy")
         session.conf.unset("spark.artio.reveal.noProxy")

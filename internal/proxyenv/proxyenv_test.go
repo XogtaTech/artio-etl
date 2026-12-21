@@ -198,7 +198,7 @@ func TestWarningAndRecordNeverCarryTheCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := s.Warning()
-	for _, want := range []string{"http://***@proxy.corp:3128", "HTTPS_PROXY", "NO_PROXY=vault.corp", "chooses the address", "verified against the destination"} {
+	for _, want := range []string{"http://REDACTED@proxy.corp:3128", "HTTPS_PROXY", "NO_PROXY=vault.corp", "chooses the address", "verified against the destination"} {
 		if !strings.Contains(w, want) {
 			t.Errorf("warning lacks %q: %s", want, w)
 		}
@@ -206,7 +206,7 @@ func TestWarningAndRecordNeverCarryTheCredentials(t *testing.T) {
 	if strings.Contains(w, "pa55word") || strings.Contains(w, "ops") {
 		t.Errorf("warning carries the credentials: %s", w)
 	}
-	if r := s.Record(); r == nil || *r != "proxy.corp:3128" {
+	if r := s.Record(); r == nil || *r != "http://REDACTED@proxy.corp:3128" {
 		t.Errorf("record %v", r)
 	}
 
@@ -217,7 +217,7 @@ func TestWarningAndRecordNeverCarryTheCredentials(t *testing.T) {
 	if none.Configured() || none.Warning() != "" || none.Record() != nil {
 		t.Errorf("no proxy configured, yet %v %q %v", none.Configured(), none.Warning(), none.Record())
 	}
-	if r := mustSettings(t, "proxy.corp").Record(); r == nil || *r != "proxy.corp:80" {
+	if r := mustSettings(t, "proxy.corp").Record(); r == nil || *r != "http://proxy.corp:80" {
 		t.Errorf("default port record %v", r)
 	}
 }

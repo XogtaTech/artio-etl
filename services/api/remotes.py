@@ -15,9 +15,13 @@ import tempfile
 import threading
 import sys
 import time
-import urllib.request
 import uuid
 from urllib.parse import quote, unquote, urlencode, urlsplit
+
+if __package__:
+    from . import egressproxy
+else:
+    import egressproxy
 
 OPERATIONS = threading.RLock()
 JSON_LIMIT = 64 * 1024
@@ -222,7 +226,9 @@ def resolve_token(config):
 
 
 class Proxy:
-    """HTTPS_PROXY for the provider APIs, read from the environment as urllib reads it.
+    """HTTPS_PROXY for the provider APIs, read by egressproxy: the estate's one
+    proxy rule (artio-ingest's docs/PROXY.md), which this repository's copy of
+    its test vectors holds egressproxy to.
 
     An https request goes through the proxy's CONNECT tunnel: TLS is end to end
     with the provider and verified against the provider's name, never the
@@ -244,51 +250,27 @@ _PROXY_LOCK = threading.Lock()
 
 
 def https_proxy(host, environ=None):
-    """The proxy for an https request to host, or None for a direct connection."""
+    """The proxy for an https request to host, or None for a direct connection.
+
+    Every proxy variable is checked, whichever one this request would use: a
+    malformed or unsupported HTTP_PROXY or NO_PROXY is refused too (422)."""
     environ = os.environ if environ is None else environ
-    name, raw = "HTTPS_PROXY", environ.get("HTTPS_PROXY", "")
-    if not raw:
-        name, raw = "https_proxy", environ.get("https_proxy", "")
-    raw = raw.strip()
-    if not raw:
-        return None
-    proxy = parse_proxy(name, raw)
-    no_proxy = environ.get("NO_PROXY") or environ.get("no_proxy") or ""
-    if no_proxy and urllib.request.proxy_bypass_environment(host, {"no": no_proxy}):
-        return None
-    warn_proxy(proxy, no_proxy)
-    return proxy
-
-
-def parse_proxy(name, raw):
-    def refuse(why):
-        # The value is never repeated: it may hold the proxy's password.
-        return RemoteError(422, "%s is not a valid proxy URL (http://host:port): %s." % (name, why))
-    if "://" not in raw:
-        raw = "http://" + raw
     try:
-        parts = urlsplit(raw)
-        port = parts.port
-    except ValueError:
-        raise refuse("it does not parse, or its port is not 1-65535") from None
-    if parts.scheme != "http":
-        raise refuse("this client reaches a proxy over http:// CONNECT only")
-    if not parts.hostname:
-        raise refuse("it names no host")
-    if parts.netloc.endswith(":") or (port is not None and not 1 <= port <= 65535):
-        raise refuse("the port is not 1-65535")
-    if parts.path not in ("", "/") or parts.query or parts.fragment:
-        raise refuse("a proxy URL has no path, query or fragment")
+        cfg = egressproxy.load(environ)
+    except egressproxy.ProxyConfigError as e:
+        raise RemoteError(422, str(e)) from None
+    raw = cfg.proxy_for("https://%s/" % host)
+    if raw is None:
+        return None
+    name = "HTTPS_PROXY" if (environ.get("HTTPS_PROXY") or "").strip() else "https_proxy"
+    parts = urlsplit(raw)
     authorization = None
-    credentials = ""
     if parts.username is not None:
         user_pass = unquote(parts.username) + ":" + unquote(parts.password or "")
         authorization = "Basic " + base64.b64encode(user_pass.encode()).decode()
-        credentials = "***@"
-    port = port or 80
-    host = parts.hostname
-    shown = "[%s]" % host if ":" in host else host
-    return Proxy(name, host, port, authorization, "http://%s%s:%d" % (credentials, shown, port))
+    proxy = Proxy(name, parts.hostname, parts.port or 80, authorization, egressproxy._redact(raw))
+    warn_proxy(proxy, cfg.no_proxy_raw)
+    return proxy
 
 
 def warn_proxy(proxy, no_proxy):

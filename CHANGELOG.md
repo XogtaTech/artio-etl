@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+- Proxies: one rule, tested. The engine's three copies of the outbound
+  proxy rule (Go `internal/proxyenv`, the local API's Git publishing in
+  `services/api`, the reveal jar's `ProxyEnv`) had drifted from each other
+  and from the rest of the estate. Each now passes every case of
+  artio-ingest's `docs/proxy-conformance.json` (the rule is its
+  `docs/PROXY.md`), read from this repository's copy,
+  `testdata/proxy-conformance.json`, which `ci/check.sh` compares with
+  artio-ingest's `main` (`ARTIO_INGEST_PROXY_VECTORS_REF` names another ref;
+  an unreachable upstream fails the check). What changed:
+  - All three now: both spellings of a variable set to different values is
+    refused, naming it (an empty upper-case one falls back to the lower case);
+    a malformed `NO_PROXY` entry is refused naming the variable and the
+    entry's position, even with no proxy set (it was skipped, or read
+    loosely); `.name` and `*.name` match subdomains only and a name never
+    matches an IP-literal destination; `name:port` and `IP:port` entries
+    match only that port; always direct now also covers `kubernetes.default`,
+    `kubernetes.default.svc` and the names under it, a
+    `KUBERNETES_SERVICE_HOST` address in any spelling and IPv4-mapped
+    loopback and link-local addresses.
+  - Go: the run's `proxy` record is `scheme://host:port` with credentials as
+    `REDACTED`, and covers `HTTP_PROXY` too (`https:<a> http:<b>` when the
+    two differ); it was the HTTPS proxy's `host:port`. The warning shows
+    credentials as `REDACTED`. `0.0.0.0` is no longer always direct.
+  - Local API (`services/api/egressproxy.py`, a copy of artio-ingest-api's):
+    `HTTP_PROXY` is read and checked, and a scheme other than `http` in either
+    variable is refused (422); `NO_PROXY` ports and CIDR ranges are honoured
+    (urllib's reading dropped the port, so `host:8443` exempted every port).
+  - Reveal jar: the rule is applied by the client's own `ProxySelector`
+    instead of the JVM's `https.proxyHost`/`http.nonProxyHosts`, which cannot
+    express it (`.example.com` matched `example.com` itself, ports were
+    dropped, CIDR ranges off an octet boundary were proxied), and the JVM's
+    system properties are no longer changed. `HTTP_PROXY` is read and an
+    `https://` or `socks5://` proxy in it is refused. A `-Dhttps.proxyHost`
+    is used only when the variables name no proxy; one that disagrees is
+    warned.
 - The README says what `ci/check.sh` needs from the network: the Go module
   proxy (or a warm cache with `GOPROXY=off`) and raw.githubusercontent.com
   for the config-keys comparison.

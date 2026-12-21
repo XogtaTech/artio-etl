@@ -42,7 +42,8 @@ case class RevealConf(
     clientKey: String,
     allowLoopbackHttp: Boolean,
     httpsProxy: String = null,
-    noProxy: String = null) {
+    noProxy: String = null,
+    httpProxy: String = null) {
 
   def endpoint(protection: String): String = protection match {
     case Protection.VaultToken => RevealConf.check(custodyUri, "ARTIO_VAULT_URI", allowLoopbackHttp)
@@ -67,6 +68,14 @@ object RevealConf {
         if (n <= 0) throw new RevealException(s"$env/$Prefix$key must be a positive integer", 0, "config")
         n
       }.getOrElse(default)
+    def keyed(key: String): Option[String] = get(Prefix + key).filter(_.trim.nonEmpty)
+    val proxyRule = ProxyEnv.load {
+      case "HTTPS_PROXY" => keyed("httpsProxy").orElse(env("HTTPS_PROXY"))
+      case "https_proxy" => if (keyed("httpsProxy").isDefined) None else env("https_proxy")
+      case "NO_PROXY"    => keyed("noProxy").orElse(env("NO_PROXY"))
+      case "no_proxy"    => if (keyed("noProxy").isDefined) None else env("no_proxy")
+      case other         => env(other)
+    }
     RevealConf(
       custodyUri = pick("custodyUri", "ARTIO_VAULT_URI"),
       keyringUri = pick("keyringUri", "ARTIO_KEYRING_URI"),
@@ -83,14 +92,13 @@ object RevealConf {
         case Some(v) => throw new RevealException(
           s"ARTIO_ALLOW_LOOPBACK_HTTP/${Prefix}allowLoopbackHttp is '$v'; it is 1 or unset", 0, "config")
       },
-      // Read here, on the driver, and carried in the plan without credentials,
-      // so every executor maps the same proxy onto its JVM (ProxyEnv).
-      httpsProxy = ProxyEnv.fromLookup {
-        case "HTTPS_PROXY" => get(Prefix + "httpsProxy").filter(_.nonEmpty).orElse(env("HTTPS_PROXY"))
-        case other         => env(other)
-      }.map(_.url).orNull,
-      noProxy = get(Prefix + "noProxy").filter(_.nonEmpty).orElse(env("NO_PROXY"))
-        .orElse(env("no_proxy")).orNull)
+      // Read here, on the driver, checked against the proxy rule and carried
+      // in the plan without credentials, so every executor decides the same
+      // way (ProxyEnv). A spark.artio.reveal.httpsProxy or .noProxy key takes
+      // the place of both spellings of its variable.
+      httpsProxy = proxyRule.https.map(_.url).orNull,
+      httpProxy = proxyRule.http.map(_.url).orNull,
+      noProxy = Option(proxyRule.noProxyRaw).filter(_.nonEmpty).orNull)
   }
 
   private val warned = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
@@ -155,14 +163,14 @@ case class RevealRequest(protection: String, purpose: String, column: String, da
 class RevealClient(conf: RevealConf) {
   import RevealClient._
 
-  // Before the client is built: the JDK client takes its proxy from these
-  // JVM properties (ProxySelector.getDefault), never from the environment.
-  ProxyEnv.install(conf.httpsProxy, conf.noProxy)
-
   private val http: HttpClient = {
     val b = HttpClient.newBuilder()
       .followRedirects(HttpClient.Redirect.NEVER)
       .connectTimeout(Duration.ofSeconds(math.min(conf.timeoutSeconds, 30).toLong))
+    // The proxy rule's selector when the variables name a proxy; otherwise
+    // the JVM's own (its -Dhttps.proxyHost, if any). Never the JVM's system
+    // properties, which no other client here should inherit.
+    ProxyEnv.selectorFor(conf).foreach(b.proxy)
     sslContext(conf).foreach(b.sslContext)
     b.build()
   }

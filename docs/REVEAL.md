@@ -119,20 +119,27 @@ token file, refuses the run before any source opens. TLS uses the estate's
 floor (`ARTIO_TLS_MIN`, TLS 1.3 by default). Redirects are not followed.
 
 **Proxies.** `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` (or their lower-case
-forms) are honoured, as Go reads them, by every HTTP client of the engine: the
+forms) are honoured by the estate's one proxy rule (artio-ingest's
+[`docs/PROXY.md`](https://github.com/XogtaTech/artio-ingest/blob/main/docs/PROXY.md);
+`testdata/proxy-conformance.json` is this repository's copy of its test
+vectors, which `ci/check.sh` keeps equal to artio-ingest's and the Go engine,
+the local API and the reveal jar each pass) by every HTTP client of the engine: the
 vaults, catalogs, the Pushgateway and the warehouses' HTTP drivers. An https
 destination is reached through the proxy's `CONNECT` tunnel; TLS is end to end
 and verified against the destination's name, never the proxy's. Always reached
 directly, whatever the variables say: loopback, link-local and metadata
 addresses (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`, `fd00:ec2::23`,
 `metadata.google.internal`) and the in-cluster Kubernetes API
-(`KUBERNETES_SERVICE_HOST`). A malformed proxy value is refused before
-anything runs (`INVALID_PROXY`, naming the variable, never repeating the
-value). A proxy in use is warned once on stderr (credentials shown as `***`)
-and recorded in the run's result and detail file as `proxy`: the HTTPS proxy as
-`host:port`, or `null` for direct connections. On Spark the reveal jar maps the
-same variables onto the JVM's `https.proxyHost`, `https.proxyPort` and
-`http.nonProxyHosts` (see [pyspark/README.md](../pyspark/README.md#authorised-reads-reveal)).
+(`KUBERNETES_SERVICE_HOST`, `kubernetes.default`, `kubernetes.default.svc` and
+the names under it). A malformed proxy value or `NO_PROXY` entry, or both
+spellings of a variable set to different values, is refused before anything
+runs (`INVALID_PROXY`, naming the variable, never repeating the value). A proxy
+in use is warned once on stderr (credentials shown as `REDACTED`) and recorded
+in the run's result and detail file as `proxy`: `scheme://host:port` with any
+credentials as `REDACTED` (both, as `https:<a> http:<b>`, when `HTTPS_PROXY` and
+`HTTP_PROXY` differ), or `null` for direct connections. On Spark the reveal jar
+applies the same rule to its own client (see
+[pyspark/README.md](../pyspark/README.md#authorised-reads-reveal)).
 
 The token is the identity the vault grants against, a short-lived signed
 token issued to the run (Artio Orchestra's per-run token, or the platform's
