@@ -17,15 +17,16 @@
 
 name: ci
 
-# A change to Markdown alone runs nothing: no check here reads Markdown except
-# the files listed back in after "!**.md". A branch is checked by its pull
-# request, so a push runs CI only on main.
+# A change to Markdown alone (except docs/SUPPORTED.md, which a check reads)
+# runs no check: the changes job finds that and the other jobs skip. ci-
+# required needs every job and is the one status check branch protection
+# requires: it passes only when each job succeeded, or was skipped because the
+# change was Markdown alone. A branch is checked by its pull request, so a
+# push runs CI only on main.
 on:
   push:
     branches: [main]
-    paths: ["**", "!**.md", "docs/SUPPORTED.md"]
   pull_request:
-    paths: ["**", "!**.md", "docs/SUPPORTED.md"]
 
 permissions:
   contents: read
@@ -35,7 +36,63 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which files changed: code=false only when every changed file is one the
+  # old workflow-level paths filter left out (Markdown). Anything else,
+  # including a push with no usable base, gives code=true.
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Classify the changed files
+        id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          range=""
+          case "$EVENT" in
+            pull_request) range="$PR_BASE...$PR_HEAD" ;;
+            push)
+              if [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != 0000000000000000000000000000000000000000 ]; then
+                range="$PUSH_BEFORE..$PUSH_AFTER"
+              fi
+              ;;
+          esac
+          code=true
+          list="$RUNNER_TEMP/changed"
+          if [ -n "$range" ] && git diff --name-only --no-renames -z "$range" > "$list" && [ -s "$list" ]; then
+            code=false
+            while IFS= read -r -d '' f; do
+              printf '%s\n' "$f"
+              case "$f" in
+                docs/SUPPORTED.md) code=true ;;
+                *.md) ;;
+                *) code=true ;;
+              esac
+            done < "$list"
+          else
+            echo "no usable diff for $EVENT; running every job"
+          fi
+          echo "code=$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: ci/check.sh
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -96,6 +153,8 @@ jobs:
   # Python 3.11 and Java 17, so the merge, SCD2 and CDC cases commit to real
   # Iceberg tables; and 7.3.5's Spark 3.5.8 + Iceberg 1.10.1.
   pyspark-floor:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: pyspark ${{ matrix.pyspark }} + iceberg ${{ matrix.iceberg }} / python 3.11 / java 17
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -153,6 +212,8 @@ jobs:
   # both: first the function tests against a fake vault, then end to end
   # against real Artio Custody and Artio Keyring built from their main branches.
   reveal-floor:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: reveal on Spark 3.5.4 and 3.5.8 / Python 3.11 / Java 17
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -225,6 +286,8 @@ jobs:
   # publishes no Hive runtime after 1.6, so Hive reads only in the 7.3.1 SP3
   # cell, where it is the same Hive 3.1 as 7.3.5's.
   cdp-compat:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: ${{ matrix.cdp }} readers (spark ${{ matrix.spark }}, iceberg ${{ matrix.iceberg }}, impala ${{ matrix.impala }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -268,6 +331,8 @@ jobs:
   # one back, Spark 3.5.4 + Iceberg 1.5.2 read every value, and a wrong
   # keytab refused. The script removes what it starts.
   kerberos-cdp:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: kerberos (hadoop ${{ matrix.hadoop }}, privacy)
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -306,6 +371,8 @@ jobs:
   # (a standard-library fix means raising the go directive in go.mod, which
   # this job builds with), or stop calling the vulnerable code.
   govulncheck:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: govulncheck
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -325,3 +392,26 @@ jobs:
           echo "$out"
           if echo "$out" | grep '^govulncheck:' >/dev/null; then echo "::error::govulncheck could not run"; exit 1; fi
           if echo "$out" | grep '^Vulnerability #' >/dev/null; then echo "::error::reachable vulnerabilities (listed above)"; exit 1; fi
+
+  # The one check branch protection requires. It fails unless changes
+  # succeeded and every other job succeeded, or was skipped because the
+  # change was Markdown alone (code=false). Cancelled or failed always fails.
+  ci-required:
+    name: ci-required
+    needs: [changes, check, pyspark-floor, reveal-floor, cdp-compat, kerberos-cdp, govulncheck]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed, or skipped for a Markdown-only change
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          printf '%s\n' "$NEEDS" | jq -e '
+            (.changes.outputs.code // "") as $code
+            | (.changes.result == "success")
+              and ($code == "true" or $code == "false")
+              and ([to_entries[] | select(.key != "changes") | .value.result
+                    | . == "success" or (. == "skipped" and $code == "false")] | all)'
