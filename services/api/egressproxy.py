@@ -31,7 +31,9 @@ artio-ingest-api's egressproxy.py. In short:
   metadata lives) with the metadata names metadata.google.internal,
   fd00:ec2::254 and fd00:ec2::23, and the in-cluster Kubernetes API
   (KUBERNETES_SERVICE_HOST, kubernetes.default, kubernetes.default.svc and
-  the names under it).
+  the names under it). An address counts however it is written: inet_aton's
+  forms (2852039166, 0xa9fea9fe, 0251.0376.0251.0376, 169.254.43518) and the
+  NAT64 prefix 64:ff9b::/96.
 
 A variable that is not usable is refused, naming the variable and never
 echoing the value (it may hold a password). A proxy in use is announced on
@@ -116,6 +118,13 @@ class ProxyConfig:
             k = _ip(self.k8s_host)
             if k is not None and ip is not None and k == ip:
                 return True
+        if ip is None:
+            # 2852039166, 0xa9fea9fe, 0251.0376.0251.0376, 169.254.43518: not
+            # an address to the URL parser, but one to a resolver that reads
+            # the host as inet_aton does.
+            ip = _inet_aton(host)
+        if ip is not None and ip.version == 6 and ip in _NAT64:
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
         return ip is not None and (ip.is_loopback or ip.is_link_local or ip in _METADATA_IPS)
 
     def bypassed(self, host: str, port: str) -> bool:
@@ -155,6 +164,25 @@ def _ip(host: str):
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         return ip.ipv4_mapped
     return ip
+
+
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_ATON_PART = re.compile(r"0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*")
+
+
+def _inet_aton(host: str):
+    """host as inet_aton reads it: one to four parts, each decimal, 0x hex or
+    0-led octal, the last filling the remaining bytes; None for a name."""
+    parts = host.split(".")
+    if not 1 <= len(parts) <= 4 or not all(_ATON_PART.fullmatch(p) for p in parts):
+        return None
+    vals = [int(p, 16) if p[:2] in ("0x", "0X") else int(p, 8) if p.startswith("0") else int(p) for p in parts]
+    if any(v > 0xFF for v in vals[:-1]) or vals[-1] >= 1 << (8 * (5 - len(vals))):
+        return None
+    n = 0
+    for i, v in enumerate(vals[:-1]):
+        n |= v << (8 * (3 - i))
+    return ipaddress.IPv4Address(n | vals[-1])
 
 
 def canonical(proxy: str) -> str:
