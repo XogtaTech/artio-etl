@@ -129,6 +129,14 @@ jobs:
       - name: Reveal jar
         run: sh jvm/reveal/build.sh "$(pyspark/.venv/bin/python -c 'import os, pyspark; print(os.path.join(os.path.dirname(pyspark.__file__), "jars"))')"
 
+      # Spark resolves the Iceberg runtime from Maven Central through Ivy at
+      # session start. Without a cache every run fetches it again, and a failed
+      # fetch from the shared runners fails the whole job before any test runs.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.ivy2
+          key: ivy2-${{ runner.os }}-spark${{ matrix.pyspark }}-iceberg${{ matrix.iceberg }}
+
       - name: Engine tests
         working-directory: pyspark
         env:
