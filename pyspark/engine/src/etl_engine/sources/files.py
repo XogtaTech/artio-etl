@@ -109,7 +109,7 @@ def resolve_location(
     literal part of the declared path would step outside it.
     """
     rendered = render_path(source.path, dict(parameters or {}), path + pointer("path"))
-    location = _join(connection.url, rendered)
+    location = _join(connection.location, rendered)
     if any(segment == ".." for segment in re.split(r"[\\/]", location)):
         raise SemanticValidationError([
             ValidationError(

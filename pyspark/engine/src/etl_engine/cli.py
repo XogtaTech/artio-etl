@@ -132,8 +132,36 @@ def _read_catalogs(arguments, err: TextIO):
     try:
         return catalogs.entries(document)
     except SemanticValidationError as invalid:
-        _report(invalid.errors, arguments.as_json, err, "catalogs")
+        _report(_in_file(invalid.errors, path), arguments.as_json, err, "catalogs")
         return _NO_CATALOGS
+
+
+def _in_file(errors: Sequence[ValidationError], path: str) -> List[ValidationError]:
+    """The errors, each naming the file it was found in."""
+    return [
+        ValidationError(error.code, error.path, "{}: {}".format(path, error.message),
+                        dict(error.details, file=path))
+        for error in errors
+    ]
+
+
+_NO_CONNECTIONS = object()
+
+
+def _read_connections(arguments, err: TextIO):
+    """The connections file's entries, read strictly
+    (etl_engine.sources.connections), {} when none is given, or
+    _NO_CONNECTIONS when the file is refused, naming the file and the key."""
+    from etl_engine.sources import parse_connections
+
+    path = getattr(arguments, "connections_file", None)
+    if not path:
+        return {}
+    try:
+        return parse_connections(_read_json(Path(path), err), source=str(path))
+    except SemanticValidationError as invalid:
+        _report(invalid.errors, arguments.as_json, err, "connections")
+        return _NO_CONNECTIONS
 
 
 def _check_egress(arguments, pipeline, catalog_entries, err: TextIO):
@@ -422,12 +450,10 @@ def command_lineage(arguments, out: TextIO, err: TextIO) -> int:
     pipeline, _ = result
 
     from etl_engine.lineage import LineageContext, job_event
-    from etl_engine.sources import parse_connections
 
-    connections = (
-        parse_connections(_read_json(Path(arguments.connections_file), err))
-        if arguments.connections_file else {}
-    )
+    connections = _read_connections(arguments, err)
+    if connections is _NO_CONNECTIONS:
+        return EXIT_INVALID
     context = LineageContext(
         namespace=arguments.namespace,
         repository=arguments.repository,
@@ -510,7 +536,7 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     """
     from etl_engine.interpreter.execute import execute_plan
     from etl_engine.manifest import FileManifestSink, RunContext, RunRecorder
-    from etl_engine.sources import build_source_registry, parse_connections
+    from etl_engine.sources import build_source_registry
     from etl_engine.sources.connections import MappingConnectionResolver
     from etl_engine.session import build_session, load_catalogs
     from etl_engine.targets import build_target_writer
@@ -553,6 +579,9 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     catalog_entries = _read_catalogs(arguments, err)
     if catalog_entries is _NO_CATALOGS:
         return EXIT_INVALID
+    resolved_connections = _read_connections(arguments, err)
+    if resolved_connections is _NO_CONNECTIONS:
+        return EXIT_INVALID
     if _check_egress(arguments, pipeline, catalog_entries, err) is None:
         return EXIT_INVALID
     # A catalog whose server is not verified is its owner's choice: warned
@@ -563,10 +592,6 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     for entry in catalog_tls:
         print("warning: {}".format(entry["note"]), file=err)
 
-    resolved_connections = (
-        parse_connections(_read_json(Path(arguments.connections_file), err))
-        if arguments.connections_file else {}
-    )
     connections = MappingConnectionResolver(resolved_connections)
     sink = FileManifestSink(Path(arguments.manifest_dir)) if arguments.manifest_dir else None
     recorder = RunRecorder(

@@ -4,6 +4,28 @@
 
 ### Security
 
+- PySpark engine: its connections file was read loosely, so a misspelled
+  key such as `egres`, or a kafka `tsl`, was dropped and the entry read as
+  if it said nothing. It is now read with the same closed lists as the Go
+  engine and Artio Run (`testdata/config/config-keys.json`, which a test
+  compares the engine's tables with): one top-level key, `connections`; the
+  entry keys; `egress` `protected` or `permitted`; the kafka, file and sftp
+  property lists; string values only. Anything else is refused before a
+  session is built, in `run` and `lineage`, with `MALFORMED_CONNECTIONS`,
+  naming the file, the entry and the key. The engine does not resolve
+  secret references, so `urlRef` and `propertiesRef` are refused there
+  rather than ignored; `basePath` is a file source's base, as on the Go
+  engine. A bare mapping of entries without `connections` is no longer
+  accepted. A refused catalogs file is named in the message too.
+- Egress: a network share was taken for a local directory, so a file
+  delivery to `\\server\share` (on Windows) or `//server/share` (on any OS)
+  was permitted to receive revealed values by default. A base that starts
+  with two slashes or backslashes, either way round (`\\server\share`,
+  `//server/share`, `\\?\UNC\...`, `\\.\UNC\...`, and a
+  `file:////server/share` url), is never a local directory, on any OS, and is
+  protected unless its entry says `"egress": "permitted"`. The PySpark
+  engine and the Scala reveal jar have no local-directory default: every
+  PySpark target is a lake table held to its catalog's entry.
 - MySQL cdc: an unknown `tls` (`ssl-mode`) value was taken for skip-verify
   on the replication connection, under a suppression whose reason said the
   operator had asked for it. The accepted values are now listed (no TLS:

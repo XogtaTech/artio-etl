@@ -91,6 +91,10 @@ class ErrorCode(StrEnum):
     # (etl_engine.egress). The Go engine uses the same two codes.
     EGRESS_REFUSED = "EGRESS_REFUSED"
     EGRESS_INVALID = "EGRESS_INVALID"
+    # The connections file holds a key outside its closed lists, a value of
+    # the wrong type, or a secret reference this engine does not resolve
+    # (etl_engine.sources.connections). The Go engine uses the same code.
+    MALFORMED_CONNECTIONS = "MALFORMED_CONNECTIONS"
     WINDOW_INVALID = "WINDOW_INVALID"
     WITHIN_GROUP_UNSUPPORTED = "WITHIN_GROUP_UNSUPPORTED"
     DISTINCT_UNSUPPORTED = "DISTINCT_UNSUPPORTED"

@@ -164,7 +164,7 @@ the block reveals, or any column computed from one: see
 | a connection whose entry says `"egress": "permitted"` | permitted |
 | a `file` connection whose base (`basePath`, or a literal `file://` url) is an absolute path on the run host | permitted, unless its entry says `protected` |
 | a database, Kafka or SFTP connection whose entry says nothing | protected |
-| a `file` connection on an object store or any url scheme (`s3://`, `s3a://`, `gs://`, `abfs://`, `abfss://`, `wasb://`, `wasbs://`, `oss://`, `http(s)://`, anything with `://`), or a relative path | protected |
+| a `file` connection on an object store or any url scheme (`s3://`, `s3a://`, `gs://`, `abfs://`, `abfss://`, `wasb://`, `wasbs://`, `oss://`, `http(s)://`, anything with `://`), a network share (`\\server\share`, `//server/share`, `\\?\UNC\...`, any path that starts with two slashes or backslashes, on any OS), or a relative path | protected |
 | a connection the connections file does not hold (or no `--connections-file`) | protected |
 | any of the above, when the run's `--egress` (or `$ARTIO_EGRESS`) is `protected` | protected |
 

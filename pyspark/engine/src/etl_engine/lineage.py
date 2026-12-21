@@ -136,6 +136,7 @@ def dataset_for_source(
         return DatasetRef(namespace, "{}.{}".format(database, object_name) if database else object_name)
 
     if isinstance(source, FileSource):
+        url = (getattr(connection, "base_path", "") or url) if connection is not None else None
         if not url:
             return DatasetRef("connection://{}".format(source.connection), source.path.strip("/"))
         namespace, base = _split_uri(url)
