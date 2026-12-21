@@ -374,6 +374,41 @@ read as the scalar types the document declares; an array, map or row
 declared `string` lands as JSON text, and declared as an array or map it is
 refused. ClickHouse and Trino reads run live nightly ([What CI runs](#what-ci-runs)).
 
+**Read strictly.** The connections file and the catalogs file are Artio's own
+configuration, shared with Artio Run, and any key outside their schema is
+refused before anything runs, naming the entry and the key
+(`connections entry "events": unknown key "egres"`). The schema is
+artio-ingest's
+[docs/CONFIG-FILES.md](https://github.com/xogtatech/artio-ingest/blob/main/docs/CONFIG-FILES.md);
+this repository keeps its data, `testdata/config/config-keys.json`, which the
+tests and `ci/check.sh` compare with artio-ingest's copy.
+
+- A connections file has one top-level key, `connections`. An entry takes
+  `url`, `urlRef`, `driver`, `properties`, `propertiesRef`, `basePath` and
+  `egress` (`protected` or `permitted`; absent or empty is not stated).
+- For the drivers Artio implements itself, the properties (in `properties`
+  and `propertiesRef`) are a closed list; the driver is matched trimmed and
+  lower-cased. `kafka`: `brokers`, `tls`, `tls_ca`, `sasl_mechanism`,
+  `username`, `password`, `transaction_timeout`, `delivery_timeout`. `file`:
+  `file_mode`. `sftp`: `user`, `password`, `private_key`,
+  `private_key_passphrase`, `known_hosts`, `file_mode`. Any other driver, or
+  none, takes its own client settings as given.
+- A kafka cdc source reads the SASL user from `username`, as a kafka delivery
+  does, so one `driver: "kafka"` entry serves both; `user` is read only from
+  an entry that states no driver.
+- A catalogs file maps a catalog's name to its entry: `kind`, `warehouse`,
+  `access` (`read`, the default, or `readwrite`), `properties`,
+  `propertiesRef`, `egress`, and `landing` and `also`, which belong to Artio
+  Run and are accepted and ignored here. Properties pass through to the
+  catalog, except `rest.tls.skip-verify` (below), which is accepted only in
+  `properties`: it is a setting, not a secret, and the run must see it to
+  record it.
+- A file that cannot be read or parsed, or that is not an object, is an
+  error; it is never taken for an empty file.
+
+The PySpark engine's catalogs file is a different, Spark-options format,
+read by that engine.
+
 ## Catalogs
 
 Iceberg tables are reached through a catalogs file, passed with
@@ -395,6 +430,12 @@ both from one map:
   "local":  {"kind": "hadoop", "warehouse": "/var/lake"}
 }
 ```
+
+A REST catalog's `rest.tls.skip-verify` is `true` or `false` (any case);
+anything else is refused (`UNSUPPORTED_CATALOG`) before anything is read.
+`true`, not verifying the catalog server's certificate, is the customer's
+choice for its own catalog: it is allowed, recorded in the run's result
+(`transport`, and `catalogs` on `serve`'s `/metrics`) and warned on stderr.
 
 `access` is `read` (the default) or `readwrite`, and is **declared, never
 detected**. Some platforms accept a write and ignore it: a Databricks UniForm

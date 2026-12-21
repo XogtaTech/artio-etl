@@ -110,6 +110,7 @@ func deliverEnv(t *testing.T, v http.Handler) {
 	}
 	t.Setenv(reveal.EnvCustodyURI, srv.URL)
 	t.Setenv(reveal.EnvTokenFile, tok)
+	t.Setenv(reveal.EnvAllowLoopbackHTTP, "1") // the fake vault is http on 127.0.0.1
 	// One value per request, so the vault sees the stream a value at a time.
 	t.Setenv(reveal.EnvBatch, "1")
 	t.Setenv(reveal.EnvConcurrency, "1")

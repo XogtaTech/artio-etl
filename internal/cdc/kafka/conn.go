@@ -125,7 +125,13 @@ func brokersOf(c contract.Connection) (brokers []string, mech sasl.Mechanism, us
 	if i := strings.IndexAny(rest, "/?"); i >= 0 {
 		rest = rest[:i]
 	}
-	user, pass := c.Properties["user"], c.Properties["password"]
+	// username, as a kafka delivery reads it (the connections file's kafka
+	// properties). user is read only from an entry that states no driver,
+	// since a driver "kafka" entry's properties are a closed list.
+	user, pass := c.Properties["username"], c.Properties["password"]
+	if user == "" && strings.TrimSpace(c.Driver) == "" {
+		user = c.Properties["user"]
+	}
 	if i := strings.LastIndex(rest, "@"); i >= 0 {
 		cred := rest[:i]
 		rest = rest[i+1:]
