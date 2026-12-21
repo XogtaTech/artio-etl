@@ -77,11 +77,16 @@ def check_run_egress(value: str) -> None:
         raise EgressError(ErrorCode.EGRESS_INVALID, "", '--egress "{}" (protected|permitted)'.format(value))
 
 
-def catalog_entries(document: Optional[Mapping[str, Any]]) -> Dict[str, Mapping[str, Any]]:
-    """The entries of a catalogs document, ``{"catalogs": {...}}`` or the mapping itself."""
-    if not document:
+def catalog_entries(document: Any, given: bool = True) -> Dict[str, Mapping[str, Any]]:
+    """The entries of a catalogs document, ``{"catalogs": {...}}`` or the
+    mapping itself, checked strictly (etl_engine.catalogs.entries). With no
+    catalogs file (``given`` false) there are none; a file that is given but
+    is not an object of catalogs is an error, never taken for none."""
+    if not given:
         return {}
-    return dict(document.get("catalogs", document))
+    from etl_engine.catalogs import entries
+
+    return entries(document)
 
 
 def for_catalog(catalogs: Mapping[str, Mapping[str, Any]], name: Optional[str], egress: str) -> Tuple[str, str]:

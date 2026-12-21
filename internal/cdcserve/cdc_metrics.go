@@ -2,6 +2,7 @@ package cdcserve
 
 import (
 	"context"
+	"github.com/xogtatech/artio-etl/internal/sources"
 	"net/http"
 	"sort"
 	"sync"
@@ -19,6 +20,7 @@ type CDCMetrics struct {
 	started  time.Time
 	mu       sync.Mutex
 	blocks   map[string]*blockMetrics
+	catalogs []sources.CatalogTransport
 }
 
 type blockMetrics struct {
@@ -27,6 +29,8 @@ type blockMetrics struct {
 	table string
 	state string
 	err   string
+
+	transport *cdc.Transport
 
 	offset    string
 	head      string
@@ -66,6 +70,12 @@ func (m *CDCMetrics) add(block, table, driver string) *blockMetrics {
 	bm := &blockMetrics{block: block, table: table, driver: driver, state: "starting"}
 	m.blocks[block] = bm
 	return bm
+}
+
+func (b *blockMetrics) setTransport(t cdc.Transport) {
+	b.mu.Lock()
+	b.transport = &t
+	b.mu.Unlock()
 }
 
 func (b *blockMetrics) setState(s string) {
@@ -149,16 +159,19 @@ type BlockReport struct {
 	// head, counted in LagUnit: bytes (postgres, mysql without GTIDs),
 	// transactions (mysql with GTIDs), records (kafka), seconds (mongodb) or
 	// lsn (sqlserver: an order, not a size). 0 means caught up.
-	Lag           int64   `json:"lag"`
-	LagUnit       string  `json:"lagUnit"`
-	EventLagMs    int64   `json:"eventLagMs"`
-	CaughtUp      bool    `json:"caughtUp"`
-	Batches       int64   `json:"batches"`
-	Rows          int64   `json:"rows"`
-	Changes       int64   `json:"changes"`
-	Transactions  int64   `json:"transactions"`
-	BatchesPerSec float64 `json:"batchesPerSec"`
-	RowsPerSec    float64 `json:"rowsPerSec"`
+	// Transport is how the connector reaches the source (tls off, verified
+	// or unverified, with a note), for a driver that can say.
+	Transport     *cdc.Transport `json:"transport,omitempty"`
+	Lag           int64          `json:"lag"`
+	LagUnit       string         `json:"lagUnit"`
+	EventLagMs    int64          `json:"eventLagMs"`
+	CaughtUp      bool           `json:"caughtUp"`
+	Batches       int64          `json:"batches"`
+	Rows          int64          `json:"rows"`
+	Changes       int64          `json:"changes"`
+	Transactions  int64          `json:"transactions"`
+	BatchesPerSec float64        `json:"batchesPerSec"`
+	RowsPerSec    float64        `json:"rowsPerSec"`
 	// Commit-in-the-source to commit-in-the-table latency of a batch\'s oldest transaction.
 	LatencyP50Ms int64  `json:"latencyP50Ms"`
 	LatencyP99Ms int64  `json:"latencyP99Ms"`
@@ -179,6 +192,9 @@ type Report struct {
 	Pipeline string        `json:"pipeline"`
 	Uptime   string        `json:"uptime"`
 	Blocks   []BlockReport `json:"blocks"`
+	// Catalogs lists each catalog reached without verifying its server
+	// (rest.tls.skip-verify true).
+	Catalogs []sources.CatalogTransport `json:"catalogs,omitempty"`
 }
 
 // Report snapshots every block.
@@ -190,7 +206,7 @@ func (m *CDCMetrics) Report() Report {
 	}
 	m.mu.Unlock()
 	sort.Strings(names)
-	r := Report{Pipeline: m.pipeline, Uptime: time.Since(m.started).Round(time.Second).String()}
+	r := Report{Pipeline: m.pipeline, Uptime: time.Since(m.started).Round(time.Second).String(), Catalogs: m.catalogs}
 	for _, n := range names {
 		m.mu.Lock()
 		b := m.blocks[n]
@@ -200,7 +216,7 @@ func (m *CDCMetrics) Report() Report {
 			Block: b.block, Driver: b.driver, Table: b.table, State: b.state, Error: b.err, Offset: b.offset, Head: b.head,
 			Lag: b.lag, LagUnit: b.lagUnit, CaughtUp: b.caughtUp, Batches: b.batches, Rows: b.rows, Changes: b.changes,
 			Transactions: b.txs, Reconnects: b.reconnect, QueueDepth: b.queueLen, SnapshotRows: b.snapRows,
-			DataFiles: b.dataFiles, DeleteFiles: b.deleteFiles,
+			DataFiles: b.dataFiles, DeleteFiles: b.deleteFiles, Transport: b.transport,
 		}
 		if b.maintOn {
 			br.Maintenance = b.maint.report(b.maint.running)

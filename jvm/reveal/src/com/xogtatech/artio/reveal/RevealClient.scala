@@ -9,7 +9,7 @@ import java.security.{KeyFactory, KeyStore, SecureRandom}
 import java.security.cert.{CertificateFactory, X509Certificate}
 import java.security.spec.PKCS8EncodedKeySpec
 import java.time.Duration
-import java.util.{Base64, Locale}
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.{KeyManagerFactory, SSLContext, TrustManagerFactory}
 
@@ -40,11 +40,11 @@ case class RevealConf(
     caFile: String,
     clientCert: String,
     clientKey: String,
-    allowPlaintext: Boolean) {
+    allowLoopbackHttp: Boolean) {
 
   def endpoint(protection: String): String = protection match {
-    case Protection.VaultToken => RevealConf.check(custodyUri, "ARTIO_VAULT_URI", allowPlaintext)
-    case _                     => RevealConf.check(keyringUri, "ARTIO_KEYRING_URI", allowPlaintext)
+    case Protection.VaultToken => RevealConf.check(custodyUri, "ARTIO_VAULT_URI", allowLoopbackHttp)
+    case _                     => RevealConf.check(keyringUri, "ARTIO_KEYRING_URI", allowLoopbackHttp)
   }
 }
 
@@ -74,14 +74,32 @@ object RevealConf {
       caFile = pick("caFile", "ARTIO_REVEAL_CA_FILE"),
       clientCert = pick("clientCert", "ARTIO_REVEAL_CLIENT_CERT"),
       clientKey = pick("clientKey", "ARTIO_REVEAL_CLIENT_KEY"),
-      allowPlaintext = Option(pick("allowPlaintext", "ARTIO_REVEAL_ALLOW_PLAINTEXT"))
-        .exists(v => Set("1", "true", "yes").contains(v.trim.toLowerCase(Locale.ROOT))))
+      allowLoopbackHttp = Option(pick("allowLoopbackHttp", "ARTIO_ALLOW_LOOPBACK_HTTP")) match {
+        case None | Some("0") => false
+        case Some("1")        => true
+        case Some(v) => throw new RevealException(
+          s"ARTIO_ALLOW_LOOPBACK_HTTP/${Prefix}allowLoopbackHttp is '$v'; it is 1 or unset", 0, "config")
+      })
   }
 
-  /** An endpoint must be named, and plain http only to loopback unless the
-    * deployment says otherwise: the body carries identities and card tokens,
-    * and the answer carries the clear values. */
-  def check(uri: String, name: String, allowPlaintext: Boolean): String = {
+  private val warned = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
+
+  /** A loopback address named literally: localhost, 127.0.0.0/8 or ::1. A
+    * host name is not resolved, so a name that resolves to loopback is not
+    * taken for one. */
+  def isLoopback(host: String): Boolean = {
+    if (host == null || host.isEmpty) return false
+    val h = host.stripPrefix("[").stripSuffix("]")
+    if (h.equalsIgnoreCase("localhost")) return true
+    val literal = h.contains(":") || h.matches("""\d{1,3}(\.\d{1,3}){3}""")
+    literal && (try InetAddress.getByName(h).isLoopbackAddress catch { case _: Exception => false })
+  }
+
+  /** An endpoint must be named and https. Plain http is accepted only to a
+    * loopback address, and only with ARTIO_ALLOW_LOOPBACK_HTTP=1 (a
+    * development or test vault on the same host), with a warning: the body
+    * carries identities and card tokens, and the answer the clear values. */
+  def check(uri: String, name: String, allowLoopbackHttp: Boolean): String = {
     if (uri == null || uri.isEmpty)
       throw new RevealException(s"$name is not set; there is no vault to ask", 0, "config")
     val parsed = try new URI(uri.trim) catch {
@@ -90,12 +108,18 @@ object RevealConf {
     parsed.getScheme match {
       case "https" =>
       case "http" =>
-        val loopback = try InetAddress.getByName(parsed.getHost).isLoopbackAddress catch { case _: Exception => false }
-        if (!loopback && !allowPlaintext)
+        if (!isLoopback(parsed.getHost))
           throw new RevealException(
-            s"$name is http to a host that is not loopback: values would cross the network unencrypted. " +
-              "Use https, or set ARTIO_REVEAL_ALLOW_PLAINTEXT=1 for a test environment", 0, "config")
-      case _ => throw new RevealException(s"$name must be http or https", 0, "config")
+            s"$name is http:// to a host that is not loopback: the vault is reached over https only; " +
+              "plain http is accepted only to a loopback address with ARTIO_ALLOW_LOOPBACK_HTTP=1", 0, "config")
+        if (!allowLoopbackHttp)
+          throw new RevealException(
+            s"$name is http:// to a loopback address: use https, or set ARTIO_ALLOW_LOOPBACK_HTTP=1 " +
+              "for a development or test vault on this host", 0, "config")
+        if (warned.add(name + " " + uri.trim))
+          System.err.println(s"WARNING: $name is plain http:// to the loopback address ${parsed.getHost}, allowed by " +
+            "ARTIO_ALLOW_LOOPBACK_HTTP=1: for a development or test vault on this host only, never production")
+      case _ => throw new RevealException(s"$name must be https", 0, "config")
     }
     uri.trim.stripSuffix("/")
   }

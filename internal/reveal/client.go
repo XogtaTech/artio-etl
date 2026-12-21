@@ -40,16 +40,19 @@ import (
 // The environment a revealing run reads. The vault addresses are the ones
 // the extract uses for the protect direction.
 const (
-	EnvCustodyURI     = "ARTIO_VAULT_URI"
-	EnvKeyringURI     = "ARTIO_KEYRING_URI"
-	EnvTokenFile      = "ARTIO_REVEAL_TOKEN_FILE" // #nosec G101 -- an environment variable, capability or path name, not a credential
-	EnvCAFile         = "ARTIO_REVEAL_CA_FILE"
-	EnvClientCert     = "ARTIO_REVEAL_CLIENT_CERT"
-	EnvClientKey      = "ARTIO_REVEAL_CLIENT_KEY"
-	EnvBatch          = "ARTIO_REVEAL_BATCH"
-	EnvConcurrency    = "ARTIO_REVEAL_CONCURRENCY"
-	EnvTimeout        = "ARTIO_REVEAL_TIMEOUT"
-	EnvAllowPlaintext = "ARTIO_REVEAL_ALLOW_PLAINTEXT"
+	EnvCustodyURI  = "ARTIO_VAULT_URI"
+	EnvKeyringURI  = "ARTIO_KEYRING_URI"
+	EnvTokenFile   = "ARTIO_REVEAL_TOKEN_FILE" // #nosec G101 -- an environment variable, capability or path name, not a credential
+	EnvCAFile      = "ARTIO_REVEAL_CA_FILE"
+	EnvClientCert  = "ARTIO_REVEAL_CLIENT_CERT"
+	EnvClientKey   = "ARTIO_REVEAL_CLIENT_KEY"
+	EnvBatch       = "ARTIO_REVEAL_BATCH"
+	EnvConcurrency = "ARTIO_REVEAL_CONCURRENCY"
+	EnvTimeout     = "ARTIO_REVEAL_TIMEOUT"
+	// EnvAllowLoopbackHTTP set to 1 permits http:// to a loopback address
+	// (127.0.0.0/8, ::1, localhost), for a development or test vault on
+	// the same host. Nothing permits http:// to any other host.
+	EnvAllowLoopbackHTTP = "ARTIO_ALLOW_LOOPBACK_HTTP"
 )
 
 // The vault routes.
@@ -143,19 +146,26 @@ type Config struct {
 	// TLS is used for https vaults; nil is the system roots at the estate's
 	// TLS floor.
 	TLS *tls.Config
-	// AllowPlaintext permits http:// to a host other than loopback.
-	AllowPlaintext bool
+	// AllowLoopbackHTTP permits http:// to a loopback address
+	// ($ARTIO_ALLOW_LOOPBACK_HTTP=1). Without it every vault is https.
+	AllowLoopbackHTTP bool
 }
 
 // ConfigFromEnv reads the configuration from the environment.
 func ConfigFromEnv() (Config, error) {
 	c := Config{
-		CustodyURI:     strings.TrimSpace(os.Getenv(EnvCustodyURI)),
-		KeyringURI:     strings.TrimSpace(os.Getenv(EnvKeyringURI)),
-		TokenFile:      strings.TrimSpace(os.Getenv(EnvTokenFile)),
-		AllowPlaintext: os.Getenv(EnvAllowPlaintext) == "1" || strings.EqualFold(os.Getenv(EnvAllowPlaintext), "true"),
+		CustodyURI: strings.TrimSpace(os.Getenv(EnvCustodyURI)),
+		KeyringURI: strings.TrimSpace(os.Getenv(EnvKeyringURI)),
+		TokenFile:  strings.TrimSpace(os.Getenv(EnvTokenFile)),
 	}
 	var err error
+	switch v := os.Getenv(EnvAllowLoopbackHTTP); v {
+	case "", "0":
+	case "1":
+		c.AllowLoopbackHTTP = true
+	default:
+		return c, fmt.Errorf("%s is %q; it is 1 or unset", EnvAllowLoopbackHTTP, v)
+	}
 	if c.Batch, err = envInt(EnvBatch); err != nil {
 		return c, err
 	}
@@ -290,8 +300,13 @@ func New(cfg Config) (*Client, error) {
 		if u.uri == "" {
 			continue
 		}
-		if err := checkEndpoint(u.name, u.uri, cfg.AllowPlaintext); err != nil {
+		plain, err := checkEndpoint(u.name, u.uri, cfg.AllowLoopbackHTTP)
+		if err != nil {
 			return nil, err
+		}
+		if plain {
+			fmt.Fprintf(os.Stderr, "WARNING: %s is plain http:// to the loopback address %s, allowed by %s=1: "+
+				"for a development or test vault on this host only, never production\n", u.name, u.uri, EnvAllowLoopbackHTTP)
 		}
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
@@ -320,22 +335,26 @@ func New(cfg Config) (*Client, error) {
 
 var errRedirect = errors.New("vault redirects are not followed")
 
-func checkEndpoint(name, raw string, allowPlaintext bool) error {
+func checkEndpoint(name, raw string, allowLoopbackHTTP bool) (plain bool, err error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return fmt.Errorf("%s is not a URL", name)
+		return false, fmt.Errorf("%s is not a URL", name)
 	}
 	switch u.Scheme {
 	case "https":
-		return nil
+		return false, nil
 	case "http":
-		if allowPlaintext || isLoopback(u.Hostname()) {
-			return nil
+		if !isLoopback(u.Hostname()) {
+			return false, fmt.Errorf("%s is http:// to %s: the vault is reached over https only; "+
+				"plain http is accepted only to a loopback address with %s=1", name, u.Hostname(), EnvAllowLoopbackHTTP)
 		}
-		return fmt.Errorf("%s is http:// to %s: clear values would cross the network unencrypted; "+
-			"use https, or set %s=1 for a test environment", name, u.Hostname(), EnvAllowPlaintext)
+		if !allowLoopbackHTTP {
+			return false, fmt.Errorf("%s is http:// to the loopback address %s: use https, or set %s=1 for a "+
+				"development or test vault on this host", name, u.Hostname(), EnvAllowLoopbackHTTP)
+		}
+		return true, nil
 	default:
-		return fmt.Errorf("%s has scheme %q; use https", name, u.Scheme)
+		return false, fmt.Errorf("%s has scheme %q; use https", name, u.Scheme)
 	}
 }
 

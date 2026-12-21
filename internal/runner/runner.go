@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/xogtatech/artio-etl/internal/plan"
@@ -100,6 +101,10 @@ type Result struct {
 	// the request that failed. Never a value, token or subject.
 	Reveals []reveal.ColumnReveals `json:"reveals,omitempty"`
 	Failure *Failure               `json:"error,omitempty"`
+	// Transport records each catalog the run reaches without verifying its
+	// server's certificate (rest.tls.skip-verify true): the customer's
+	// choice for its own catalog, allowed and warned.
+	Transport []sources.CatalogTransport `json:"transport,omitempty"`
 
 	// settle holds what a streamed quality gate leaves for the end of the run:
 	// waiting for its dead letter to finish writing. See settleGates.
@@ -235,6 +240,17 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	// anything and before a source or a destination is opened.
 	if err := egress.Check(doc, opts.Connections, opts.Catalogs, opts.Egress); err != nil {
 		return failEgress(res, started, err)
+	}
+
+	// A catalog reached without verifying its server is the customer's
+	// choice: recorded and warned. A malformed setting is refused.
+	unverified, err := opts.Catalogs.Unverified(doc.CatalogNames())
+	if err != nil {
+		return fail(res, started, "UNSUPPORTED_CATALOG", "", err)
+	}
+	res.Transport = unverified
+	for _, u := range unverified {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", u.Note)
 	}
 
 	// Placeholders are resolved before the plan, so the planner compiles the
@@ -1027,16 +1043,18 @@ func newResult(doc *contract.Document, started time.Time) *Result {
 }
 
 // CheckEgress answers the egress rule as Run does, for a caller that checks
-// before resolving the connections' references; a refusal comes back as the
-// failed result Run would have returned. conns are the connections as the
-// file states them.
-func CheckEgress(doc *contract.Document, conns *contract.Connections, cats sources.Catalogs, runEgress string) (*Result, error) {
+// before resolving the connections' references. It returns nil when the
+// document may run, and otherwise the failed result Run would have returned,
+// whose Failure carries the code and message. conns are the connections as
+// the file states them.
+func CheckEgress(doc *contract.Document, conns *contract.Connections, cats sources.Catalogs, runEgress string) *Result {
 	err := egress.Check(doc, conns, cats, runEgress)
 	if err == nil {
-		return nil, nil
+		return nil
 	}
 	started := time.Now().UTC()
-	return failEgress(newResult(doc, started), started, err)
+	refused, _ := failEgress(newResult(doc, started), started, err)
+	return refused
 }
 
 func failEgress(res *Result, started time.Time, err error) (*Result, error) {

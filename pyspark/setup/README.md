@@ -101,6 +101,23 @@ without holding anything worth stealing. Pass it with
 is built, because a jar cannot join a running JVM and a catalog configured late
 does not exist at write time.
 
+The file is read strictly. An entry takes `kind`, `uri`, `warehouse`,
+`token`, `credential`, `egress` (`protected` or `permitted`, the egress
+statement for revealed columns, see
+[docs/REVEAL.md](../../docs/REVEAL.md#egress)) and `options`; any other key
+is refused before a session is built, naming the entry and the key
+(`catalogs entry "lake": unknown key "warehous"`). Any other Spark or Iceberg
+catalog setting goes under `options`, which pass through to
+`spark.sql.catalog.<name>.<key>`, with one exception: an option that turns
+off verifying the catalog server's certificate (a key containing
+`skip-verify`, `skip_verify` or `insecure`) takes `true` or `false` in any
+case, anything else being refused. `true` is the catalog owner's choice: it
+is allowed, warned on stderr and recorded in the run manifest's
+`catalogTls`. A file that is not an object of catalogs (`null`, a list, an
+unreadable file) is an error, never taken for no catalogs. This format is
+the PySpark engine's own; the Go engine's catalogs file is described in the
+top-level README.
+
 ## The container image
 
 `Dockerfile` builds one image for the engine and the control plane. It runs as

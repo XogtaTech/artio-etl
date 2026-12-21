@@ -148,6 +148,8 @@ def environment(vault, tmp_path, monkeypatch):
     monkeypatch.setenv("ARTIO_VAULT_URI", vault.uri)
     monkeypatch.setenv("ARTIO_KEYRING_URI", vault.uri)
     monkeypatch.setenv("ARTIO_REVEAL_TOKEN_FILE", str(token))
+    # The fake vault is plain http on 127.0.0.1.
+    monkeypatch.setenv("ARTIO_ALLOW_LOOPBACK_HTTP", "1")
     return token
 
 

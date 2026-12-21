@@ -87,9 +87,9 @@ func runMaintain(args []string) {
 	if err != nil {
 		fatalErr(err)
 	}
-	var cats sources.Catalogs
-	if err := json.Unmarshal(raw, &cats); err != nil {
-		fatal("MALFORMED_CATALOGS", err.Error())
+	cats, err := sources.ParseCatalogs(raw)
+	if err != nil {
+		fatalErr(err)
 	}
 	if err := cats.Resolve(ctx, secrets.FromEnv()); err != nil {
 		fatalErr(err)

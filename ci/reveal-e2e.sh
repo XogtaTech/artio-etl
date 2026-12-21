@@ -15,6 +15,11 @@ set -eu
 # Credentials and keys are written below; the services refuse any file that
 # group or other can read.
 umask 077
+# Every link here is plain http on 127.0.0.1 (gateway, vaultsvc, tokenize,
+# Keyring and the reveal client). Artio's own links are https only; plain
+# http to a loopback address is the development exception, opted into here
+# for every service this script starts.
+export ARTIO_ALLOW_LOOPBACK_HTTP=1
 
 : "${CUSTODY_SRC:?set CUSTODY_SRC to an artio-custody checkout}"
 : "${KEYRING_SRC:?set KEYRING_SRC to an artio-keyring checkout}"
@@ -85,9 +90,13 @@ chmod 700 "$s"
 	openssl rand -hex 24 >"$s/api-token"
 	openssl rand -hex 24 >"$s/capability"
 )
+# The gateway keeps each reveal grant's counters (volume window, rate bucket,
+# per-run count) in vaultsvc's Postgres, the tables schemagen creates below,
+# through vaultsvc's /v1/reveal/state routes; its vault principal needs
+# vault:reveal-state for them, or every reveal is refused 503 "state".
 cat >"$s/vault-principals.json" <<'EOF'
 {"tokenize-service-store-credential-01": {"Name": "tokenize-svc", "Capabilities": ["vault:store"], "MaxRows": 100000},
- "gateway-to-vault-credential-000001": {"Name": "gateway", "Capabilities": ["vault:fetch"], "MaxRows": 1000, "CDEAttested": true}}
+ "gateway-to-vault-credential-000001": {"Name": "gateway", "Capabilities": ["vault:fetch", "vault:reveal-state"], "MaxRows": 1000, "CDEAttested": true}}
 EOF
 cat >"$s/gw-principals.json" <<'EOF'
 {"source-loader-credential-0000001": {"name": "source-loader", "capabilities": ["api:batch-tokenize"],

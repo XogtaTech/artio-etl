@@ -157,6 +157,7 @@ func revealEnv(t *testing.T, v *revealVault) {
 	t.Setenv(reveal.EnvCustodyURI, srv.URL)
 	t.Setenv(reveal.EnvKeyringURI, srv.URL)
 	t.Setenv(reveal.EnvTokenFile, tok)
+	t.Setenv(reveal.EnvAllowLoopbackHTTP, "1") // the fake vault is http on 127.0.0.1
 }
 
 func runReveal(t *testing.T, cats sources.Catalogs, joins, target string) ([]string, *Result, error, string) {
@@ -358,5 +359,35 @@ func TestARevealBoundForAProtectedDestinationIsRefusedBeforeTheVault(t *testing.
 	}
 	if len(v.bodies) != 0 {
 		t.Fatalf("the vault was asked %d times", len(v.bodies))
+	}
+}
+
+// A catalog whose entry skips verifying its server is read, recorded in the
+// result and warned; a malformed rest.tls.skip-verify refuses the run before
+// anything is read.
+func TestACatalogThatSkipsVerificationIsRecorded(t *testing.T) {
+	doc, err := contract.Parse([]byte(`{"version": "1.12", "pipeline": {"name": "plain",
+	  "blocks": [{"name": "cards", "source": {"kind": "iceberg", "catalog": "lake", "table": "raw.cards"},
+	    "columns": [{"name": "id", "type": "bigint", "keep": true}]}],
+	  "targets": [{"block": "cards", "format": "csv", "table": "out", "load": {"mode": "overwrite"}}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cats := revealLake(t)
+	def := cats["lake"]
+	def.Properties = map[string]string{sources.RESTSkipVerify: "true"}
+	cats["lake"] = def
+	res, err := Run(doc, Options{Catalogs: cats, Warehouse: t.TempDir(), Format: "csv"})
+	if err != nil {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if len(res.Transport) != 1 || res.Transport[0].Catalog != "lake" || res.Transport[0].TLS != "unverified" {
+		t.Fatalf("transport %+v", res.Transport)
+	}
+	def.Properties[sources.RESTSkipVerify] = "yes"
+	cats["lake"] = def
+	res, err = Run(doc, Options{Catalogs: cats, Warehouse: t.TempDir(), Format: "csv"})
+	if err == nil || res == nil || res.Failure.Code != "UNSUPPORTED_CATALOG" || len(res.RowsRead) != 0 || !strings.Contains(err.Error(), `"yes"`) {
+		t.Fatalf("%v %+v", err, res.Failure)
 	}
 }

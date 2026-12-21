@@ -96,9 +96,9 @@ def main() -> int:
     from etl_engine.catalogs import spark_configuration
     from etl_engine.session import build_session
 
-    catalogs = {"out": {"kind": "iceberg-hadoop", "warehouse": args.out, "cache-enabled": "false"}}
+    catalogs = {"out": {"kind": "iceberg-hadoop", "warehouse": args.out, "options": {"cache-enabled": "false"}}}
     if args.lake:
-        catalogs["lake"] = {"kind": "iceberg-hadoop", "warehouse": args.lake, "cache-enabled": "false"}
+        catalogs["lake"] = {"kind": "iceberg-hadoop", "warehouse": args.lake, "options": {"cache-enabled": "false"}}
     configuration = {
         "spark.driver.memory": args.driver_memory,
         "spark.sql.shuffle.partitions": args.shuffle_partitions,

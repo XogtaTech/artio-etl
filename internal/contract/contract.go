@@ -981,9 +981,31 @@ func LoadConnections(path string) (*Connections, error) {
 	if err != nil {
 		return nil, err
 	}
-	var c Connections
-	if err := json.Unmarshal(raw, &c); err != nil {
-		return nil, errAt("MALFORMED_CONNECTIONS", "", "%v", err)
+	return ParseConnections(raw)
+}
+
+// CatalogNames lists every catalog the document names, sources, targets and
+// dead letters, in the order they appear, once each.
+func (d *Document) CatalogNames() []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(n string) {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
 	}
-	return &c, nil
+	for _, b := range d.Pipeline.Blocks {
+		add(b.Source.Catalog)
+		if b.Quality != nil {
+			add(b.Quality.DeadLetter.Catalog)
+		}
+	}
+	for _, t := range d.Pipeline.Targets {
+		add(t.Catalog)
+		if t.Quality != nil {
+			add(t.Quality.DeadLetter.Catalog)
+		}
+	}
+	return out
 }

@@ -102,7 +102,8 @@ func newEgressEnv(t *testing.T) *egressEnv {
 			e.env = append(e.env, kv)
 		}
 	}
-	e.env = append(e.env, "ARTIO_VAULT_URI="+vault.URL, "ARTIO_REVEAL_TOKEN_FILE="+tok)
+	e.env = append(e.env, "ARTIO_VAULT_URI="+vault.URL, "ARTIO_REVEAL_TOKEN_FILE="+tok,
+		"ARTIO_ALLOW_LOOPBACK_HTTP=1") // the fake vault is http on 127.0.0.1
 	return e
 }
 

@@ -31,7 +31,7 @@ through `reveal`, which the vault grants per purpose, not through a call.
 driver from the arguments or the environment (`ARTIO_VAULT_URI`,
 `ARTIO_KEYRING_URI`, `ARTIO_REVEAL_TOKEN_FILE`, `ARTIO_REVEAL_BATCH`,
 `ARTIO_REVEAL_TIMEOUT`, `ARTIO_REVEAL_CA_FILE`, `ARTIO_REVEAL_CLIENT_CERT`,
-`ARTIO_REVEAL_CLIENT_KEY`, `ARTIO_REVEAL_ALLOW_PLAINTEXT`). It is read where
+`ARTIO_REVEAL_CLIENT_KEY`, `ARTIO_ALLOW_LOOPBACK_HTTP`). It is read where
 the plan is made and shipped inside it; no secret is in it. The identity token
 is read from its path on the executor for every request, so the path must
 resolve there (a token the platform projects onto every node, or local mode).
@@ -72,7 +72,7 @@ _SETTINGS = (
     ("caFile", "ARTIO_REVEAL_CA_FILE"),
     ("clientCert", "ARTIO_REVEAL_CLIENT_CERT"),
     ("clientKey", "ARTIO_REVEAL_CLIENT_KEY"),
-    ("allowPlaintext", "ARTIO_REVEAL_ALLOW_PLAINTEXT"),
+    ("allowLoopbackHttp", "ARTIO_ALLOW_LOOPBACK_HTTP"),
 )
 
 
@@ -143,13 +143,13 @@ def configure(spark: Any, environ: Optional[Mapping[str, str]] = None, **overrid
     """Put the reveal configuration on the session's conf: each setting from its
     keyword (``custody_uri``, ``keyring_uri``, ``token_file``, ``query_id``,
     ``batch``, ``timeout``, ``ca_file``, ``client_cert``, ``client_key``,
-    ``allow_plaintext``), else the environment; a setting given neither keeps
+    ``allow_loopback_http``), else the environment; a setting given neither keeps
     whatever the conf already holds."""
     environ = environ if environ is not None else os.environ
     keyword = {
         "custodyUri": "custody_uri", "keyringUri": "keyring_uri", "tokenFile": "token_file",
         "batch": "batch", "timeout": "timeout", "caFile": "ca_file", "clientCert": "client_cert",
-        "clientKey": "client_key", "allowPlaintext": "allow_plaintext",
+        "clientKey": "client_key", "allowLoopbackHttp": "allow_loopback_http",
     }
     for key, variable in _SETTINGS:
         value = overrides.get(keyword[key])
