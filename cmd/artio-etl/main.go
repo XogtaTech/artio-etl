@@ -34,6 +34,7 @@ import (
 	"github.com/xogtatech/artio-etl/internal/proxyenv"
 	"github.com/xogtatech/artio-etl/internal/runner"
 	"github.com/xogtatech/artio-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/transforms"
 
 	"github.com/xogtatech/artio-ingest/artio-secrets/secretenv"
 )
@@ -138,6 +139,10 @@ func main() {
 	joinWorkers := fs.Int("join-workers", 0,
 		"probe workers per streaming join; 0 divides the machine between the joins "+
 			"that run at once")
+	maxValueSize := fs.String("max-value-size", "",
+		"the most one call of repeat, space, array_repeat, lpad or rpad may produce for one row, "+
+			"e.g. 64MiB; their count can come from the data, and a value over this stops the run "+
+			"with VALUE_TOO_LARGE rather than being allocated. Empty uses the default, 16MiB")
 	cpuProfile := fs.String("cpuprofile", "",
 		"write a CPU profile of the run here. For finding which stage of a pipeline "+
 			"is the one holding a core: go tool pprof -top <binary> <file>")
@@ -149,6 +154,13 @@ func main() {
 	_ = fs.Parse(args)
 	if err := applySecretMode(); err != nil {
 		fatal("USAGE", err.Error())
+	}
+	if strings.TrimSpace(*maxValueSize) != "" {
+		n, err := memory.ParseSize(*maxValueSize)
+		if err != nil || n <= 0 {
+			fatal("USAGE", fmt.Sprintf("--max-value-size %q is not a size such as 64MiB", *maxValueSize))
+		}
+		transforms.SetMaxValueBytes(n)
 	}
 	if *file == "" && positional != "" {
 		*file = positional

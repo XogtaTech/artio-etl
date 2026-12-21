@@ -39,6 +39,7 @@ from etl_engine.sources.connections import (
     ConnectionResolver,
     MappingConnectionResolver,
 )
+from etl_engine.sources.identifiers import qualified_table, quotes_for
 from etl_engine.sources.options import option_errors, render_options
 from etl_engine.sources.sql import read_only_errors
 
@@ -89,7 +90,19 @@ def build_read_options(
         # A table name is not a template context (blueprint §6.2); substitution
         # there would be a blind string replace into an identifier.
         forbid_placeholders(table, path + pointer("table"))
-        options["dbtable"] = table
+        quoted = qualified_table(connection.url, table)
+        if quoted is None:
+            open_quote, close_quote = quotes_for(connection.url)[0]
+            raise SemanticValidationError([ValidationError(
+                ErrorCode.UNSUPPORTED_SOURCE_COMBINATION,
+                path + pointer("table"),
+                "Table {!r} is not a table name: name it as table, schema.table or "
+                "catalog.schema.table, each part a plain identifier or quoted as "
+                "{}...{}; commas, comments, operators and spaces outside quotes are "
+                "not part of one.".format(table, open_quote, close_quote),
+                {"table": table},
+            )])
+        options["dbtable"] = quoted
     else:
         # `query` rather than `dbtable`: Spark wraps `dbtable` in a subquery,
         # which several drivers reject for a statement carrying a CTE.

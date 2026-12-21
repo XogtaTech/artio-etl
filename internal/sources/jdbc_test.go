@@ -26,12 +26,12 @@ func TestTableNamesThatCouldCloseTheClauseAreRefused(t *testing.T) {
 		"",
 		"schema..table",
 	} {
-		if _, err := safeTable(bad); err == nil {
+		if _, err := safeTable("pgx", bad); err == nil {
 			t.Errorf("safeTable(%q) was accepted", bad)
 		}
 	}
 	for _, ok := range []string{"customers", "retail.customers", "RAW.Customer_Profile"} {
-		if got, err := safeTable(ok); err != nil || got != ok {
+		if got, err := safeTable("pgx", ok); err != nil || got != ok {
 			t.Errorf("safeTable(%q) = %q, %v", ok, got, err)
 		}
 	}

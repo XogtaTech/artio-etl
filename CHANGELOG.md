@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+### Security
+
+- JDBC table reads (Go engine): the table a document names went into the
+  FROM clause after a check that only refused quotes, spaces, semicolons and
+  parentheses, so `customers,secrets` joined in a second table,
+  `customers/**/JOIN/**/secrets/**/ON/**/1=1` did the same, and a trailing
+  `/*` commented away the pushed WHERE and the LIMIT. A table is now `table`,
+  `schema.table` or `catalog.schema.table`, each part a plain identifier (a
+  letter or underscore, then letters, digits, underscores or dollar signs),
+  written bare so the database folds its case as before, or quoted the
+  dialect's way (`"..."`; backticks on MySQL, Databricks and ClickHouse;
+  `[...]` or `"..."` on SQL Server) and re-quoted on output with an embedded
+  closing quote doubled. Anything else is refused with `UNSUPPORTED_SOURCE`.
+  A column a table read selects is held to the plain-identifier grammar too:
+  a comment or comma in a column name put a FROM of its own into the SELECT
+  list. The PySpark engine applies the same grammar to a jdbc source's
+  `table` before it becomes Spark's `dbtable`, refusing anything else with
+  `UNSUPPORTED_SOURCE_COMBINATION`.
+- Databricks CDC: a column name the catalog returned was backtick-quoted
+  without doubling a backtick inside it, so a column named by whoever can
+  alter the source table could close the identifier and add its own
+  expression, such as a subquery on another table, to the SELECT the
+  connector sends. Identifiers are now quoted with the backtick doubled. The
+  PySpark engine's Spark SQL identifiers (Hive partition names read from
+  the metastore, quality-rule columns, fixture and file-source columns,
+  table and SCD2 identifiers) double it too.
+- `repeat`, `space`, `array_repeat`, `lpad` and `rpad` take their count or
+  width from the data as easily as from the document, and allocated whatever
+  one row asked for: `array_repeat` with a million was 126 MiB for one cell.
+  Every value one call produces for one row is now held to a ceiling,
+  16 MiB by default, checked before the allocation; going over stops the run
+  with `VALUE_TOO_LARGE`, naming the function, the size and the ceiling.
+  `artio-etl run --max-value-size` sets another ceiling
+  (`docs/SPARK-DIFFERENCES.md`).
+
+### Other
+
 - Proxies: an always-direct destination written in a form the URL parser
   does not read as an address was proxied. `2852039166`, `0xa9fea9fe`,
   `0251.0376.0251.0376` and `169.254.43518` (inet_aton's forms of

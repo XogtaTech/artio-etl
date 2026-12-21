@@ -701,6 +701,13 @@ func pad(o frame.Value, args []resolved, left bool) (frame.Value, error) {
 	if len(r) >= width {
 		return frame.Str(string(r[:width])), nil
 	}
+	fn := "rpad"
+	if left {
+		fn = "lpad"
+	}
+	if err := checkGrowth(fn, int64(width), padUnit(fill)); err != nil {
+		return frame.Value{}, err
+	}
 	padding := []rune(strings.Repeat(fill, (width-len(r))/len([]rune(fill))+1))[:width-len(r)]
 	if left {
 		return frame.Str(string(padding) + string(r)), nil

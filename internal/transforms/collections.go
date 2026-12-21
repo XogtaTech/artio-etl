@@ -230,6 +230,9 @@ func init() {
 		if n < 0 {
 			n = 0
 		}
+		if err := checkGrowth("array_repeat", int64(n), approxValueBytes(o)); err != nil {
+			return frame.Value{}, err
+		}
 		out := make([]frame.Value, n)
 		for i := range out {
 			out[i] = o
