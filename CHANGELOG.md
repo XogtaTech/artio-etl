@@ -14,7 +14,7 @@
   the base (`os.Root`: `openat` with `O_NOFOLLOW` per element) and its
   filesystem read from the open descriptor (`fstatfs`), again immediately
   before the rename or link that makes the file visible. Only filesystems
-  known to be local disks count (Linux and macOS lists in
+  known to be local disks count (Linux, macOS and Windows lists in
   `docs/DELIVER.md`); a revealing delivery anywhere else is refused with
   `DELIVERY_REFUSED`, naming the filesystem, unless the entry states
   `permitted`. A directory on `deliver.path` that is a symbolic link, inside

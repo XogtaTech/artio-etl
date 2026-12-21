@@ -178,7 +178,10 @@ rename or link that makes the file visible, so a mount made over the
 directory, or a directory swapped for a link, while the run writes does not
 move the file. On Linux the local disks are ext2/3/4, xfs, btrfs, zfs, f2fs,
 bcachefs, reiserfs, jfs, vfat, exfat, ntfs, tmpfs, ramfs and overlayfs; on
-macOS apfs, hfs, msdos, exfat and ufs on a local mount. Anything else
+macOS apfs, hfs, msdos, exfat and ufs on a local mount; on Windows NTFS,
+ReFS, FAT and exFAT on a fixed, removable or RAM drive, the path resolved
+through links and junctions (a share or a mapped network drive is not).
+Anything else
 (including every filesystem on an OS where the type is not inspected) is not
 taken for a local disk: a revealing delivery there is refused with
 `DELIVERY_REFUSED`, naming the filesystem, unless the connection's entry
@@ -368,8 +371,8 @@ artio-etl run --file chargebacks_out.pipeline.json \
   reconcile goes by content (a link whose answer was lost is committed, not
   retried; a final name holding another file is not the run's commit); the
   commit record carries the checksum.
-- `internal/localfs`: the filesystem types taken for a local disk on Linux
-  and macOS, and a temporary directory of the test host is one.
+- `internal/localfs`: the filesystem types taken for a local disk on Linux,
+  macOS and Windows, and a temporary directory of the test host is one.
 - `internal/runner/deliver_test.go`: a revealing run delivers clear values
   and accounts for every request; a vault refusal after the first batch was
   staged leaves no file and no partial; a failing second delivery leaves the

@@ -12,7 +12,7 @@ func TestATemporaryDirectoryIsLocal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inspected := runtime.GOOS == "linux" || runtime.GOOS == "darwin"
+	inspected := runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 	if fs.Local != inspected || fs.Name == "" {
 		t.Fatalf("%s: %+v", runtime.GOOS, fs)
 	}
