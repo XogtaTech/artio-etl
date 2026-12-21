@@ -166,6 +166,28 @@
   Orchestra's agent writes and the 1.x bundle its importer reads. Evidence no
   longer needs anything installed, and its tests run instead of skipping.
 
+### Dependencies: the SP1 library tags
+
+- artio-secrets v1.5.0 (was v1.2.0), gomainframe v1.4.1 (was v1.3.0),
+  mainframeconv v1.4.0 (was v1.1.1), thriftsasl v1.0.2 (was v1.0.1).
+  With artio-secrets v1.5.0 the Vault is an own link: a `VAULT_ADDR` of
+  `http://` to anything but a loopback address, and `VAULT_SKIP_VERIFY=true`,
+  are refused when a `urlRef` or `propertiesRef` resolves, before any
+  connection is made and before the token is sent (`CONNECTION_SECRET`,
+  naming the variable). gomainframe v1.4.1 reads a DB2 VARGRAPHIC's length in
+  characters.
+
+### Source warnings in the run result
+
+- A run's result and detail file carry `warnings`: per block, each reader
+  setting the embedded mainframeconv allows but reports through its
+  `Config.Warnings()` (today an `s3_endpoint` over plain http). Each is also
+  said on stderr (`warning: block <name>: ...`). The key is absent when there
+  is none. This engine reads EBCDIC files from a local or mounted path, and
+  its reader option list does not include `s3_endpoint`, so the list stays
+  empty for every document it accepts today; the evidence path is in place
+  for any setting mainframeconv warns about.
+
 ### CI: the Kerberos job keeps its Maven repository between runs
 
 - `kerberos-cdp` runs artio-ingest's `tests/kerberos-cdp` at
@@ -176,10 +198,17 @@
   POMs, so a run no longer fetches everything from Maven Central and meets
   its 429s. The new pin also brings that harness up to artio-ingest's main:
   resolver retries that honour Retry-After, the build log shown on failure,
-  and the patched test-cluster libraries.
+  and the patched test-cluster libraries. The pin is now `141f2b00`
+  (artio-ingest main with its SP1 library tags); the harness itself is
+  unchanged, and artio-load and artio-extract are built from that commit.
 
 ### Fixed
 
+- `ci/check.sh` took Spark for ready when `pyspark/.venv` had no PySpark: run
+  from the repository root, the engine's own `pyspark/` directory imported as
+  a namespace package. The probe now asks for `pyspark.__version__`, which
+  only the real package has, so such a venv says SKIPPED instead of failing
+  later in the reveal jar build.
 - A filter `CAST(... AS DECIMAL(p,s))` whose precision or scale does not fit
   in 32 bits, or whose scale is negative, is refused as `UNSUPPORTED_FILTER`.
   `DECIMAL(4294967306,0)` used to wrap to `DECIMAL(10,0)` and run.
