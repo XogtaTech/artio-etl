@@ -40,7 +40,9 @@ case class RevealConf(
     caFile: String,
     clientCert: String,
     clientKey: String,
-    allowLoopbackHttp: Boolean) {
+    allowLoopbackHttp: Boolean,
+    httpsProxy: String = null,
+    noProxy: String = null) {
 
   def endpoint(protection: String): String = protection match {
     case Protection.VaultToken => RevealConf.check(custodyUri, "ARTIO_VAULT_URI", allowLoopbackHttp)
@@ -56,6 +58,7 @@ object RevealConf {
   /** Builds the configuration from Spark conf keys, falling back to the
     * environment variables the other Artio clients read. */
   def from(get: String => Option[String]): RevealConf = {
+    def env(name: String): Option[String] = Option(System.getenv(name)).filter(_.nonEmpty)
     def pick(key: String, env: String): String =
       get(Prefix + key).filter(_.nonEmpty).orElse(Option(System.getenv(env)).filter(_.nonEmpty)).orNull
     def number(key: String, env: String, default: Int): Int =
@@ -79,7 +82,15 @@ object RevealConf {
         case Some("1")        => true
         case Some(v) => throw new RevealException(
           s"ARTIO_ALLOW_LOOPBACK_HTTP/${Prefix}allowLoopbackHttp is '$v'; it is 1 or unset", 0, "config")
-      })
+      },
+      // Read here, on the driver, and carried in the plan without credentials,
+      // so every executor maps the same proxy onto its JVM (ProxyEnv).
+      httpsProxy = ProxyEnv.fromLookup {
+        case "HTTPS_PROXY" => get(Prefix + "httpsProxy").filter(_.nonEmpty).orElse(env("HTTPS_PROXY"))
+        case other         => env(other)
+      }.map(_.url).orNull,
+      noProxy = get(Prefix + "noProxy").filter(_.nonEmpty).orElse(env("NO_PROXY"))
+        .orElse(env("no_proxy")).orNull)
   }
 
   private val warned = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
@@ -143,6 +154,10 @@ case class RevealRequest(protection: String, purpose: String, column: String, da
   *     attempts within 90 seconds; every other status fails at once. */
 class RevealClient(conf: RevealConf) {
   import RevealClient._
+
+  // Before the client is built: the JDK client takes its proxy from these
+  // JVM properties (ProxySelector.getDefault), never from the environment.
+  ProxyEnv.install(conf.httpsProxy, conf.noProxy)
 
   private val http: HttpClient = {
     val b = HttpClient.newBuilder()

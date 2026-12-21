@@ -31,6 +31,7 @@ import (
 	"github.com/xogtatech/artio-etl/internal/observe"
 	"github.com/xogtatech/artio-etl/internal/plan"
 	"github.com/xogtatech/artio-etl/internal/progress"
+	"github.com/xogtatech/artio-etl/internal/proxyenv"
 	"github.com/xogtatech/artio-etl/internal/runner"
 	"github.com/xogtatech/artio-etl/internal/sources"
 
@@ -50,6 +51,11 @@ func main() {
 	case "-version", "--version", "version":
 		fmt.Println(version.String("artio-etl"))
 		os.Exit(0)
+	}
+	// Before anything reaches the network: a malformed HTTPS_PROXY is
+	// refused here, naming the variable, and a proxy in use is said once.
+	if _, err := proxyenv.Startup(os.Stderr); err != nil {
+		fatal("INVALID_PROXY", err.Error())
 	}
 	if cmd == "maintain" {
 		runMaintain(os.Args[2:])
@@ -271,6 +277,7 @@ func main() {
 					fmt.Fprintf(os.Stderr, "warning: could not write manifest: %v\n", err)
 				}
 			}
+			refused.Proxy = proxyenv.Record()
 			out, _ := json.MarshalIndent(refused, "", "  ")
 			fmt.Println(string(out))
 			fmt.Fprintf(os.Stderr, "%s: %s\n", refused.Failure.Code, refused.Failure.Message)
@@ -374,6 +381,7 @@ func main() {
 				fmt.Fprintf(os.Stderr, "warning: metrics not pushed: %v\n", err)
 			}
 		}
+		res.Proxy = proxyenv.Record()
 		out, _ := json.MarshalIndent(res, "", "  ")
 		fmt.Println(string(out))
 		if runErr != nil {
@@ -524,6 +532,7 @@ func printLineageAcross(dir string) {
 // additionalProperties false, so none of it can travel inside the manifest,
 // and it is far too useful to drop on the floor for that.
 func writeManifest(dir string, doc *contract.Document, res *runner.Result, opts manifest.Options) error {
+	res.Proxy = proxyenv.Record()
 	if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 G703 -- --manifest-dir: the operator's output directory for run manifests, which their tools read
 		return err
 	}

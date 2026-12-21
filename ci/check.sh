@@ -139,6 +139,11 @@ echo "== performance floors"
 go test ./internal/joins/ -run 'StaysLinear' -count=1 -v | grep -E 'ratio|--- (PASS|FAIL|SKIP)'
 
 
+echo "== local API (services/api)"
+# The local API's Git publishing and control-plane tests: stdlib only, offline
+# (no test reaches a real provider), so they run wherever Python 3 does.
+(cd services/api && python3 -m unittest -q)
+
 echo "== pyspark engine"
 # The PySpark engine reads the same schema (pyspark/README.md). Its tests and the
 # differential run need a venv with Spark importable and a JDK; a machine

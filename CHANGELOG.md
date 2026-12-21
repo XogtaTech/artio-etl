@@ -26,6 +26,23 @@
   protected unless its entry says `"egress": "permitted"`. The PySpark
   engine and the Scala reveal jar have no local-directory default: every
   PySpark target is a lake table held to its catalog's entry.
+- Proxies: every HTTP client honours `HTTPS_PROXY`/`NO_PROXY`, with TLS end
+  to end and verified against the destination. Go (`internal/proxyenv`): one
+  Proxy function for the vault client and `http.DefaultTransport` (the
+  catalogs, the Pushgateway, the warehouses' HTTP drivers), which always
+  reaches loopback, link-local and metadata addresses and the in-cluster
+  Kubernetes API directly; a malformed proxy value is refused at startup
+  (`INVALID_PROXY`, naming the variable, never the value); a proxy in use is
+  warned once on stderr, credentials redacted, and recorded in the run's
+  result and detail file (`proxy`: `host:port` or `null`). The local API's
+  Git publishing went to GitHub and Bitbucket directly on purpose; it now goes
+  through `HTTPS_PROXY`'s `CONNECT` tunnel (unless `NO_PROXY` names the host),
+  as artio-ingest-api's does, refusing a malformed value (422) and warning
+  once. The reveal jar read only the JVM's proxy properties; it now maps
+  `HTTPS_PROXY`/`NO_PROXY` onto `https.proxyHost`, `https.proxyPort` and
+  `http.nonProxyHosts`, read on the driver and applied on every executor,
+  unless the JVM was given its own (explicit `-D` wins, a disagreement is
+  warned).
 - MySQL cdc: an unknown `tls` (`ssl-mode`) value was taken for skip-verify
   on the replication connection, under a suppression whose reason said the
   operator had asked for it. The accepted values are now listed (no TLS:

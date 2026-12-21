@@ -13,9 +13,11 @@ import ssl
 import stat
 import tempfile
 import threading
+import sys
 import time
+import urllib.request
 import uuid
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 
 OPERATIONS = threading.RLock()
 JSON_LIMIT = 64 * 1024
@@ -219,10 +221,98 @@ def resolve_token(config):
         raise RemoteError(422, "The configured token reference is unavailable or invalid.") from None
 
 
+class Proxy:
+    """HTTPS_PROXY for the provider APIs, read from the environment as urllib reads it.
+
+    An https request goes through the proxy's CONNECT tunnel: TLS is end to end
+    with the provider and verified against the provider's name, never the
+    proxy's. The proxy chooses which address the connection reaches, so its use
+    is warned once per process. Its credentials are sent to the proxy only, and
+    never logged. A malformed value is refused, naming the variable.
+    """
+
+    def __init__(self, name, host, port, authorization, redacted):
+        self.name = name
+        self.host = host
+        self.port = port
+        self.authorization = authorization
+        self.redacted = redacted
+
+
+_PROXY_WARNED = False
+_PROXY_LOCK = threading.Lock()
+
+
+def https_proxy(host, environ=None):
+    """The proxy for an https request to host, or None for a direct connection."""
+    environ = os.environ if environ is None else environ
+    name, raw = "HTTPS_PROXY", environ.get("HTTPS_PROXY", "")
+    if not raw:
+        name, raw = "https_proxy", environ.get("https_proxy", "")
+    raw = raw.strip()
+    if not raw:
+        return None
+    proxy = parse_proxy(name, raw)
+    no_proxy = environ.get("NO_PROXY") or environ.get("no_proxy") or ""
+    if no_proxy and urllib.request.proxy_bypass_environment(host, {"no": no_proxy}):
+        return None
+    warn_proxy(proxy, no_proxy)
+    return proxy
+
+
+def parse_proxy(name, raw):
+    def refuse(why):
+        # The value is never repeated: it may hold the proxy's password.
+        return RemoteError(422, "%s is not a valid proxy URL (http://host:port): %s." % (name, why))
+    if "://" not in raw:
+        raw = "http://" + raw
+    try:
+        parts = urlsplit(raw)
+        port = parts.port
+    except ValueError:
+        raise refuse("it does not parse, or its port is not 1-65535") from None
+    if parts.scheme != "http":
+        raise refuse("this client reaches a proxy over http:// CONNECT only")
+    if not parts.hostname:
+        raise refuse("it names no host")
+    if parts.netloc.endswith(":") or (port is not None and not 1 <= port <= 65535):
+        raise refuse("the port is not 1-65535")
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        raise refuse("a proxy URL has no path, query or fragment")
+    authorization = None
+    credentials = ""
+    if parts.username is not None:
+        user_pass = unquote(parts.username) + ":" + unquote(parts.password or "")
+        authorization = "Basic " + base64.b64encode(user_pass.encode()).decode()
+        credentials = "***@"
+    port = port or 80
+    host = parts.hostname
+    shown = "[%s]" % host if ":" in host else host
+    return Proxy(name, host, port, authorization, "http://%s%s:%d" % (credentials, shown, port))
+
+
+def warn_proxy(proxy, no_proxy):
+    global _PROXY_WARNED
+    with _PROXY_LOCK:
+        if _PROXY_WARNED:
+            return
+        _PROXY_WARNED = True
+    sys.stderr.write(
+        "WARNING: provider API requests go through the proxy %s (%s); NO_PROXY=%s. The proxy chooses the "
+        "address each connection reaches; TLS is still end to end and verified against the provider's "
+        "name, never the proxy's.\n" % (proxy.redacted, proxy.name, no_proxy or "(unset)"))
+
+
 class Transport:
-    """No redirects, proxy environment, alternate hosts, response-body errors or retries."""
+    """No redirects, alternate hosts, response-body errors or retries.
+
+    HTTPS_PROXY and NO_PROXY are honoured (see Proxy); the tunnel is to the
+    provider's fixed API host, and TLS is verified against that host.
+    """
     def __init__(self, config, token):
         self.host = API_HOSTS[config["provider"]]
+        # Read and checked here, before the token is ever sent anywhere.
+        self.proxy = https_proxy(self.host)
         if config["provider"] == "bitbucket" and config.get("username"):
             encoded = base64.b64encode((config["username"] + ":" + token).encode()).decode()
             self.authorization = "Basic " + encoded
@@ -234,7 +324,14 @@ class Transport:
             raise RemoteError(502, "Invalid provider request.")
         context = ssl.create_default_context()
         context.minimum_version = ssl.TLSVersion.TLSv1_2
-        conn = http.client.HTTPSConnection(self.host, timeout=15, context=context)  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected -- verified HTTPS with an explicit TLS >= 1.2 context
+        if self.proxy is None:
+            conn = http.client.HTTPSConnection(self.host, timeout=15, context=context)  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected -- verified HTTPS with an explicit TLS >= 1.2 context
+        else:
+            # CONNECT to the proxy, then TLS inside the tunnel: http.client
+            # verifies the certificate against the tunnel host, the provider.
+            conn = http.client.HTTPSConnection(self.proxy.host, self.proxy.port, timeout=15, context=context)  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected -- verified HTTPS to the tunnelled provider with an explicit TLS >= 1.2 context
+            tunnel_headers = {"Proxy-Authorization": self.proxy.authorization} if self.proxy.authorization else None
+            conn.set_tunnel(self.host, 443, headers=tunnel_headers)
         try:
             payload = json.dumps(body).encode() if isinstance(body, dict) else body
             headers = {"Authorization": self.authorization, "Accept": "application/json",
