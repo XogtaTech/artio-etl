@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- UI test dependency: jsdom 25 to 31.3, which takes parse5 from 7.3.0
+  (GHSA-wp8c-jm64-5g84) to 8.1.1. Test-only; nothing shipped changes. jsdom
+  31 needs Node 22.22.2 or later (CI's Node 22 line).
 - Proxies: one rule, tested. The engine's three copies of the outbound
   proxy rule (Go `internal/proxyenv`, the local API's Git publishing in
   `services/api`, the reveal jar's `ProxyEnv`) had drifted from each other
