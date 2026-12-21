@@ -1,0 +1,21 @@
+{
+  "about": "The keys the connections file and the catalogs file accept. artio-run, artio-ingest-api and artio-etl each refuse any other key, naming it. Described in docs/CONFIG-FILES.md; tests in artio-run (internal/reverse, internal/contract) and artio-ingest-api compare their own tables with this file.",
+  "connections": {
+    "file_keys": ["connections"],
+    "entry_keys": ["url", "urlRef", "driver", "properties", "propertiesRef", "basePath", "egress"],
+    "egress": ["protected", "permitted"],
+    "driver_properties": {
+      "kafka": ["brokers", "tls", "tls_ca", "sasl_mechanism", "username", "password", "transaction_timeout", "delivery_timeout"],
+      "file": ["file_mode"],
+      "sftp": ["user", "password", "private_key", "private_key_passphrase", "known_hosts", "file_mode"]
+    }
+  },
+  "catalogs": {
+    "entry_keys": ["kind", "warehouse", "access", "properties", "propertiesRef", "landing", "also", "egress"],
+    "access": ["read", "readwrite"],
+    "egress": ["protected", "permitted"],
+    "checked_properties": {
+      "rest.tls.skip-verify": ["true", "false"]
+    }
+  }
+}

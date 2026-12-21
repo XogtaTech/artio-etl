@@ -4,6 +4,37 @@
 
 ### Security
 
+- MySQL cdc: an unknown `tls` (`ssl-mode`) value was taken for skip-verify
+  on the replication connection, under a suppression whose reason said the
+  operator had asked for it. The accepted values are now listed (no TLS:
+  absent, `false`, `disable`, `disabled`; verified: `true`, `required`,
+  `verify_ca`, `verify_identity`; not verified: `skip-verify`, `preferred`)
+  and anything else is refused (`CDC_OPTION_INVALID`), naming it. An explicit
+  `skip-verify` or `preferred` stays allowed, the server being the
+  customer's; it is recorded in the block's report (`transport`: `tls`
+  `unverified`) and warned when the block starts.
+- The connections file and the catalogs file are read strictly, with the key
+  schema artio-ingest publishes (docs/CONFIG-FILES.md there;
+  `testdata/config/config-keys.json` here, checked against artio-ingest's by
+  `ci/check.sh`): an unknown key, a closed driver property list (kafka, file,
+  sftp) broken, or an `egress` or `access` outside its values is refused,
+  naming the entry and the key. A kafka cdc source now reads the SASL user
+  from `username`, like a kafka delivery (`user` only from an entry with no
+  driver).
+- An Iceberg REST catalog's `rest.tls.skip-verify` is `true` or `false`, any
+  case, in `properties` only (in `propertiesRef` it is refused: a setting,
+  not a secret); anything else is refused (`UNSUPPORTED_CATALOG`) before anything is
+  read, where iceberg-go read every value but `true` as verify. `true` is
+  allowed, the catalog being the customer's, recorded in the run's result
+  (`transport`) and in `serve`'s report (`catalogs`), and warned.
+- The reveal client's link to Artio Custody and Artio Keyring is https only,
+  on both engines. Plain http is accepted only to a loopback address
+  (`localhost`, 127.0.0.0/8, `::1`, named literally) with
+  `ARTIO_ALLOW_LOOPBACK_HTTP=1`, which prints a warning.
+  `ARTIO_REVEAL_ALLOW_PLAINTEXT`, which allowed http to any host, is removed,
+  and so is the silent acceptance of http to loopback without the flag. The
+  Spark conf key is `spark.artio.reveal.allowLoopbackHttp`.
+
 - Egress of revealed values. artio-etl read a connection's `egress` and did
   not act on it, so `artio-etl validate` and `run` used directly with a
   document that reveals (contract 1.12) and delivers (1.13) or writes a lake

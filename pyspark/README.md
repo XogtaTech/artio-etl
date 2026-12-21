@@ -118,9 +118,12 @@ are the vault's; the design is
   token the vault grants against, read for every request. Optional:
   `ARTIO_REVEAL_CA_FILE`, `ARTIO_REVEAL_CLIENT_CERT`/`_KEY` for mutual TLS,
   `ARTIO_REVEAL_BATCH` (values per request, 4,096), `ARTIO_REVEAL_TIMEOUT`
-  (seconds, 60). Requests in flight are Spark's tasks, one per partition. Plain
-  `http://` is accepted only to a loopback address, or anywhere with
-  `ARTIO_REVEAL_ALLOW_PLAINTEXT=1` for a test environment.
+  (seconds, 60). Requests in flight are Spark's tasks, one per partition. A
+  vault is reached over `https://`, certificate and name verified. Plain
+  `http://` is refused, except to a loopback address (`localhost`,
+  `127.0.0.0/8`, `::1`, named literally) with `ARTIO_ALLOW_LOOPBACK_HTTP=1`
+  for a development or test vault on the same host, which prints a warning.
+  Nothing permits `http://` to any other host.
 - **Fails closed.** A refusal (401, 403, 410, 422) fails the run with
   `REVEAL_REFUSED`. A vault that cannot be reached, another error status
   or an answer of the wrong length fails it with `REVEAL_FAILED`. These are
@@ -220,7 +223,7 @@ grant is checked against. A session gets the functions in one of two ways:
 Settings come from `register`'s arguments, else the Spark conf
 (`spark.artio.reveal.custodyUri`, `.keyringUri`, `.tokenFile`, `.queryId`,
 `.batch`, `.timeout`, `.caFile`, `.clientCert`, `.clientKey`,
-`.allowPlaintext`), else the environment above. They are read where the plan
+`.allowLoopbackHttp`), else the environment above. They are read where the plan
 is made and travel inside it. The query id recorded on the vault's audit
 defaults to the Spark application id. The token is read on the executor for
 every request, so its path must resolve there: local mode, or a token the
