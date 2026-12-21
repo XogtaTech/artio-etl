@@ -549,7 +549,7 @@ func readCatalogs(path string) sources.Catalogs {
 	if path == "" {
 		return nil
 	}
-	raw, err := os.ReadFile(path) // #nosec G703 -- --catalogs-file: the catalogs file the operator names; only read
+	raw, err := os.ReadFile(path) // #nosec G304 G703 -- path is --catalogs-file, the catalogs file the operator names on the command line; it is only read and parsed strictly
 	if err != nil {
 		fatalErr(err)
 	}
