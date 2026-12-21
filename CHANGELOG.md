@@ -149,6 +149,18 @@
   Orchestra's agent writes and the 1.x bundle its importer reads. Evidence no
   longer needs anything installed, and its tests run instead of skipping.
 
+### CI: the Kerberos job keeps its Maven repository between runs
+
+- `kerberos-cdp` runs artio-ingest's `tests/kerberos-cdp` at
+  `aae5e979` (was `e0475f2b`), whose cluster image build keeps Maven's local
+  repository in the BuildKit cache `artio-m2` and, with `CDP_M2_DIR`, loads
+  it from and saves it to a directory (`ci/m2-cache.sh`). The job keeps that
+  directory with actions/cache per Hadoop version, keyed on the cluster
+  POMs, so a run no longer fetches everything from Maven Central and meets
+  its 429s. The new pin also brings that harness up to artio-ingest's main:
+  resolver retries that honour Retry-After, the build log shown on failure,
+  and the patched test-cluster libraries.
+
 ### Fixed
 
 - A filter `CAST(... AS DECIMAL(p,s))` whose precision or scale does not fit
