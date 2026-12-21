@@ -46,6 +46,17 @@ CATALOG_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 #: Values that look like a credential rather than a reference to one.
 SECRET_KEY = re.compile(r"token|secret|password|credential|private[-_]?key", re.IGNORECASE)
 
+#: The keys of one catalog entry. This engine's catalogs file is its own
+#: format (Spark catalog settings), read strictly: any other key is refused,
+#: naming the entry and the key. Spark and Iceberg settings beyond these go
+#: under `options`, which pass through to Spark, except a TLS skip setting.
+ENTRY_KEYS = ("kind", "uri", "warehouse", "token", "credential", "egress", "options")
+
+#: An option that turns off verifying the catalog server's certificate. Its
+#: value is true or false, in any case; true is the catalog owner's choice,
+#: allowed, warned and recorded in the run's manifest (`catalogTls`).
+TLS_SKIP_OPTION = re.compile(r"skip[-_.]?verif|insecure", re.IGNORECASE)
+
 #: `${VAR}` in a catalog value reads from the environment at session build.
 ENVIRONMENT_REFERENCE = re.compile(r"^\$\{([A-Z][A-Z0-9_]*)\}$")
 
@@ -90,6 +101,63 @@ def resolve_value(value: Any, name: str, key: str, environ: Mapping[str, str]) -
     return text
 
 
+def _file_error(message: str) -> None:
+    raise SemanticValidationError([
+        ValidationError(ErrorCode.UNSUPPORTED_TARGET_COMBINATION, pointer("catalogs"), message, {})
+    ])
+
+
+def check_entry(name: str, definition: Any) -> None:
+    """Refuse a catalog entry outside this engine's catalogs-file format."""
+    where = 'catalogs entry "{}"'.format(name)
+    if not isinstance(definition, Mapping):
+        _fail("{} is not an object.".format(where), name)
+    for key in sorted(definition):
+        if key not in ENTRY_KEYS:
+            _fail('{}: unknown key "{}"; the keys are {}; other Spark settings go under options.'.format(
+                where, key, ", ".join(ENTRY_KEYS)), name, key=key)
+    egress = definition.get("egress", "")
+    if egress not in ("", "protected", "permitted"):
+        _fail('{}: egress "{}"; it is protected or permitted.'.format(where, egress), name, egress=egress)
+    options = definition.get("options", {})
+    if options is None or not isinstance(options, Mapping):
+        _fail("{}: options is not an object.".format(where), name)
+    for key, value in options.items():
+        if TLS_SKIP_OPTION.search(str(key)) and str(value).lower() not in ("true", "false"):
+            _fail('{}: option "{}" is "{}"; it is true or false.'.format(where, key, value), name, option=key)
+
+
+def entries(document: Any) -> Dict[str, Mapping[str, Any]]:
+    """The entries of a catalogs document, `{"catalogs": {...}}` or the mapping
+    itself, checked. A document that is not an object is an error, never
+    taken for no catalogs."""
+    if not isinstance(document, Mapping):
+        _file_error("The catalogs file is not an object of catalogs.")
+    catalogs = document
+    if "catalogs" in document:
+        if len(document) != 1:
+            extra = sorted(key for key in document if key != "catalogs")
+            _file_error('The catalogs file: unknown key "{}" beside "catalogs".'.format(extra[0]))
+        catalogs = document["catalogs"]
+        if not isinstance(catalogs, Mapping):
+            _file_error('The catalogs file: "catalogs" is not an object.')
+    for name, definition in catalogs.items():
+        check_entry(name, definition)
+    return dict(catalogs)
+
+
+def unverified(catalogs: Mapping[str, Mapping[str, Any]]) -> List[Dict[str, str]]:
+    """The catalogs whose server certificate is not verified, for the run's
+    evidence."""
+    out = []
+    for name in sorted(catalogs):
+        for key, value in (catalogs[name].get("options") or {}).items():
+            if TLS_SKIP_OPTION.search(str(key)) and str(value).lower() == "true":
+                out.append({"catalog": name, "tls": "unverified",
+                            "note": 'catalog "{}" sets {} true: the catalog server\'s certificate is not verified'.format(name, key)})
+    return out
+
+
 def spark_configuration(
     catalogs: Mapping[str, Mapping[str, Any]],
     environ: Optional[Mapping[str, str]] = None,
@@ -107,6 +175,7 @@ def spark_configuration(
 
     for name in sorted(catalogs):
         definition = catalogs[name]
+        check_entry(name, definition)
         if not CATALOG_NAME.match(name):
             _fail("Catalog name {!r} is not a plain identifier.".format(name), name)
 
@@ -163,8 +232,7 @@ def spark_configuration(
 
 def load(document: Mapping[str, Any], environ: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
     """Read a catalogs document — `{"catalogs": {...}}` or the mapping itself."""
-    catalogs = document.get("catalogs", document)
-    return spark_configuration(catalogs, environ)
+    return spark_configuration(entries(document), environ)
 
 
 def redacted(configuration: Mapping[str, str]) -> Dict[str, str]:

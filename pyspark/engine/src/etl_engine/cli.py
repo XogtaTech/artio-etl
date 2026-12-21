@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 from typing import Any, List, Mapping, Optional, Sequence, TextIO
 
-from etl_engine.errors import ParseError, PipelineValidationError, ValidationError
+from etl_engine.errors import ParseError, PipelineValidationError, SemanticValidationError, ValidationError
 from etl_engine.fetcher.bitbucket import parse_json_strict
 from etl_engine.interpreter.plan import build_plan
 from etl_engine.interpreter.render import render_plan_json, render_plan_text
@@ -116,7 +116,27 @@ def _load_and_validate(arguments, out: TextIO, err: TextIO):
     return pipeline, report.warnings
 
 
-def _check_egress(arguments, pipeline, err: TextIO):
+_NO_CATALOGS = object()
+
+
+def _read_catalogs(arguments, err: TextIO):
+    """The catalogs file's entries, checked strictly (etl_engine.catalogs), {}
+    when none is given, or _NO_CATALOGS when the file is refused. A file that
+    cannot be read or parsed is an error, never taken for no catalogs."""
+    from etl_engine import catalogs
+
+    path = getattr(arguments, "catalogs_file", None)
+    if not path:
+        return {}
+    document = _read_json(Path(path), err)
+    try:
+        return catalogs.entries(document)
+    except SemanticValidationError as invalid:
+        _report(invalid.errors, arguments.as_json, err, "catalogs")
+        return _NO_CATALOGS
+
+
+def _check_egress(arguments, pipeline, catalog_entries, err: TextIO):
     """Egress in reverse (etl_engine.egress): the decisions, or None when refused.
 
     Read from the catalogs file as written; nothing is resolved and no session
@@ -126,12 +146,8 @@ def _check_egress(arguments, pipeline, err: TextIO):
 
     if not egress.reveals(pipeline):
         return []
-    path = getattr(arguments, "catalogs_file", None)
-    document = _read_json(Path(path), err) if path else None
     try:
-        return egress.check(
-            pipeline, egress.catalog_entries(document), egress.run_egress(getattr(arguments, "egress", None))
-        )
+        return egress.check(pipeline, catalog_entries, egress.run_egress(getattr(arguments, "egress", None)))
     except egress.EgressError as refused:
         _report([refused.as_validation_error()], arguments.as_json, err, "egress")
         return None
@@ -142,7 +158,10 @@ def command_validate(arguments, out: TextIO, err: TextIO) -> int:
     if result is None:
         return EXIT_INVALID
     pipeline, _ = result
-    decisions = _check_egress(arguments, pipeline, err)
+    catalog_entries = _read_catalogs(arguments, err)
+    if catalog_entries is _NO_CATALOGS:
+        return EXIT_INVALID
+    decisions = _check_egress(arguments, pipeline, catalog_entries, err)
     if decisions is None:
         return EXIT_INVALID
     if arguments.as_json:
@@ -531,8 +550,18 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
     # Before the session, and so before any vault is asked for anything: a
     # revealed column bound for a table whose catalog is not stated on
     # premises refuses the run.
-    if _check_egress(arguments, pipeline, err) is None:
+    catalog_entries = _read_catalogs(arguments, err)
+    if catalog_entries is _NO_CATALOGS:
         return EXIT_INVALID
+    if _check_egress(arguments, pipeline, catalog_entries, err) is None:
+        return EXIT_INVALID
+    # A catalog whose server is not verified is its owner's choice: warned
+    # here and recorded in the manifest (catalogTls).
+    from etl_engine.catalogs import unverified as unverified_catalogs
+
+    catalog_tls = unverified_catalogs(catalog_entries)
+    for entry in catalog_tls:
+        print("warning: {}".format(entry["note"]), file=err)
 
     resolved_connections = (
         parse_connections(_read_json(Path(arguments.connections_file), err))
@@ -551,6 +580,7 @@ def command_run(arguments, out: TextIO, err: TextIO) -> int:
         sink=sink,
         parameters=parameters,
     )
+    recorder.catalog_tls = catalog_tls
     # Stages are collected as they settle, so a failed run's manifest still
     # shows how far it got.
     progress: List[Any] = []

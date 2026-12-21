@@ -238,6 +238,9 @@ class RunRecorder:
         self.status = RUNNING
         self.execution: Optional[ExecutionResult] = None
         self.error: Optional[Mapping[str, Any]] = None
+        #: Catalogs reached without verifying their server's certificate
+        #: (etl_engine.catalogs.unverified): the owner's choice, recorded.
+        self.catalog_tls: List[Mapping[str, str]] = []
 
     # --- lifecycle ---------------------------------------------------------
 
@@ -276,7 +279,7 @@ class RunRecorder:
     # --- serialisation -----------------------------------------------------
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        manifest = {
             "manifestVersion": MANIFEST_VERSION,
             "runId": self.run_id,
             "pipeline": self.context.to_dict(),
@@ -292,6 +295,9 @@ class RunRecorder:
             "targets": target_records(self.pipeline, self.execution) if self.pipeline else [],
             "error": dict(self.error) if self.error else None,
         }
+        if self.catalog_tls:
+            manifest["catalogTls"] = [dict(entry) for entry in self.catalog_tls]
+        return manifest
 
 
 def build_manifest(

@@ -35,6 +35,20 @@
     },
     "error": {
       "oneOf": [{ "$ref": "#/$defs/error" }, { "type": "null" }]
+    },
+    "catalogTls": {
+      "description": "Catalogs the run reached without verifying their server's certificate: the catalog owner's choice, recorded.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["catalog", "tls", "note"],
+        "properties": {
+          "catalog": { "type": "string" },
+          "tls": { "const": "unverified" },
+          "note": { "type": "string" }
+        }
+      }
     }
   },
   "allOf": [
