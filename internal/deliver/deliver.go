@@ -114,6 +114,9 @@ type Delivered struct {
 	Mode        string `json:"mode,omitempty"`
 	RowCount    int64  `json:"rowCount"`
 	Bytes       int64  `json:"bytes,omitempty"`
+	// SHA256 is a file delivery's checksum, hex, with Bytes its commit
+	// record: a commit whose answer was lost is reconciled by it.
+	SHA256 string `json:"sha256,omitempty"`
 	// Status is committed once the destination holds the rows, aborted when
 	// it was left as it was, commit_unknown when a commit's answer was lost
 	// and could not be reconciled, dry-run when nothing was opened.
@@ -332,6 +335,9 @@ func (s *Staged) Write(ctx context.Context, fields []frame.Field, rows frame.Str
 		return s.tag(err)
 	}
 	s.res.Bytes = s.sink.bytes()
+	if c, ok := s.sink.(interface{ checksum() string }); ok {
+		s.res.SHA256 = c.checksum()
+	}
 	return nil
 }
 

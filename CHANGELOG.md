@@ -55,6 +55,33 @@
   proxy (or a warm cache with `GOPROXY=off`) and raw.githubusercontent.com
   for the config-keys comparison.
 
+### Security
+
+- File delivery to a local directory (pentest 2026-12-21, B-01 and E-7):
+  the local-directory egress default was a check of the path's spelling, and
+  a delivery's path a lexical check. A base, or a directory under it, that
+  was a symbolic link or a mount of a network or FUSE filesystem (NFS,
+  SMB/CIFS, 9p, an S3 FUSE mount) received revealed values with no
+  `"egress": "permitted"`. Now the base is inspected in `validate` and `run`,
+  and at delivery the directory a file is written in is opened once beneath
+  the base (`os.Root`: `openat` with `O_NOFOLLOW` per element) and its
+  filesystem read from the open descriptor (`fstatfs`), again immediately
+  before the rename or link that makes the file visible. Only filesystems
+  known to be local disks count (Linux, macOS and Windows lists in
+  `docs/DELIVER.md`); a revealing delivery anywhere else is refused with
+  `DELIVERY_REFUSED`, naming the filesystem, unless the entry states
+  `permitted`. A directory on `deliver.path` that is a symbolic link, inside
+  the base or out, refuses the delivery before anything is written, and a
+  directory swapped for a link mid-run cannot redirect the write.
+- File delivery reconcile (E-7): a commit whose answer was lost was settled
+  by file names, so a link made before its answer was lost was reported as
+  not committed (retryable: delivered twice) and a final name holding
+  another file as committed. A file delivery now records `sha256` with
+  `bytes` in its result (the commit record), and reconcile compares the
+  destination's content with it: the final name holding the run's bytes is
+  committed, the staging name holding them is removed and not committed,
+  anything else is `commit_unknown`.
+
 ## v1.6.0
 
 ### Security
