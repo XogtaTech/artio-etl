@@ -129,6 +129,14 @@ jobs:
       - name: Reveal jar
         run: sh jvm/reveal/build.sh "$(pyspark/.venv/bin/python -c 'import os, pyspark; print(os.path.join(os.path.dirname(pyspark.__file__), "jars"))')"
 
+      # Spark resolves the Iceberg runtime from Maven Central through Ivy at
+      # session start. Without a cache every run fetches it again, and a failed
+      # fetch from the shared runners fails the whole job before any test runs.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.ivy2
+          key: ivy2-${{ runner.os }}-spark${{ matrix.pyspark }}-iceberg${{ matrix.iceberg }}
+
       - name: Engine tests
         working-directory: pyspark
         env:
@@ -294,11 +302,9 @@ jobs:
           KRB_EXTRA_STEP: ${{ github.workspace }}/tests/kerberos-cdp/etl.sh
         run: artio-ingest/tests/kerberos-cdp/run.sh
 
-  # Modelled on artio-ingest's vulnerability scan. Fails on a reachable
-  # vulnerability that has a fixed release: upgrade it (a standard-library
-  # fix means raising the go directive in go.mod, which this job builds
-  # with). One with no fixed release yet (Fixed in: N/A) is a warning, so it
-  # stays visible without failing every run until upstream ships a fix.
+  # Fails on any reachable vulnerability, fixed release or not: upgrade it
+  # (a standard-library fix means raising the go directive in go.mod, which
+  # this job builds with), or stop calling the vulnerable code.
   govulncheck:
     name: govulncheck
     runs-on: ubuntu-24.04
@@ -317,6 +323,5 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           out=$("$(go env GOPATH)/bin/govulncheck" ./... 2>&1) || true
           echo "$out"
-          if echo "$out" | grep -q '^govulncheck:'; then echo "::error::govulncheck could not run"; exit 1; fi
-          if echo "$out" | grep -qE 'Fixed in: [^N]'; then echo "::error::a reachable vulnerability has a fixed release; upgrade it"; exit 1; fi
-          if echo "$out" | grep -q '^Vulnerability #'; then echo "::warning::reachable vulnerabilities with no fixed release yet (listed above)"; fi
+          if echo "$out" | grep '^govulncheck:' >/dev/null; then echo "::error::govulncheck could not run"; exit 1; fi
+          if echo "$out" | grep '^Vulnerability #' >/dev/null; then echo "::error::reachable vulnerabilities (listed above)"; exit 1; fi
