@@ -29,7 +29,7 @@ func Available() int64 {
 // cgroupLimit is the cgroup v2 (or v1) memory limit, or 0 when there is none.
 func cgroupLimit() int64 {
 	for _, p := range []string{"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"} {
-		b, err := os.ReadFile(p)
+		b, err := os.ReadFile(p) // #nosec G304 -- p is one of the two constant cgroup paths in the loop above, never input
 		if err != nil {
 			continue
 		}
