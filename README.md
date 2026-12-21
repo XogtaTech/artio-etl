@@ -114,7 +114,7 @@ difference from Spark is in
 
 | Dependency | Upstream base | Why it is forked | Exit condition |
 |---|---|---|---|
-| `github.com/xogtatech/artio-ingest/third_party/iceberg-go` (pinned in `go.mod` at its release tag `third_party/iceberg-go/v0.8.0-artio.2`, which adds Kerberos) | apache/iceberg-go v0.8.0 (Apache-2.0) | Unity Catalog refuses the name-mapping property, and v0.8.0's opt-out (`WithoutAutoNameMapping`) does not reach the by-path appends and replaces or the deletes this engine commits with, so the fork's switch turns it off for a `unity` catalog; and upstream hides a REST catalog's endpoint list, which this engine reads to refuse a read-only catalog (Fabric OneLake) declared `readwrite` when it is opened rather than at the first commit; and upstream has no HDFS FileIO and reaches a Hive Metastore without SASL only, so the fork's HDFS FileIO and its Kerberos support (SASL to the metastore, Kerberos HDFS, HA nameservices, encryption zones) are what a kerberised CDP cluster needs | A release that lets the name mapping be turned off on those paths, exposes the endpoint list, and reaches a kerberised Hive Metastore and HDFS. Not yet proposed upstream; drafts are in the fork's [UPSTREAM-PROPOSALS.md](https://github.com/xogtatech/artio-ingest/blob/main/third_party/iceberg-go/UPSTREAM-PROPOSALS.md) |
+| `github.com/xogtatech/artio-ingest/third_party/iceberg-go` (pinned in `go.mod` at a pseudo-version after its release tag `third_party/iceberg-go/v0.8.0-artio.2`, which adds Kerberos; the pin adds `rest.SetProxy` and the refusal of `/v1/config` overrides that move the token endpoint or turn off TLS verification) | apache/iceberg-go v0.8.0 (Apache-2.0) | Unity Catalog refuses the name-mapping property, and v0.8.0's opt-out (`WithoutAutoNameMapping`) does not reach the by-path appends and replaces or the deletes this engine commits with, so the fork's switch turns it off for a `unity` catalog; and upstream hides a REST catalog's endpoint list, which this engine reads to refuse a read-only catalog (Fabric OneLake) declared `readwrite` when it is opened rather than at the first commit; and upstream has no HDFS FileIO and reaches a Hive Metastore without SASL only, so the fork's HDFS FileIO and its Kerberos support (SASL to the metastore, Kerberos HDFS, HA nameservices, encryption zones) are what a kerberised CDP cluster needs | A release that lets the name mapping be turned off on those paths, exposes the endpoint list, and reaches a kerberised Hive Metastore and HDFS. Not yet proposed upstream; drafts are in the fork's [UPSTREAM-PROPOSALS.md](https://github.com/xogtatech/artio-ingest/blob/main/third_party/iceberg-go/UPSTREAM-PROPOSALS.md) |
 
 The fork lives in artio-ingest, which owns it:
 [PATCHES.md](https://github.com/xogtatech/artio-ingest/blob/main/third_party/iceberg-go/PATCHES.md)
@@ -442,6 +442,16 @@ anything else is refused (`UNSUPPORTED_CATALOG`) before anything is read.
 `true`, not verifying the catalog server's certificate, is the customer's
 choice for its own catalog: it is allowed, recorded in the run's result
 (`transport`, and `catalogs` on `serve`'s `/metrics`) and warned on stderr.
+It comes only from the catalogs file: a catalog server's `/v1/config` that
+sets it `true` is refused when the catalog is opened, as is one that moves
+`oauth2-server-uri` or `uri` to another scheme or host than the entry names.
+A REST catalog whose `uri` or token endpoint is plain `http://` while the
+entry carries a `credential`, `token` or `header.Authorization` is refused
+(`UNSUPPORTED_CATALOG`): the credential is Artio's and would cross the
+network in the clear. A literal loopback address is accepted with
+`ARTIO_ALLOW_LOOPBACK_HTTP=1`, for a development or test catalog on this
+host. The catalog client follows the process's proxy rule
+(`HTTPS_PROXY`/`NO_PROXY`, as every other HTTP client here).
 
 `access` is `read` (the default) or `readwrite`, and is **declared, never
 detected**. Some platforms accept a write and ignore it: a Databricks UniForm
