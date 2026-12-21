@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The README says what `ci/check.sh` needs from the network: the Go module
+  proxy (or a warm cache with `GOPROXY=off`) and raw.githubusercontent.com
+  for the config-keys comparison.
+
 ## v1.6.0
 
 ### Security
