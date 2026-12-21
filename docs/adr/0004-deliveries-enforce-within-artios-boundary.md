@@ -113,8 +113,18 @@ engine runs:
   `"egress": "permitted"`. A landed table has no entry and never does.
 - `--egress protected` (`$ARTIO_EGRESS`) tightens every destination; nothing
   a run says loosens one.
+- A revealed column that decides which rows a destination receives, how
+  many or in what order (a filter, `having`, a join key, a grouping key, a
+  `distinct` aggregate, a window's partition or order, a generator, a quality
+  rule that quarantines or fails, a `rowCount` guard on a node one of those
+  decided) is an oracle on the clear value even when the destination never
+  receives the column, so it is refused for a protected destination too
+  (pentest B-02, 2026-12-21). Tainting the information flow through every
+  predicate was the alternative; refusing the position is simpler to reason
+  about and leaves nothing to an analysis that could miss a path.
 - The check runs in `validate` and in `run` before the vault is asked and
-  before a source is opened, and names every revealed column.
+  before a source is opened, and names every revealed column and every
+  deciding position.
 
 What is refused is Artio sending clear values; how the destination is set up
 is still the owner's choice, and a Kafka transport is still recorded rather

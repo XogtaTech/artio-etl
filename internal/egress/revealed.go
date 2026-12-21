@@ -32,9 +32,11 @@ var generated = map[string][]string{
 //   - a grouping keys on it, or aggregates it (any aggregate, count
 //     included).
 //
-// Filters, HAVING, window ordering and partitioning, and semi or anti join
-// keys decide which rows survive and carry no value of the column, so they do
-// not make a column revealed.
+// Filters, HAVING, window ordering and partitioning, semi or anti join keys
+// and the like decide which rows survive, how many and in what order, and
+// carry no value of the column, so they do not make a column revealed. They
+// are an oracle on the clear value all the same, and decides.go refuses a
+// revealed column in any of them for a protected destination.
 //
 // Names are compared case-insensitively. When a generated column's name
 // cannot be worked out, every column of the block counts as revealed.
@@ -140,7 +142,17 @@ func Revealed(doc *contract.Document) Nodes {
 }
 
 func revealedBlock(b contract.Block) *node {
-	n := newNode(b.Name)
+	n, _ := revealedBlockScope(b)
+	return n
+}
+
+// revealedBlockScope is the block's revealed output, and every name a
+// position inside the block (a filter, a window, the generator, a quality
+// rule) can use for a revealed value: the source names, every computed or
+// renamed output, kept or not, and the generated columns.
+func revealedBlockScope(b contract.Block) (n, scope *node) {
+	n = newNode(b.Name)
+	scope = newNode(b.Name)
 	// The source columns the block reveals: clear once read, whichever
 	// column of the block reads them.
 	src := map[string]origin{}
@@ -150,7 +162,7 @@ func revealedBlock(b contract.Block) *node {
 		}
 	}
 	if len(src) == 0 {
-		return n
+		return n, scope
 	}
 	kept := false
 	for _, c := range b.Columns {
@@ -189,6 +201,16 @@ func revealedBlock(b contract.Block) *node {
 		}
 	}
 	for _, c := range b.Columns {
+		if o, ok := src[strings.ToLower(c.Name)]; ok {
+			scope.add(c.Name, o)
+		}
+	}
+	for _, c := range b.Columns {
+		if o, ok := byOutput[strings.ToLower(c.Output())]; ok {
+			scope.add(c.Output(), o)
+		}
+	}
+	for _, c := range b.Columns {
 		if !c.Keep && kept {
 			continue
 		}
@@ -210,14 +232,16 @@ func revealedBlock(b contract.Block) *node {
 				// inline names its columns after the struct's fields, which
 				// the document does not declare.
 				n.every = &o
-				return n
+				scope.every = &o
+				return n, scope
 			}
 			for _, name := range names {
 				n.add(name, o)
+				scope.add(name, o)
 			}
 		}
 	}
-	return n
+	return n, scope
 }
 
 func revealedJoin(j contract.Join, left, right *node) *node {

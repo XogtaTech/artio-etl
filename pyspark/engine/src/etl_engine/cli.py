@@ -196,7 +196,8 @@ def command_validate(arguments, out: TextIO, err: TextIO) -> int:
         report = {"valid": True, "pipeline": pipeline.name}
         if decisions:
             report["egress"] = [
-                {"path": d.path, "destination": d.destination, "policy": d.policy, "source": d.source}
+                dict({"path": d.path, "destination": d.destination, "policy": d.policy, "source": d.source},
+                     **({"decidedBy": [str(u) for u in d.decided_by]} if d.decided_by else {}))
                 for d in decisions
             ]
         print(json.dumps(report, indent=2, sort_keys=True), file=out)

@@ -226,3 +226,152 @@ def test_run_goes_on_to_the_session_for_a_permitted_catalog(tmp_path, no_session
         run("run", "--file", write(tmp_path, "p.json", document_to("onsite")),
             "--catalogs-file", write(tmp_path, "c.json", CATALOGS))
     assert no_session == [True]
+
+
+# --- B-02: a revealed column that decides rows ------------------------------------
+#
+# A table that receives no revealed column can still learn a clear value from
+# which rows it receives, how many, or in what order. A revealed column in a
+# deciding position is refused for a protected table, naming the column and
+# the position; a permitted table is unaffected. The same cases as the Go
+# engine's internal/egress/decides_test.go.
+
+
+def _oracle(joins, extra_columns=(), block_extra=None, block="by_region"):
+    doc = copy.deepcopy(DOCUMENT)
+    pipeline = doc["pipeline"]
+    columns = pipeline["blocks"][0]["columns"]
+    columns.append({"name": "holder", "type": "string", "keep": True, "alias": "card",
+                    "reveal": {"protection": "vault-token", "purpose": "chargeback", "class": "pii"}})
+    columns.append({"name": "card_number", "type": "string", "keep": True, "alias": "card_lower",
+                    "transform": {"fn": "lower"}})
+    columns.extend(copy.deepcopy(list(extra_columns)))
+    pipeline["blocks"][0].update(block_extra or {})
+    pipeline["blocks"].append({
+        "name": "accounts", "source": {"kind": "iceberg", "catalog": "lake", "table": "raw.accounts"},
+        "columns": [{"name": "id", "type": "bigint", "keep": True}, {"name": "region", "type": "string", "keep": True},
+                    {"name": "card_number", "type": "string", "keep": True}],
+    })
+    pipeline["joins"] = joins
+    pipeline["targets"][0]["block"] = block
+    return doc
+
+
+def _regroup(source):
+    return {"name": "by_region", "left": source, "type": "passthrough", "filters": ["region IS NOT NULL"],
+            "groupBy": ["region"], "aggregates": [{"column": "region", "fn": "count", "alias": "n"}]}
+
+
+def _grouping(name, filters=("region IS NOT NULL",), group_by=("region",), aggregates=None, **more):
+    join = {"name": name, "left": "cards", "type": "passthrough", "filters": list(filters), "groupBy": list(group_by),
+            "aggregates": aggregates or [{"column": "id", "fn": "count", "alias": "n"}]}
+    join.update(more)
+    return join
+
+
+ORACLES = [
+    ("filter", _oracle([_grouping("f", filters=["card_number LIKE '4111%'"])], block="f"),
+     "card_number", "filter", "/pipeline/joins/0/filters/0"),
+    ("filter on an alias", _oracle([_grouping("f", filters=["card = 'Ada'"])], block="f"),
+     "card", "filter", "/pipeline/joins/0/filters/0"),
+    ("filter on a computed column", _oracle([_grouping("f", filters=["card_lower = '4111'"])], block="f"),
+     "card_lower", "filter", "/pipeline/joins/0/filters/0"),
+    ("having", _oracle([_grouping("g", aggregates=[{"column": "card_number", "fn": "max", "alias": "top"},
+                                                    {"column": "id", "fn": "count", "alias": "n"}],
+                                  having=["top > '5'"]), _regroup("g")]),
+     "top", "having", "/pipeline/joins/0/having/0"),
+    ("group by", _oracle([_grouping("g", group_by=["card_number"]),
+                          {"name": "sizes", "left": "g", "type": "passthrough", "filters": ["n >= 0"], "groupBy": ["n"],
+                           "aggregates": [{"column": "n", "fn": "count", "alias": "groups"}]}], block="sizes"),
+     "card_number", "group by", "/pipeline/joins/0/groupBy/0"),
+    ("distinct", _oracle([_grouping("g", aggregates=[{"column": "card_number", "fn": "count", "alias": "distinct_cards",
+                                                      "distinct": True}]), _regroup("g")]),
+     "card_number", "distinct", "/pipeline/joins/0/aggregates/0"),
+    ("semi join key", _oracle([{"name": "k", "left": "accounts", "right": "cards", "type": "semi", "using": ["card_number"]}],
+                              block="k"),
+     "card_number", "join key", "/pipeline/joins/0/using/0"),
+    ("anti join key", _oracle([{"name": "k", "left": "accounts", "right": "cards", "type": "anti", "using": ["card_number"]}],
+                              block="k"),
+     "card_number", "join key", "/pipeline/joins/0/using/0"),
+    ("inner join key", _oracle([{"name": "k", "left": "accounts", "right": "cards", "type": "inner",
+                                 "using": ["card_number"]}, _regroup("k")]),
+     "card_number", "join key", "/pipeline/joins/0/using/0"),
+    ("window order", _oracle([_regroup("cards")], extra_columns=[
+        {"name": "id", "type": "bigint", "keep": True, "alias": "rank",
+         "transform": {"fn": "row_number", "window": {"orderBy": [{"column": "card_number"}]}}}]),
+     "card_number", "window orderBy", "/pipeline/blocks/0/columns/5/transform/window/orderBy/0"),
+    ("window partition", _oracle([_regroup("cards")], extra_columns=[
+        {"name": "id", "type": "bigint", "keep": True, "alias": "per_card",
+         "transform": {"fn": "count", "window": {"partitionBy": ["card"]}}}]),
+     "card", "window partitionBy", "/pipeline/blocks/0/columns/5/transform/window/partitionBy/0"),
+    ("generator", _oracle([_regroup("cards")], extra_columns=[
+        {"name": "card_number", "type": "array<string>", "keep": True, "alias": "parts", "transform": {"fn": "split"}}],
+        block_extra={"generator": {"fn": "explode", "column": "parts", "as": ["part"], "dropInput": True}}),
+     "parts", "generator", "/pipeline/blocks/0/generator/column"),
+    ("quality gate", _oracle([_regroup("cards")], block_extra={"quality": {
+        "onFailure": "quarantine", "deadLetter": {"format": "iceberg", "catalog": "onsite", "table": "dq.cards"},
+        "rows": [{"name": "visa", "expression": "card_number LIKE '4%'"}]}}),
+     "card_number", "quality rule", "/pipeline/blocks/0/quality/rows/0"),
+    ("a filter downstream of a decision", _oracle([
+        {"name": "k", "left": "accounts", "right": "cards", "type": "semi", "using": ["card_number"]},
+        {"name": "later", "left": "k", "type": "passthrough", "filters": ["id > 0"]}], block="later"),
+     "card_number", "join key", "/pipeline/joins/0/using/0"),
+]
+
+
+@pytest.mark.parametrize("name,doc,column,position,where", ORACLES, ids=[case[0] for case in ORACLES])
+def test_a_revealed_column_that_decides_rows_is_refused_for_a_protected_table(name, doc, column, position, where) -> None:
+    pipeline = parse_pipeline(doc)
+    target = doc["pipeline"]["targets"][0]["block"]
+    assert egress.revealed(pipeline)[target] == [], "the fixture delivers a revealed column"
+    with pytest.raises(egress.EgressError) as refused:
+        egress.check(pipeline, egress.catalog_entries(CATALOGS), "")
+    assert refused.value.code.value == "EGRESS_REFUSED"
+    assert refused.value.path == "/pipeline/targets/0"
+    message = refused.value.message
+    assert "is protected" in message
+    assert '"{}"'.format(column) in message
+    assert "in the {} at {}".format(position, where) in message
+    permitted = copy.deepcopy(doc)
+    permitted["pipeline"]["targets"][0]["catalog"] = "onsite"
+    decisions = egress.check(parse_pipeline(permitted), egress.catalog_entries(CATALOGS), "")
+    assert decisions and decisions[0].decided_by
+
+
+def test_a_guard_counting_a_decided_node_decides_the_target() -> None:
+    doc = _oracle([{"name": "k", "left": "accounts", "right": "cards", "type": "semi", "using": ["card_number"]}],
+                  block="accounts")
+    doc["pipeline"]["targets"][0]["when"] = {"kind": "rowCount", "dataframe": "k", "operator": "greaterThan", "value": 0}
+    with pytest.raises(egress.EgressError) as refused:
+        egress.check(parse_pipeline(doc), egress.catalog_entries(CATALOGS), "")
+    assert "in the when guard" in refused.value.message and "at /pipeline/targets/0/when" in refused.value.message
+
+
+def test_plain_columns_in_deciding_positions_are_not_refused() -> None:
+    doc = _oracle([
+        {"name": "k", "left": "accounts", "right": "cards", "type": "semi", "using": ["id"],
+         "filters": ["region = 'card_number'"]},
+        {"name": "g", "left": "k", "type": "passthrough", "filters": ["region IS NOT NULL"], "groupBy": ["region"],
+         "aggregates": [{"column": "id", "fn": "count", "distinct": True, "alias": "n"}], "having": ["n > 1"]},
+    ], extra_columns=[{"name": "id", "type": "bigint", "keep": True, "alias": "rank",
+                       "transform": {"fn": "row_number", "window": {"partitionBy": ["region"], "orderBy": [{"column": "id"}]}}}],
+        block="g")
+    assert egress.check(parse_pipeline(doc), egress.catalog_entries(CATALOGS), "") == []
+
+
+def test_validate_names_the_deciding_column(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv(egress.ENV, raising=False)
+    doc = ORACLES[0][1]
+    code, _, err = run("validate", "--file", write(tmp_path, "p.json", doc),
+                       "--catalogs-file", write(tmp_path, "c.json", CATALOGS))
+    assert code == EXIT_INVALID
+    assert "EGRESS_REFUSED /pipeline/targets/0 egress in reverse: iceberg table gold.cards in catalog lake is protected" in err
+    assert '"card_number" (pci, revealed from vault-token) in the filter at /pipeline/joins/0/filters/0' in err
+
+
+def test_run_refuses_a_deciding_column_before_a_session_exists(tmp_path, no_session) -> None:
+    code, _, err = run("run", "--file", write(tmp_path, "p.json", ORACLES[0][1]),
+                       "--catalogs-file", write(tmp_path, "c.json", CATALOGS))
+    assert code == EXIT_INVALID
+    assert "in the filter at /pipeline/joins/0/filters/0" in err
+    assert no_session == []

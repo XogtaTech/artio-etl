@@ -160,7 +160,12 @@ are the vault's; the design is
   protected, and `validate` and `run` refuse the document with
   `EGRESS_REFUSED` before a Spark session is built, so before any vault is
   asked. `--egress protected` (or `ARTIO_EGRESS=protected`) holds every table
-  to protected; it can only tighten. The rule, the message and the shared case
+  to protected; it can only tighten. A protected table is refused, too, when a
+  revealed column decides which rows it receives, how many or in what order
+  (a filter, `having`, a join key, a grouping key, a `distinct` aggregate, a
+  window's partition or order, a generator, a quality rule that is not
+  `warn`, a `rowCount` guard on a node one of those decided), naming the
+  column and the position. The rule, the message and the shared case
   list are the Go engine's ([docs/REVEAL.md](../docs/REVEAL.md#egress)).
   `egress` is not passed to Spark as a catalog setting.
 - **Dry runs reveal nothing.** A dry run calls no vault; the column keeps its

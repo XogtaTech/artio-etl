@@ -312,3 +312,71 @@ func TestRunDeliversToPermittedDestinations(t *testing.T) {
 		t.Fatal("the vault was never asked")
 	}
 }
+
+// B-02: a destination that receives no revealed column, but whose rows a
+// revealed column decided (here a filter on the clear card number, then a
+// grouping that drops it), learns the clear value from which rows arrive.
+// validate and run both refuse it for a protected destination, naming the
+// column and the position, before the vault is asked; a permitted one
+// passes validate.
+const decidedDoc = `{
+  "version": "1.13",
+  "pipeline": {
+    "name": "egress_oracle",
+    "blocks": [{
+      "name": "cards",
+      "source": {"kind": "iceberg", "catalog": "src", "table": "raw.cards"},
+      "columns": [
+        {"name": "id", "type": "bigint", "keep": true},
+        {"name": "card_number", "type": "string", "keep": true,
+         "reveal": {"protection": "vault-token", "purpose": "chargeback", "class": "pci"}}
+      ]
+    }],
+    "joins": [{"name": "visa", "left": "cards", "type": "passthrough", "filters": ["card_number LIKE 'PAN-4%'"],
+               "groupBy": ["id"], "aggregates": [{"column": "id", "fn": "count", "alias": "n"}]}],
+    "targets": [{"block": "visa", "format": "iceberg", "catalog": "%s", "table": "gold.visa", "load": {"mode": "overwrite"}}]
+  }
+}`
+
+func TestValidateAndRunRefuseARevealedColumnThatDecidesRowsForAProtectedDestination(t *testing.T) {
+	e := newEgressEnv(t)
+	cmd := func(verb, catalog string) *exec.Cmd {
+		doc := filepath.Join(t.TempDir(), "doc.json")
+		if err := os.WriteFile(doc, []byte(strings.Replace(decidedDoc, "%s", catalog, 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{verb, "--file", doc, "--connections-file", e.conns, "--catalogs-file", e.cats}
+		if verb == "run" {
+			args = append(args, "--warehouse", filepath.Join(t.TempDir(), "landed"))
+		}
+		c := exec.Command(e.cli, args...) // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
+		c.Dir = e.root
+		c.Env = append([]string{}, e.env...)
+		return c
+	}
+	const why = `iceberg table gold.visa in catalog lake is protected`
+	const decided = `"card_number" (pci, revealed from vault-token) in the filter at /pipeline/joins/0/filters/0`
+	out, err := cmd("validate", "lake").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "EGRESS_REFUSED: /pipeline/targets/0: egress in reverse: "+why) ||
+		!strings.Contains(string(out), decided) {
+		t.Fatalf("validate: %v\n%s", err, out)
+	}
+	out, err = cmd("run", "lake").Output()
+	var res struct {
+		Status string                                  `json:"status"`
+		Error  struct{ Code, Pointer, Message string } `json:"error"`
+	}
+	if jerr := json.Unmarshal(out, &res); err == nil || jerr != nil {
+		t.Fatalf("run: %v %v\n%s", err, jerr, out)
+	}
+	if res.Status != "failed" || res.Error.Code != "EGRESS_REFUSED" || res.Error.Pointer != "/pipeline/targets/0" ||
+		!strings.Contains(res.Error.Message, why) || !strings.Contains(res.Error.Message, decided) {
+		t.Fatalf("run result %+v", res)
+	}
+	if n := e.asked.Load(); n != 0 {
+		t.Fatalf("the vault was asked %d times", n)
+	}
+	if out, err := cmd("validate", "onsite").CombinedOutput(); err != nil {
+		t.Fatalf("permitted destination refused: %v\n%s", err, out)
+	}
+}
