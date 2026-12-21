@@ -19,7 +19,9 @@ catalogs-file entry:
   ``$ARTIO_EGRESS``) can only tighten.
 
 A quality gate's dead letter holds the gated rows, revealed columns and all,
-so it is held to the same rule through its own catalog.
+so it is held to the same rule through its own catalog. A protected table is
+refused, too, when a revealed column decides which rows it receives, how many
+or in what order, though it receives no revealed column (below).
 
 The check runs in ``validate`` and in ``run`` before the Spark session is
 built, so before any vault is asked for anything. It names every revealed
@@ -33,6 +35,7 @@ document and Artio does not see where its result is written.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
@@ -166,13 +169,22 @@ class _Node:
 
 
 def _block(block) -> _Node:
+    return _block_scope(block)[0]
+
+
+def _block_scope(block) -> Tuple[_Node, _Node]:
+    """The block's revealed output, and every name a position inside the block
+    (a filter, a window, the generator, a quality rule) can use for a revealed
+    value: source names, every computed or renamed output, kept or not, and
+    the generated columns."""
     node = _Node(block.name)
+    scope = _Node(block.name)
     source: Dict[str, Origin] = {}
     for column in block.columns:
         if column.reveal is not None:
             source[column.name.lower()] = Origin(column.name, column.reveal.data_class, column.reveal.protection)
     if not source:
-        return node
+        return node, scope
     by_output: Dict[str, Origin] = {}
 
     def taint(column) -> Optional[Origin]:
@@ -194,6 +206,12 @@ def _block(block) -> _Node:
             found = taint(column)
             if found is not None:
                 by_output[column.output_name.lower()] = found
+    for column in block.columns:
+        if column.name.lower() in source:
+            scope.add(column.name, source[column.name.lower()])
+    for column in block.columns:
+        if column.output_name.lower() in by_output:
+            scope.add(column.output_name, by_output[column.output_name.lower()])
     kept = any(column.keep for column in block.columns)
     for column in block.columns:
         if kept and not column.keep:
@@ -208,10 +226,12 @@ def _block(block) -> _Node:
             names = generator.aliases or _GENERATED.get(generator.function)
             if not names:
                 node.every = found
-                return node
+                scope.every = found
+                return node, scope
             for name in names:
                 node.add(name, found)
-    return node
+                scope.add(name, found)
+    return node, scope
 
 
 def _join(join, left: Optional[_Node], right: Optional[_Node]) -> _Node:
@@ -276,6 +296,168 @@ def reveals(pipeline) -> bool:
     return any(column.reveal is not None for block in pipeline.blocks for column in block.columns)
 
 
+# --- revealed columns that decide rows ------------------------------------------
+#
+# A table that receives no revealed column can still learn a clear value from
+# which rows it receives, how many, or in what order: a filter on a card number,
+# a semi join on it, a rank ordered by it, a count of groups keyed on it. Each
+# runs on the clear value. A revealed column (as `revealed` follows it) in a
+# block's filter, window partitionBy/orderBy, generator or quality gate (unless
+# it only warns), in a join's USING key, filter, GROUP BY, DISTINCT aggregate or
+# HAVING, in a target's own quality rules, or behind a when guard counting a
+# node it decided, is recorded against every table downstream; a protected one
+# is refused, naming the column and the position (the Go engine's
+# internal/egress/decides.go). Predicates are read as identifiers outside string
+# literals, which errs towards a use.
+
+
+@dataclass(frozen=True)
+class Use:
+    column: str
+    origin: Origin
+    position: str
+    pointer: str
+
+    def __str__(self) -> str:
+        o = self.origin
+        computed = ""
+        if o.column.lower() != self.column.lower():
+            computed = ', computed from "{}"'.format(o.column)
+        return '"{}" ({}, revealed from {}{}) in the {} at {}'.format(
+            self.column, o.data_class, o.protection, computed, self.position, self.pointer)
+
+
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|`[^`]+`")
+_STRING = re.compile(r"'(?:[^'\\]|\\.|'')*'")
+_SQL_WORDS = frozenset((
+    "and", "or", "not", "is", "null", "in", "like", "rlike", "ilike", "between", "true", "false",
+    "case", "when", "then", "else", "end", "cast", "as", "escape", "distinct",
+))
+
+
+def _mentioned(text: str, scope: Optional[_Node]) -> List[Tuple[str, Origin]]:
+    if scope is None:
+        return []
+    out: List[Tuple[str, Origin]] = []
+    seen = set()
+    for word in _IDENTIFIER.findall(_STRING.sub("''", text)):
+        word = word.strip("`")
+        key = word.lower()
+        if key in seen or key in _SQL_WORDS:
+            continue
+        seen.add(key)
+        found = scope.get(word)
+        if found is not None:
+            out.append((word, found))
+    return out
+
+
+def _union(name: str, *nodes: Optional[_Node]) -> _Node:
+    merged = _Node(name)
+    for node in nodes:
+        if node is None:
+            continue
+        if node.every is not None and merged.every is None:
+            merged.every = node.every
+        for shown, origin in node.cols.values():
+            merged.add(shown, origin)
+    return merged
+
+
+def _quality_uses(quality, scope: Optional[_Node], path: str) -> List[Use]:
+    if quality is None or scope is None or str(quality.on_failure) == "warn":
+        return []
+    out: List[Use] = []
+    for index, rule in enumerate(quality.columns):
+        found = scope.get(rule.column)
+        if found is not None:
+            out.append(Use(rule.column, found, "quality rule", "{}/quality/columns/{}/column".format(path, index)))
+    for index, rule in enumerate(quality.rows):
+        for word, found in _mentioned(rule.expression, scope):
+            out.append(Use(word, found, "quality rule", "{}/quality/rows/{}".format(path, index)))
+    return out
+
+
+def _guarded(decided: Mapping[str, List[Use]], guard, path: str) -> List[Use]:
+    if guard is None or str(guard.kind) != "rowCount" or not guard.dataframe:
+        return []
+    return [
+        Use(u.column, u.origin,
+            'when guard, through the rows of "{}" that its {} at {} decides'.format(guard.dataframe, u.position, u.pointer),
+            path)
+        for u in decided.get(guard.dataframe, [])
+    ]
+
+
+def _decided(pipeline) -> Tuple[Dict[str, List[Use]], Dict[str, _Node]]:
+    """The uses that decide each block's and join's rows, its own and every one
+    upstream; and the revealed output of each."""
+    decided: Dict[str, List[Use]] = {}
+    nodes: Dict[str, _Node] = {}
+    for index, block in enumerate(pipeline.blocks):
+        node, scope = _block_scope(block)
+        nodes[block.name] = node
+        path = pointer("pipeline", "blocks", index)
+        uses: List[Use] = []
+        for position, predicate in enumerate(block.filters):
+            for word, found in _mentioned(predicate, scope):
+                uses.append(Use(word, found, "filter", "{}/filters/{}".format(path, position)))
+        for position, column in enumerate(block.columns):
+            window = column.transform.window if column.transform is not None else None
+            if window is None:
+                continue
+            where = "{}/columns/{}/transform/window".format(path, position)
+            for k, name in enumerate(window.partition_by):
+                found = scope.get(name)
+                if found is not None:
+                    uses.append(Use(name, found, "window partitionBy", "{}/partitionBy/{}".format(where, k)))
+            for k, order in enumerate(window.order_by):
+                found = scope.get(order.column)
+                if found is not None:
+                    uses.append(Use(order.column, found, "window orderBy", "{}/orderBy/{}".format(where, k)))
+        if block.generator is not None:
+            found = scope.get(block.generator.column)
+            if found is not None:
+                uses.append(Use(block.generator.column, found, "generator", path + "/generator/column"))
+        uses.extend(_quality_uses(block.quality, scope, path))
+        uses.extend(_guarded(decided, block.when, path + "/when"))
+        decided[block.name] = uses
+    for index, join in enumerate(pipeline.joins):
+        left = nodes.get(join.left)
+        right = nodes.get(join.right) if join.right else None
+        node = _join(join, left, right)
+        nodes[join.name] = node
+        inputs = _union(join.name, left, right)
+        scope = _union(join.name, inputs, node)
+        path = pointer("pipeline", "joins", index)
+        uses = list(decided.get(join.left, []))
+        if join.right:
+            uses.extend(decided.get(join.right, []))
+        for k, key in enumerate(join.using):
+            found = inputs.get(key)
+            if found is not None:
+                uses.append(Use(key, found, "join key", "{}/using/{}".format(path, k)))
+        for k, predicate in enumerate(join.filters):
+            for word, found in _mentioned(predicate, scope):
+                uses.append(Use(word, found, "filter", "{}/filters/{}".format(path, k)))
+        for k, key in enumerate(join.group_by):
+            found = inputs.get(key)
+            if found is not None:
+                uses.append(Use(key, found, "group by", "{}/groupBy/{}".format(path, k)))
+        for k, aggregate in enumerate(join.aggregates):
+            if not aggregate.distinct:
+                continue
+            found = inputs.get(aggregate.column)
+            if found is not None:
+                uses.append(Use(aggregate.column, found, "distinct", "{}/aggregates/{}".format(path, k)))
+        for k, predicate in enumerate(join.having):
+            for word, found in _mentioned(predicate, scope):
+                uses.append(Use(word, found, "having", "{}/having/{}".format(path, k)))
+        uses.extend(_guarded(decided, join.when, path + "/when"))
+        decided[join.name] = uses
+    return decided, nodes
+
+
 # --- the decision -------------------------------------------------------------
 
 
@@ -286,6 +468,9 @@ class Decision:
     policy: str
     source: str
     columns: Tuple[Column, ...]
+    #: The revealed columns that decide which rows it receives, how many or in
+    #: what order.
+    decided_by: Tuple[Use, ...] = ()
 
 
 def decide(pipeline, catalogs: Mapping[str, Mapping[str, Any]], egress: str) -> List[Decision]:
@@ -294,17 +479,18 @@ def decide(pipeline, catalogs: Mapping[str, Mapping[str, Any]], egress: str) -> 
         return []
     check_run_egress(egress)
     columns = revealed(pipeline)
+    decided, nodes = _decided(pipeline)
     out: List[Decision] = []
 
-    def add(path: str, destination: str, catalog: Optional[str], cols: List[Column]) -> None:
-        if not cols:
+    def add(path: str, destination: str, catalog: Optional[str], cols: List[Column], uses: List[Use]) -> None:
+        if not cols and not uses:
             return
         try:
             policy, source = for_catalog(catalogs, catalog, egress)
         except EgressError as refused:
             refused.path = path
             raise
-        out.append(Decision(path, destination, policy, source, tuple(cols)))
+        out.append(Decision(path, destination, policy, source, tuple(cols), tuple(uses)))
 
     for index, target in enumerate(pipeline.targets):
         if target.is_delivery:
@@ -312,27 +498,36 @@ def decide(pipeline, catalogs: Mapping[str, Mapping[str, Any]], egress: str) -> 
             continue
         cols = columns.get(target.block, [])
         path = pointer("pipeline", "targets", index)
-        add(path, "{} table {} in catalog {}".format(target.format, target.table, target.catalog), target.catalog, cols)
+        uses = list(decided.get(target.block, []))
+        uses.extend(_quality_uses(target.quality, nodes.get(target.block), path))
+        uses.extend(_guarded(decided, target.when, path + "/when"))
+        add(path, "{} table {} in catalog {}".format(target.format, target.table, target.catalog), target.catalog,
+            cols, uses)
         if target.quality is not None:
             letter = target.quality.dead_letter
             add(path + "/quality/deadLetter", "dead letter table {} in catalog {}".format(letter.table, letter.catalog),
-                letter.catalog, cols)
+                letter.catalog, cols, uses)
     for index, block in enumerate(pipeline.blocks):
         if block.quality is not None:
             letter = block.quality.dead_letter
             add(pointer("pipeline", "blocks", index) + "/quality/deadLetter",
                 "dead letter table {} in catalog {}".format(letter.table, letter.catalog),
-                letter.catalog, columns.get(block.name, []))
+                letter.catalog, columns.get(block.name, []), decided.get(block.name, []))
     return out
 
 
 def refusal(decision: Decision) -> str:
     """The message for a protected table, in the Go engine's and Artio Run's words."""
-    return (
-        "egress in reverse: {} is protected (from {}); clear values go only to a destination "
-        "on premises, and this one would receive {}".format(
-            decision.destination, decision.source, ", ".join(str(c) for c in decision.columns))
-    )
+    message = "egress in reverse: {} is protected (from {}); clear values go only to a destination on premises".format(
+        decision.destination, decision.source)
+    if decision.columns:
+        message += ", and this one would receive " + ", ".join(str(c) for c in decision.columns)
+    if decision.decided_by:
+        message += (
+            "; a revealed column decides which rows it receives, how many or in what order, which tells it the "
+            "clear value: " + ", ".join(str(u) for u in decision.decided_by)
+        )
+    return message
 
 
 def check(pipeline, catalogs: Mapping[str, Mapping[str, Any]], egress: str) -> List[Decision]:

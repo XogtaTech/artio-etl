@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Security
+
+- Egress (pentest B-02): the rule followed the columns a destination
+  receives, not what decided its rows, so a protected destination could
+  learn a clear value from which rows arrived, how many or in what order: a
+  filter or `having` on a revealed column, a semi or anti join keyed on one,
+  a rank ordered by one, a count of groups keyed on one. On both engines,
+  `validate` and `run` now refuse a protected destination, before the vault
+  is asked, when a revealed column (an alias or a column computed from one
+  included) is upstream of it in a filter, `having`, join key, `groupBy`,
+  `distinct` aggregate, window `partitionBy` or `orderBy`, generator, quality
+  rule that is not `warn`, or a `rowCount` guard on a node one of those
+  decided. The refusal (`EGRESS_REFUSED`) names the column, the position and
+  its pointer; `validate` lists the uses under `decidedBy`. A permitted
+  destination is unaffected (docs/REVEAL.md, Revealed columns that decide
+  rows).
+
+### Changed
+
 - UI test dependency: jsdom 25 to 31.3, which takes parse5 from 7.3.0
   (GHSA-wp8c-jm64-5g84) to 8.1.1. Test-only; nothing shipped changes. jsdom
   31 needs Node 22.22.2 or later (CI's Node 22 line).

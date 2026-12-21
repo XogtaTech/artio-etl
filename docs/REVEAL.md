@@ -76,10 +76,8 @@ same source column, a transform that takes a revealed column as an argument,
 the columns a generator expands from one (every column of the block when
 their names cannot be known), a join's columns from either side, a `USING` key
 revealed on either side, an alias of a revealed column (both names), and a
-grouping key or aggregate over one (`count` included). Filters, `having`,
-window ordering and partitioning, and the right side of a semi or anti join
-carry no value and do not count. The refusal names every revealed column the
-destination would receive:
+grouping key or aggregate over one (`count` included). The refusal names
+every revealed column the destination would receive:
 
 ```
 EGRESS_REFUSED: /pipeline/targets/0: egress in reverse: iceberg table gold.cards in catalog lake is
@@ -87,6 +85,45 @@ protected (from the default, as catalogs entry "lake" does not state it is on pr
 go only to a destination on premises, and this one would receive "card_number" (pci, revealed from
 vault-token), "card_last4" (pci, revealed from vault-token, computed from "card_number")
 ```
+
+### Revealed columns that decide rows
+
+A destination that receives no revealed column can still learn a clear value
+from which rows it receives, how many, or in what order: a filter that keeps
+the cards of one issuer, a semi join on the card number, a rank ordered by
+it, a count of the groups keyed on it. Each of those runs in the engine, on
+the clear value. So a protected destination is also refused when a revealed
+column (followed as above: its source name, an alias, a column computed from
+it, a join's pass-through) appears upstream of it in any of these positions:
+
+| Where | Position named |
+|---|---|
+| a block's `filters`, a join's `filters` | `filter` |
+| a join's `having` | `having` |
+| a join's `using` key, inner, outer, semi or anti | `join key` |
+| a join's `groupBy` | `group by` |
+| an aggregate with `distinct` | `distinct` |
+| a column's `window.partitionBy` / `window.orderBy` | `window partitionBy` / `window orderBy` |
+| a block's `generator` (how many rows a value expands to) | `generator` |
+| a block's or target's quality rule, unless `onFailure` is `warn` (`quarantine` decides which rows leave, `fail` whether any do) | `quality rule` |
+| a `when` guard of kind `rowCount` counting a node one of the above decided | `when guard` |
+
+The refusal names the column, the position and its pointer:
+
+```
+EGRESS_REFUSED: /pipeline/targets/0: egress in reverse: iceberg table gold.visa in catalog lake is
+protected (from the default, as catalogs entry "lake" does not state it is on premises); clear values
+go only to a destination on premises; a revealed column decides which rows it receives, how many or in
+what order, which tells it the clear value: "card_number" (pci, revealed from vault-token) in the
+filter at /pipeline/joins/0/filters/0
+```
+
+A permitted destination is unaffected, and `validate` lists the uses in its
+decisions (`decidedBy`). Predicates are read from the document: an identifier
+outside a string literal that names a revealed column counts, which errs
+towards refusing. Decide on a revealed value only for a destination on
+premises; for a protected one, decide on the protected value (a block filter
+runs at the source, on the token) or on a column that is not revealed.
 
 Spark SQL a user runs in their own session, `artio_detokenize` and
 `artio_decrypt` included, is not a pipeline document: where its result is
