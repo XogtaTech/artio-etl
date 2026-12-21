@@ -210,10 +210,13 @@ type ebcdicPlan struct {
 	dec    *encoding.Decoder
 	mixed  *encoding.MixedDecoder
 	bhv    parquetw.Behaviour
-	rcfg   reader.Config
-	flat   *parquetw.FlatPlan // nil: every block goes through the record writer
-	recLen int
-	fixed  bool
+	// warnings are mainframeconv's own: the reader settings it allows but
+	// does not keep silent (config.Config.Warnings).
+	warnings []string
+	rcfg     reader.Config
+	flat     *parquetw.FlatPlan // nil: every block goes through the record writer
+	recLen   int
+	fixed    bool
 
 	skip *SkipLog // nil: a bad record fails the run
 
@@ -281,6 +284,7 @@ func openEBCDIC(src contract.Source, cols []contract.Column, conns *contract.Con
 		Batches:  p.stream(opt.Ctx, workers, rows),
 		Skips:    p.skip,
 		Residual: residual,
+		Warnings: p.warnings,
 	}, nil
 }
 
@@ -401,7 +405,7 @@ func planEBCDIC(src contract.Source, copybookText string, cols []contract.Column
 	if err := copybook.Layout(root); err != nil {
 		return nil, fmt.Errorf("SOURCE_SCHEMA_MISMATCH: layout %q: %v", src.FileLayout.Ref, err)
 	}
-	p := &ebcdicPlan{root: root, fixed: cfg.RecordFormat == config.FormatFixed}
+	p := &ebcdicPlan{root: root, fixed: cfg.RecordFormat == config.FormatFixed, warnings: cfg.Warnings()}
 	p.bhv = parquetw.Behaviour{
 		StrictDecimal: cfg.StrictIntegralPrecision, DisplayString: cfg.DisplayPicAlwaysString,
 		ODOUseMaxSize: !cfg.VariableSizeOccurs,

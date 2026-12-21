@@ -147,12 +147,17 @@ echo "== local API (services/api)"
 echo "== pyspark engine"
 # The PySpark engine reads the same schema (pyspark/README.md). Its tests and the
 # differential run need a venv with Spark importable and a JDK; a machine
-# without them says so and goes on, as the ODBC vet does.
+# without them says so and goes on, as the ODBC vet does. Run from the
+# repository root, `import pyspark` succeeds without Spark: the engine's own
+# pyspark/ directory imports as a namespace package. The probe asks for
+# pyspark.__version__, which only the real package has (whether pip installed
+# it or a .pth points at a local Spark, as pyspark/README.md does).
 py=pyspark/.venv/bin/python
 spark_ready=""
 if [ -x "$py" ] && PYTHONPATH=pyspark/engine/src "$py" -c '
 import sys
 import pyspark
+pyspark.__version__
 from etl_engine.spark_env import configure_environment
 sys.exit(0 if configure_environment() else 1)' >/dev/null 2>&1; then
 	spark_ready=1

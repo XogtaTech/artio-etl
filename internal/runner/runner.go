@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -111,10 +112,33 @@ type Result struct {
 	// The proxy chose the address each proxied connection reached; TLS was
 	// still verified against the destination.
 	Proxy *string `json:"proxy"`
+	// Warnings records, per block, each reader setting that weakens a
+	// source's transport (an EBCDIC file source's s3_endpoint over plain
+	// http, as mainframeconv's Config.Warnings reports it). The setting is
+	// the customer's, so the run is not refused; it is warned on stderr and
+	// written down here. Absent when there is none.
+	Warnings []SourceWarning `json:"warnings,omitempty"`
 
 	// settle holds what a streamed quality gate leaves for the end of the run:
 	// waiting for its dead letter to finish writing. See settleGates.
 	settle []func() error
+}
+
+// SourceWarning is one reader setting a block's source allowed but did not
+// keep silent.
+type SourceWarning struct {
+	Block   string `json:"block"`
+	Warning string `json:"warning"`
+}
+
+// recordSourceWarnings writes a block's source warnings into the result and
+// says each one on w, so a setting allowed for the customer's sake is never
+// silent.
+func recordSourceWarnings(res *Result, block string, warnings []string, w io.Writer) {
+	for _, text := range warnings {
+		res.Warnings = append(res.Warnings, SourceWarning{Block: block, Warning: text})
+		fmt.Fprintf(w, "warning: block %s: %s\n", block, text)
+	}
 }
 
 // SkippedRecords is what one block's source dropped.
@@ -427,6 +451,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		if src.Skips != nil {
 			skipLogs = append(skipLogs, blockSkipLog{b.Name, src.Skips})
 		}
+		recordSourceWarnings(res, b.Name, src.Warnings, os.Stderr)
 
 		// Count the read itself. Whether this block ends up streamed or
 		// collected is the planner's business and changes when another join

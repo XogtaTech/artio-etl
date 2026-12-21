@@ -47,6 +47,11 @@ type Streamed struct {
 	// Skips is the log of records an ebcdic file read dropped, nil when the
 	// read was not asked to skip. Complete once Batches is drained.
 	Skips *SkipLog
+	// Warnings are the reader settings that weaken the read's transport, as
+	// the embedded mainframeconv reports them (config.Config.Warnings: an
+	// s3_endpoint over plain http). The settings are the customer's, so they
+	// are allowed; the run records each one in its result and on stderr.
+	Warnings []string
 }
 
 // A batch is sized in rows by default and in bytes when the run has a budget.

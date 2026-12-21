@@ -345,7 +345,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: XogtaTech/artio-ingest
-          ref: aae5e979fcc196a8b242e000a4d579ca6e460b91 # artio-ingest's tests/kerberos-cdp
+          ref: 141f2b003413804a1ac4598ecc9de0c48be1dfdc # artio-ingest's tests/kerberos-cdp
           path: artio-ingest
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
