@@ -86,6 +86,22 @@
   delivers them over anything but verified TLS warns on stderr. The
   customer's choice is not refused (ADR 0004). Kafka deliveries also record
   `transportSetting`.
+- REST catalogs: the catalog server's `/v1/config` could move
+  `oauth2-server-uri` to a host of its choosing, which then received the
+  entry's credential, or set `rest.tls.skip-verify` true without it ever
+  being recorded. The iceberg-go fork, re-pinned here, refuses both, and a
+  `uri` moved to another scheme or host, when the catalog is opened;
+  `rest.tls.skip-verify` comes only from the catalogs file, where it is
+  recorded and warned as before. A REST catalog whose `uri` or token
+  endpoint is plain `http://` while the entry carries a `credential`,
+  `token` or `header.Authorization` is refused with `UNSUPPORTED_CATALOG`
+  before anything is sent; a literal loopback address is accepted with
+  `ARTIO_ALLOW_LOOPBACK_HTTP=1`. The catalog client's own transports
+  follow the process's proxy rule (`internal/proxyenv`, through the fork's
+  `rest.SetProxy`) instead of `http.ProxyFromEnvironment`.
+
+### Other
+
 - UI test dependency: jsdom 25 to 31.3, which takes parse5 from 7.3.0
   (GHSA-wp8c-jm64-5g84) to 8.1.1. Test-only; nothing shipped changes. jsdom
   31 needs Node 22.22.2 or later (CI's Node 22 line).
