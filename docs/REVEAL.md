@@ -47,6 +47,52 @@ Refused when the document is validated, before anything is read:
   either.
 - A `cdc` block.
 
+## Egress
+
+A revealed value is clear, and clear values stay on premises. A target may
+receive a revealed column only when the environment states its destination is
+on premises; anything else is refused with `EGRESS_REFUSED`, by `validate`
+and by `run`, before the vault is asked for anything and before a source is
+opened. This is the rule Artio Run applies to a reverse contract, on both
+engines:
+
+| Target | Receives revealed columns when |
+|---|---|
+| a delivery (Go engine) | its connections-file entry says `"egress": "permitted"`, or it is a `file` connection whose base is an absolute path on the run host and its entry does not say `protected`. Database, Kafka, SFTP, object store and relative paths are protected until stated: [DELIVER.md](DELIVER.md#egress) |
+| a lake table in a catalog, and a quality gate's dead letter | its catalogs-file entry says `"egress": "permitted"`. Nothing else permits it, a warehouse on a local path included: the lake is where protected values live |
+| a table landed under `--warehouse` (Go engine) | never: no entry describes the warehouse. Deliver clear values to a file instead |
+
+`--egress protected` (or `ARTIO_EGRESS=protected`) holds every destination to
+protected, whatever its entry says; the run's egress can only tighten. A
+catalogs entry states it like a connection:
+
+```json
+{"onsite_lake": {"kind": "hadoop", "warehouse": "/srv/lake", "access": "readwrite", "egress": "permitted"}}
+```
+
+Which columns count is worked out from the document, and errs towards
+revealed: the revealed column itself, any column of the block that reads the
+same source column, a transform that takes a revealed column as an argument,
+the columns a generator expands from one (every column of the block when
+their names cannot be known), a join's columns from either side, a `USING` key
+revealed on either side, an alias of a revealed column (both names), and a
+grouping key or aggregate over one (`count` included). Filters, `having`,
+window ordering and partitioning, and the right side of a semi or anti join
+carry no value and do not count. The refusal names every revealed column the
+destination would receive:
+
+```
+EGRESS_REFUSED: /pipeline/targets/0: egress in reverse: iceberg table gold.cards in catalog lake is
+protected (from the default, as catalogs entry "lake" does not state it is on premises); clear values
+go only to a destination on premises, and this one would receive "card_number" (pci, revealed from
+vault-token), "card_last4" (pci, revealed from vault-token, computed from "card_number")
+```
+
+Spark SQL a user runs in their own session, `artio_detokenize` and
+`artio_decrypt` included, is not a pipeline document: where its result is
+written is outside Artio's boundary and is not checked. The vault's grant and
+audit still apply to every value it reveals.
+
 ## The environment
 
 The document names no endpoint, credential or key. The run reads:
@@ -163,12 +209,16 @@ export ARTIO_VAULT_URI=https://custody-gateway.internal:8443
 export ARTIO_KEYRING_URI=https://keyring.internal:18090
 export ARTIO_REVEAL_TOKEN_FILE=/run/artio/identity/token
 artio-etl run --file reveal_cards.pipeline.json \
-              --catalogs-file catalogs.json --warehouse ./out --format jsonl
+              --catalogs-file catalogs.json --connections-file connections.json
 ```
 
-The tests are `internal/reveal` (the client against a fake vault) and
+The tests are `internal/reveal` (the client against a fake vault),
 `internal/runner/reveal_test.go` (a document read from an Iceberg table,
-revealed, filtered downstream, and refused).
+revealed, filtered downstream, delivered to a local directory, and refused),
+`internal/egress` (the egress rule, the shared case list
+`testdata/egress/conformance.json` and the column tracking) and
+`cmd/artio-etl/egress_test.go` (`validate` and `run` refusing each protected
+destination with no vault request, and delivering to permitted ones).
 
 ## On Spark
 

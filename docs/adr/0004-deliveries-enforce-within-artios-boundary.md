@@ -3,7 +3,8 @@
 - **Status**: Accepted
 - **Date**: 2026-12-20
 - **Affects**: `internal/deliver`, `internal/runner` (the commit step),
-  `internal/manifest`, `docs/DELIVER.md`
+  `internal/manifest`, `docs/DELIVER.md`; `internal/egress` and the PySpark
+  engine's `etl_engine.egress` (egress of revealed values, below)
 
 ## Principle
 
@@ -83,3 +84,33 @@ on systems Artio does not own.
 - The reverse-delivery entry point in artio-ingest (`artio-run reverse`)
   follows the same rule for Kafka: strict `tls`, recorded transport, no
   refusal of the customer's broker setup.
+
+## Egress of revealed values
+
+Where Artio sends a value it revealed is Artio's own rule, not a judgement of
+the customer's system: the clear value exists only because Artio asked a
+vault for it. So artio-etl refuses, rather than records, a revealed column
+bound for a destination the environment has not stated is on premises. It is
+the rule Artio Run applies to a reverse contract, on the same connections
+file, applied to every target of every document artio-etl or the PySpark
+engine runs:
+
+- A delivery may receive a revealed column when its connections entry says
+  `"egress": "permitted"`, or when it is a `file` connection whose base is an
+  absolute path on the run host and its entry does not say `protected`.
+  Database, Kafka, SFTP, object-store and relative-path connections are
+  protected until stated.
+- A lake table, in a catalog or landed under `--warehouse`, and a quality
+  gate's dead letter, may receive one only when its catalogs entry says
+  `"egress": "permitted"`. A landed table has no entry and never does.
+- `--egress protected` (`$ARTIO_EGRESS`) tightens every destination; nothing
+  a run says loosens one.
+- The check runs in `validate` and in `run` before the vault is asked and
+  before a source is opened, and names every revealed column.
+
+What is refused is Artio sending clear values; how the destination is set up
+is still the owner's choice, and a Kafka transport is still recorded rather
+than refused. Spark SQL a user runs in their own session with
+`artio_detokenize` or `artio_decrypt` is outside Artio's boundary: Artio does
+not see where its result goes, and the docs say so rather than police it. The
+vault's grant and audit apply either way.

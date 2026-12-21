@@ -86,6 +86,11 @@ class ErrorCode(StrEnum):
     # Contract 1.13: a target's `deliver` (a database, file or Kafka delivery)
     # runs on the Go engine, artio-etl; this engine writes lake tables.
     DELIVERY_REQUIRES_GO_ENGINE = "DELIVERY_REQUIRES_GO_ENGINE"
+    # A revealed column bound for a table whose catalog is not stated on
+    # premises, and an egress setting that is neither protected nor permitted
+    # (etl_engine.egress). The Go engine uses the same two codes.
+    EGRESS_REFUSED = "EGRESS_REFUSED"
+    EGRESS_INVALID = "EGRESS_INVALID"
     WINDOW_INVALID = "WINDOW_INVALID"
     WITHIN_GROUP_UNSUPPORTED = "WITHIN_GROUP_UNSUPPORTED"
     DISTINCT_UNSUPPORTED = "DISTINCT_UNSUPPORTED"

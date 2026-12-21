@@ -30,6 +30,7 @@ import (
 	"github.com/xogtatech/artio-etl/internal/aggregate"
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/deliver"
+	"github.com/xogtatech/artio-etl/internal/egress"
 	"github.com/xogtatech/artio-etl/internal/frame"
 	"github.com/xogtatech/artio-etl/internal/guards"
 	"github.com/xogtatech/artio-etl/internal/joins"
@@ -169,6 +170,10 @@ type Options struct {
 	// SkipBadFraction additionally bounds the dropped share of a file's
 	// records (0.01 is one percent), checked once the file has been read.
 	SkipBadFraction float64
+	// Egress is the run's --egress (or $ARTIO_EGRESS): protected, permitted
+	// or empty. It can only tighten: protected holds every destination of a
+	// revealed column to protected. See internal/egress.
+	Egress string
 }
 
 // Run executes the document.
@@ -188,18 +193,7 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	// current_timestamp, now and current_date answer the instant this run began,
 	// as Spark's answer the instant the query did: one value for the whole run.
 	transforms.SetRunStart(started)
-	res := &Result{
-		Pipeline: doc.Pipeline.Name,
-		RowsRead: map[string]int64{},
-		RunID:    newRunID(started),
-		// UTC with a Z, not RFC3339 in local time. A manifest travels between
-		// machines and a "-04:00" offset makes two runs on two hosts
-		// incomparable without knowing where each ran; the schema requires the
-		// Z form for that reason.
-		StartedAt: started.UTC().Format("2006-01-02T15:04:05.000Z"),
-		Status:    "succeeded",
-		Nodes:     map[string]int{},
-	}
+	res := newResult(doc, started)
 	// Whichever way the run leaves — the end, or any of the fail paths, which
 	// all set Status on this same result — a watcher is told it is over. A
 	// progress view left saying "running" after the process has gone is worse
@@ -234,6 +228,13 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	// unsupported feature is a typed error rather than a plausible wrong result.
 	if err := plan.Check(doc); err != nil {
 		return fail(res, started, "UNSUPPORTED_FEATURE", "", err)
+	}
+
+	// Egress: a revealed column bound for a destination that is not stated
+	// on premises refuses the run here, before the vault is asked for
+	// anything and before a source or a destination is opened.
+	if err := egress.Check(doc, opts.Connections, opts.Catalogs, opts.Egress); err != nil {
+		return failEgress(res, started, err)
 	}
 
 	// Placeholders are resolved before the plan, so the planner compiles the
@@ -1008,6 +1009,43 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 
 	res.Duration = fmt.Sprintf("%d", time.Since(started).Milliseconds())
 	return res, nil
+}
+
+func newResult(doc *contract.Document, started time.Time) *Result {
+	return &Result{
+		Pipeline: doc.Pipeline.Name,
+		RowsRead: map[string]int64{},
+		RunID:    newRunID(started),
+		// UTC with a Z, not RFC3339 in local time. A manifest travels between
+		// machines and a "-04:00" offset makes two runs on two hosts
+		// incomparable without knowing where each ran; the schema requires the
+		// Z form for that reason.
+		StartedAt: started.UTC().Format("2006-01-02T15:04:05.000Z"),
+		Status:    "succeeded",
+		Nodes:     map[string]int{},
+	}
+}
+
+// CheckEgress answers the egress rule as Run does, for a caller that checks
+// before resolving the connections' references; a refusal comes back as the
+// failed result Run would have returned. conns are the connections as the
+// file states them.
+func CheckEgress(doc *contract.Document, conns *contract.Connections, cats sources.Catalogs, runEgress string) (*Result, error) {
+	err := egress.Check(doc, conns, cats, runEgress)
+	if err == nil {
+		return nil, nil
+	}
+	started := time.Now().UTC()
+	return failEgress(newResult(doc, started), started, err)
+}
+
+func failEgress(res *Result, started time.Time, err error) (*Result, error) {
+	code, pointer := egress.CodeRefused, ""
+	var e *egress.Error
+	if errors.As(err, &e) {
+		code, pointer = e.Code, e.Pointer
+	}
+	return fail(res, started, code, pointer, err)
 }
 
 func fail(res *Result, started time.Time, code, pointer string, err error) (*Result, error) {

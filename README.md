@@ -54,6 +54,15 @@ the [Artio data platform](https://github.com/xogtatech/artio).
   functions that run on Spark 3.5 and 4, with no Python worker
   ([docs/REVEAL.md](docs/REVEAL.md),
   [pyspark/README.md](pyspark/README.md#authorised-reads-reveal)).
+- **Egress of clear values.** A revealed column, and every column computed
+  from it, reaches only a destination the environment states is on premises:
+  a delivery whose connections entry says `"egress": "permitted"` or a local
+  directory on the run host, or a lake table whose catalogs entry says
+  `"egress": "permitted"`. `validate` and `run` refuse anything else
+  (`EGRESS_REFUSED`) on both engines, before the vault is asked for anything,
+  naming each revealed column; `--egress protected` only tightens. It is the
+  rule Artio Run applies to a reverse contract
+  ([docs/REVEAL.md](docs/REVEAL.md#egress)).
 - **Deliveries.** A target's `deliver` (contract 1.13) sends a block's rows
   to an existing database table (Postgres, SQL Server, Oracle, DB2), a CSV,
   fixed-width or Parquet file on a local directory or an SFTP server, or a

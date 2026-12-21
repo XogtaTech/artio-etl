@@ -121,9 +121,18 @@ def spark_configuration(
                 supported=list(SUPPORTED_KINDS),
             )
 
+        # `egress` is Artio's statement about where the catalog's tables live
+        # (etl_engine.egress), not a Spark setting.
+        egress = definition.get("egress", "")
+        if egress not in ("", "protected", "permitted"):
+            _fail(
+                "Catalog {!r} has egress {!r}; expected protected or permitted.".format(name, egress),
+                name,
+                egress=egress,
+            )
         prefix = "spark.sql.catalog.{}".format(name)
         options = {
-            key: value for key, value in definition.items() if key not in {"kind", "options"}
+            key: value for key, value in definition.items() if key not in {"kind", "options", "egress"}
         }
         options.update(definition.get("options", {}) or {})
 

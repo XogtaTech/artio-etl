@@ -23,6 +23,7 @@ import (
 
 	"github.com/xogtatech/artio-etl/internal/cdcserve"
 	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/egress"
 	"github.com/xogtatech/artio-etl/internal/guards"
 	"github.com/xogtatech/artio-etl/internal/lineage"
 	"github.com/xogtatech/artio-etl/internal/manifest"
@@ -84,6 +85,9 @@ func main() {
 		"Prometheus Pushgateway base URL to push the run's last-run gauges to (default $ARTIO_PUSHGATEWAY); empty means no push")
 	manifestIn := fs.String("manifest", "", "metrics: a run manifest to push the gauges of")
 	dryRun := fs.Bool("dry-run", false, "resolve and compute but write nothing")
+	egressFlag := fs.String("egress", os.Getenv(egress.Env),
+		"validate, run: the run's egress policy, protected or permitted (default $"+egress.Env+"). It can only tighten: "+
+			"protected refuses every revealed column whatever the destination's entry states; permitted changes nothing")
 	progressAddr := fs.String("progress-addr", "",
 		"serve live per-node row and byte counts while the run executes, e.g. 127.0.0.1:8780; "+
 			"an address with no host (:8780) binds 127.0.0.1, name 0.0.0.0 to listen on every interface. "+
@@ -207,7 +211,29 @@ func main() {
 		if err := cdcserve.CheckCDC(doc); err != nil {
 			fatalErr(err)
 		}
+		// Egress, as run answers it, for a document that reveals: the
+		// entries are read as the files state them, and nothing is resolved
+		// or opened.
+		var decisions []egress.Decision
+		if doc.HasReveal() {
+			var conns *contract.Connections
+			if *connFile != "" {
+				if conns, err = contract.LoadConnections(*connFile); err != nil {
+					fatalErr(err)
+				}
+			}
+			cats := readCatalogs(*catFile)
+			if decisions, err = egress.Decide(doc, conns, cats, *egressFlag); err != nil {
+				fatalEgress(err)
+			}
+			if err := egress.Check(doc, conns, cats, *egressFlag); err != nil {
+				fatalEgress(err)
+			}
+		}
 		fmt.Printf("%s is valid\n", doc.Pipeline.Name)
+		for _, d := range decisions {
+			fmt.Printf("  egress: %s: %s (%s)\n", d.Destination, d.Policy, d.Source)
+		}
 
 	case "plan":
 		printPlan(doc)
@@ -230,6 +256,24 @@ func main() {
 		if err != nil {
 			fatalErr(err)
 		}
+		cats := readCatalogs(*catFile)
+		// Egress first, on the files as they state it: a revealed column bound
+		// for a destination not stated on premises refuses the run before a
+		// reference is resolved, a vault is asked or a source is opened.
+		// Run answers it again with the resolved files, identically.
+		if res, err := runner.CheckEgress(doc, conns, cats, *egressFlag); err != nil {
+			if *manifestDir != "" {
+				if err := writeManifest(*manifestDir, doc, res, manifest.Options{
+					CommitSha: *commitSha, DryRun: *dryRun,
+				}); err != nil {
+					fmt.Fprintf(os.Stderr, "warning: could not write manifest: %v\n", err)
+				}
+			}
+			out, _ := json.MarshalIndent(res, "", "  ")
+			fmt.Println(string(out))
+			fmt.Fprintf(os.Stderr, "%s: %v\n", res.Failure.Code, err)
+			os.Exit(1)
+		}
 		// urlRef and propertiesRef resolve here, against every backend the
 		// environment configures, so the file itself never holds a password.
 		if err := conns.Resolve(context.Background(), secrets.FromEnv()); err != nil {
@@ -239,15 +283,7 @@ func main() {
 		if wh == "" {
 			wh = filepath.Join(".", "warehouse")
 		}
-		var cats sources.Catalogs
-		if *catFile != "" {
-			raw, err := os.ReadFile(*catFile) // #nosec G703 -- --catalogs-file: the catalogs file the operator names; only read
-			if err != nil {
-				fatalErr(err)
-			}
-			if err := json.Unmarshal(raw, &cats); err != nil {
-				fatal("MALFORMED_CATALOGS", err.Error())
-			}
+		if cats != nil {
 			// propertiesRef resolves here as a connection's does: the
 			// catalogs file holds references, the process holds the values.
 			if err := cats.Resolve(context.Background(), secrets.FromEnv()); err != nil {
@@ -319,6 +355,7 @@ func main() {
 			TargetWriters:   *targetWriters,
 			ShardBytes:      shardBytes,
 			Ctx:             ctx,
+			Egress:          *egressFlag,
 		})
 		if *manifestDir != "" {
 			if err := writeManifest(*manifestDir, doc, res, manifest.Options{
@@ -504,6 +541,34 @@ func writeManifest(dir string, doc *contract.Document, res *runner.Result, opts 
 	return os.WriteFile(filepath.Join(dir, res.RunID+".detail.json"), detail, 0o644) // #nosec G306 G703 -- the run detail beside the manifest; the directory is the operator's and the file name is the random run id from newRunID
 }
 
+// readCatalogs reads the catalogs file, or nothing when none is named.
+// References are left unresolved.
+func readCatalogs(path string) sources.Catalogs {
+	if path == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(path) // #nosec G703 -- --catalogs-file: the catalogs file the operator names; only read
+	if err != nil {
+		fatalErr(err)
+	}
+	var cats sources.Catalogs
+	if err := json.Unmarshal(raw, &cats); err != nil {
+		fatal("MALFORMED_CATALOGS", err.Error())
+	}
+	return cats
+}
+
+func fatalEgress(err error) {
+	code := egress.CodeRefused
+	if e, ok := err.(*egress.Error); ok {
+		code = e.Code
+		if e.Pointer != "" {
+			fatal(code, e.Pointer+": "+e.Message)
+		}
+	}
+	fatal(code, err.Error())
+}
+
 func fatal(code, msg string) {
 	fmt.Fprintf(os.Stderr, "%s: %s\n", code, msg)
 	os.Exit(1)
@@ -517,14 +582,15 @@ func fatalErr(err error) {
 func usage() {
 	fmt.Fprintln(os.Stderr, `artio-etl — run a pipeline document without a JVM
 
-  artio-etl validate --file p.json
+  artio-etl validate --file p.json [--connections-file c.json] [--catalogs-file catalogs.json]
+                     [--egress protected|permitted]
   artio-etl plan     --file p.json
   artio-etl lineage  --file p.json
   artio-etl lineage  --dir  pipelines/
   artio-etl run      --file p.json --connections-file connections.json \
                      --warehouse ./warehouse [--catalogs-file catalogs.json]
                      [--format csv|jsonl|parquet] [--manifest-dir m] [--dry-run] [--metrics-push url]
-                     [--skip-bad-records N] [--skip-bad-fraction F]
+                     [--skip-bad-records N] [--skip-bad-fraction F] [--egress protected|permitted]
   artio-etl serve    <document> --connections-file connections.json --catalogs-file catalogs.json \\
                      [--progress-addr 127.0.0.1:8780] [--progress-origin url] [--batch-rows 10000] [--batch-interval 1s] [--queue 4]
                      (a document with a cdc block; alias: stream. GET /healthz, /metrics)
