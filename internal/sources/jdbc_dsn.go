@@ -27,6 +27,14 @@ import (
 // a typed error naming the scheme, so a misconfigured connection fails before
 // a row is read rather than deep inside a driver.
 func dsn(c contract.Connection) (driver string, target string, err error) {
+	driver, target, _, err = resolve(c)
+	return driver, target, err
+}
+
+// resolve is dsn with the connection's transport, read from its TLS settings
+// strictly (transport.go). The settings it reads are the ones the DSN
+// carries to the driver.
+func resolve(c contract.Connection) (driver string, target string, tr Transport, err error) {
 	raw := strings.TrimSpace(c.URL)
 	raw = strings.TrimPrefix(raw, "jdbc:")
 	// SQL Server and Databricks JDBC spellings put semicolon parameters on
@@ -39,7 +47,7 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 	if err != nil {
 		// Neither the URL nor url.Error is safe to serialize: both can hold
 		// userinfo, query tokens, and semicolon-style JDBC credentials.
-		return "", "", fmt.Errorf("CONNECTION_UNAVAILABLE: invalid connection URL")
+		return "", "", Transport{}, fmt.Errorf("CONNECTION_UNAVAILABLE: invalid connection URL")
 	}
 	user := c.Properties["user"]
 	pass := c.Properties["password"]
@@ -56,8 +64,8 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 	switch u.Scheme {
 	case "postgresql", "postgres":
 		q := u.Query()
-		if q.Get("sslmode") == "" {
-			q.Set("sslmode", "disable")
+		if tr, err = postgresTLS(q, c.Properties); err != nil {
+			return "", "", Transport{}, err
 		}
 		// pgx (from 5.11) reads the URI as libpq does, and to libpq a + in
 		// a query value is a plus, not the space Encode writes it for:
@@ -70,7 +78,7 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 			Host:     u.Host,
 			Path:     "/" + db,
 			RawQuery: strings.ReplaceAll(q.Encode(), "+", "%20"),
-		}).String(), nil
+		}).String(), tr, nil
 
 	case "mysql":
 		// parseTime hands back time.Time rather than []byte for DATE and
@@ -78,15 +86,24 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 		// Built by the driver's own formatter rather than by hand: a password
 		// containing @, : or / is legal and breaks a hand-built DSN, which
 		// then fails as an unreachable host rather than as a bad password.
+		tlsValue, mt, err := mysqlTLS(u.Query())
+		if err != nil {
+			return "", "", Transport{}, err
+		}
 		cfg := mysqldriver.NewConfig()
 		cfg.User, cfg.Passwd = user, pass
 		cfg.Net, cfg.Addr, cfg.DBName = "tcp", u.Host, db
 		cfg.ParseTime = true
 		cfg.Loc = time.UTC
-		return "mysql", cfg.FormatDSN(), nil
+		// The connection's tls, which the rebuilt DSN used to drop.
+		cfg.TLSConfig = tlsValue
+		return "mysql", cfg.FormatDSN(), mt, nil
 
 	case "clickhouse":
 		q := u.Query()
+		if tr, err = clickhouseTLS(q); err != nil {
+			return "", "", Transport{}, err
+		}
 		if user != "" && q.Get("username") == "" {
 			q.Set("username", user)
 		}
@@ -95,7 +112,7 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 		}
 		return "clickhouse", (&url.URL{
 			Scheme: "clickhouse", Host: u.Host, Path: "/" + db, RawQuery: q.Encode(),
-		}).String(), nil
+		}).String(), tr, nil
 
 	case "trino", "presto":
 		// trino-go-client reads the user, and the password, from the URL's
@@ -111,7 +128,7 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 			pass = q.Get("password")
 		}
 		if user == "" {
-			return "", "", fmt.Errorf(
+			return "", "", Transport{}, fmt.Errorf(
 				"CONNECTION_UNAVAILABLE: a trino connection needs a user, as trino://user@host:8080/catalog/schema or properties.user; Trino refuses a statement without one")
 		}
 		scheme := "http"
@@ -119,7 +136,7 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 			scheme = "https"
 		}
 		if pass != "" && scheme != "https" {
-			return "", "", fmt.Errorf(
+			return "", "", Transport{}, fmt.Errorf(
 				"CONNECTION_UNAVAILABLE: a trino password is sent only over https (Trino accepts one only over TLS, and the driver drops it over http); set properties.ssl to true")
 		}
 		// The JDBC form names the catalog and schema in the path,
@@ -158,10 +175,13 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 		if pass != "" {
 			auth = url.UserPassword(user, pass)
 		}
-		return "trino", (&url.URL{Scheme: scheme, User: auth, Host: u.Host, RawQuery: out.Encode()}).String(), nil
+		return "trino", (&url.URL{Scheme: scheme, User: auth, Host: u.Host, RawQuery: out.Encode()}).String(), Transport{}, nil
 
 	case "sqlserver", "mssql":
 		q := u.Query()
+		if tr, err = sqlserverTLS(q); err != nil {
+			return "", "", Transport{}, err
+		}
 		if db != "" && q.Get("database") == "" {
 			q.Set("database", db)
 		}
@@ -170,7 +190,7 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 			User:     url.UserPassword(user, pass),
 			Host:     u.Host,
 			RawQuery: q.Encode(),
-		}).String(), nil
+		}).String(), tr, nil
 
 	case "oracle":
 		// go-ora's URL form: oracle://user:password@host:port/service. The
@@ -178,8 +198,11 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 		// Passed through url.UserPassword so a user like C##LOGMINER, whose
 		// '#' would otherwise start a fragment, survives.
 		if u.Host == "" || db == "" {
-			return "", "", fmt.Errorf(
+			return "", "", Transport{}, fmt.Errorf(
 				"CONNECTION_UNAVAILABLE: an oracle connection needs its host and service name, e.g. oracle://host:1521/FREEPDB1")
+		}
+		if tr, err = oracleTLS(u.Query()); err != nil {
+			return "", "", Transport{}, err
 		}
 		return "oracle", (&url.URL{
 			Scheme:   "oracle",
@@ -187,11 +210,11 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 			Host:     u.Host,
 			Path:     "/" + db,
 			RawQuery: u.Query().Encode(),
-		}).String(), nil
+		}).String(), tr, nil
 
 	case "snowflake":
 		if u.Host == "" {
-			return "", "", fmt.Errorf(
+			return "", "", Transport{}, fmt.Errorf(
 				"CONNECTION_UNAVAILABLE: a snowflake connection needs its account host, e.g. snowflake://acct.snowflakecomputing.com/db/schema")
 		}
 		q := u.Query()
@@ -202,7 +225,7 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 		if user != "" || pass != "" {
 			auth = url.UserPassword(user, pass).String() + "@"
 		}
-		return "snowflake", fmt.Sprintf("%s%s/%s?%s", auth, u.Host, db, q.Encode()), nil
+		return "snowflake", fmt.Sprintf("%s%s/%s?%s", auth, u.Host, db, q.Encode()), Transport{}, nil
 
 	case "databricks":
 		httpPath := u.Query().Get("httpPath")
@@ -210,7 +233,7 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 			httpPath = c.Properties["httpPath"]
 		}
 		if httpPath == "" {
-			return "", "", fmt.Errorf(
+			return "", "", Transport{}, fmt.Errorf(
 				"CONNECTION_UNAVAILABLE: a databricks connection needs its httpPath, e.g. databricks://host?httpPath=/sql/1.0/warehouses/id")
 		}
 		token := pass
@@ -226,15 +249,24 @@ func dsn(c contract.Connection) (driver string, target string, err error) {
 		if extra := q.Encode(); extra != "" {
 			target += "&" + extra
 		}
-		return "databricks", target, nil
+		return "databricks", target, Transport{}, nil
 
 	case "odbc", "db2", "teradata":
 		// Compiled in only with -tags odbcsql; the default build refuses
 		// these with the tag named (odbc_off.go).
-		return odbcDSN(u.Scheme, u, user, pass)
+		if u.Scheme == "db2" {
+			if tr, err = db2TLS(u.Query()); err != nil {
+				return "", "", Transport{}, err
+			}
+		}
+		driver, target, err = odbcDSN(u.Scheme, u, user, pass)
+		if err != nil {
+			return "", "", Transport{}, err
+		}
+		return driver, target, tr, nil
 
 	default:
-		return "", "", fmt.Errorf(
+		return "", "", Transport{}, fmt.Errorf(
 			"CONNECTION_UNAVAILABLE: %q is not a dialect this engine speaks; "+
 				"supported schemes are postgres, mysql, clickhouse, trino, sqlserver, oracle, snowflake and databricks "+
 				"(odbc, db2 and teradata with -tags odbcsql)", u.Scheme)

@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/sources"
 	"github.com/xogtatech/artio-etl/internal/tlsmin"
 )
 
@@ -36,8 +35,9 @@ type kafkaSink struct {
 	keyName string
 	txnID   string
 	names   []string
-	// transport is tls or plaintext, as the connection asked.
-	transport string
+	// transport is tls-verified or plaintext, as the connection asked, and
+	// transportSetting the setting it was read from.
+	transport, transportSetting string
 
 	began bool
 	n     int64
@@ -69,9 +69,10 @@ func openKafka(ctx context.Context, conn contract.Connection, d *contract.Delive
 	if err != nil {
 		return nil, err
 	}
-	s := &kafkaSink{topic: d.Topic, keyName: d.Key, key: -1, txnID: TransactionalID(run.Pipeline, d.Topic), transport: TransportPlaintext}
+	s := &kafkaSink{topic: d.Topic, keyName: d.Key, key: -1, txnID: TransactionalID(run.Pipeline, d.Topic),
+		transport: TransportPlaintext, transportSetting: "tls is not true"}
 	if useTLS, _ := kafkaTLS(conn.Properties); useTLS {
-		s.transport = TransportTLS
+		s.transport, s.transportSetting = TransportTLS, "tls=true"
 	}
 	// Artio enforces rules within its own boundary and leaves the policy of
 	// systems upstream and downstream to their owners: how the customer's
@@ -79,10 +80,8 @@ func openKafka(ctx context.Context, conn contract.Connection, d *contract.Delive
 	// delivers over plaintext is therefore not refused; the choice is made
 	// visible instead, in a warning and in the run's evidence (transport,
 	// carriesRevealed).
-	if run.Revealed && s.transport == TransportPlaintext {
-		fmt.Fprintf(os.Stderr, "artio-etl: warning: %s delivers revealed columns to kafka topic %s over plaintext "+
-			"(the connection's tls is not true); recorded as transport %q in the run's evidence\n",
-			run.Pipeline, d.Topic, TransportPlaintext)
+	if s.transport == TransportPlaintext {
+		warnTransport(run, "kafka topic "+d.Topic, sources.Transport{Mode: s.transport, Setting: s.transportSetting})
 	}
 	opts = append(opts,
 		kgo.TransactionalID(s.txnID),
@@ -136,10 +135,12 @@ func topicExists(ctx context.Context, cl *kgo.Client, topic string) error {
 	return refused("the topic %s does not exist; a delivery creates no topic", topic)
 }
 
-// The transports a kafka delivery reports.
+// The transports a kafka delivery reports. TLS to a broker always verifies
+// it, so tls means what a database delivery's tls-verified does; the word
+// is the one artio-run reverse records for the same delivery.
 const (
 	TransportTLS       = "tls"
-	TransportPlaintext = "plaintext"
+	TransportPlaintext = sources.TransportPlaintext
 )
 
 // kafkaTLS reads a kafka connection's tls setting strictly: absent is

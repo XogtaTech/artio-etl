@@ -73,6 +73,16 @@ on systems Artio does not own.
   the delivery, and a run that delivers revealed columns over plaintext
   prints a warning.
 
+**Database transport** (added 2026-12-21, pentest B-06). The same rule for
+a database delivery: each dialect's TLS setting (postgres `sslmode`,
+sqlserver `encrypt` and `TrustServerCertificate`, oracle `SSL` and
+`SSL VERIFY`, db2 `Security`) is read strictly, an unknown or malformed
+value refused as Artio's own configuration; Artio's own default no longer
+chooses plaintext (postgres unset is the driver's `prefer`, not `disable`).
+The customer's choice of plaintext or an unverified certificate is made,
+recorded as `transport` (`tls-verified`, `tls-unverified`, `plaintext`) with
+`transportSetting`, and warned about when the run reveals columns.
+
 ## Consequences
 
 - The evidence no longer says `aborted` for a delivery the destination may

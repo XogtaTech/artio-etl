@@ -22,18 +22,25 @@ func TestMalformedConnectionDoesNotDiscloseCredentials(t *testing.T) {
 }
 
 func TestDriverConfigurationErrorDoesNotDiscloseCredentials(t *testing.T) {
-	conn := contract.Connection{URL: "postgres://alice:synthetic-password@127.0.0.1/db?sslmode=synthetic-invalid-mode"}
+	// An invalid sslmode is refused by dsn itself (transport.go), naming the
+	// setting and not its value.
+	if _, _, err := dsn(contract.Connection{URL: "postgres://alice:synthetic-password@127.0.0.1/db?sslmode=synthetic-invalid-mode"}); err == nil ||
+		strings.Contains(err.Error(), "synthetic") || strings.Contains(err.Error(), "alice") {
+		t.Fatalf("invalid sslmode: %v", err)
+	}
+	conn := contract.Connection{URL: "postgres://alice:synthetic-password@127.0.0.1/db?connect_timeout=synthetic-invalid"}
 	driver, target, err := dsn(conn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Invalid sslmode fails in the real pgx parser, before any network access.
+	// An invalid connect_timeout fails in the real pgx parser, before any
+	// network access.
 	db, err := openWithGrace(context.Background(), driver, target, conn)
 	if db != nil {
 		db.Close()
 	}
 	if err == nil {
-		t.Fatal("expected invalid sslmode refusal")
+		t.Fatal("expected invalid connect_timeout refusal")
 	}
 	if strings.Contains(err.Error(), "synthetic") || strings.Contains(err.Error(), "alice") {
 		t.Fatal("driver error disclosed the connection or its credential")
