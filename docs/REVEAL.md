@@ -118,6 +118,22 @@ the document uses, a vault address that breaks these rules, or a missing
 token file, refuses the run before any source opens. TLS uses the estate's
 floor (`ARTIO_TLS_MIN`, TLS 1.3 by default). Redirects are not followed.
 
+**Proxies.** `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` (or their lower-case
+forms) are honoured, as Go reads them, by every HTTP client of the engine: the
+vaults, catalogs, the Pushgateway and the warehouses' HTTP drivers. An https
+destination is reached through the proxy's `CONNECT` tunnel; TLS is end to end
+and verified against the destination's name, never the proxy's. Always reached
+directly, whatever the variables say: loopback, link-local and metadata
+addresses (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`, `fd00:ec2::23`,
+`metadata.google.internal`) and the in-cluster Kubernetes API
+(`KUBERNETES_SERVICE_HOST`). A malformed proxy value is refused before
+anything runs (`INVALID_PROXY`, naming the variable, never repeating the
+value). A proxy in use is warned once on stderr (credentials shown as `***`)
+and recorded in the run's result and detail file as `proxy`: the HTTPS proxy as
+`host:port`, or `null` for direct connections. On Spark the reveal jar maps the
+same variables onto the JVM's `https.proxyHost`, `https.proxyPort` and
+`http.nonProxyHosts` (see [pyspark/README.md](../pyspark/README.md#authorised-reads-reveal)).
+
 The token is the identity the vault grants against, a short-lived signed
 token issued to the run (Artio Orchestra's per-run token, or the platform's
 own workload identity). It is the only thing the engine presents; the engine

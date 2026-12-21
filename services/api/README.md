@@ -175,8 +175,17 @@ must be regular non-symlink files; filesystem permissions remain the user's
 responsibility. Missing credentials result in **zero provider requests**.
 
 Only `api.github.com` and `api.bitbucket.org` are contacted, using verified HTTPS
-and TLS >= 1.2. No redirects (even same-host), proxy-environment forwarding, custom
-API hosts, or automatic retries are supported. Provider I/O has a 15-second
+and TLS >= 1.2. No redirects (even same-host), custom API hosts, or automatic
+retries are supported. `HTTPS_PROXY` (or `https_proxy`) and `NO_PROXY` are
+honoured, as urllib reads them: the request goes through the proxy's `CONNECT`
+tunnel, TLS is end to end with the provider and verified against the provider's
+name (never the proxy's), and the provider token travels inside the tunnel. The
+proxy is reached over `http://` (`http://[user:password@]host:port`; credentials
+go to the proxy as `Proxy-Authorization` and are never logged). A malformed value,
+or a scheme other than `http`, is refused (422) naming the variable, before any
+request. A proxy in use is warned once per process on stderr, credentials shown
+as `***`, with `NO_PROXY` and the fact that the proxy chooses the address each
+connection reaches. Provider I/O has a 15-second
 socket timeout, a 30-second response-body deadline, and a 2 MiB response limit.
 Non-success response bodies are not read. Provider response text, exception text,
 request URLs, and credentials are not emitted into API errors/logs. Request logs

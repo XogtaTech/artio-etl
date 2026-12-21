@@ -34,6 +34,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/proxyenv"
 	"github.com/xogtatech/artio-etl/internal/tlsmin"
 )
 
@@ -149,6 +150,11 @@ type Config struct {
 	// AllowLoopbackHTTP permits http:// to a loopback address
 	// ($ARTIO_ALLOW_LOOPBACK_HTTP=1). Without it every vault is https.
 	AllowLoopbackHTTP bool
+	// Proxy chooses the proxy for each request, as http.Transport.Proxy
+	// does; nil is proxyenv.Proxy, the process's HTTPS_PROXY/NO_PROXY with
+	// loopback, link-local and metadata addresses always direct. TLS is end
+	// to end with the vault either way.
+	Proxy func(*http.Request) (*url.URL, error)
 }
 
 // ConfigFromEnv reads the configuration from the environment.
@@ -310,6 +316,10 @@ func New(cfg Config) (*Client, error) {
 		}
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = cfg.Proxy
+	if tr.Proxy == nil {
+		tr.Proxy = proxyenv.Proxy
+	}
 	tr.MaxIdleConnsPerHost = cfg.Concurrency
 	tr.MaxIdleConns = cfg.Concurrency * 2
 	if cfg.TLS != nil {

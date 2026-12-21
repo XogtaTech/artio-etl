@@ -124,6 +124,22 @@ are the vault's; the design is
   `127.0.0.0/8`, `::1`, named literally) with `ARTIO_ALLOW_LOOPBACK_HTTP=1`
   for a development or test vault on the same host, which prints a warning.
   Nothing permits `http://` to any other host.
+- **Proxies.** The JDK client reads only its own proxy properties, so the jar
+  maps `HTTPS_PROXY` (or `https_proxy`, or `spark.artio.reveal.httpsProxy`) and
+  `NO_PROXY` (or `spark.artio.reveal.noProxy`) onto `https.proxyHost`,
+  `https.proxyPort` and `http.nonProxyHosts`. They are read on the driver,
+  carried in the plan and applied on each executor, so an executor needs none
+  of the variables. An explicit `-Dhttps.proxyHost` (and the others) wins; one
+  that disagrees is warned. Loopback, link-local and metadata addresses and the
+  in-cluster Kubernetes API are always direct. A malformed value, or a scheme
+  other than `http`, is refused naming the variable. The proxy is warned once
+  per JVM on stderr. TLS is end to end through the proxy's `CONNECT` tunnel and
+  verified against the vault's name. The JDK client sends no proxy credentials
+  taken from a URL: the user and password of `HTTPS_PROXY` are dropped (never
+  logged or carried in the plan), so a proxy that requires them answers 407
+  and the reveal fails closed; give such a JVM its credentials through the
+  JDK's own proxy authentication. `NO_PROXY` CIDR ranges are carried on octet
+  boundaries (`/8`, `/16`, `/24`, `/32`); another range is warned and proxied.
 - **Fails closed.** A refusal (401, 403, 410, 422) fails the run with
   `REVEAL_REFUSED`. A vault that cannot be reached, another error status
   or an answer of the wrong length fails it with `REVEAL_FAILED`. These are

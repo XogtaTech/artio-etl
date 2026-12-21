@@ -328,7 +328,19 @@ class ProviderTests(unittest.TestCase):
         self.assertTrue(remotes.valid_branch(first))
 
 
+PROXY_VARIABLES = ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "HTTP_PROXY", "http_proxy")
+
+
+def without_proxy_environment():
+    return patch.dict(os.environ, {k: v for k, v in os.environ.items() if k not in PROXY_VARIABLES}, clear=True)
+
+
 class TransportTests(unittest.TestCase):
+    def setUp(self):
+        environment = without_proxy_environment()
+        environment.start()
+        self.addCleanup(environment.stop)
+
     def connection(self, status=200, data=b"{}"):
         response = Mock(status=status)
         response.read1.side_effect = io.BytesIO(data).read1
@@ -336,7 +348,7 @@ class TransportTests(unittest.TestCase):
         conn.getresponse.return_value = response
         return conn, response
 
-    def test_tls_public_host_auth_and_no_environment_proxy(self):
+    def test_tls_public_host_auth_and_direct_without_a_proxy(self):
         for provider in ("github", "bitbucket"):
             conn, _ = self.connection()
             cfg = config(provider, username="user@example.org")
@@ -395,6 +407,121 @@ class TransportTests(unittest.TestCase):
                 with self.assertRaises(remotes.RemoteError):
                     remotes.Transport(config(), SECRET).request("GET", path)
                 factory.assert_not_called()
+
+
+class ConnectProxy:
+    """A CONNECT proxy that records each tunnel request and refuses it."""
+
+    def __init__(self):
+        import socket
+        import threading
+        self.requests = []
+        self.server = socket.socket()
+        self.server.bind(("127.0.0.1", 0))
+        self.server.listen()
+        self.port = self.server.getsockname()[1]
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        while True:
+            try:
+                conn, _ = self.server.accept()
+            except OSError:
+                return
+            with conn:
+                data = b""
+                while b"\r\n\r\n" not in data:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                self.requests.append(data.decode("latin-1"))
+                conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+
+    def close(self):
+        self.server.close()
+
+
+class ProxyTests(unittest.TestCase):
+    def setUp(self):
+        environment = without_proxy_environment()
+        environment.start()
+        self.addCleanup(environment.stop)
+        remotes._PROXY_WARNED = False
+
+    def test_https_proxy_tunnel_carries_the_request_and_never_the_token(self):
+        proxy = ConnectProxy()
+        self.addCleanup(proxy.close)
+        os.environ["HTTPS_PROXY"] = "http://ops:pa55word@127.0.0.1:%d" % proxy.port
+        with patch.object(remotes.sys, "stderr", io.StringIO()):
+            with self.assertRaises(remotes.RemoteError) as caught:
+                remotes.Transport(config(), SECRET).request("GET", "/safe")
+        self.assertEqual(caught.exception.status, 502)
+        self.assertEqual(len(proxy.requests), 1)
+        connect = proxy.requests[0]
+        self.assertTrue(connect.startswith("CONNECT api.github.com:443 HTTP/1."), connect)
+        self.assertIn("Proxy-Authorization: Basic " + base64.b64encode(b"ops:pa55word").decode(), connect)
+        # The provider token travels inside the TLS tunnel, never to the proxy.
+        self.assertNotIn(SECRET, connect)
+        self.assertNotIn("Authorization: Bearer", connect)
+
+    def test_tls_inside_the_tunnel_is_verified_against_the_provider(self):
+        os.environ["https_proxy"] = "proxy.corp:3128"
+        conn = Mock()
+        response = Mock(status=200)
+        response.read1.side_effect = io.BytesIO(b"{}").read1
+        conn.getresponse.return_value = response
+        with patch.object(remotes.sys, "stderr", io.StringIO()):
+            with patch.object(remotes.http.client, "HTTPSConnection", return_value=conn) as factory:
+                remotes.Transport(config("bitbucket"), SECRET).request("GET", "/safe")
+        self.assertEqual(factory.call_args.args, ("proxy.corp", 3128))
+        context = factory.call_args.kwargs["context"]
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertGreaterEqual(context.minimum_version, ssl.TLSVersion.TLSv1_2)
+        conn.set_tunnel.assert_called_once_with("api.bitbucket.org", 443, headers=None)
+
+    def test_no_proxy_bypasses_the_proxy(self):
+        environ = {"HTTPS_PROXY": "http://proxy.corp:3128", "NO_PROXY": "localhost,.github.com"}
+        self.assertIsNone(remotes.https_proxy("api.github.com", environ))
+        self.assertIsNone(remotes.https_proxy("api.github.com", {**environ, "NO_PROXY": "*"}))
+        with patch.object(remotes.sys, "stderr", io.StringIO()):
+            self.assertEqual(remotes.https_proxy("api.bitbucket.org", environ).host, "proxy.corp")
+        self.assertIsNone(remotes.https_proxy("api.github.com", {}))
+
+    def test_malformed_proxy_is_refused_naming_the_variable(self):
+        for name, value in (("HTTPS_PROXY", "http://ops:pa55word@proxy.corp:99999"),
+                            ("HTTPS_PROXY", "http://proxy.corp:port"),
+                            ("HTTPS_PROXY", "http://"),
+                            ("HTTPS_PROXY", "http://proxy.corp:3128/path"),
+                            ("HTTPS_PROXY", "socks5://proxy.corp:1080"),
+                            ("https_proxy", "http://proxy.corp:")):
+            with self.assertRaises(remotes.RemoteError) as caught:
+                remotes.https_proxy("api.github.com", {name: value})
+            self.assertTrue(caught.exception.detail.startswith(name + " is not a valid proxy URL"), caught.exception.detail)
+            self.assertNotIn("pa55word", caught.exception.detail)
+            if len(value) > len("http://"):
+                self.assertNotIn(value, caught.exception.detail)
+        # Refused when the Transport is made, before a token is sent anywhere.
+        os.environ["HTTPS_PROXY"] = "http://proxy.corp:0"
+        with patch.object(remotes.http.client, "HTTPSConnection") as factory:
+            with self.assertRaises(remotes.RemoteError):
+                remotes.Transport(config(), SECRET)
+        factory.assert_not_called()
+
+    def test_warned_once_without_credentials(self):
+        environ = {"HTTPS_PROXY": "http://ops:pa55word@proxy.corp:3128", "NO_PROXY": "vault.corp"}
+        with patch.object(remotes.sys, "stderr", io.StringIO()) as stderr:
+            remotes.https_proxy("api.github.com", environ)
+            remotes.https_proxy("api.github.com", environ)
+        said = stderr.getvalue()
+        self.assertEqual(said.count("WARNING"), 1)
+        self.assertIn("http://***@proxy.corp:3128 (HTTPS_PROXY)", said)
+        self.assertIn("NO_PROXY=vault.corp", said)
+        self.assertIn("verified against the provider", said)
+        self.assertNotIn("pa55word", said)
+        self.assertNotIn("ops:", said)
 
 
 if __name__ == "__main__":

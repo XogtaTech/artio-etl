@@ -263,7 +263,7 @@ jobs:
             echo "== Spark $v"
             PYSPARK_PYTHON="$PWD/../../.spark-$v/bin/python" PYTHONPATH=src \
               ARTIO_REVEAL_JAR="$PWD/../../jvm/reveal/target/artio-reveal-spark_2.12.jar" \
-              "../../.spark-$v/bin/python" -m pytest -q --noconftest -p no:cacheprovider tests/test_reveal_floor.py
+              "../../.spark-$v/bin/python" -m pytest -q --noconftest -p no:cacheprovider tests/test_reveal_floor.py tests/test_reveal_proxy.py
           done
 
       - name: End to end against Artio Custody and Artio Keyring
