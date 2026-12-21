@@ -534,6 +534,13 @@ things it does not cover — the live databases, the cloud accounts, the
 fuzzers beyond their seed corpus. A gate that quietly covers less than the
 reader assumes is how a guarantee turns back into a habit.
 
+`ci/check.sh` needs network access to the Go module proxy (the modules
+`go.mod` pins, and the toolchain it names if the local Go is older); for an
+air-gapped run, fill the module cache first and run it with `GOPROXY=off`.
+It also fetches artio-ingest's `docs/config-keys.json` from
+raw.githubusercontent.com (at `ARTIO_INGEST_CONFIG_KEYS_REF`, default
+`main`) to compare with its copy, and fails if it cannot.
+
 ### What CI runs
 
 - Every push and pull request (`.github/workflows/ci.yml`): `ci/check.sh`
