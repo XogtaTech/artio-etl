@@ -179,6 +179,9 @@ func (d CatalogDef) Validate(name string) error {
 	default:
 		return fmt.Errorf("UNSUPPORTED_CATALOG: catalog %q declares egress %q; expected protected or permitted", name, d.Egress)
 	}
+	if _, err := d.TLSSkipVerify(name); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -402,4 +405,62 @@ func refuseIfTheCatalogPublishesNoWrites(name string, cat icecatalog.Catalog) er
 		"CATALOG_READ_ONLY: catalog %q declares access %q, but the catalog itself "+
 			"publishes only read endpoints (%s); nothing can be committed to it",
 		name, AccessReadWrite, strings.Join(endpoints, ", "))
+}
+
+// RESTSkipVerify is the REST catalog property that turns off verifying the
+// catalog server's certificate.
+const RESTSkipVerify = "rest.tls.skip-verify"
+
+// TLSSkipVerify reads the entry's rest.tls.skip-verify: absent or false
+// verifies; true does not. Anything else is refused, naming the value:
+// iceberg-go reads every value but "true" as verify, so a typo must not be
+// passed through to mean something the author did not write.
+func (d CatalogDef) TLSSkipVerify(name string) (bool, error) {
+	v, ok := d.Properties[RESTSkipVerify]
+	if !ok {
+		return false, nil
+	}
+	switch strings.ToLower(v) {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return false, fmt.Errorf("UNSUPPORTED_CATALOG: catalog %q sets %s to %q; it is true or false", name, RESTSkipVerify, v)
+}
+
+// CatalogTransport records a catalog whose server is reached without
+// verifying its certificate: the customer's choice for its own catalog,
+// allowed, recorded in the run's evidence and warned (ADR 0004).
+type CatalogTransport struct {
+	Catalog string `json:"catalog"`
+	TLS     string `json:"tls"`
+	Note    string `json:"note"`
+}
+
+// Unverified lists, of the named catalogs, those whose entry sets
+// rest.tls.skip-verify true, in the order named and once each. A malformed
+// value is an error.
+func (c Catalogs) Unverified(names []string) ([]CatalogTransport, error) {
+	var out []CatalogTransport
+	seen := map[string]bool{}
+	for _, n := range names {
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		def, ok := c[n]
+		if !ok {
+			continue
+		}
+		skip, err := def.TLSSkipVerify(n)
+		if err != nil {
+			return out, err
+		}
+		if skip {
+			out = append(out, CatalogTransport{Catalog: n, TLS: "unverified",
+				Note: fmt.Sprintf("catalog %q sets %s true: the catalog server's certificate is not verified", n, RESTSkipVerify)})
+		}
+	}
+	return out, nil
 }

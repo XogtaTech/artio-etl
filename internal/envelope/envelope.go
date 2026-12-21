@@ -140,8 +140,8 @@ func Boundaries() []Boundary {
 				"bounded retries or a short answer as REVEAL_FAILED; nothing is written and a token is never passed through " +
 				"as clear. Refused before reading: pseudonymize and mask (irreversible by design), fpe (not served yet), a " +
 				"revealed column not declared string, a block filter naming a revealed column, a cdc block, a vault with no " +
-				"address in the environment, no workload token, and http:// to a host other than loopback unless " +
-				"ARTIO_REVEAL_ALLOW_PLAINTEXT=1",
+				"address in the environment, no workload token, and a vault address that is not https:// (http:// is accepted " +
+				"only to a loopback address with ARTIO_ALLOW_LOOPBACK_HTTP=1)",
 			How: Refused,
 		},
 		{

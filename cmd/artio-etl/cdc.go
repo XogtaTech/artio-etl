@@ -46,8 +46,8 @@ func runCDC(cmd string, doc *contract.Document, f cdcFlags) {
 	if err != nil {
 		fatalErr(err)
 	}
-	if err := json.Unmarshal(raw, &cats); err != nil {
-		fatal("MALFORMED_CATALOGS", err.Error())
+	if cats, err = sources.ParseCatalogs(raw); err != nil {
+		fatalErr(err)
 	}
 	if err := cats.Resolve(ctx, secrets.FromEnv()); err != nil {
 		fatalErr(err)

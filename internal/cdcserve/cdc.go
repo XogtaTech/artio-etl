@@ -139,6 +139,17 @@ func Serve(ctx context.Context, doc *contract.Document, o CDCOptions) error {
 	transforms.SetRunStart(time.Now().UTC())
 
 	m := &CDCMetrics{pipeline: doc.Pipeline.Name, started: time.Now(), blocks: map[string]*blockMetrics{}}
+	// A catalog reached without verifying its server is the customer's
+	// choice: recorded in the report and warned. A malformed setting is
+	// refused.
+	unverified, err := o.Catalogs.Unverified(doc.CatalogNames())
+	if err != nil {
+		return err
+	}
+	m.catalogs = unverified
+	for _, u := range unverified {
+		o.Log.Warn("catalog TLS is not verified", "catalog", u.Catalog, "note", u.Note)
+	}
 	collector := progress.New("", doc.Pipeline.Name, time.Now())
 	if o.Listen != "" {
 		addr, err := progress.Serve(ctx, o.Listen, collector, progress.Options{Every: time.Second, AllowOrigin: o.AllowOrigin, Extra: m.routes})
@@ -310,6 +321,15 @@ func (cb *cdcBlock) run(ctx context.Context) error {
 		return err
 	}
 	defer cb.conn.Close()
+	if tr, ok := cb.conn.(cdc.TransportReporter); ok {
+		t := tr.Transport()
+		cb.m.setTransport(t)
+		if t.TLS == cdc.TLSUnverified {
+			// The source is the customer's, so its TLS choice stands; it is
+			// made visible here and in the block's report.
+			cb.log.Warn("source TLS is not verified", "tls", t.TLS, "note", t.Note)
+		}
+	}
 
 	if cb.schema, err = cb.conn.Schema(ctx, cb.table()); err != nil {
 		return err

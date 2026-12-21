@@ -329,6 +329,19 @@ The connector registers as a replica with `serverId` (default: derived from the
 block and table, so a restart replaces its own registration). The server's own
 id is never reused.
 
+**TLS.** The connection URL's `tls=` (or `ssl-mode=`) value, in any case:
+
+| Value | Connection |
+|---|---|
+| absent, `false`, `disable`, `disabled` | no TLS |
+| `true`, `required`, `verify_ca`, `verify_identity` | TLS, the server's certificate and name verified |
+| `skip-verify`, `preferred` | TLS without verifying the server: allowed, because the server is the customer's, but recorded and warned |
+
+Any other value is refused (`CDC_OPTION_INVALID`), naming it: a typo never
+turns verification off. Each block's report on `/metrics` carries
+`transport` (`tls`: `off`, `verified` or `unverified`, with a note), and an
+unverified connection logs a warning when the block starts.
+
 **Refusals.** `CDC_BINLOG_DISABLED`, `CDC_BINLOG_FORMAT` (not ROW; the message has
 `SET GLOBAL binlog_format = 'ROW'`), `CDC_ROW_IMAGE` (`binlog_row_image` not
 FULL, or `binlog_row_value_options` PARTIAL_JSON; the message has the `SET

@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/xogtatech/artio-etl/internal/plan"
@@ -100,6 +101,10 @@ type Result struct {
 	// the request that failed. Never a value, token or subject.
 	Reveals []reveal.ColumnReveals `json:"reveals,omitempty"`
 	Failure *Failure               `json:"error,omitempty"`
+	// Transport records each catalog the run reaches without verifying its
+	// server's certificate (rest.tls.skip-verify true): the customer's
+	// choice for its own catalog, allowed and warned.
+	Transport []sources.CatalogTransport `json:"transport,omitempty"`
 
 	// settle holds what a streamed quality gate leaves for the end of the run:
 	// waiting for its dead letter to finish writing. See settleGates.
@@ -235,6 +240,17 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	// anything and before a source or a destination is opened.
 	if err := egress.Check(doc, opts.Connections, opts.Catalogs, opts.Egress); err != nil {
 		return failEgress(res, started, err)
+	}
+
+	// A catalog reached without verifying its server is the customer's
+	// choice: recorded and warned. A malformed setting is refused.
+	unverified, err := opts.Catalogs.Unverified(doc.CatalogNames())
+	if err != nil {
+		return fail(res, started, "UNSUPPORTED_CATALOG", "", err)
+	}
+	res.Transport = unverified
+	for _, u := range unverified {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", u.Note)
 	}
 
 	// Placeholders are resolved before the plan, so the planner compiles the

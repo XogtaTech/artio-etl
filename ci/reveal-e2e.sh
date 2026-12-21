@@ -164,7 +164,9 @@ python3 "$here/reveal_e2e.py" protect --custody "http://$gw" --keyring "http://$
 
 for py in "$@"; do
 	say "reveal on $("$py" -c 'import pyspark, sys; print("pyspark", pyspark.__version__, "python", sys.version.split()[0])')"
-	"$py" "$here/reveal_e2e.py" reveal --custody "http://$gw" --keyring "http://$kr" --jar "$ARTIO_REVEAL_JAR" \
+	# The vaults listen on 127.0.0.1 over plain http, which a reveal accepts
+	# only with the development flag.
+	ARTIO_ALLOW_LOOPBACK_HTTP=1 "$py" "$here/reveal_e2e.py" reveal --custody "http://$gw" --keyring "http://$kr" --jar "$ARTIO_REVEAL_JAR" \
 		--data "$data" --tokens "$tokens" --engine-src "$root/pyspark/engine/src"
 done
 

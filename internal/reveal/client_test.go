@@ -69,7 +69,7 @@ func newClient(t *testing.T, h http.Handler, batch int) (*Client, string) {
 	if err := os.WriteFile(tok, []byte("tok-one\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := New(Config{CustodyURI: srv.URL, KeyringURI: srv.URL, TokenFile: tok, Batch: batch})
+	c, err := New(Config{CustodyURI: srv.URL, KeyringURI: srv.URL, TokenFile: tok, Batch: batch, AllowLoopbackHTTP: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestAShortOrNullAnswerFailsClosed(t *testing.T) {
 		}))
 		tok := filepath.Join(t.TempDir(), "t")
 		_ = os.WriteFile(tok, []byte("t"), 0o600)
-		c, _ := New(Config{CustodyURI: srv.URL, TokenFile: tok})
+		c, _ := New(Config{CustodyURI: srv.URL, TokenFile: tok, AllowLoopbackHTTP: true})
 		got, err := c.Detokenize(context.Background(), req, []string{"a", "b"})
 		srv.Close()
 		if err == nil {
@@ -212,7 +212,7 @@ func TestAnUnreachableVaultFails(t *testing.T) {
 	l.Close()
 	tok := filepath.Join(t.TempDir(), "t")
 	_ = os.WriteFile(tok, []byte("t"), 0o600)
-	c, err := New(Config{CustodyURI: "http://" + addr, TokenFile: tok})
+	c, err := New(Config{CustodyURI: "http://" + addr, TokenFile: tok, AllowLoopbackHTTP: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,21 +233,63 @@ func TestARedirectIsRefused(t *testing.T) {
 	defer srv.Close()
 	tok := filepath.Join(t.TempDir(), "t")
 	_ = os.WriteFile(tok, []byte("t"), 0o600)
-	c, _ := New(Config{CustodyURI: srv.URL, TokenFile: tok})
+	c, _ := New(Config{CustodyURI: srv.URL, TokenFile: tok, AllowLoopbackHTTP: true})
 	if _, err := c.Detokenize(context.Background(), req, []string{"a"}); err == nil || !strings.Contains(err.Error(), "redirect") {
 		t.Fatalf("err %v", err)
 	}
 }
 
-func TestPlaintextToAnotherHostIsRefused(t *testing.T) {
-	if _, err := New(Config{CustodyURI: "http://vault.example:8080"}); err == nil {
-		t.Fatal("http to a remote host was accepted")
+// A vault is reached over https. Plain http is refused to any host other
+// than loopback whatever the environment says, and to loopback unless
+// ARTIO_ALLOW_LOOPBACK_HTTP=1.
+func TestPlaintextIsOnlyForLoopbackWithTheDevFlag(t *testing.T) {
+	for _, c := range []struct {
+		cfg  Config
+		want string
+	}{
+		{Config{CustodyURI: "http://vault.example:8080"}, "https only"},
+		{Config{CustodyURI: "http://vault.example:8080", AllowLoopbackHTTP: true}, "https only"},
+		{Config{CustodyURI: "http://10.0.0.5:8080", AllowLoopbackHTTP: true}, "https only"},
+		{Config{KeyringURI: "http://localhost:1"}, "ARTIO_ALLOW_LOOPBACK_HTTP=1"},
+		{Config{KeyringURI: "http://127.0.0.1:1"}, "ARTIO_ALLOW_LOOPBACK_HTTP=1"},
+		{Config{KeyringURI: "http://[::1]:1"}, "ARTIO_ALLOW_LOOPBACK_HTTP=1"},
+		{Config{CustodyURI: "ftp://vault.example"}, "use https"},
+		{Config{CustodyURI: "https://vault.example"}, ""},
+		{Config{KeyringURI: "http://localhost:1", AllowLoopbackHTTP: true}, ""},
+		{Config{KeyringURI: "http://127.0.0.2:1", AllowLoopbackHTTP: true}, ""},
+		{Config{KeyringURI: "http://[::1]:1", AllowLoopbackHTTP: true}, ""},
+	} {
+		_, err := New(c.cfg)
+		if c.want == "" {
+			if err != nil {
+				t.Errorf("%+v: %v", c.cfg, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%+v: %v, want %q", c.cfg, err, c.want)
+		}
 	}
-	if _, err := New(Config{CustodyURI: "http://vault.example:8080", AllowPlaintext: true}); err != nil {
-		t.Fatal(err)
+}
+
+func TestTheLoopbackFlagIsOneOrUnset(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "0": false, "1": true} {
+		t.Setenv(EnvAllowLoopbackHTTP, v)
+		c, err := ConfigFromEnv()
+		if err != nil || c.AllowLoopbackHTTP != want {
+			t.Errorf("%q: %v %v", v, c.AllowLoopbackHTTP, err)
+		}
 	}
-	if _, err := New(Config{KeyringURI: "http://localhost:1"}); err != nil {
-		t.Fatal(err)
+	for _, v := range []string{"true", "yes", " 1"} {
+		t.Setenv(EnvAllowLoopbackHTTP, v)
+		if _, err := ConfigFromEnv(); err == nil {
+			t.Errorf("%q accepted", v)
+		}
+	}
+	t.Setenv("ARTIO_REVEAL_ALLOW_PLAINTEXT", "1")
+	t.Setenv(EnvAllowLoopbackHTTP, "")
+	c, _ := ConfigFromEnv()
+	c.CustodyURI = "http://vault.example"
+	if _, err := New(c); err == nil {
+		t.Fatal("the retired ARTIO_REVEAL_ALLOW_PLAINTEXT still permits plaintext")
 	}
 }
 
@@ -255,7 +297,7 @@ func TestAMissingTokenFileFailsWithoutCallingTheVault(t *testing.T) {
 	f := &fakeVault{}
 	srv := httptest.NewServer(f)
 	defer srv.Close()
-	c, _ := New(Config{CustodyURI: srv.URL, TokenFile: filepath.Join(t.TempDir(), "absent")})
+	c, _ := New(Config{CustodyURI: srv.URL, TokenFile: filepath.Join(t.TempDir(), "absent"), AllowLoopbackHTTP: true})
 	if _, err := c.Detokenize(context.Background(), req, []string{"a"}); err == nil {
 		t.Fatal("no error")
 	}

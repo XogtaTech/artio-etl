@@ -551,9 +551,9 @@ func readCatalogs(path string) sources.Catalogs {
 	if err != nil {
 		fatalErr(err)
 	}
-	var cats sources.Catalogs
-	if err := json.Unmarshal(raw, &cats); err != nil {
-		fatal("MALFORMED_CATALOGS", err.Error())
+	cats, err := sources.ParseCatalogs(raw)
+	if err != nil {
+		fatalErr(err)
 	}
 	return cats
 }

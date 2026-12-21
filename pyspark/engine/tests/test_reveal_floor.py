@@ -94,7 +94,7 @@ def token(tmp_path):
 @pytest.fixture
 def reveal(session, vault, token):
     register(session, custody_uri=vault.uri, keyring_uri=vault.uri, token_file=str(token),
-             query_id="jvm-test", batch="3", timeout="2")
+             query_id="jvm-test", batch="3", timeout="2", allow_loopback_http="1")
     return session
 
 
@@ -173,13 +173,23 @@ def test_a_short_answer_fails(reveal, vault) -> None:
 
 def test_no_identity_fails_before_any_request(session, vault) -> None:
     session.conf.unset("spark.artio.reveal.tokenFile")
-    register(session, custody_uri=vault.uri, keyring_uri=vault.uri, environ={})
+    register(session, custody_uri=vault.uri, keyring_uri=vault.uri, allow_loopback_http="1", environ={})
     line = _failure(lambda: session.sql(QUERY).collect())
     assert "ARTIO_REVEAL_TOKEN_FILE" in line
     assert vault.requests == []
 
 
 def test_plain_http_to_a_remote_host_is_refused(session, vault, token) -> None:
-    register(session, custody_uri="http://vault.example.test:8443", keyring_uri=vault.uri, token_file=str(token))
+    # Even with the development flag: it covers loopback only.
+    register(session, custody_uri="http://vault.example.test:8443", keyring_uri=vault.uri, token_file=str(token),
+             allow_loopback_http="1")
     line = _failure(lambda: session.sql(QUERY).collect())
-    assert "not loopback" in line
+    assert "not loopback" in line and "https only" in line
+
+
+def test_plain_http_to_loopback_needs_the_development_flag(session, vault, token) -> None:
+    session.conf.unset("spark.artio.reveal.allowLoopbackHttp")
+    register(session, custody_uri=vault.uri, keyring_uri=vault.uri, token_file=str(token), environ={})
+    line = _failure(lambda: session.sql(QUERY).collect())
+    assert "ARTIO_ALLOW_LOOPBACK_HTTP=1" in line
+    assert vault.requests == []
