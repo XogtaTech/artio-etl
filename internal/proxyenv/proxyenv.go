@@ -21,7 +21,9 @@
 //     cloud metadata addresses (169.254.0.0/16, fe80::/10, fd00:ec2::254,
 //     fd00:ec2::23, metadata.google.internal) and the in-cluster Kubernetes
 //     API (KUBERNETES_SERVICE_HOST, kubernetes.default, kubernetes.default.svc
-//     and the names under it). They are host-local by definition: a proxy
+//     and the names under it), however an address is written (inet_aton's
+//     forms such as 2852039166 or 0251.0376.0251.0376, and the NAT64 prefix
+//     64:ff9b::/96). They are host-local by definition: a proxy
 //     cannot reach them, and the credentials sent to them must not travel
 //     through one.
 //   - A malformed proxy value is refused, naming the variable and never
@@ -403,9 +405,71 @@ func (s *Settings) AlwaysDirect(host string) bool {
 		}
 	}
 	if ip == nil {
+		// 2852039166, 0xa9fea9fe, 0251.0376.0251.0376, 169.254.43518: not
+		// an address to the URL parser, but one to a resolver that reads
+		// the host as inet_aton does.
+		ip = inetAton(h)
+	}
+	if ip == nil {
 		return false
 	}
+	if v4 := nat64(ip); v4 != nil {
+		ip = v4
+	}
 	return ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.Equal(awsIMDSv6) || ip.Equal(awsPodIdentityV6)
+}
+
+// nat64Prefix is the NAT64 well-known prefix, 64:ff9b::/96.
+var nat64Prefix = net.ParseIP("64:ff9b::")
+
+// nat64 is the IPv4 address an address in 64:ff9b::/96 embeds, or nil.
+func nat64(ip net.IP) net.IP {
+	if ip.To4() != nil || len(ip) != net.IPv6len || !ip[:12].Equal(nat64Prefix[:12]) {
+		return nil
+	}
+	return net.IPv4(ip[12], ip[13], ip[14], ip[15])
+}
+
+// inetAton reads host as inet_aton does: one to four parts, each decimal,
+// 0x hex or 0-led octal, the last filling the remaining bytes. It returns nil
+// for anything else (a name).
+func inetAton(host string) net.IP {
+	parts := strings.Split(host, ".")
+	if len(parts) > 4 {
+		return nil
+	}
+	vals := make([]uint64, len(parts))
+	for i, p := range parts {
+		base, digits := 10, p
+		switch {
+		case len(p) > 2 && (p[:2] == "0x" || p[:2] == "0X"):
+			base, digits = 16, p[2:]
+		case len(p) > 1 && p[0] == '0':
+			base, digits = 8, p[1:]
+		}
+		if digits == "" {
+			return nil
+		}
+		v, err := strconv.ParseUint(digits, base, 32)
+		if err != nil {
+			return nil
+		}
+		vals[i] = v
+	}
+	var n uint64
+	for i, v := range vals[:len(vals)-1] {
+		if v > 0xff {
+			return nil
+		}
+		n |= v << (8 * (3 - i))
+	}
+	last := vals[len(vals)-1]
+	if last >= 1<<(8*(5-len(vals))) {
+		return nil
+	}
+	n |= last
+	// Through the dotted text: no narrowing conversion of n.
+	return net.ParseIP(fmt.Sprintf("%d.%d.%d.%d", n>>24, n>>16&0xff, n>>8&0xff, n&0xff))
 }
 
 var (

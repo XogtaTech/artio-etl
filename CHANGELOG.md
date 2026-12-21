@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Proxies: an always-direct destination written in a form the URL parser
+  does not read as an address was proxied. `2852039166`, `0xa9fea9fe`,
+  `0251.0376.0251.0376` and `169.254.43518` (inet_aton's forms of
+  169.254.169.254) and `64:ff9b::a9fe:a9fe` (its NAT64 form) are an address
+  to a resolver that reads the host as inet_aton does, so a vault or
+  metadata request in those forms could go through the proxy. Go
+  `internal/proxyenv`, the local API's `egressproxy.py` and the reveal jar's
+  `ProxyEnv` now read a host of one to four numeric parts as inet_aton does
+  and an address in `64:ff9b::/96` as the IPv4 address it embeds, for
+  always-direct, and pass artio-ingest's 24 new conformance cases
+  (`testdata/proxy-conformance.json`, 153 cases).
 - UI test dependency: jsdom 25 to 31.3, which takes parse5 from 7.3.0
   (GHSA-wp8c-jm64-5g84) to 8.1.1. Test-only; nothing shipped changes. jsdom
   31 needs Node 22.22.2 or later (CI's Node 22 line).

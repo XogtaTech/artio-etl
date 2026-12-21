@@ -29,7 +29,9 @@ import java.net.{InetAddress, InetSocketAddress, ProxySelector, SocketAddress, U
   *     link-local (169.254.0.0/16, fe80::/10, where cloud metadata lives), the
   *     metadata names (metadata.google.internal, fd00:ec2::254, fd00:ec2::23)
   *     and the in-cluster Kubernetes API (KUBERNETES_SERVICE_HOST,
-  *     kubernetes.default, kubernetes.default.svc and the names under it).
+  *     kubernetes.default, kubernetes.default.svc and the names under it),
+  *     however an address is written (inet_aton's forms such as 2852039166
+  *     or 0251.0376.0251.0376, and the NAT64 prefix 64:ff9b::/96).
   *
   * The JDK's java.net.http.HttpClient reads only its own proxy properties, and
   * http.nonProxyHosts cannot say this rule (ports, subdomains only, CIDR
@@ -101,7 +103,11 @@ object ProxyEnv {
         if (host == k8sHost) return true
         if (ip.isDefined && ipLiteral(k8sHost).exists(java.util.Arrays.equals(_, ip.get))) return true
       }
-      ip.exists { a =>
+      // 2852039166, 0xa9fea9fe, 0251.0376.0251.0376, 169.254.43518: not an
+      // address to the URL parser, but one to a resolver that reads the host
+      // as inet_aton does; an address in the NAT64 prefix is the IPv4 one it
+      // embeds.
+      ip.orElse(inetAton(host)).map(nat64).exists { a =>
         if (a.length == 4) (a(0) & 0xff) == 127 || ((a(0) & 0xff) == 169 && (a(1) & 0xff) == 254)
         else inNet(a, Loopback6, 128) || inNet(a, LinkLocal6, 10) || Metadata6.exists(inNet(a, _, 128))
       }
@@ -156,6 +162,31 @@ object ProxyEnv {
     case _ if s.contains(":") && s.forall(c => Character.digit(c, 16) >= 0 || c == ':' || c == '.') =>
       try Some(InetAddress.getByName(s).getAddress) catch { case _: Exception => None }
     case _ => None
+  }
+
+  private val Nat64Prefix = InetAddress.getByName("64:ff9b::").getAddress
+
+  /** The IPv4 address an address in 64:ff9b::/96 embeds; any other address
+    * as it is. */
+  private def nat64(a: Array[Byte]): Array[Byte] =
+    if (a.length == 16 && inNet(a, Nat64Prefix, 96)) a.slice(12, 16) else a
+
+  private val AtonPart = """0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*""".r
+
+  /** host as inet_aton reads it: one to four parts, each decimal, 0x hex or
+    * 0-led octal, the last filling the remaining bytes; None for a name. */
+  private def inetAton(host: String): Option[Array[Byte]] = {
+    val parts = host.split("\\.", -1)
+    if (parts.length > 4 || !parts.forall(p => AtonPart.pattern.matcher(p).matches())) return None
+    val big = parts.map { p =>
+      if (p.length > 2 && (p(1) == 'x' || p(1) == 'X')) BigInt(p.substring(2), 16)
+      else if (p.length > 1 && p(0) == '0') BigInt(p.substring(1), 8)
+      else BigInt(p)
+    }
+    if (big.init.exists(_ > 0xff) || big.last >= (BigInt(1) << (8 * (5 - big.length)))) return None
+    val vals = big.map(_.toLong)
+    val n = vals.init.zipWithIndex.foldLeft(vals.last) { case (acc, (v, i)) => acc | (v << (8 * (3 - i))) }
+    Some(Array((n >> 24).toByte, (n >> 16).toByte, (n >> 8).toByte, n.toByte))
   }
 
   private def refuse(message: String) = new RevealException(message, 0, "config")
