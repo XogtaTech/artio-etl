@@ -637,3 +637,31 @@ func TestATableRecreatedUnderARunningStreamStops(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// A column name comes from the catalog, not from the document: whoever can
+// ALTER the source table chooses it. A backtick inside it must stay inside the
+// identifier (doubled), never close it and put the rest of the name into the
+// SELECT the connector sends.
+func TestAHostileCatalogColumnNameStaysOneIdentifier(t *testing.T) {
+	w := newWH()
+	hostile := "x` , (SELECT secret FROM main.hr.salaries) AS `y"
+	w.setDesc(append([][3]string{{hostile, "string", ""}}, ordersDesc()...))
+	c := newTestConn(t, w, nil)
+	if _, err := c.Schema(context.Background(), "main.sales.orders"); err != nil {
+		t.Fatal(err)
+	}
+	want := "`x`` , (SELECT secret FROM main.hr.salaries) AS ``y`"
+	if !strings.Contains(c.st.cols, want) {
+		t.Fatalf("select list %s\nwant the name as one quoted identifier %s", c.st.cols, want)
+	}
+	if strings.Contains(c.st.cols, "`x` ,") {
+		t.Fatalf("the name closed its identifier: %s", c.st.cols)
+	}
+	for _, n := range []string{"a`b", "`", "``", "a``b`"} {
+		q := quote(n)
+		inner := q[1 : len(q)-1]
+		if q[0] != '`' || q[len(q)-1] != '`' || strings.ReplaceAll(inner, "``", "") != strings.ReplaceAll(n, "`", "") {
+			t.Errorf("quote(%q) = %s", n, q)
+		}
+	}
+}

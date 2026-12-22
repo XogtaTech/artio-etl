@@ -276,6 +276,17 @@ func (s *sftpStore) renameNoClobber(from, to string) error {
 
 func (s *sftpStore) remove(p string) error { return s.c.Remove(p) }
 
+func (s *sftpStore) open(p string) (io.ReadCloser, error) {
+	info, err := s.c.Lstat(p)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("the name is not a regular file")
+	}
+	return s.c.Open(p)
+}
+
 func (s *sftpStore) close() error {
 	if s.c != nil {
 		s.c.Close()

@@ -214,6 +214,9 @@ func init() {
 			return nil, false, nil
 		}
 		return k.mapText(func(dst []byte, s string) ([]byte, bool) {
+			if len(s) > 0 && n > MaxValueBytes()/int64(len(s)) {
+				return dst, false // the cell path refuses it with the error
+			}
 			for i := int64(0); i < n; i++ {
 				dst = append(dst, s...)
 			}
@@ -486,7 +489,7 @@ func kernelSubstring(k *kctx) (*frame.Column, bool, error) {
 
 func kernelPad(k *kctx, left bool) (*frame.Column, bool, error) {
 	width, ok := k.litInt(0)
-	if !ok || len(k.args) < 1 || len(k.args) > 2 || width > 1<<16 {
+	if !ok || len(k.args) < 1 || len(k.args) > 2 || width > 1<<16 || width > MaxValueBytes() {
 		return nil, false, nil
 	}
 	fill := " "

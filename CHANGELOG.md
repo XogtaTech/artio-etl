@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+### Security
+
+- JDBC table reads (Go engine): the table a document names went into the
+  FROM clause after a check that only refused quotes, spaces, semicolons and
+  parentheses, so `customers,secrets` joined in a second table,
+  `customers/**/JOIN/**/secrets/**/ON/**/1=1` did the same, and a trailing
+  `/*` commented away the pushed WHERE and the LIMIT. A table is now `table`,
+  `schema.table` or `catalog.schema.table`, each part a plain identifier (a
+  letter or underscore, then letters, digits, underscores or dollar signs),
+  written bare so the database folds its case as before, or quoted the
+  dialect's way (`"..."`; backticks on MySQL, Databricks and ClickHouse;
+  `[...]` or `"..."` on SQL Server) and re-quoted on output with an embedded
+  closing quote doubled. Anything else is refused with `UNSUPPORTED_SOURCE`.
+  A column a table read selects is held to the plain-identifier grammar too:
+  a comment or comma in a column name put a FROM of its own into the SELECT
+  list. The PySpark engine applies the same grammar to a jdbc source's
+  `table` before it becomes Spark's `dbtable`, refusing anything else with
+  `UNSUPPORTED_SOURCE_COMBINATION`.
+- Databricks CDC: a column name the catalog returned was backtick-quoted
+  without doubling a backtick inside it, so a column named by whoever can
+  alter the source table could close the identifier and add its own
+  expression, such as a subquery on another table, to the SELECT the
+  connector sends. Identifiers are now quoted with the backtick doubled. The
+  PySpark engine's Spark SQL identifiers (Hive partition names read from
+  the metastore, quality-rule columns, fixture and file-source columns,
+  table and SCD2 identifiers) double it too.
+- `repeat`, `space`, `array_repeat`, `lpad` and `rpad` take their count or
+  width from the data as easily as from the document, and allocated whatever
+  one row asked for: `array_repeat` with a million was 126 MiB for one cell.
+  Every value one call produces for one row is now held to a ceiling,
+  16 MiB by default, checked before the allocation; going over stops the run
+  with `VALUE_TOO_LARGE`, naming the function, the size and the ceiling.
+  `artio-etl run --max-value-size` sets another ceiling
+  (`docs/SPARK-DIFFERENCES.md`).
+
+### Other
+
 - Proxies: an always-direct destination written in a form the URL parser
   does not read as an address was proxied. `2852039166`, `0xa9fea9fe`,
   `0251.0376.0251.0376` and `169.254.43518` (inet_aton's forms of
@@ -13,6 +50,58 @@
   and an address in `64:ff9b::/96` as the IPv4 address it embeds, for
   always-direct, and pass artio-ingest's 24 new conformance cases
   (`testdata/proxy-conformance.json`, 153 cases).
+### Security
+
+- Egress (pentest B-02): the rule followed the columns a destination
+  receives, not what decided its rows, so a protected destination could
+  learn a clear value from which rows arrived, how many or in what order: a
+  filter or `having` on a revealed column, a semi or anti join keyed on one,
+  a rank ordered by one, a count of groups keyed on one. On both engines,
+  `validate` and `run` now refuse a protected destination, before the vault
+  is asked, when a revealed column (an alias or a column computed from one
+  included) is upstream of it in a filter, `having`, join key, `groupBy`,
+  `distinct` aggregate, window `partitionBy` or `orderBy`, generator, quality
+  rule that is not `warn`, or a `rowCount` guard on a node one of those
+  decided. The refusal (`EGRESS_REFUSED`) names the column, the position and
+  its pointer; `validate` lists the uses under `decidedBy`. A permitted
+  destination is unaffected (docs/REVEAL.md, Revealed columns that decide
+  rows).
+
+### Changed
+
+- Database deliveries: the transport was invisible. Postgres defaulted to
+  `sslmode=disable`, sqlserver, oracle and clickhouse took any of their
+  drivers' aliases (`encrypt=mandatory`, `SSL=enable`, `secure=1`) without a
+  word, and a mysql `tls=` never reached the driver, so revealed values
+  could be delivered in plaintext or over an unverified certificate with
+  nothing in the run's evidence. Each dialect's TLS setting is now read
+  strictly (an unknown, malformed, wrongly cased or repeated value is
+  `DELIVERY_REFUSED` before anything is opened, naming the setting, never
+  its value); postgres unset is the driver's `prefer`, stated explicitly,
+  and `properties.sslmode` is honoured; mysql `tls`/`ssl-mode` reach the
+  driver and any other mysql URL parameter, which the driver never saw, is
+  refused. Each database delivery records `transport` (`tls-verified`,
+  `tls-unverified` or `plaintext`, for postgres `prefer` as the server
+  agreed it) and `transportSetting`, and a run that reveals columns and
+  delivers them over anything but verified TLS warns on stderr. The
+  customer's choice is not refused (ADR 0004). Kafka deliveries also record
+  `transportSetting`.
+- REST catalogs: the catalog server's `/v1/config` could move
+  `oauth2-server-uri` to a host of its choosing, which then received the
+  entry's credential, or set `rest.tls.skip-verify` true without it ever
+  being recorded. The iceberg-go fork, re-pinned here, refuses both, and a
+  `uri` moved to another scheme or host, when the catalog is opened;
+  `rest.tls.skip-verify` comes only from the catalogs file, where it is
+  recorded and warned as before. A REST catalog whose `uri` or token
+  endpoint is plain `http://` while the entry carries a `credential`,
+  `token` or `header.Authorization` is refused with `UNSUPPORTED_CATALOG`
+  before anything is sent; a literal loopback address is accepted with
+  `ARTIO_ALLOW_LOOPBACK_HTTP=1`. The catalog client's own transports
+  follow the process's proxy rule (`internal/proxyenv`, through the fork's
+  `rest.SetProxy`) instead of `http.ProxyFromEnvironment`.
+
+### Other
+
 - UI test dependency: jsdom 25 to 31.3, which takes parse5 from 7.3.0
   (GHSA-wp8c-jm64-5g84) to 8.1.1. Test-only; nothing shipped changes. jsdom
   31 needs Node 22.22.2 or later (CI's Node 22 line).
@@ -54,6 +143,33 @@
 - The README says what `ci/check.sh` needs from the network: the Go module
   proxy (or a warm cache with `GOPROXY=off`) and raw.githubusercontent.com
   for the config-keys comparison.
+
+### Security
+
+- File delivery to a local directory (pentest 2026-12-21, B-01 and E-7):
+  the local-directory egress default was a check of the path's spelling, and
+  a delivery's path a lexical check. A base, or a directory under it, that
+  was a symbolic link or a mount of a network or FUSE filesystem (NFS,
+  SMB/CIFS, 9p, an S3 FUSE mount) received revealed values with no
+  `"egress": "permitted"`. Now the base is inspected in `validate` and `run`,
+  and at delivery the directory a file is written in is opened once beneath
+  the base (`os.Root`: `openat` with `O_NOFOLLOW` per element) and its
+  filesystem read from the open descriptor (`fstatfs`), again immediately
+  before the rename or link that makes the file visible. Only filesystems
+  known to be local disks count (Linux, macOS and Windows lists in
+  `docs/DELIVER.md`); a revealing delivery anywhere else is refused with
+  `DELIVERY_REFUSED`, naming the filesystem, unless the entry states
+  `permitted`. A directory on `deliver.path` that is a symbolic link, inside
+  the base or out, refuses the delivery before anything is written, and a
+  directory swapped for a link mid-run cannot redirect the write.
+- File delivery reconcile (E-7): a commit whose answer was lost was settled
+  by file names, so a link made before its answer was lost was reported as
+  not committed (retryable: delivered twice) and a final name holding
+  another file as committed. A file delivery now records `sha256` with
+  `bytes` in its result (the commit record), and reconcile compares the
+  destination's content with it: the final name holding the run's bytes is
+  committed, the staging name holding them is removed and not committed,
+  anything else is `commit_unknown`.
 
 ## v1.6.0
 

@@ -37,7 +37,10 @@ func plainIdent(s string) bool {
 	return s != ""
 }
 
-func quote(s string) string { return "`" + s + "`" }
+// quote is one Spark SQL identifier: a backtick inside it is doubled, so a
+// name the catalog hands back (which whoever can ALTER the table chooses) can
+// never close the identifier and become SQL.
+func quote(s string) string { return "`" + strings.ReplaceAll(s, "`", "``") + "`" }
 
 // sql is the name as an identifier in a statement: every part quoted.
 func (t tableName) sql() string {

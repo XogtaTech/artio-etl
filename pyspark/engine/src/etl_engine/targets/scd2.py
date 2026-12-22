@@ -352,7 +352,7 @@ def quote(identifier: str) -> str:
                 {"column": identifier},
             )
         ])
-    return "`{}`".format(identifier)
+    return "`{}`".format(identifier.replace("`", "``"))
 
 
 MERGE_KEY = "__scd2_merge_key"

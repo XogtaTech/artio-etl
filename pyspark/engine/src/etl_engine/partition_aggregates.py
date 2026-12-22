@@ -110,7 +110,7 @@ class SparkHivePartitionMetadata:
         for specification in specifications:
             values = parse_hive_partition(specification)
             predicate = ", ".join(
-                "`{}`='{}'".format(name, value.replace("'", "''"))
+                "`{}`='{}'".format(name.replace("`", "``"), value.replace("'", "''"))
                 for name, value in values.items()
             )
             rows = self._spark.sql(

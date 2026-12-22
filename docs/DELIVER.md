@@ -119,7 +119,7 @@ read from the file `NAME_FILE` names, as for sources.
 
 | Kind | Connection |
 |---|---|
-| database | `url` (or `urlRef`) with the dialect's own scheme, exactly as for a database source: `postgres://`, `sqlserver://`, `oracle://host:port/SERVICE`, `db2://host:port/DB`. `user` and `password` may be properties. Other dialects are refused for delivery |
+| database | `url` (or `urlRef`) with the dialect's own scheme, exactly as for a database source: `postgres://`, `sqlserver://`, `oracle://host:port/SERVICE`, `db2://host:port/DB`. `user` and `password` may be properties. TLS is the dialect's own URL setting, read strictly ([below](#database-transport)). Other dialects are refused for delivery |
 | file, local | `driver: "file"`, `basePath` an existing directory |
 | file, SFTP | `driver: "sftp"`, `url` (or `urlRef`) `sftp://user@host:port/base/dir`; `password` or `private_key` (PEM, with `private_key_passphrase` if it is encrypted); `known_hosts` required |
 | kafka | `driver: "kafka"`; `brokers` (comma separated); optional `sasl_mechanism` (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`) with `username` and `password`; `tls` (`true`/`false`, `1`/`0`, any case; absent is false), with `tls_ca` (PEM) for a private CA; `transaction_timeout` (default `10m`) and `delivery_timeout` (default `2m`) |
@@ -140,6 +140,38 @@ prints a warning on stderr. Artio enforces rules within its own boundary and
 leaves upstream and downstream policy to the system's owner, making the
 choice visible rather than forbidden
 ([ADR 0004](adr/0004-deliveries-enforce-within-artios-boundary.md)).
+
+### Database transport
+
+A database delivery's TLS is the dialect's own setting in the connection's
+URL, read strictly: a value not in the list below, a name in the wrong case,
+or the same setting given twice refuses the delivery as `DELIVERY_REFUSED`
+before anything is opened, naming the setting and never its value. A typo
+never weakens it, and the driver's other spellings (`encrypt=mandatory`,
+`SSL=enable`, `secure=1`) are refused rather than guessed at.
+
+| Dialect | Setting | `transport` recorded |
+|---|---|---|
+| postgres | `sslmode` (in the URL, or in `properties`; both must agree): `disable`; `allow`, `prefer`; `require`; `verify-ca`, `verify-full`. Unset is `prefer`, the driver's default, stated explicitly so `PGSSLMODE` cannot change it | `plaintext`; what the server agreed (`tls-unverified` or `plaintext`); `tls-unverified`; `tls-verified` |
+| sqlserver | `encrypt`: unset or `false` (only the login is encrypted), `disable`; `true`; `strict`. `TrustServerCertificate`: `true` or `false` | `plaintext`; `tls-verified`, or `tls-unverified` with `TrustServerCertificate=true`; `tls-verified` |
+| oracle | `SSL`: `true` or `false` (unset); `SSL VERIFY`: `true` (the default) or `false`, only with `SSL=true`. `ENCRYPTION=REQUIRED` (native network encryption, which does not authenticate the server) is recorded `tls-unverified`. A `connStr` is refused: it would replace the URL's address and protocol | `tls-verified`, `tls-unverified`, `plaintext` |
+| db2 | `Security=SSL`, or unset | `tls-verified` (against the connection's keystore or `SSLServerCertificate`), `plaintext` |
+
+`require` is recorded `tls-unverified` even with `sslrootcert`: only
+`verify-ca` and `verify-full` check the server's certificate in every
+client. The same strict reading applies to a database source's connection,
+and to mysql (`tls` or `ssl-mode`, the values mysql cdc accepts, which now
+reach the driver; any other mysql URL parameter is refused, since the driver
+would never see it) and clickhouse (`secure`, `skip_verify`: `true` or
+`false`, `skip_verify` only with `secure=true`).
+
+How the customer's database is secured is its owner's decision, as for
+Kafka: a delivery over `plaintext` or `tls-unverified` is made, not refused.
+Each database delivery reports `transport` and `transportSetting` (what it
+was read from, e.g. `sslmode=prefer (unset; the driver's default); the
+server declined TLS`), and a run that reveals columns and delivers them over
+anything but `tls-verified` prints a warning on stderr naming the table, the
+transport and the setting ([ADR 0004](adr/0004-deliveries-enforce-within-artios-boundary.md)).
 
 **SFTP host keys are always verified.** `known_hosts` holds the content of a
 known_hosts file with the server's key (hashed entries work). A server whose
@@ -162,11 +194,37 @@ the block reveals, or any column computed from one: see
 | Destination | Policy |
 |---|---|
 | a connection whose entry says `"egress": "permitted"` | permitted |
-| a `file` connection whose base (`basePath`, or a literal `file://` url) is an absolute path on the run host | permitted, unless its entry says `protected` |
+| a `file` connection whose base (`basePath`, or a literal `file://` url) is an absolute path on a local disk of the run host | permitted, unless its entry says `protected` |
+| a `file` connection whose base, or the directory a file is written in, is on a network or FUSE filesystem (NFS, SMB/CIFS, 9p, Ceph, an S3 or other FUSE mount), or on a filesystem not recognised as a local disk, however the path reaches it | protected |
 | a database, Kafka or SFTP connection whose entry says nothing | protected |
 | a `file` connection on an object store or any url scheme (`s3://`, `s3a://`, `gs://`, `abfs://`, `abfss://`, `wasb://`, `wasbs://`, `oss://`, `http(s)://`, anything with `://`), a network share (`\\server\share`, `//server/share`, `\\?\UNC\...`, any path that starts with two slashes or backslashes, on any OS), or a relative path | protected |
 | a connection the connections file does not hold (or no `--connections-file`) | protected |
 | any of the above, when the run's `--egress` (or `$ARTIO_EGRESS`) is `protected` | protected |
+
+**A local directory is a local disk.** Whether a base is on premises is
+decided by the filesystem that holds it, not by how its path is spelt. The
+base is inspected in `validate` and `run` when it exists, and at delivery the
+directory each file is written in is opened once, beneath the base, and
+inspected by its open descriptor (`fstatfs`): again immediately before the
+rename or link that makes the file visible, so a mount made over the
+directory, or a directory swapped for a link, while the run writes does not
+move the file. On Linux the local disks are ext2/3/4, xfs, btrfs, zfs, f2fs,
+bcachefs, reiserfs, jfs, vfat, exfat, ntfs, tmpfs, ramfs and overlayfs; on
+macOS apfs, hfs, msdos, exfat and ufs on a local mount; on Windows NTFS,
+ReFS, FAT and exFAT on a fixed, removable or RAM drive, the path resolved
+through links and junctions (a share or a mapped network drive is not).
+Anything else
+(including every filesystem on an OS where the type is not inspected) is not
+taken for a local disk: a revealing delivery there is refused with
+`DELIVERY_REFUSED`, naming the filesystem, unless the connection's entry
+states `"egress": "permitted"`.
+
+**A delivery's path is written beneath the base, never through a link.**
+`deliver.path` is relative to the base, and each directory on it is opened
+one element at a time without following symbolic links (`os.Root`, `openat`
+with `O_NOFOLLOW` per element). A directory on the path that is a symbolic
+link, leading outside the base or not, refuses the delivery before anything
+is written. The base itself may be a link: it is the environment's setting.
 
 A url given only by reference (`urlRef`) is never read as a base: whether a
 destination is on premises is what the file states, not what a reference
@@ -189,8 +247,8 @@ revealed from vault-token)
 `validate` prints the policy of every destination that receives a revealed
 column. An `egress` that is neither `protected` nor `permitted`, on an entry
 or `--egress`, is `EGRESS_INVALID`. A target that receives no revealed column
-is not checked. A Kafka delivery's transport is separate: it is recorded and
-warned about, never refused (above).
+is not checked. A database or Kafka delivery's transport is separate: it is
+recorded and warned about, never refused (above).
 
 ## Staging, then commit
 
@@ -243,7 +301,7 @@ never reported as `aborted`. Every delivery has a delivery id,
 | Kind | A commit the destination refused | A commit whose answer was lost |
 |---|---|---|
 | database | a Postgres error or a commit turned into a rollback, a SQL Server error number: `aborted`, `DELIVERY_FAILED`, retryable | `commit_unknown`, `DELIVERY_COMMIT_UNKNOWN`, not retryable |
-| file, local or SFTP | the rename did not happen | reconciled on a fresh connection by removing the staging name: removed, the rename did not happen and now cannot (`aborted`, retryable); already gone with the final name there, it did (`committed`). Either way `reconciled` is true. Otherwise `commit_unknown` |
+| file, local or SFTP | the rename did not happen | reconciled on a fresh connection by content, against the commit record (`bytes` and `sha256`): the final name holding the run's bytes is `committed` (a staging name left beside it is removed); otherwise the staging name holding them is removed, and the rename did not happen and now cannot (`aborted`, retryable). Either way `reconciled` is true. Anything else, such as a final name holding a file the run did not write, is `commit_unknown` |
 | kafka | | `commit_unknown`, not retryable |
 
 A database or Kafka commit cannot be reconciled without writing something of
@@ -275,7 +333,7 @@ unknown flag exits 2.
 "deliveries": [
   {"target": 1, "block": "out", "connection": "settlement_files", "kind": "file",
    "destination": "chargebacks/2026-12-19.csv", "format": "csv", "mode": "create",
-   "rowCount": 41210, "bytes": 1873310, "status": "committed",
+   "rowCount": 41210, "bytes": 1873310, "sha256": "<hex>", "status": "committed",
    "deliveryId": "chargebacks_out/<runId>/1", "carriesRevealed": true},
   {"target": 3, "block": "out", "connection": "settlement_kafka", "kind": "kafka",
    "destination": "chargebacks", "rowCount": 41210, "status": "committed",
@@ -286,8 +344,12 @@ unknown flag exits 2.
 
 `status` is `committed`, `aborted`, `commit_unknown` or `dry-run`;
 `reconciled` is true when a commit's answer was lost and the status was
-settled from the destination. `carriesRevealed` says the run reveals columns;
-`transport` is a kafka delivery's `tls` or `plaintext`. In the run manifest a
+settled from the destination. A file delivery's `bytes` and `sha256` are its
+commit record: the size and SHA-256 of the file as written. `carriesRevealed` says the run reveals columns;
+`transport` is a database delivery's `tls-verified`, `tls-unverified` or
+`plaintext` ([Database transport](#database-transport)), or a kafka
+delivery's `tls` (always verified) or `plaintext`; `transportSetting` is the
+setting it was read from. In the run manifest a
 delivery is a target whose `table` is `deliver:<connection>/<destination>`.
 
 `reveals` accounts, per revealed column, for what the run asked of the vault
@@ -336,6 +398,24 @@ artio-etl run --file chargebacks_out.pipeline.json \
   afterwards) or reconciled either way; a file rename whose answer was lost
   is reconciled as committed, one that did not happen as aborted with the
   staging name removed; kafka `tls` is a strict boolean.
+- `internal/deliver/localdir_test.go`: a directory on the path that is a
+  symbolic link, outside the base or beneath it, is never written through; a
+  directory swapped for a link mid-run does not redirect the write; a
+  revealing delivery to a network filesystem is refused unless its entry
+  says permitted, and the filesystem is checked again before the rename;
+  reconcile goes by content (a link whose answer was lost is committed, not
+  retried; a final name holding another file is not the run's commit); the
+  commit record carries the checksum.
+- `internal/localfs`: the filesystem types taken for a local disk on Linux,
+  macOS and Windows, and a temporary directory of the test host is one.
+- `internal/deliver/transport_test.go` and
+  `internal/sources/transport_test.go`: every dialect's TLS setting
+  classified as `tls-verified`, `tls-unverified` or `plaintext`; malformed,
+  aliased, wrongly cased and repeated settings refused without the value in
+  the message; postgres no longer defaults to `sslmode=disable` and reads
+  `properties.sslmode`; mysql `tls` reaches the driver; a revealing run over
+  an unverified transport is warned about, a verified one is not; a
+  negotiated postgres transport is settled from the connection made.
 - `internal/runner/deliver_test.go`: a revealing run delivers clear values
   and accounts for every request; a vault refusal after the first batch was
   staged leaves no file and no partial; a failing second delivery leaves the
@@ -345,7 +425,9 @@ artio-etl run --file chargebacks_out.pipeline.json \
 - `internal/egress/egress_test.go`: the egress case list shared with Artio
   Run (`testdata/egress/conformance.json`), revealed columns followed through
   transforms, generators, joins and groupings, lake tables and dead letters,
-  and a url given by reference never taken for a local base.
+  and a url given by reference never taken for a local base;
+  `localfs_test.go`: a base on (or linked to) a network filesystem, or one not
+  recognised, is protected.
 - `cmd/artio-etl/egress_test.go`: `validate` and `run` refuse a revealed
   column bound for an unstated database, Kafka, SFTP or `s3://` destination,
   an unstated catalog, a landed table, an entry stated protected, and a
@@ -358,7 +440,8 @@ artio-etl run --file chargebacks_out.pipeline.json \
   (append invisible until the commit, a failed stream rolled back, replace in
   one transaction, a missing column refused; on Postgres, a commit the
   database took whose answer a proxy dropped is `commit_unknown` with the
-  rows present), `ARTIO_DELIVER_KAFKA_BROKERS`
+  rows present, and the transport recorded as the server agreed it, run
+  against a server without TLS and one with it), `ARTIO_DELIVER_KAFKA_BROKERS`
   (an aborted delivery invisible to a `read_committed` consumer and present
   to a `read_uncommitted` one; a producer left open fenced by the next run;
   revealed columns over plaintext delivered and recorded as `plaintext`),

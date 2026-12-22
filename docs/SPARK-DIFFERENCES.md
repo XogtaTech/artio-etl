@@ -241,6 +241,16 @@ statements can be recognised.
   the decimal to a double as Spark does (`AsApproximate`; the conformance
   cases feed each of them a decimal).
 
+### A ceiling on the values `repeat`, `space`, `array_repeat`, `lpad` and `rpad` make
+
+These functions make a value larger than their input, and their count or width
+can come from a column. Spark allocates whatever a row asks for, up to its
+2 GiB array limit. The Go engine holds every value one call produces for one
+row to 16 MiB by default and stops the run with `VALUE_TOO_LARGE`, naming the
+function, the size it would have made and the ceiling, before allocating it.
+`artio-etl run --max-value-size 64MiB` sets another ceiling. `sequence` keeps
+its own limit of a million elements.
+
 ## Not differences, but limits of the contract
 
 These are things neither engine is asked to do differently. Each is refused

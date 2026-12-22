@@ -2,7 +2,11 @@ package deliver
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -13,6 +17,7 @@ import (
 
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/localfs"
 	"github.com/xogtatech/artio-etl/internal/targets"
 )
 
@@ -30,6 +35,8 @@ type fileStore interface {
 	// exists. It never replaces a file.
 	renameNoClobber(from, to string) error
 	remove(p string) error
+	// open reads a regular file; it refuses anything else.
+	open(p string) (io.ReadCloser, error)
 	close() error
 	describe() string
 }
@@ -65,8 +72,12 @@ type fileSink struct {
 	partial string
 	perm    os.FileMode
 
-	file    io.WriteCloser
-	count   *countingWriter
+	file  io.WriteCloser
+	count *countingWriter
+	hash  hash.Hash
+	// sum is the SHA-256 of the staged file, once it is written: the
+	// delivery's commit record, which reconcile checks the destination by.
+	sum     string
 	enc     encoder
 	created bool // the partial exists
 
@@ -88,9 +99,11 @@ func openFile(ctx context.Context, conn contract.Connection, d *contract.Deliver
 	switch strings.ToLower(strings.TrimSpace(conn.Driver)) {
 	case "file":
 		var l *localStore
-		l, err = openLocal(conn)
+		l, err = openLocal(conn, run)
 		store = l
-		reopen = func(context.Context) (fileStore, error) { return &localStore{base: l.base}, nil }
+		if l != nil {
+			reopen = func(context.Context) (fileStore, error) { return openLocalAt(l.base, l.requireLocal) }
+		}
 	case "sftp":
 		store, err = openSFTP(ctx, conn)
 		reopen = func(ctx context.Context) (fileStore, error) { return openSFTP(ctx, conn) }
@@ -103,6 +116,12 @@ func openFile(ctx context.Context, conn contract.Connection, d *contract.Deliver
 	s := &fileSink{store: store, d: d, perm: perm, reopen: reopen}
 	s.final = joinBase(store, d.Path)
 	s.partial = PartialName(s.final, run.RunID)
+	if c, ok := store.(interface{ checkPath(string) error }); ok {
+		if err := c.checkPath(s.final); err != nil {
+			store.close()
+			return nil, err
+		}
+	}
 	if d.Mode == "create" {
 		exists, err := store.exists(s.final)
 		if err != nil {
@@ -117,14 +136,21 @@ func openFile(ctx context.Context, conn contract.Connection, d *contract.Deliver
 	return s, nil
 }
 
+// joinBase is a delivery's path at the store: beneath the base, as a path
+// relative to it, for a local directory, which opens it beneath the base.
 func joinBase(store fileStore, rel string) string {
-	if l, ok := store.(*localStore); ok {
-		return filepath.ToSlash(filepath.Join(l.base, filepath.FromSlash(rel)))
+	if _, ok := store.(*localStore); ok {
+		return path.Clean(rel)
 	}
 	return path.Join(store.(*sftpStore).base, rel)
 }
 
 func (s *fileSink) prepare(_ context.Context, fields []frame.Field) error {
+	if c, ok := s.store.(interface{ checkPath(string) error }); ok {
+		if err := c.checkPath(s.final); err != nil {
+			return err
+		}
+	}
 	if dir := path.Dir(s.final); dir != "" {
 		if err := s.store.mkdirAll(dir); err != nil {
 			return failed("creating the destination directory failed: %v", err)
@@ -145,7 +171,8 @@ func (s *fileSink) prepare(_ context.Context, fields []frame.Field) error {
 		return failed("creating the staging file failed: %v", err)
 	}
 	s.file, s.created = f, true
-	s.count = &countingWriter{w: f}
+	s.hash = sha256.New()
+	s.count = &countingWriter{w: io.MultiWriter(f, s.hash)}
 	switch s.d.Format {
 	case contract.DeliverCSV:
 		s.enc, err = newCSV(s.count, fields)
@@ -182,8 +209,12 @@ func (s *fileSink) finish(context.Context) error {
 	if err := f.Close(); err != nil {
 		return failed("syncing the staging file failed: %v", err)
 	}
+	s.sum = hex.EncodeToString(s.hash.Sum(nil))
 	return nil
 }
+
+// checksum is the SHA-256 of the delivered file, hex.
+func (s *fileSink) checksum() string { return s.sum }
 
 func (s *fileSink) commit(context.Context) error {
 	var err error
@@ -195,6 +226,12 @@ func (s *fileSink) commit(context.Context) error {
 	} else {
 		err = s.store.renameReplace(s.partial, s.final)
 	}
+	var de *Error
+	if errors.As(err, &de) && de.Code == CodeRefused {
+		// Refused before the rename was attempted (the directory is not on a
+		// local disk): nothing was made visible.
+		return err
+	}
 	if err != nil {
 		// The rename may have happened although its answer did not arrive
 		// (an SFTP connection that dropped); reconcile settles it.
@@ -204,28 +241,49 @@ func (s *fileSink) commit(context.Context) error {
 	return nil
 }
 
-// reconcile settles a rename whose answer was lost, on a fresh connection.
-// The staging name is the run's own and only the commit's rename consumes
-// it, so removing it decides the outcome: removed, the rename did not
-// happen and now cannot; already gone with the final name present, it did.
-// Anything else is unknown.
+// reconcile settles a rename whose answer was lost, on a fresh connection,
+// by content: the size and SHA-256 of the staged file (the commit record)
+// against what the destination holds under each name. A name alone proves
+// nothing: a link that was made before its answer was lost leaves the
+// staging name too, and a final name may hold a file the run did not write.
+//
+//   - the final name holds the run's bytes: committed (a staging name still
+//     there, as a link leaves it, is removed);
+//   - otherwise the staging name holds them and is removed: the rename did
+//     not happen and now cannot, so not committed;
+//   - anything else is unknown.
 func (s *fileSink) reconcile(ctx context.Context) outcome {
+	if s.sum == "" || s.count == nil {
+		return outcomeUnknown
+	}
 	store, err := s.reopen(ctx)
 	if err != nil {
 		return outcomeUnknown
 	}
 	defer store.close()
-	if err := store.remove(s.partial); err == nil {
-		s.created = false
-		return outcomeNotCommitted
-	}
-	partial, perr := store.exists(s.partial)
-	final, ferr := store.exists(s.final)
-	if perr == nil && ferr == nil && !partial && final {
+	if s.holdsRun(store, s.final) {
+		_ = store.remove(s.partial)
 		s.created = false
 		return outcomeCommitted
 	}
+	if s.holdsRun(store, s.partial) && store.remove(s.partial) == nil {
+		s.created = false
+		return outcomeNotCommitted
+	}
 	return outcomeUnknown
+}
+
+// holdsRun reports whether p is a regular file of the staged file's size
+// and SHA-256.
+func (s *fileSink) holdsRun(store fileStore, p string) bool {
+	r, err := store.open(p)
+	if err != nil {
+		return false
+	}
+	defer r.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, r)
+	return err == nil && n == s.count.n && hex.EncodeToString(h.Sum(nil)) == s.sum
 }
 
 func (s *fileSink) abort(context.Context) {
@@ -260,24 +318,144 @@ func (s *fileSink) bytes() int64 {
 
 // --- a local directory -----------------------------------------------------
 
-type localStore struct{ base string }
+// fsOf reports the filesystem an open directory is on; a test replaces it.
+var fsOf = localfs.Of
 
-func openLocal(conn contract.Connection) (*localStore, error) {
+// localStore is a directory on the run host. Every path is relative to the
+// base and is opened beneath it (os.Root: one component at a time, each with
+// O_NOFOLLOW, a symlink followed only while it stays beneath the base), so a
+// symlink or a ".." on the way can never take a write outside the base.
+//
+// A file is written in its directory as opened once, by descriptor: the
+// staging file, the rename or link that commits it and the removal that
+// aborts it all happen in that same directory, whatever its path is made to
+// point at in between.
+//
+// requireLocal is set when the delivery may carry revealed values on the
+// strength of the local-directory default alone (its entry does not state
+// egress "permitted"). The directory a file is written in must then be on a
+// local disk of the run host, not a network or FUSE filesystem; it is checked
+// when the directory is opened and again immediately before the rename or
+// link that makes the file visible.
+type localStore struct {
+	base         string
+	requireLocal bool
+
+	root *os.Root
+	dirs map[string]*os.Root
+}
+
+func openLocal(conn contract.Connection, run Run) (*localStore, error) {
 	base := strings.TrimSpace(conn.BasePath)
 	if base == "" {
 		return nil, refused("a file connection names its directory in basePath")
 	}
+	requireLocal := run.Revealed && strings.TrimSpace(conn.Egress) != "permitted"
+	return openLocalAt(base, requireLocal)
+}
+
+func openLocalAt(base string, requireLocal bool) (*localStore, error) {
 	info, err := os.Stat(base)
 	if err != nil || !info.IsDir() {
 		return nil, refused("the connection's basePath is not a directory")
 	}
-	return &localStore{base: base}, nil
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, refused("the connection's basePath cannot be opened: %v", err)
+	}
+	l := &localStore{base: base, requireLocal: requireLocal, root: root, dirs: map[string]*os.Root{".": root}}
+	if err := l.checkLocal("."); err != nil {
+		root.Close()
+		return nil, err
+	}
+	return l, nil
+}
+
+// checkLocal refuses a directory that is not on a local disk when the store
+// requires one.
+func (l *localStore) checkLocal(dir string) error {
+	if !l.requireLocal {
+		return nil
+	}
+	d, err := l.dir(dir)
+	if err != nil {
+		return err
+	}
+	f, err := d.Open(".")
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	kind, err := fsOf(f)
+	if err != nil {
+		return refused("the filesystem of the delivery directory could not be read (%v), so it is not taken for a local disk", err)
+	}
+	if !kind.Local {
+		return refused("the delivery directory is on %s, not a local disk of the run host; "+
+			"revealed columns go to a local directory without egress \"permitted\" only when it is one. "+
+			"State \"egress\": \"permitted\" in the connection's entry if the destination is on premises", kind.Name)
+	}
+	return nil
+}
+
+// checkPath refuses a delivery path with a symbolic link among its
+// directories: a delivery's path is opened beneath the base and never
+// through a link (os.Root would refuse one that leaves the base; this names
+// the element, and refuses one that stays beneath it too). A directory that
+// does not exist yet ends the walk: the run creates it.
+func (l *localStore) checkPath(p string) error {
+	dir := path.Dir(path.Clean(p))
+	if dir == "." {
+		return nil
+	}
+	walked := ""
+	for _, seg := range strings.Split(dir, "/") {
+		walked = path.Join(walked, seg)
+		info, err := l.root.Lstat(filepath.FromSlash(walked))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return refused("the delivery path's directory %q cannot be inspected beneath the base: %v", walked, err)
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return refused("the delivery path's directory %q is a symbolic link; a delivery is written beneath the "+
+				"connection's base and never through a link", walked)
+		}
+		if !info.IsDir() {
+			return refused("the delivery path's %q is not a directory", walked)
+		}
+	}
+	return nil
+}
+
+// dir is the directory rel, opened beneath the base once and kept.
+func (l *localStore) dir(rel string) (*os.Root, error) {
+	rel = path.Clean(rel)
+	if d, ok := l.dirs[rel]; ok {
+		return d, nil
+	}
+	d, err := l.root.OpenRoot(filepath.FromSlash(rel))
+	if err != nil {
+		return nil, err
+	}
+	l.dirs[rel] = d
+	return d, nil
+}
+
+// in is the directory p is in, opened, and p's name in it.
+func (l *localStore) in(p string) (*os.Root, string, error) {
+	d, err := l.dir(path.Dir(p))
+	if err != nil {
+		return nil, "", err
+	}
+	return d, path.Base(p), nil
 }
 
 func (l *localStore) describe() string { return "file" }
 
 func (l *localStore) exists(p string) (bool, error) {
-	_, err := os.Lstat(filepath.FromSlash(p))
+	_, err := l.root.Lstat(filepath.FromSlash(p))
 	if err == nil {
 		return true, nil
 	}
@@ -287,14 +465,42 @@ func (l *localStore) exists(p string) (bool, error) {
 	return false, err
 }
 
-func (l *localStore) mkdirAll(dir string) error { return os.MkdirAll(filepath.FromSlash(dir), 0o750) }
+func (l *localStore) mkdirAll(dir string) error {
+	if dir = path.Clean(dir); dir == "." {
+		return nil
+	}
+	return l.root.MkdirAll(filepath.FromSlash(dir), 0o750)
+}
 
 func (l *localStore) createExclusive(p string, perm os.FileMode) (io.WriteCloser, error) {
-	f, err := os.OpenFile(filepath.FromSlash(p), os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err := l.checkLocal(path.Dir(p)); err != nil {
+		return nil, err
+	}
+	d, name, err := l.in(p)
+	if err != nil {
+		return nil, err
+	}
+	f, err := d.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return nil, err
 	}
 	return syncFile{f}, nil
+}
+
+// open opens a regular file for reading, beneath the base.
+func (l *localStore) open(p string) (io.ReadCloser, error) {
+	d, name, err := l.in(p)
+	if err != nil {
+		return nil, err
+	}
+	info, err := d.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", name)
+	}
+	return d.Open(name)
 }
 
 // syncFile syncs before it closes: the rename that commits a delivery must
@@ -310,11 +516,32 @@ func (f syncFile) Close() error {
 	return cerr
 }
 
+// sameDir returns the directory both names are in; a delivery stages beside
+// its final name, so they always share one.
+func (l *localStore) sameDir(from, to string) (*os.Root, string, string, error) {
+	if path.Dir(from) != path.Dir(to) {
+		return nil, "", "", fmt.Errorf("INTERNAL: %s and %s are in different directories", from, to)
+	}
+	// Checked again immediately before the file becomes visible.
+	if err := l.checkLocal(path.Dir(to)); err != nil {
+		return nil, "", "", err
+	}
+	d, err := l.dir(path.Dir(to))
+	if err != nil {
+		return nil, "", "", err
+	}
+	return d, path.Base(from), path.Base(to), nil
+}
+
 func (l *localStore) renameReplace(from, to string) error {
-	if err := os.Rename(filepath.FromSlash(from), filepath.FromSlash(to)); err != nil {
+	d, f, t, err := l.sameDir(from, to)
+	if err != nil {
 		return err
 	}
-	return syncDir(path.Dir(to))
+	if err := d.Rename(f, t); err != nil {
+		return err
+	}
+	return syncDir(d)
 }
 
 // renameNoClobber links the staged file under its final name, which fails
@@ -323,22 +550,39 @@ func (l *localStore) renameReplace(from, to string) error {
 // is made the delivery is committed, whatever the removal answers (a
 // staging name it could not remove is left, as a crash would leave it).
 func (l *localStore) renameNoClobber(from, to string) error {
-	if err := os.Link(filepath.FromSlash(from), filepath.FromSlash(to)); err != nil {
+	d, f, t, err := l.sameDir(from, to)
+	if err != nil {
+		return err
+	}
+	if err := d.Link(f, t); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return fs.ErrExist
 		}
 		return err
 	}
-	_ = os.Remove(filepath.FromSlash(from))
-	return syncDir(path.Dir(to))
+	_ = d.Remove(f)
+	return syncDir(d)
 }
 
-func (l *localStore) remove(p string) error { return os.Remove(filepath.FromSlash(p)) }
-func (l *localStore) close() error          { return nil }
+func (l *localStore) remove(p string) error {
+	d, name, err := l.in(p)
+	if err != nil {
+		return err
+	}
+	return d.Remove(name)
+}
+
+func (l *localStore) close() error {
+	for _, d := range l.dirs {
+		_ = d.Close()
+	}
+	l.dirs = map[string]*os.Root{}
+	return nil
+}
 
 // syncDir makes a rename in dir durable.
-func syncDir(dir string) error {
-	d, err := os.Open(filepath.FromSlash(dir))
+func syncDir(dir *os.Root) error {
+	d, err := dir.Open(".")
 	if err != nil {
 		return err
 	}

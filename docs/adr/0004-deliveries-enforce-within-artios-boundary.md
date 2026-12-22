@@ -73,6 +73,16 @@ on systems Artio does not own.
   the delivery, and a run that delivers revealed columns over plaintext
   prints a warning.
 
+**Database transport** (added 2026-12-21, pentest B-06). The same rule for
+a database delivery: each dialect's TLS setting (postgres `sslmode`,
+sqlserver `encrypt` and `TrustServerCertificate`, oracle `SSL` and
+`SSL VERIFY`, db2 `Security`) is read strictly, an unknown or malformed
+value refused as Artio's own configuration; Artio's own default no longer
+chooses plaintext (postgres unset is the driver's `prefer`, not `disable`).
+The customer's choice of plaintext or an unverified certificate is made,
+recorded as `transport` (`tls-verified`, `tls-unverified`, `plaintext`) with
+`transportSetting`, and warned about when the run reveals columns.
+
 ## Consequences
 
 - The evidence no longer says `aborted` for a delivery the destination may
@@ -97,16 +107,34 @@ engine runs:
 
 - A delivery may receive a revealed column when its connections entry says
   `"egress": "permitted"`, or when it is a `file` connection whose base is an
-  absolute path on the run host and its entry does not say `protected`.
-  Database, Kafka, SFTP, object-store and relative-path connections are
-  protected until stated.
+  absolute path on a local disk of the run host and its entry does not say
+  `protected`. Database, Kafka, SFTP, object-store and relative-path
+  connections are protected until stated.
+- "A local disk" is decided by the filesystem, not the path (2026-12-21,
+  pentest B-01/E-7): a base or delivery directory on a network or FUSE
+  filesystem, or one not recognised as a local disk, is protected, and it is
+  checked by the open directory's descriptor at delivery, again just before
+  the file is made visible. A delivery's path is opened beneath the base
+  without following symbolic links. These are Artio's own rules about where
+  it writes clear values; a customer who mounts a share there states
+  `"egress": "permitted"` for it, which is honoured.
 - A lake table, in a catalog or landed under `--warehouse`, and a quality
   gate's dead letter, may receive one only when its catalogs entry says
   `"egress": "permitted"`. A landed table has no entry and never does.
 - `--egress protected` (`$ARTIO_EGRESS`) tightens every destination; nothing
   a run says loosens one.
+- A revealed column that decides which rows a destination receives, how
+  many or in what order (a filter, `having`, a join key, a grouping key, a
+  `distinct` aggregate, a window's partition or order, a generator, a quality
+  rule that quarantines or fails, a `rowCount` guard on a node one of those
+  decided) is an oracle on the clear value even when the destination never
+  receives the column, so it is refused for a protected destination too
+  (pentest B-02, 2026-12-21). Tainting the information flow through every
+  predicate was the alternative; refusing the position is simpler to reason
+  about and leaves nothing to an analysis that could miss a path.
 - The check runs in `validate` and in `run` before the vault is asked and
-  before a source is opened, and names every revealed column.
+  before a source is opened, and names every revealed column and every
+  deciding position.
 
 What is refused is Artio sending clear values; how the destination is set up
 is still the owner's choice, and a Kafka transport is still recorded rather

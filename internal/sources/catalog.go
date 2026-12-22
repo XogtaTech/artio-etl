@@ -30,6 +30,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/xogtatech/artio-etl/internal/proxyenv"
 	"github.com/xogtatech/artio-ingest/artio-catalog"
 	"github.com/xogtatech/artio-ingest/third_party/iceberg-go"
 	icecatalog "github.com/xogtatech/artio-ingest/third_party/iceberg-go/catalog"
@@ -247,6 +248,11 @@ func openCatalog(ctx context.Context, name string, def CatalogDef) (icecatalog.C
 	}
 
 	props := catalogProps(kind, def)
+	if kind == supportedCatalogKinds["rest"] {
+		if err := checkCatalogTransport(name, props); err != nil {
+			return nil, err
+		}
+	}
 	awsEnvFrom(props)
 	suppressNameMapping(def.Kind)
 	cat, isBigLake, err := openBigLake(ctx, name, props)
@@ -406,6 +412,12 @@ func refuseIfTheCatalogPublishesNoWrites(name string, cat icecatalog.Catalog) er
 			"publishes only read endpoints (%s); nothing can be committed to it",
 		name, AccessReadWrite, strings.Join(endpoints, ", "))
 }
+
+// The REST catalog builds its own transports; they follow the process's
+// proxy rule (internal/proxyenv: always-direct hosts, a malformed variable
+// refused, the proxy announced and recorded) rather than
+// http.ProxyFromEnvironment.
+func init() { icerest.SetProxy(proxyenv.Proxy) }
 
 // RESTSkipVerify is the REST catalog property that turns off verifying the
 // catalog server's certificate.

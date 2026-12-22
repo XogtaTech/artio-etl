@@ -15,7 +15,13 @@
 //     the one asking for the values.
 //   - A local directory, a delivery on a "file" connection whose base
 //     (basePath, or a literal url) is an absolute path on the run host, is
-//     permitted unless stated otherwise: the run is already there.
+//     permitted unless stated otherwise: the run is already there. Only a
+//     local disk is: a base on a network or FUSE filesystem (NFS, SMB/CIFS,
+//     9p, an S3 or other FUSE mount), or one whose filesystem is not
+//     recognised as a local disk, reached through a symlink or not, is
+//     protected. The base is inspected here when it exists, and the
+//     directory each file is written in again at delivery
+//     (internal/deliver), up to the rename that makes the file visible.
 //   - Anything else is protected until its entry says permitted: a database,
 //     an SFTP host, a Kafka cluster, an object store (a cloud scheme such as
 //     s3:// or abfss:// is never taken for a local directory, and nor is a
@@ -28,9 +34,14 @@
 //     can only tighten, and an entry saying protected overrides the local
 //     directory default.
 //
+// A protected destination is refused, too, when a revealed column decides
+// which rows it receives, how many or in what order, though it receives no
+// revealed column (decides.go).
+//
 // The check runs in validate and in run before the vault is asked for
 // anything and before a source is opened. It names every revealed column the
-// refused destination would receive; no value has been read to appear in it.
+// refused destination would receive, and every position a revealed column
+// decides its rows from; no value has been read to appear in it.
 package egress
 
 import (
@@ -39,6 +50,7 @@ import (
 	"strings"
 
 	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/localfs"
 	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
@@ -84,6 +96,9 @@ type Decision struct {
 	Source      string `json:"source"`
 	// Columns are the revealed columns the destination would receive.
 	Columns []Column `json:"columns"`
+	// DecidedBy are the revealed columns that decide which rows it
+	// receives, how many or in what order (decides.go).
+	DecidedBy []Use `json:"decidedBy,omitempty"`
 }
 
 // CheckRunEgress refuses a run egress that is neither protected nor
@@ -130,6 +145,9 @@ func ForConnection(conns *contract.Connections, d *contract.Deliver, runEgress s
 			base = strings.TrimPrefix(conn.LiteralURL(), "file://")
 		}
 		if LocalDir(base) {
+			if fs, err := fsOfPath(base); err == nil && !fs.Local {
+				return Protected, fmt.Sprintf("the default, as %q is on %s, not a local disk of the run host", base, fs.Name), nil
+			}
 			return Permitted, "the default, as the destination is a directory on the run host", nil
 		}
 		return Protected, fmt.Sprintf("the default, as %q is not a local directory", base), nil
@@ -180,6 +198,9 @@ func forWarehouse(runEgress string) (policy, source string, err error) {
 	return Protected, "the default, as a landed table is written to the lake under --warehouse, which no entry states is on premises", nil
 }
 
+// fsOfPath is the filesystem a directory is on; a test replaces it.
+var fsOfPath = localfs.OfPath
+
 // LocalDir reports whether p is an absolute path on the run host, not a URL
 // and not a network share. A path that starts with two separators, either
 // way round (\\server\share, //server/share, \\?\UNC\server\share,
@@ -206,7 +227,8 @@ func LocalDir(p string) bool {
 func isSeparator(c byte) bool { return c == '/' || c == '\\' }
 
 // Decide lists every destination of the document that would receive a
-// revealed column, with its policy. A document that reveals nothing has none.
+// revealed column, or whose rows a revealed column decides, with its policy.
+// A document that reveals nothing has none.
 func Decide(doc *contract.Document, conns *contract.Connections, cats sources.Catalogs, runEgress string) ([]Decision, error) {
 	if !doc.HasReveal() {
 		return nil, nil
@@ -215,9 +237,10 @@ func Decide(doc *contract.Document, conns *contract.Connections, cats sources.Ca
 		return nil, err
 	}
 	revealed := Revealed(doc)
+	decided := Decided(doc)
 	var out []Decision
-	add := func(ptr, dest string, cols []Column, decide func() (string, string, error)) error {
-		if len(cols) == 0 {
+	add := func(ptr, dest string, cols []Column, uses []Use, decide func() (string, string, error)) error {
+		if len(cols) == 0 && len(uses) == 0 {
 			return nil
 		}
 		policy, source, err := decide()
@@ -227,41 +250,42 @@ func Decide(doc *contract.Document, conns *contract.Connections, cats sources.Ca
 			}
 			return err
 		}
-		out = append(out, Decision{Pointer: ptr, Destination: dest, Policy: policy, Source: source, Columns: cols})
+		out = append(out, Decision{Pointer: ptr, Destination: dest, Policy: policy, Source: source, Columns: cols, DecidedBy: uses})
 		return nil
 	}
-	deadLetter := func(ptr string, dl contractDeadLetter, cols []Column) error {
+	deadLetter := func(ptr string, dl contractDeadLetter, cols []Column, uses []Use) error {
 		if dl.Format == "iceberg" || dl.Catalog != "" {
-			return add(ptr, fmt.Sprintf("dead letter table %s in catalog %s", dl.Table, dl.Catalog), cols,
+			return add(ptr, fmt.Sprintf("dead letter table %s in catalog %s", dl.Table, dl.Catalog), cols, uses,
 				func() (string, string, error) { return ForCatalog(cats, dl.Catalog, runEgress) })
 		}
-		return add(ptr, fmt.Sprintf("dead letter table %s under --warehouse", dl.Table), cols,
+		return add(ptr, fmt.Sprintf("dead letter table %s under --warehouse", dl.Table), cols, uses,
 			func() (string, string, error) { return forWarehouse(runEgress) })
 	}
 	for i, t := range doc.Pipeline.Targets {
 		ptr := fmt.Sprintf("/pipeline/targets/%d", i)
 		cols := revealed[t.Block].list()
+		uses := targetUses(decided, revealed, t, ptr)
 		switch {
 		case t.Deliver != nil:
 			d := t.Deliver
-			if err := add(ptr, describeDelivery(d), cols,
+			if err := add(ptr, describeDelivery(d), cols, uses,
 				func() (string, string, error) { return ForConnection(conns, d, runEgress) }); err != nil {
 				return out, err
 			}
 		case t.Catalog != "" || t.Format == "iceberg":
-			if err := add(ptr, fmt.Sprintf("iceberg table %s in catalog %s", t.Table, t.Catalog), cols,
+			if err := add(ptr, fmt.Sprintf("iceberg table %s in catalog %s", t.Table, t.Catalog), cols, uses,
 				func() (string, string, error) { return ForCatalog(cats, t.Catalog, runEgress) }); err != nil {
 				return out, err
 			}
 		default:
-			if err := add(ptr, fmt.Sprintf("landed table %s under --warehouse", t.Table), cols,
+			if err := add(ptr, fmt.Sprintf("landed table %s under --warehouse", t.Table), cols, uses,
 				func() (string, string, error) { return forWarehouse(runEgress) }); err != nil {
 				return out, err
 			}
 		}
 		if t.Quality != nil {
 			dl := contractDeadLetter{Format: t.Quality.DeadLetter.Format, Catalog: t.Quality.DeadLetter.Catalog, Table: t.Quality.DeadLetter.Table}
-			if err := deadLetter(ptr+"/quality/deadLetter", dl, cols); err != nil {
+			if err := deadLetter(ptr+"/quality/deadLetter", dl, cols, uses); err != nil {
 				return out, err
 			}
 		}
@@ -271,7 +295,7 @@ func Decide(doc *contract.Document, conns *contract.Connections, cats sources.Ca
 			continue
 		}
 		dl := contractDeadLetter{Format: b.Quality.DeadLetter.Format, Catalog: b.Quality.DeadLetter.Catalog, Table: b.Quality.DeadLetter.Table}
-		if err := deadLetter(fmt.Sprintf("/pipeline/blocks/%d/quality/deadLetter", i), dl, revealed[b.Name].list()); err != nil {
+		if err := deadLetter(fmt.Sprintf("/pipeline/blocks/%d/quality/deadLetter", i), dl, revealed[b.Name].list(), decided[b.Name]); err != nil {
 			return out, err
 		}
 	}
@@ -298,14 +322,27 @@ func Check(doc *contract.Document, conns *contract.Connections, cats sources.Cat
 	return nil
 }
 
-// Refusal is the message for a protected destination, in artio-run's words.
+// Refusal is the message for a protected destination, in artio-run's words,
+// naming every revealed column it would receive and every one that would
+// decide which rows it receives.
 func Refusal(d Decision) string {
 	names := make([]string, len(d.Columns))
 	for i, c := range d.Columns {
 		names[i] = c.String()
 	}
-	return fmt.Sprintf("egress in reverse: %s is protected (from %s); clear values go only to a destination on premises, and this one would receive %s",
-		d.Destination, d.Source, strings.Join(names, ", "))
+	uses := make([]string, len(d.DecidedBy))
+	for i, u := range d.DecidedBy {
+		uses[i] = u.String()
+	}
+	msg := fmt.Sprintf("egress in reverse: %s is protected (from %s); clear values go only to a destination on premises", d.Destination, d.Source)
+	if len(names) > 0 {
+		msg += ", and this one would receive " + strings.Join(names, ", ")
+	}
+	if len(uses) > 0 {
+		msg += "; a revealed column decides which rows it receives, how many or in what order, which tells it the clear value: " +
+			strings.Join(uses, ", ")
+	}
+	return msg
 }
 
 func describeDelivery(d *contract.Deliver) string {

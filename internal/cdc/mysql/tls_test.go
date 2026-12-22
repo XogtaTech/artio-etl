@@ -1,11 +1,14 @@
 package mysql
 
 import (
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
 	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 func parseTLS(t *testing.T, query string) (string, error) {
@@ -57,6 +60,32 @@ func TestTLSModes(t *testing.T) {
 		var rep cdc.TransportReporter = &conn{tlsName: mode}
 		if rep.Transport() != tr {
 			t.Errorf("%q: reporter", c.query)
+		}
+	}
+}
+
+// A mysql connection's tls values mean the same to a table read
+// (internal/sources/transport.go) as to cdc: the lists are equal, so one
+// connections-file entry is never accepted by one and refused by the other.
+func TestTLSModesMatchTheTableReads(t *testing.T) {
+	var cdcValues []string
+	for k := range tlsModes {
+		if k != "" {
+			cdcValues = append(cdcValues, k)
+		}
+	}
+	sort.Strings(cdcValues)
+	if got := sources.MySQLTLSValues(); !slices.Equal(got, cdcValues) {
+		t.Fatalf("table reads accept %v, cdc %v", got, cdcValues)
+	}
+	for _, v := range cdcValues {
+		tr, err := sources.DSNTransport(contract.Connection{URL: "mysql://h:3306/d?tls=" + v})
+		if err != nil {
+			t.Fatalf("tls=%s: %v", v, err)
+		}
+		want := map[string]string{tlsOff: sources.TransportPlaintext, tlsVerified: sources.TransportVerified, tlsUnverified: sources.TransportUnverified}[tlsModes[v]]
+		if tr.Mode != want {
+			t.Errorf("tls=%s: table reads record %s, cdc means %s", v, tr.Mode, tlsModes[v])
 		}
 	}
 }

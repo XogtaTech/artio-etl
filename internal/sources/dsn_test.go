@@ -27,7 +27,7 @@ func TestNativeURLsMapToDriverDSNs(t *testing.T) {
 			name:   "postgres keeps its native scheme",
 			conn:   contract.Connection{URL: "postgres://u:p@db.internal:5432/finance"},
 			driver: "pgx",
-			want:   "postgres://u:p@db.internal:5432/finance?sslmode=disable",
+			want:   "postgres://u:p@db.internal:5432/finance?sslmode=prefer",
 		},
 		{
 			name:   "mysql",

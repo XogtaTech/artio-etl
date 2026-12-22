@@ -35,7 +35,8 @@
 //
 // Artio enforces rules within its own boundary and leaves upstream and
 // downstream policy to the system's owner, making the choice visible rather
-// than forbidden: a kafka broker's transport is recorded, not refused.
+// than forbidden: a database's or kafka broker's transport is recorded, and
+// warned about when the rows may be clear, not refused.
 //
 // Errors never carry a value: a driver's text can quote a rejected row, so
 // only codes and names the document already holds are reported.
@@ -45,12 +46,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
 // The run failure codes a delivery ends with.
@@ -114,6 +118,9 @@ type Delivered struct {
 	Mode        string `json:"mode,omitempty"`
 	RowCount    int64  `json:"rowCount"`
 	Bytes       int64  `json:"bytes,omitempty"`
+	// SHA256 is a file delivery's checksum, hex, with Bytes its commit
+	// record: a commit whose answer was lost is reconciled by it.
+	SHA256 string `json:"sha256,omitempty"`
 	// Status is committed once the destination holds the rows, aborted when
 	// it was left as it was, commit_unknown when a commit's answer was lost
 	// and could not be reconciled, dry-run when nothing was opened.
@@ -126,8 +133,15 @@ type Delivered struct {
 	Reconciled bool `json:"reconciled,omitempty"`
 	// TransactionalID is a kafka delivery's producer transactional id.
 	TransactionalID string `json:"transactionalId,omitempty"`
-	// Transport is a kafka delivery's connection: tls or plaintext.
+	// Transport is how a database or kafka delivery's rows travelled:
+	// tls-verified, tls-unverified or plaintext, read from the
+	// connection's own settings (and, for a postgres sslmode that
+	// negotiates, from the connection made).
 	Transport string `json:"transport,omitempty"`
+	// TransportSetting is the setting Transport was read from, e.g.
+	// "sslmode=verify-full" or "encrypt unset (the driver encrypts only the
+	// login)".
+	TransportSetting string `json:"transportSetting,omitempty"`
 	// CarriesRevealed says the run reveals columns, so this delivery may
 	// carry clear values.
 	CarriesRevealed bool `json:"carriesRevealed,omitempty"`
@@ -141,6 +155,21 @@ type Run struct {
 	// clear values. It is recorded, and warned about over plaintext; it
 	// refuses nothing.
 	Revealed bool
+}
+
+// warnOut is where a delivery's warnings are written.
+var warnOut io.Writer = os.Stderr
+
+// warnTransport warns that a run revealing columns delivers them over a
+// transport that is not verified TLS. It refuses nothing: the destination's
+// security is its owner's decision (ADR 0004), and the run's evidence
+// records the transport and the setting it was read from.
+func warnTransport(run Run, destination string, t sources.Transport) {
+	if !run.Revealed || t.Mode == "" || t.Mode == sources.TransportVerified {
+		return
+	}
+	fmt.Fprintf(warnOut, "artio-etl: warning: %s delivers revealed columns to %s over %s (%s); recorded as transport %q in the run's evidence\n",
+		run.Pipeline, destination, t.Mode, t.Setting, t.Mode)
 }
 
 // DeliveryID is the id of one delivery target of a run:
@@ -255,7 +284,13 @@ func Open(ctx context.Context, conns *contract.Connections, index int, t contrac
 	var err error
 	switch d.Kind {
 	case contract.DeliverDatabase:
-		s.sink, err = openDatabase(ctx, conn, d)
+		var db *dbSink
+		db, err = openDatabase(ctx, conn, d, run)
+		if err == nil {
+			s.sink = db
+			s.res.Transport = db.transport.Mode
+			s.res.TransportSetting = db.transport.Setting
+		}
 	case contract.DeliverFile:
 		s.sink, err = openFile(ctx, conn, d, run)
 		s.replaySafe = d.Mode == "replace"
@@ -266,6 +301,7 @@ func Open(ctx context.Context, conns *contract.Connections, index int, t contrac
 			s.sink = k
 			s.res.TransactionalID = k.txnID
 			s.res.Transport = k.transport
+			s.res.TransportSetting = k.transportSetting
 		}
 	default:
 		err = refused("%q is not a delivery kind", d.Kind)
@@ -332,6 +368,9 @@ func (s *Staged) Write(ctx context.Context, fields []frame.Field, rows frame.Str
 		return s.tag(err)
 	}
 	s.res.Bytes = s.sink.bytes()
+	if c, ok := s.sink.(interface{ checksum() string }); ok {
+		s.res.SHA256 = c.checksum()
+	}
 	return nil
 }
 
