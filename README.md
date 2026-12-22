@@ -27,7 +27,7 @@ the [Artio data platform](https://github.com/xogtatech/artio).
 
 ## Status
 
-**v1.6.0** (2026-12-21). Licensed under BSL 1.1 ([Licence](#licence)).
+**v1.7.0** (2026-12-22). Licensed under BSL 1.1 ([Licence](#licence)).
 
 - **Engine.** Eight join types with SQL null semantics; scalar, window and
   aggregate functions ([counts](#function-counts-and-what-each-one-measures)); nested types (list, struct, map); exact
@@ -114,7 +114,7 @@ difference from Spark is in
 
 | Dependency | Upstream base | Why it is forked | Exit condition |
 |---|---|---|---|
-| `github.com/xogtatech/artio-ingest/third_party/iceberg-go` (pinned in `go.mod` at a pseudo-version after its release tag `third_party/iceberg-go/v0.8.0-artio.2`, which adds Kerberos; the pin adds `rest.SetProxy` and the refusal of `/v1/config` overrides that move the token endpoint or turn off TLS verification) | apache/iceberg-go v0.8.0 (Apache-2.0) | Unity Catalog refuses the name-mapping property, and v0.8.0's opt-out (`WithoutAutoNameMapping`) does not reach the by-path appends and replaces or the deletes this engine commits with, so the fork's switch turns it off for a `unity` catalog; and upstream hides a REST catalog's endpoint list, which this engine reads to refuse a read-only catalog (Fabric OneLake) declared `readwrite` when it is opened rather than at the first commit; and upstream has no HDFS FileIO and reaches a Hive Metastore without SASL only, so the fork's HDFS FileIO and its Kerberos support (SASL to the metastore, Kerberos HDFS, HA nameservices, encryption zones) are what a kerberised CDP cluster needs | A release that lets the name mapping be turned off on those paths, exposes the endpoint list, and reaches a kerberised Hive Metastore and HDFS. Not yet proposed upstream; drafts are in the fork's [UPSTREAM-PROPOSALS.md](https://github.com/xogtatech/artio-ingest/blob/main/third_party/iceberg-go/UPSTREAM-PROPOSALS.md) |
+| `github.com/xogtatech/artio-ingest/third_party/iceberg-go` (pinned in `go.mod` at its release tag `third_party/iceberg-go/v0.8.0-artio.3`: Kerberos, `rest.SetProxy`, and the refusal of `/v1/config` overrides that move the token endpoint or turn off TLS verification) | apache/iceberg-go v0.8.0 (Apache-2.0) | Unity Catalog refuses the name-mapping property, and v0.8.0's opt-out (`WithoutAutoNameMapping`) does not reach the by-path appends and replaces or the deletes this engine commits with, so the fork's switch turns it off for a `unity` catalog; and upstream hides a REST catalog's endpoint list, which this engine reads to refuse a read-only catalog (Fabric OneLake) declared `readwrite` when it is opened rather than at the first commit; and upstream has no HDFS FileIO and reaches a Hive Metastore without SASL only, so the fork's HDFS FileIO and its Kerberos support (SASL to the metastore, Kerberos HDFS, HA nameservices, encryption zones) are what a kerberised CDP cluster needs | A release that lets the name mapping be turned off on those paths, exposes the endpoint list, and reaches a kerberised Hive Metastore and HDFS. Not yet proposed upstream; drafts are in the fork's [UPSTREAM-PROPOSALS.md](https://github.com/xogtatech/artio-ingest/blob/main/third_party/iceberg-go/UPSTREAM-PROPOSALS.md) |
 
 The fork lives in artio-ingest, which owns it:
 [PATCHES.md](https://github.com/xogtatech/artio-ingest/blob/main/third_party/iceberg-go/PATCHES.md)
@@ -207,7 +207,7 @@ is checked to be encrypted on disk, and a wrong keytab is refused.
 ## Install
 
 ```bash
-go install github.com/xogtatech/artio-etl/cmd/artio-etl@v1.6.0
+go install github.com/xogtatech/artio-etl/cmd/artio-etl@v1.7.0
 ```
 
 This needs Go 1.26.3 or later (the `go` line in go.mod, set by the
@@ -706,7 +706,7 @@ platform, tagged on [artio](https://github.com/xogtatech/artio): `v1.0.0`
 for GA, `v1.0.0.100` for its first service pack, `v1.0.0.101` for that
 service pack's first cumulative hotfix. Every artifact of one platform drop
 carries `<this repository's version>.<platform>.<service pack>-<build>`, the
-way Cloudera Runtime's hadoop-common `3.1.1.7.3.1.700-158` does: v1.5.1 in Artio 1.0.0 GA, build 1, is `1.5.1.1.0.0.0-1`, and v1.6.0 in its first service pack is `1.6.0.1.0.0.100-<build>`.
+way Cloudera Runtime's hadoop-common `3.1.1.7.3.1.700-158` does: v1.5.1 in Artio 1.0.0 GA, build 1, is `1.5.1.1.0.0.0-1`, and v1.7.0 in its first service pack is `1.7.0.1.0.0.100-<build>`.
 `artio-etl -version` prints it (stamped at link time into
 `internal/version.Version`). Go module tags and the PySpark package keep
 plain semver.
