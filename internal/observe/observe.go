@@ -15,6 +15,7 @@ package observe
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -157,7 +158,7 @@ func Push(ctx context.Context, gateway string, res *runner.Result) error {
 			fmt.Fprintf(Stderr, "WARNING: the Pushgateway address is plain http to %s: what is sent there is unencrypted on the network. Allowed (the destination is the customer's), and recorded.\n", gw.origin)
 		}
 	}
-	u := strings.TrimRight(strings.TrimSpace(gateway), "/") + "/metrics/job/" + url.PathEscape(Job) + "/pipeline/" + url.PathEscape(res.Pipeline)
+	u := strings.TrimRight(strings.TrimSpace(gateway), "/") + "/metrics/job/" + url.PathEscape(Job) + "/" + groupingPair("pipeline", res.Pipeline)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, strings.NewReader(Exposition(Gauges(res))))
 	if err != nil {
 		return fmt.Errorf("metrics: push to %s: the address is not a URL", gw.origin)
@@ -179,6 +180,31 @@ func Push(ctx context.Context, gateway string, res *runner.Result) error {
 		return fmt.Errorf("metrics: pushgateway %s returned %d: %s", gw.origin, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return nil
+}
+
+// groupingPair is one Pushgateway grouping label and its value as path
+// segments. The gateway reads the path as label/value pairs, so a value that
+// is not plainly one segment (a "/", a "%", a dot segment, anything outside
+// letters, digits, "_", "-" and ".") goes in the gateway's base64 form,
+// <label>@base64/<URL-safe base64, padded>, as artio-ingest's artio-obs
+// pushes: it stays one value and never decodes into further labels.
+func groupingPair(label, value string) string {
+	if plainSegment(value) {
+		return label + "/" + value
+	}
+	return label + "@base64/" + base64.URLEncoding.EncodeToString([]byte(value))
+}
+
+func plainSegment(v string) bool {
+	if v == "" || v == "." || v == ".." {
+		return false
+	}
+	for _, c := range v {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
 }
 
 const (

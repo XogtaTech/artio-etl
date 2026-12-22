@@ -380,3 +380,66 @@ func TestValidateAndRunRefuseARevealedColumnThatDecidesRowsForAProtectedDestinat
 		t.Fatalf("permitted destination refused: %v\n%s", err, out)
 	}
 }
+
+// L1-1: a revealed column the block reads but does not keep (keep is false
+// while another column is kept) never leaves the block, so a join downstream
+// that names it has no such column. validate says so, naming the column and
+// where it is named, and run refuses it the same way before the vault is
+// asked: the document is wrong whatever the destination, and nothing about
+// the clear value is learnt from it.
+const droppedDoc = `{
+  "version": "1.13",
+  "pipeline": {
+    "name": "egress_dropped",
+    "blocks": [{
+      "name": "cards",
+      "source": {"kind": "iceberg", "catalog": "src", "table": "raw.cards"},
+      "columns": [
+        {"name": "id", "type": "bigint", "keep": true},
+        {"name": "card_number", "type": "string", "keep": false,
+         "reveal": {"protection": "vault-token", "purpose": "chargeback", "class": "pci"}}
+      ]
+    }],
+    "joins": [{"name": "visa", "left": "cards", "type": "passthrough", "filters": ["card_number LIKE 'PAN-4%'"]}],
+    "targets": [{"block": "visa", "format": "iceberg", "catalog": "%s", "table": "gold.visa", "load": {"mode": "overwrite"}}]
+  }
+}`
+
+func TestValidateAndRunRefuseADownstreamNameForARevealedColumnTheBlockDoesNotKeep(t *testing.T) {
+	e := newEgressEnv(t)
+	cmd := func(verb, catalog string) *exec.Cmd {
+		doc := filepath.Join(t.TempDir(), "doc.json")
+		if err := os.WriteFile(doc, []byte(strings.Replace(droppedDoc, "%s", catalog, 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{verb, "--file", doc, "--connections-file", e.conns, "--catalogs-file", e.cats}
+		if verb == "run" {
+			args = append(args, "--warehouse", filepath.Join(t.TempDir(), "landed"))
+		}
+		c := exec.Command(e.cli, args...) // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
+		c.Dir = e.root
+		c.Env = append([]string{}, e.env...)
+		return c
+	}
+	const why = `COLUMN_NOT_FOUND: /pipeline/joins/0/filters/0: visa names "card_number", which block "cards" reads but does not keep`
+	for _, catalog := range []string{"lake", "onsite"} {
+		out, err := cmd("validate", catalog).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), why) {
+			t.Fatalf("validate (%s): %v\n%s", catalog, err, out)
+		}
+		out, err = cmd("run", catalog).Output()
+		var res struct {
+			Status string                                  `json:"status"`
+			Error  struct{ Code, Pointer, Message string } `json:"error"`
+		}
+		if jerr := json.Unmarshal(out, &res); err == nil || jerr != nil {
+			t.Fatalf("run (%s): %v %v\n%s", catalog, err, jerr, out)
+		}
+		if res.Status != "failed" || res.Error.Code != "SCHEMA_INVALID" || !strings.Contains(res.Error.Message, why) {
+			t.Fatalf("run result (%s) %+v", catalog, res)
+		}
+	}
+	if n := e.asked.Load(); n != 0 {
+		t.Fatalf("the vault was asked %d times", n)
+	}
+}

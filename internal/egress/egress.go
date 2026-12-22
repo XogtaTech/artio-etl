@@ -19,9 +19,12 @@
 //     local disk is: a base on a network or FUSE filesystem (NFS, SMB/CIFS,
 //     9p, an S3 or other FUSE mount), or one whose filesystem is not
 //     recognised as a local disk, reached through a symlink or not, is
-//     protected. The base is inspected here when it exists, and the
-//     directory each file is written in again at delivery
-//     (internal/deliver), up to the rename that makes the file visible.
+//     protected. The base is inspected here, and the directory each file is
+//     written in again at delivery (internal/deliver), up to the rename that
+//     makes the file visible. A base that does not exist yet is judged by
+//     its nearest existing parent's filesystem, where it would be created; a
+//     path that cannot be a directory, or whose filesystem cannot be read, is
+//     protected.
 //   - Anything else is protected until its entry says permitted: a database,
 //     an SFTP host, a Kafka cluster, an object store (a cloud scheme such as
 //     s3:// or abfss:// is never taken for a local directory, and nor is a
@@ -45,7 +48,10 @@
 package egress
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -145,10 +151,7 @@ func ForConnection(conns *contract.Connections, d *contract.Deliver, runEgress s
 			base = strings.TrimPrefix(conn.LiteralURL(), "file://")
 		}
 		if LocalDir(base) {
-			if fs, err := fsOfPath(base); err == nil && !fs.Local {
-				return Protected, fmt.Sprintf("the default, as %q is on %s, not a local disk of the run host", base, fs.Name), nil
-			}
-			return Permitted, "the default, as the destination is a directory on the run host", nil
+			return localDefault(base)
 		}
 		return Protected, fmt.Sprintf("the default, as %q is not a local directory", base), nil
 	}
@@ -196,6 +199,52 @@ func forWarehouse(runEgress string) (policy, source string, err error) {
 		return Protected, "the run's --egress", nil
 	}
 	return Protected, "the default, as a landed table is written to the lake under --warehouse, which no entry states is on premises", nil
+}
+
+// localDefault is the default for a file delivery to a local path. Delivery
+// checks the filesystem of the directory it writes in; egress checks the
+// same thing before the run: the base's filesystem, or, for a base that does
+// not exist yet (delivery opens it as it is and refuses it until it does),
+// the filesystem of its nearest existing parent, which is where it would be
+// created. A base under a network mount is then protected whether or not it
+// exists, and the reason says when it does not. A path that cannot be a
+// directory (it, or a parent, is a file), or whose filesystem cannot be read,
+// is protected, never permitted for want of an answer.
+func localDefault(base string) (policy, source string, err error) {
+	dir, missing, unreadable := filepath.Clean(base), false, false
+	for {
+		info, serr := os.Stat(dir)
+		if serr == nil {
+			if !info.IsDir() {
+				return Protected, fmt.Sprintf("the default, as %q is not a directory, so %q cannot be one (a delivery to it is refused)", dir, base), nil
+			}
+			break
+		}
+		// Not found, or not reachable (a parent that is a file, a parent
+		// that cannot be searched): the nearest existing parent says which.
+		unreadable = unreadable || !errors.Is(serr, fs.ErrNotExist)
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			unreadable = true
+			break
+		}
+		dir, missing = parent, true
+	}
+	if unreadable {
+		return Protected, fmt.Sprintf("the default, as the filesystem of %q could not be read", base), nil
+	}
+	got, ferr := fsOfPath(dir)
+	if ferr != nil {
+		return Protected, fmt.Sprintf("the default, as the filesystem of %q could not be read", base), nil
+	}
+	notYet := ""
+	if missing {
+		notYet = fmt.Sprintf("; %q does not exist yet, and a delivery needs it to: this is the filesystem of %q, where it would be", base, dir)
+	}
+	if !got.Local {
+		return Protected, fmt.Sprintf("the default, as %q is on %s, not a local disk of the run host%s", base, got.Name, notYet), nil
+	}
+	return Permitted, "the default, as the destination is a directory on the run host" + notYet, nil
 }
 
 // fsOfPath is the filesystem a directory is on; a test replaces it.

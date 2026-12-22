@@ -229,6 +229,14 @@ func main() {
 		if err := cdcserve.CheckCDC(doc); err != nil {
 			fatalErr(err)
 		}
+		// The plan a batch run makes before it opens anything: every node's
+		// schema, and the names its filters, HAVING and target quality rules
+		// use. A document run would refuse is not called valid.
+		if !doc.HasCDC() {
+			if _, err := plan.Build(doc, false); err != nil {
+				fatalErr(err)
+			}
+		}
 		// Egress, as run answers it, for a document that reveals: the
 		// entries are read as the files state them, and nothing is resolved
 		// or opened.

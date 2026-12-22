@@ -50,3 +50,51 @@ func TestALocalBaseOnANetworkFilesystemIsProtected(t *testing.T) {
 		t.Fatalf("a temporary directory: %s (%s)", policy, why)
 	}
 }
+
+// L1-2: validate and delivery check the same filesystem. A base that does not
+// exist yet is judged by its nearest existing parent's filesystem, where it
+// would be created, and the reason says it does not exist yet (delivery
+// refuses it until it does); under a network mount it is protected as an
+// existing base there would be. A path that cannot be a directory, or whose
+// filesystem cannot be read, is protected.
+func TestALocalBaseThatDoesNotExistIsJudgedByItsNearestExistingParent(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a-file")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := &contract.Deliver{Connection: "files", Kind: "file"}
+	ask := func(base string) (string, string) {
+		t.Helper()
+		conns := &contract.Connections{Connections: map[string]contract.Connection{"files": {Driver: "file", BasePath: base}}}
+		policy, why, err := ForConnection(conns, d, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return policy, why
+	}
+	real := fsOfPath
+	t.Cleanup(func() { fsOfPath = real })
+	var asked string
+	fsOfPath = func(p string) (localfs.FS, error) {
+		asked = p
+		return localfs.FS{Name: "nfs", Network: true}, nil
+	}
+	missing := filepath.Join(dir, "missing", "sub")
+	if policy, why := ask(missing); policy != Protected || !strings.Contains(why, "nfs") || !strings.Contains(why, "does not exist yet") || asked != dir {
+		t.Errorf("missing base under a network mount: %s (%s), asked %q", policy, why, asked)
+	}
+	fsOfPath = real
+	if policy, why := ask(missing); policy != Permitted || !strings.Contains(why, "does not exist yet") {
+		t.Errorf("missing base on a local disk: %s (%s)", policy, why)
+	}
+	for _, base := range []string{file, filepath.Join(file, "sub")} {
+		if policy, why := ask(base); policy != Protected || !strings.Contains(why, "is not a directory") {
+			t.Errorf("%s: %s (%s)", base, policy, why)
+		}
+	}
+	fsOfPath = func(string) (localfs.FS, error) { return localfs.FS{}, os.ErrPermission }
+	if policy, why := ask(dir); policy != Protected || !strings.Contains(why, "could not be read") {
+		t.Errorf("unreadable: %s (%s)", policy, why)
+	}
+}

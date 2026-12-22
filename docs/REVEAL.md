@@ -119,7 +119,14 @@ filter at /pipeline/joins/0/filters/0
 ```
 
 A permitted destination is unaffected, and `validate` lists the uses in its
-decisions (`decidedBy`). Predicates are read from the document by the
+decisions (`decidedBy`).
+
+A column a block reads but does not keep (`"keep": false` while another of
+its columns is kept) never leaves the block, so it is in none of these
+positions downstream and delivered nowhere. A join filter, HAVING or target
+quality rule that names it has no such column to read: `validate` and `run`
+refuse the document with `COLUMN_NOT_FOUND`, naming the column, the block that
+drops it and the pointer, before any vault is asked. Predicates are read from the document by the
 engine's own reader, so egress sees the columns the engine will evaluate:
 comments, string literals, quoted identifiers with their doubled quotes,
 backslash escapes and case are read as execution reads them. The Go engine
@@ -132,7 +139,9 @@ revealed column in reach counts, and the position says so. On both engines a
 parameter is one value of the predicate, never predicate text: a literal of its
 declared type (or, inside a quoted string, text with its quotes and
 backslashes escaped), and a placeholder in a quoted name or a comment is
-refused; the Go engine still answers egress again once the parameters are in. Decide on a revealed value only for a destination on
+refused, as is, on the Go engine, a value that would open a quoted string
+with a quote (its compiler reads `'''` as a triple-quoted string), with
+`INVALID_PARAMETER` naming the parameter; the Go engine still answers egress again once the parameters are in. Decide on a revealed value only for a destination on
 premises; for a protected one, decide on the protected value (a block filter
 runs at the source, on the token) or on a column that is not revealed.
 

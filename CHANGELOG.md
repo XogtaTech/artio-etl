@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- A Pushgateway grouping value is one value. The pipeline name went into the
+  push path only `url.PathEscape`d, and the Pushgateway reads its path as
+  label/value pairs, so a name with `/`, `%` or a dot segment could decode
+  into further labels or climb the path. A name that is not plainly one
+  segment (letters, digits, `_`, `-`, `.`, and not `.` or `..`) now goes in
+  the Pushgateway's base64 form, `pipeline@base64/<URL-safe base64>`, as
+  artio-ingest's artio-obs pushes (I-1).
+
+### Fixed
+
+- A revealed column a block reads but does not keep (`"keep": false` while
+  another of its columns is kept) passed egress, which follows what the block
+  keeps, and the plan, and a join filter naming it then failed the run with
+  `COLUMN_NOT_FOUND` after the vault had been asked. The plan now checks the
+  names a join's filters and HAVING and a target's quality rules use against
+  the schema the run gives that node, and `validate` makes the same plan
+  (for a batch document), so `validate` and `run` refuse it before any vault
+  is asked, with `COLUMN_NOT_FOUND` naming the column, the block that drops it
+  and the pointer (L1-1).
+- `validate` called a file delivery's local base that does not exist yet
+  permitted without looking at any filesystem, and a base whose filesystem
+  could not be read was permitted too. A base that does not exist yet is now
+  judged by its nearest existing parent's filesystem, where it would be
+  created, so one under a network mount is protected in `validate` as at
+  delivery, and the decision says it does not exist yet (delivery opens the
+  base as it is and refuses it until it does). A path that cannot be a
+  directory (it, or a parent, is a file) or whose filesystem cannot be read is
+  protected (L1-2).
+- A run parameter whose value would open a quoted string with a quote
+  (`name = '${x}'` with a value starting `'`) made `'''`, which the engine's
+  compiler reads as a triple-quoted string, and the filter failed to compile.
+  `guards.ExpandFilter` now refuses it where the parameter is placed, with
+  `INVALID_PARAMETER` naming the parameter and never its value (L1-3).
+
 ## v1.7.2
 
 ### Security
