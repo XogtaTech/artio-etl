@@ -54,6 +54,10 @@ func Expand(s string, params Params) (string, error) {
 //     backslash as an escape, and a value ending in one would otherwise escape
 //     the closing quote and run on into the predicate.
 //     `business_date = '${business_date}'` reads as before.
+//     A value that would be the first thing in the string and starts with a
+//     quote is refused: the doubled quote after the opening one reads to the
+//     engine's compiler as a triple-quoted string, and the filter could not
+//     be compiled.
 //   - In a quoted name, in a comment, or joined to a name or number (`x${p}`)
 //     it cannot be one value, and is refused.
 //
@@ -75,6 +79,11 @@ func ExpandFilter(s string, params Params, types map[string]string) (string, err
 	}
 	var out strings.Builder
 	last := 0
+	// started records, per single-quoted string (by its offset), whether
+	// what is placed in it so far has content: one whose content would start
+	// with a quote reads as ''' to the engine's compiler, which takes it for
+	// a triple-quoted string and cannot read the filter.
+	started := map[int]bool{}
 	for _, m := range matches {
 		name := s[m[2]:m[3]]
 		v := params[name]
@@ -84,6 +93,22 @@ func ExpandFilter(s string, params Params, types map[string]string) (string, err
 			return "", invalid(name, "sits in a comment")
 		case t.Kind == predicate.TokenString:
 			lit = escapeInString(v)
+			if s[t.Start] == '\'' {
+				from := t.Start + 1
+				if last > from {
+					from = last
+				}
+				if m[0] > from {
+					started[t.Start] = true
+				}
+				if !started[t.Start] && strings.HasPrefix(lit, "'") {
+					return "", invalid(name, "opens a quoted string and its value starts with a quote, which the engine would read as the start of a triple-quoted string; "+
+						"put text before the placeholder in the string, or pass the value without its leading quote")
+				}
+				if lit != "" {
+					started[t.Start] = true
+				}
+			}
 		case t.Kind == predicate.TokenQuoted:
 			return "", invalid(name, "sits in a quoted name; a parameter is a value, never a name")
 		case t.Kind == predicate.TokenOperator && t.Start == m[0] && t.Text == "$":

@@ -247,6 +247,7 @@ func Build(doc *contract.Document, dryRun bool) (Plan, error) {
 	// from — the bookkeeping that lets a downstream predicate find its way
 	// back to one block's scan.
 	nodeOrigin := map[string][]fieldOrigin{}
+	names := nameCheck{dropped: droppedColumns(doc)}
 	for _, b := range doc.Pipeline.Blocks {
 		counted(b.When)
 		if b.Quality != nil && !GateStreams(b.Quality) {
@@ -332,7 +333,7 @@ func Build(doc *contract.Document, dryRun bool) (Plan, error) {
 		nodeOrigin[b.Name] = origins
 		p.Schema[b.Name] = fields
 	}
-	for _, j := range doc.Pipeline.Joins {
+	for ji, j := range doc.Pipeline.Joins {
 		counted(j.When)
 		uses[j.Left]++
 		if j.Right != "" {
@@ -374,6 +375,13 @@ func Build(doc *contract.Document, dryRun bool) (Plan, error) {
 		if err != nil {
 			return p, fmt.Errorf("%s: %w", j.Name, err)
 		}
+		// The node's filters run on the join's output, before any grouping.
+		jptr := fmt.Sprintf("/pipeline/joins/%d", ji)
+		for fi, text := range j.Filters {
+			if err := names.predicate(j.Name, fmt.Sprintf("%s/filters/%d", jptr, fi), text, fields); err != nil {
+				return p, err
+			}
+		}
 
 		if j.Grouping() {
 			specs := make([]aggregate.Spec, len(j.Aggregates))
@@ -388,6 +396,12 @@ func Build(doc *contract.Document, dryRun bool) (Plan, error) {
 			}
 			if fields, err = aggregate.OutputFields(fields, j.GroupBy, specs); err != nil {
 				return p, fmt.Errorf("%s: %w", j.Name, err)
+			}
+			// HAVING reads the grouped output.
+			for hi, text := range j.Having {
+				if err := names.predicate(j.Name, fmt.Sprintf("%s/having/%d", jptr, hi), text, fields); err != nil {
+					return p, err
+				}
 			}
 		}
 		p.Schema[j.Name] = fields
@@ -646,8 +660,13 @@ func Build(doc *contract.Document, dryRun bool) (Plan, error) {
 			}
 		}
 	}
-	for _, t := range doc.Pipeline.Targets {
+	for ti, t := range doc.Pipeline.Targets {
 		counted(t.When)
+		if fields, ok := p.Schema[t.Block]; ok {
+			if err := names.quality("the target of "+t.Block, fmt.Sprintf("/pipeline/targets/%d", ti), t.Quality, fields); err != nil {
+				return p, err
+			}
+		}
 		uses[t.Block]++
 		if t.Quality != nil || dryRun {
 			p.Materialise[t.Block] = true

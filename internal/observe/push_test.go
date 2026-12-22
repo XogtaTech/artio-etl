@@ -164,3 +164,36 @@ func TestPushGoesThroughTheSharedProxyRule(t *testing.T) {
 		t.Fatalf("the proxy saw %q", got)
 	}
 }
+
+// A pipeline name is the customer's text, and the Pushgateway reads its path
+// as label/value pairs: a name with "/", "%" or a dot segment must stay one
+// grouping value, never decode into further labels or climb the path. Such a
+// value goes as the gateway's base64 form (<label>@base64/<url-safe base64>),
+// as artio-ingest's artio-obs pushes.
+func TestPushKeepsThePipelineNameOneGroupingValue(t *testing.T) {
+	var got atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.Store(r.URL.EscapedPath())
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	for name, want := range map[string]string{
+		"daily":                "/metrics/job/artio-etl/pipeline/daily",
+		"claims_v2.daily-load": "/metrics/job/artio-etl/pipeline/claims_v2.daily-load",
+		"claims/daily":         "/metrics/job/artio-etl/pipeline@base64/Y2xhaW1zL2RhaWx5",
+		"x/instance/evil":      "/metrics/job/artio-etl/pipeline@base64/eC9pbnN0YW5jZS9ldmls",
+		"x%2Finstance%2Fevil":  "/metrics/job/artio-etl/pipeline@base64/eCUyRmluc3RhbmNlJTJGZXZpbA==",
+		"..":                   "/metrics/job/artio-etl/pipeline@base64/Li4=",
+		".":                    "/metrics/job/artio-etl/pipeline@base64/Lg==",
+		"a b":                  "/metrics/job/artio-etl/pipeline@base64/YSBi",
+		"été":                  "/metrics/job/artio-etl/pipeline@base64/w6l0w6k=",
+	} {
+		got.Store("")
+		if err := Push(context.Background(), srv.URL, &runner.Result{Pipeline: name}); err != nil {
+			t.Fatalf("%q: %v", name, err)
+		}
+		if p := got.Load().(string); p != want {
+			t.Errorf("%q: path %s, want %s", name, p, want)
+		}
+	}
+}

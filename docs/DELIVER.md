@@ -203,7 +203,11 @@ the block reveals, or any column computed from one: see
 
 **A local directory is a local disk.** Whether a base is on premises is
 decided by the filesystem that holds it, not by how its path is spelt. The
-base is inspected in `validate` and `run` when it exists, and at delivery the
+base is inspected in `validate` and `run`; a base that does not exist yet is
+judged by its nearest existing parent's filesystem, where it would be created,
+and the decision says it does not exist yet (a delivery opens the base as it
+is and refuses it until it does). A path that cannot be a directory (it, or a
+parent, is a file) or whose filesystem cannot be read is protected. At delivery the
 directory each file is written in is opened once, beneath the base, and
 inspected by its open descriptor (`fstatfs`): again immediately before the
 rename or link that makes the file visible, so a mount made over the

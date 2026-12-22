@@ -1,6 +1,7 @@
 package guards
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -96,6 +97,50 @@ func TestAPlaceholderInANameOrACommentIsRefused(t *testing.T) {
 	} {
 		if out, err := ExpandFilter(f, Params{"c": "1"}, nil); err == nil || !strings.Contains(err.Error(), "INVALID_PARAMETER") {
 			t.Errorf("%q = %q, %v; want INVALID_PARAMETER", f, out, err)
+		}
+	}
+}
+
+// L1-3: a quoted string whose content would start with a quote opens a
+// triple-quoted string to the engine's compiler (”'...'), which cannot be
+// read. A parameter whose value would put a quote there is refused when it
+// is placed, with INVALID_PARAMETER naming the parameter and never its value,
+// not left to fail as an unreadable filter. A quote anywhere else in the
+// string stays a value.
+func TestExpandFilterRefusesAValueThatWouldOpenATripleQuotedString(t *testing.T) {
+	for _, c := range []struct {
+		filter string
+		params Params
+		name   string
+	}{
+		{"name = '${x}'", Params{"x": "'abc"}, "x"},
+		{"name = '${x}'", Params{"x": "'"}, "x"},
+		{"name = '${x}'", Params{"x": "''"}, "x"},
+		{"name = '${x}s'", Params{"x": "'"}, "x"},
+		{"name = '${a}${b}'", Params{"a": "", "b": "'q"}, "b"},
+	} {
+		out, err := ExpandFilter(c.filter, c.params, nil)
+		if !errors.Is(err, ErrInvalidParameter) || !strings.Contains(err.Error(), "${"+c.name+"}") ||
+			strings.Contains(err.Error(), "'q") || strings.Contains(err.Error(), "abc") {
+			t.Errorf("%q %v: %q, %v", c.filter, c.params, out, err)
+		}
+	}
+	for _, c := range []struct {
+		filter string
+		params Params
+	}{
+		{"name = '${x}'", Params{"x": "a'bc"}},
+		{"name = '${x}'", Params{"x": "abc'"}},
+		{"name = 'p${x}'", Params{"x": "'abc"}},
+		{"name = '${a}${b}'", Params{"a": "z", "b": "'q"}},
+	} {
+		out, err := ExpandFilter(c.filter, c.params, nil)
+		if err != nil {
+			t.Errorf("%q %v: %v", c.filter, c.params, err)
+			continue
+		}
+		if _, err := predicate.Compile(out); err != nil {
+			t.Errorf("%q %v: %q does not compile: %v", c.filter, c.params, out, err)
 		}
 	}
 }
