@@ -27,7 +27,7 @@ the [Artio data platform](https://github.com/xogtatech/artio).
 
 ## Status
 
-**v1.7.0** (2026-12-22). Licensed under BSL 1.1 ([Licence](#licence)).
+**v1.7.1** (2026-12-22). Licensed under BSL 1.1 ([Licence](#licence)).
 
 - **Engine.** Eight join types with SQL null semantics; scalar, window and
   aggregate functions ([counts](#function-counts-and-what-each-one-measures)); nested types (list, struct, map); exact
@@ -207,7 +207,7 @@ is checked to be encrypted on disk, and a wrong keytab is refused.
 ## Install
 
 ```bash
-go install github.com/xogtatech/artio-etl/cmd/artio-etl@v1.7.0
+go install github.com/xogtatech/artio-etl/cmd/artio-etl@v1.7.1
 ```
 
 This needs Go 1.26.3 or later (the `go` line in go.mod, set by the
@@ -706,7 +706,7 @@ platform, tagged on [artio](https://github.com/xogtatech/artio): `v1.0.0`
 for GA, `v1.0.0.100` for its first service pack, `v1.0.0.101` for that
 service pack's first cumulative hotfix. Every artifact of one platform drop
 carries `<this repository's version>.<platform>.<service pack>-<build>`, the
-way Cloudera Runtime's hadoop-common `3.1.1.7.3.1.700-158` does: v1.5.1 in Artio 1.0.0 GA, build 1, is `1.5.1.1.0.0.0-1`, and v1.7.0 in its first service pack is `1.7.0.1.0.0.100-<build>`.
+way Cloudera Runtime's hadoop-common `3.1.1.7.3.1.700-158` does: v1.5.1 in Artio 1.0.0 GA, build 1, is `1.5.1.1.0.0.0-1`, and v1.7.1 in its first service pack is `1.7.1.1.0.0.100-<build>`.
 `artio-etl -version` prints it (stamped at link time into
 `internal/version.Version`). Go module tags and the PySpark package keep
 plain semver.
