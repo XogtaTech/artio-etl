@@ -501,8 +501,8 @@ github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.8.0-artio.3 h1:BFZ/Z
 github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.8.0-artio.3/go.mod h1:Ac51lggw3mO67teuRsTB0R2a7XtGhL0HYv01m3cWxyY=
 github.com/xogtatech/gomainframe v1.5.0 h1:nGh+JqXDk2cO/44RoEY+84IpZt7ghmfSCgoaoFrDyDU=
 github.com/xogtatech/gomainframe v1.5.0/go.mod h1:gtBOOIaXj1RltWrdn71K2Fojh0C8DPomakuM/EV9Vus=
-github.com/xogtatech/mainframeconv v1.5.0 h1:BrlUr5CeuQa1y/oWMUTHfs4gvRJJ3ughO3Pq4pP71cI=
-github.com/xogtatech/mainframeconv v1.5.0/go.mod h1:QCEg6z+dvovIwevsHxkNSwKMasu6g2OgUdRqS0AEKro=
+github.com/xogtatech/mainframeconv v1.5.1 h1:cDBsfbiTHqf9nCyPBaJ6z/odDVfpuxnPfNOAt5OzBiM=
+github.com/xogtatech/mainframeconv v1.5.1/go.mod h1:QWCOhz4608kMtwTzdM2uAusyXZtLBDklt7esCQ9OUj8=
 github.com/xogtatech/thriftsasl v1.1.0 h1:adN8v6FaOWBQGHFhuD48ZZ6AqX8o9EuMVk3sTvPqpDA=
 github.com/xogtatech/thriftsasl v1.1.0/go.mod h1:3sCIFN/ZWP1EJTVurTV9nZUDDB7NmZp8dUhAF2gS+Hk=
 github.com/xyproto/randomstring v1.0.5 h1:YtlWPoRdgMu3NZtP45drfy1GKoojuR7hmRcnhZqKjWU=
