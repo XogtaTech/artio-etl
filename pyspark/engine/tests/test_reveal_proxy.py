@@ -30,7 +30,7 @@ pytest.importorskip("pyspark")
 
 from etl_engine.reveal.spark import EXTENSIONS, MARKER, installed_scala, register, session_jar  # noqa: E402
 
-PROPERTIES = ("https.proxyHost", "https.proxyPort", "http.nonProxyHosts")
+PROPERTIES = ("https.proxyHost", "https.proxyPort", "http.proxyHost", "http.proxyPort", "http.nonProxyHosts")
 
 
 @pytest.fixture(scope="module")
@@ -110,13 +110,51 @@ def test_conformance(session, case) -> None:
 
 def test_a_jvm_property_that_disagrees_is_warned(session) -> None:
     proxy_env = session._jvm.com.xogtatech.artio.reveal.ProxyEnv
+    # An explicit -D wins (artio-ingest docs/PROXY.md, rule 9a), so the
+    # warning says the environment's value is the one not used.
     warned = list(proxy_env.disagreementsJava("http://proxy.corp:3128", _jmap(session, {"https.proxyHost": "other.corp"})))
-    assert warned == ["-Dhttps.proxyHost=other.corp is set and is not used for vault requests: HTTPS_PROXY (proxy.corp) is"]
+    assert warned == ["-Dhttps.proxyHost=other.corp is set explicitly and wins over the value from the environment "
+                      "(proxy.corp) for vault requests"]
     # The JDK's own default for https.proxyPort is 443; the rule's is the scheme's, 80.
     assert list(proxy_env.disagreementsJava("http://proxy.corp", _jmap(session, {"https.proxyPort": "443"}))) == [
-        "-Dhttps.proxyPort=443 is set and is not used for vault requests: HTTPS_PROXY (80) is"]
+        "-Dhttps.proxyPort=443 is set explicitly and wins over the value from the environment (80) for vault requests"]
     assert list(proxy_env.disagreementsJava("http://proxy.corp:3128", _jmap(session, {
         "https.proxyHost": "proxy.corp", "https.proxyPort": "3128"}))) == []
+    # HTTP_PROXY against -Dhttp.proxyHost too.
+    assert list(proxy_env.disagreementsJava(None, "http://web.corp:8080", _jmap(session, {
+        "http.proxyHost": "other.corp", "http.proxyPort": "8080"}))) == [
+        "-Dhttp.proxyHost=other.corp is set explicitly and wins over the value from the environment "
+        "(web.corp) for vault requests"]
+
+
+def test_an_explicit_jvm_proxy_wins_over_the_variables(session, clean_properties) -> None:
+    proxy_env = session._jvm.com.xogtatech.artio.reveal.ProxyEnv
+    env = _jmap(session, {"HTTPS_PROXY": "http://env.proxy.test:3128", "NO_PROXY": "direct.example.test"})
+    vault = "https://vault.example.test:8200/v1/reveal"
+    # No -D: the variables decide.
+    assert proxy_env.selectJava(env, vault) == "proxy env.proxy.test:3128"
+    clean_properties.setProperty("https.proxyHost", "jvm.proxy.test")
+    clean_properties.setProperty("https.proxyPort", "8443")
+    # An explicit -Dhttps.proxyHost wins, as in artio-dr and Orchestra's runners.
+    assert proxy_env.selectJava(env, vault) == "proxy jvm.proxy.test:8443"
+    # Under the JVM's selector, NO_PROXY is the JVM's http.nonProxyHosts, not the variable.
+    assert proxy_env.selectJava(env, "https://direct.example.test/") == "proxy jvm.proxy.test:8443"
+    clean_properties.setProperty("http.nonProxyHosts", "*.example.test")
+    assert proxy_env.selectJava(env, vault) == "direct"
+    clean_properties.clearProperty("http.nonProxyHosts")
+    # The always-direct destinations stay direct whatever the JVM says.
+    for url in ("https://169.254.169.254/latest", "https://2852039166/", "https://metadata.google.internal/",
+                "https://[fe80::1]/", "https://localhost:8200/"):
+        assert proxy_env.selectJava(env, url) == "direct", url
+    # With no variables at all, the -D proxy is still used.
+    assert proxy_env.selectJava(_jmap(session, {}), vault) == "proxy jvm.proxy.test:8443"
+    # -Dhttp.proxyHost alone is explicit too: https keeps no proxy (the JVM's
+    # own https.proxyHost is unset), never the variable's.
+    clean_properties.clearProperty("https.proxyHost")
+    clean_properties.clearProperty("https.proxyPort")
+    clean_properties.setProperty("http.proxyHost", "jvm.web.test")
+    assert proxy_env.selectJava(env, vault) == "direct"
+    assert proxy_env.selectJava(env, "http://vault.example.test:8200/") == "proxy jvm.web.test:80"
 
 
 class ConnectRecorder:
@@ -171,3 +209,27 @@ def test_the_vault_request_goes_through_the_connect_tunnel(session, clean_proper
         session.conf.unset("spark.artio.reveal.httpsProxy")
         session.conf.unset("spark.artio.reveal.noProxy")
         proxy.server.close()
+
+
+def test_an_explicit_jvm_proxy_carries_the_vault_request(session, clean_properties, tmp_path) -> None:
+    env_proxy, jvm_proxy = ConnectRecorder(), ConnectRecorder()
+    token = tmp_path / "token"
+    token.write_text("workload-token")
+    session.conf.set("spark.artio.reveal.httpsProxy", "http://127.0.0.1:{}".format(env_proxy.port))
+    clean_properties.setProperty("https.proxyHost", "127.0.0.1")
+    clean_properties.setProperty("https.proxyPort", str(jvm_proxy.port))
+    try:
+        register(session, custody_uri="https://vault.explicit.test:8200", keyring_uri="https://vault.explicit.test:8200",
+                 token_file=str(token), timeout="2", environ={})
+        with pytest.raises(Exception) as raised:
+            session.sql("SELECT artio_detokenize(t, 'chargeback', 'c') AS v FROM VALUES ('tokB') AS x(t)").collect()
+        assert MARKER in str(raised.value)
+        # The JVM's explicit -Dhttps.proxyHost carried it; HTTPS_PROXY's proxy was never asked.
+        assert jvm_proxy.requests, "the reveal client never asked the -Dhttps.proxyHost proxy"
+        assert all(r.startswith("CONNECT vault.explicit.test:8200 HTTP/1.1") for r in jvm_proxy.requests)
+        assert not env_proxy.requests
+        assert not any("workload-token" in r for r in jvm_proxy.requests)
+    finally:
+        session.conf.unset("spark.artio.reveal.httpsProxy")
+        env_proxy.server.close()
+        jvm_proxy.server.close()

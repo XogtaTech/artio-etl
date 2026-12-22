@@ -69,6 +69,19 @@
 
 ### Changed
 
+- Reveal jar proxies: an explicit `-Dhttps.proxyHost` or `-Dhttp.proxyHost`
+  given to the JVM now wins over `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` (and
+  `spark.artio.reveal.httpsProxy`/`.noProxy`), as it does in artio-dr and
+  Orchestra's runners (artio-ingest `docs/PROXY.md`, "Explicit JVM
+  properties"); the variable used to win and the `-D` value was only warned
+  about. The vault requests then go as the JVM's own selector decides (its
+  `-D` proxy and `http.nonProxyHosts`), loopback, link-local and metadata
+  addresses and the in-cluster Kubernetes API stay direct, and each `-D`
+  value that disagrees with a variable is warned once per JVM. Tests: an
+  explicit `-Dhttps.proxyHost` carries the vault's CONNECT while the
+  `HTTPS_PROXY` proxy is never asked, the always-direct destinations stay
+  direct under it, and `-Dhttp.proxyHost` alone counts as explicit.
+
 - Database deliveries: the transport was invisible. Postgres defaulted to
   `sslmode=disable`, sqlserver, oracle and clickhouse took any of their
   drivers' aliases (`encrypt=mandatory`, `SSL=enable`, `secure=1`) without a
