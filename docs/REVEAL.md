@@ -119,9 +119,20 @@ filter at /pipeline/joins/0/filters/0
 ```
 
 A permitted destination is unaffected, and `validate` lists the uses in its
-decisions (`decidedBy`). Predicates are read from the document: an identifier
-outside a string literal that names a revealed column counts, which errs
-towards refusing. Decide on a revealed value only for a destination on
+decisions (`decidedBy`). Predicates are read from the document by the
+engine's own reader, so egress sees the columns the engine will evaluate:
+comments, string literals, quoted identifiers with their doubled quotes,
+backslash escapes and case are read as execution reads them. The Go engine
+compiles each predicate with the compiler every filter, HAVING and quality rule
+runs through; the PySpark engine reads it with Spark's lexer (nested comments,
+raw strings, double-quoted strings), counting every name Spark may read as a
+column. A predicate that cannot be read, or that reaches a column without
+naming it (Spark's `*` and `IDENTIFIER(...)`), is not guessed at: every
+revealed column in reach counts, and the position says so. A block filter's
+`${name}` is substituted as text by the Go engine, so a run answers egress
+again once the parameters are in; on the PySpark engine a parameter is always
+one literal, its backslashes, quotes and line breaks escaped, and a placeholder
+inside a string, quoted identifier or comment is refused. Decide on a revealed value only for a destination on
 premises; for a protected one, decide on the protected value (a block filter
 runs at the source, on the token) or on a column that is not revealed.
 

@@ -391,3 +391,39 @@ func TestACatalogThatSkipsVerificationIsRecorded(t *testing.T) {
 		t.Fatalf("%v %+v", err, res.Failure)
 	}
 }
+
+// B-02 through a parameter: a block filter's placeholder is substituted as
+// text, so a value can name a revealed column the document never mentions.
+// The run answers egress again for the filter it will compile, and refuses
+// before the vault is asked; the same document with a plain value runs.
+func TestAParameterThatNamesARevealedColumnInAFilterIsRefused(t *testing.T) {
+	cats := revealLake(t)
+	v := &revealVault{}
+	revealEnv(t, v)
+	text := strings.Replace(revealRunDoc, `"name": "reveal_cards",`,
+		`"name": "reveal_cards", "parameters": [{"name": "floor", "type": "string"}],`, 1)
+	text = strings.Replace(text, `"source": {"kind": "iceberg", "catalog": "lake", "table": "raw.cards"},`,
+		`"source": {"kind": "iceberg", "catalog": "lake", "table": "raw.cards"}, "filters": ["id > ${floor}"],`, 1)
+	text = strings.Replace(text, "%JOINS%", `, "joins": [{"name": "per_customer", "left": "df_cards", "type": "passthrough",
+	  "filters": ["customer_id IS NOT NULL"], "groupBy": ["customer_id"], "aggregates": [{"column": "id", "fn": "count", "alias": "n"}]}]`, 1)
+	text = strings.Replace(text, `"deliver": {"connection": "out", "kind": "file",
+                 "path": "out.csv", "format": "csv", "mode": "create"}`, `"format": "csv", "table": "out", "load": {"mode": "overwrite"}`, 1)
+	doc, err := contract.Parse([]byte(strings.Replace(text, "%TARGET%", "per_customer", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(floor string) (*Result, error) {
+		return Run(doc, Options{Catalogs: cats, Warehouse: t.TempDir(), Format: "csv", Params: map[string]string{"floor": floor}})
+	}
+	res, err := run("0 OR card_number LIKE 'tok1%'")
+	if err == nil || res.Failure.Code != "EGRESS_REFUSED" || res.Failure.Pointer != "/pipeline/targets/0" ||
+		!strings.Contains(err.Error(), `"card_number" (pci, revealed from vault-token) in the filter at /pipeline/blocks/0/filters/0`) {
+		t.Fatalf("err %v %+v", err, res.Failure)
+	}
+	if len(v.bodies) != 0 {
+		t.Fatalf("the vault was asked %d times", len(v.bodies))
+	}
+	if _, err := run("0"); err != nil {
+		t.Fatalf("a plain value refused: %v", err)
+	}
+}

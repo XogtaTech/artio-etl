@@ -35,10 +35,10 @@ document and Artio does not see where its result is written.
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from etl_engine import sql_lexer
 from etl_engine.errors import ErrorCode, ValidationError, pointer
 
 ENV = "ARTIO_EGRESS"
@@ -307,8 +307,13 @@ def reveals(pipeline) -> bool:
 # HAVING, in a target's own quality rules, or behind a when guard counting a
 # node it decided, is recorded against every table downstream; a protected one
 # is refused, naming the column and the position (the Go engine's
-# internal/egress/decides.go). Predicates are read as identifiers outside string
-# literals, which errs towards a use.
+# internal/egress/decides.go). A predicate is read by Spark's lexer
+# (etl_engine.sql_lexer), so a comment, a string, a raw string and a quoted
+# identifier are read as the run reads them; every name it may resolve to a
+# column counts, which errs towards a use. A predicate the lexer cannot read,
+# or one that reaches a column without spelling it (a star, IDENTIFIER(...)),
+# is not guessed at: every revealed column in reach counts, and the position
+# says so.
 
 
 @dataclass(frozen=True)
@@ -327,29 +332,30 @@ class Use:
             self.column, o.data_class, o.protection, computed, self.position, self.pointer)
 
 
-_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|`[^`]+`")
-_STRING = re.compile(r"'(?:[^'\\]|\\.|'')*'")
-_SQL_WORDS = frozenset((
-    "and", "or", "not", "is", "null", "in", "like", "rlike", "ilike", "between", "true", "false",
-    "case", "when", "then", "else", "end", "cast", "as", "escape", "distinct",
-))
-
-
-def _mentioned(text: str, scope: Optional[_Node]) -> List[Tuple[str, Origin]]:
+def _mentioned(text: str, scope: Optional[_Node]) -> Tuple[List[Tuple[str, Origin]], str]:
+    """The revealed names of scope that Spark may read in text; and, when the
+    text cannot be read, why, with every revealed name of scope."""
     if scope is None:
-        return []
+        return [], ""
+    try:
+        names = sql_lexer.column_names(text)
+    except sql_lexer.Unreadable as unreadable:
+        if scope.every is not None:
+            return [(scope.every.column, scope.every)], str(unreadable)
+        return [(shown, origin) for shown, origin in scope.cols.values()], str(unreadable)
     out: List[Tuple[str, Origin]] = []
-    seen = set()
-    for word in _IDENTIFIER.findall(_STRING.sub("''", text)):
-        word = word.strip("`")
-        key = word.lower()
-        if key in seen or key in _SQL_WORDS:
-            continue
-        seen.add(key)
-        found = scope.get(word)
+    for name in names:
+        found = scope.get(name)
         if found is not None:
-            out.append((word, found))
-    return out
+            out.append((name, found))
+    return out, ""
+
+
+def _mentions(text: str, scope: Optional[_Node], position: str, where: str) -> List[Use]:
+    names, why = _mentioned(text, scope)
+    if why:
+        position += ", which Spark's lexer here cannot read safely ({}), so every revealed column in reach counts,".format(why)
+    return [Use(name, found, position, where) for name, found in names]
 
 
 def _union(name: str, *nodes: Optional[_Node]) -> _Node:
@@ -373,8 +379,7 @@ def _quality_uses(quality, scope: Optional[_Node], path: str) -> List[Use]:
         if found is not None:
             out.append(Use(rule.column, found, "quality rule", "{}/quality/columns/{}/column".format(path, index)))
     for index, rule in enumerate(quality.rows):
-        for word, found in _mentioned(rule.expression, scope):
-            out.append(Use(word, found, "quality rule", "{}/quality/rows/{}".format(path, index)))
+        out.extend(_mentions(rule.expression, scope, "quality rule", "{}/quality/rows/{}".format(path, index)))
     return out
 
 
@@ -400,8 +405,7 @@ def _decided(pipeline) -> Tuple[Dict[str, List[Use]], Dict[str, _Node]]:
         path = pointer("pipeline", "blocks", index)
         uses: List[Use] = []
         for position, predicate in enumerate(block.filters):
-            for word, found in _mentioned(predicate, scope):
-                uses.append(Use(word, found, "filter", "{}/filters/{}".format(path, position)))
+            uses.extend(_mentions(predicate, scope, "filter", "{}/filters/{}".format(path, position)))
         for position, column in enumerate(block.columns):
             window = column.transform.window if column.transform is not None else None
             if window is None:
@@ -438,8 +442,7 @@ def _decided(pipeline) -> Tuple[Dict[str, List[Use]], Dict[str, _Node]]:
             if found is not None:
                 uses.append(Use(key, found, "join key", "{}/using/{}".format(path, k)))
         for k, predicate in enumerate(join.filters):
-            for word, found in _mentioned(predicate, scope):
-                uses.append(Use(word, found, "filter", "{}/filters/{}".format(path, k)))
+            uses.extend(_mentions(predicate, scope, "filter", "{}/filters/{}".format(path, k)))
         for k, key in enumerate(join.group_by):
             found = inputs.get(key)
             if found is not None:
@@ -451,8 +454,7 @@ def _decided(pipeline) -> Tuple[Dict[str, List[Use]], Dict[str, _Node]]:
             if found is not None:
                 uses.append(Use(aggregate.column, found, "distinct", "{}/aggregates/{}".format(path, k)))
         for k, predicate in enumerate(join.having):
-            for word, found in _mentioned(predicate, scope):
-                uses.append(Use(word, found, "having", "{}/having/{}".format(path, k)))
+            uses.extend(_mentions(predicate, scope, "having", "{}/having/{}".format(path, k)))
         uses.extend(_guarded(decided, join.when, path + "/when"))
         decided[join.name] = uses
     return decided, nodes

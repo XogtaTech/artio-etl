@@ -17,6 +17,7 @@ from etl_engine.lineage_sinks import (
     FileLineageEmitter,
     FileLineageState,
     GraphQLLineageEmitter,
+    HttpLineageEmitter,
     LineageDeliveryError,
     MemoryLineageState,
     edges,
@@ -438,3 +439,37 @@ def test_a_collector_being_down_never_fails_the_run() -> None:
     result = publish([run_event_for()], [emitter], MemoryLineageState(), ON_CHANGE)
 
     assert not result.emitted and "503" in result.reason
+
+
+# A delivery error names the collector's origin only: never its path, query or
+# user info, which can carry a tenant or a credential.
+
+_PRIVATE_ENDPOINT = "https://ops:s3cret@collector.example:5000/tenant-acme/api/v1/lineage?key=abc"
+
+
+def _refusing(url, payload, headers):
+    return 500, b"down"
+
+
+def _gql_errors(url, payload, headers):
+    return 503, b""
+
+
+@pytest.mark.parametrize("emitter", [
+    lambda: HttpLineageEmitter(_PRIVATE_ENDPOINT, transport=_refusing),
+    lambda: GraphQLLineageEmitter(_PRIVATE_ENDPOINT, transport=_gql_errors),
+], ids=["openlineage", "graphql"])
+def test_a_delivery_error_names_the_origin_only(emitter) -> None:
+    running = run_event(parse_pipeline(load()), "01924f1e-6d7b-7c3a-9f21-000000000001", "START")
+    with pytest.raises(LineageDeliveryError) as failure:
+        emitter().emit([running])
+    message = str(failure.value)
+    assert "https://collector.example:5000" in message
+    for private in ("s3cret", "ops", "tenant-acme", "/api/v1/lineage", "key=abc"):
+        assert private not in message, message
+
+
+def test_a_run_less_event_names_the_origin_only() -> None:
+    with pytest.raises(LineageDeliveryError) as failure:
+        HttpLineageEmitter(_PRIVATE_ENDPOINT, transport=_refusing).emit([event()])
+    assert "tenant-acme" not in str(failure.value) and "s3cret" not in str(failure.value)

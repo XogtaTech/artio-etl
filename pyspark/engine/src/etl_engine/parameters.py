@@ -24,6 +24,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Sequence
 
+from etl_engine import sql_lexer
 from etl_engine.errors import ErrorAccumulator, ErrorCode, Stage, ValidationError, pointer
 from etl_engine.models import ParameterSpec
 
@@ -217,8 +218,40 @@ def _placeholders_outside_quotes(template: str, path: str) -> None:
         index += 1
 
 
+def spark_literal(typed: TypedValue) -> str:
+    """A literal as Spark's lexer reads it. Spark reads a backslash in a string
+    as an escape, so a value ending in one would escape the closing quote and
+    run on into the predicate. A string is written with every backslash, quote
+    and line break escaped, which Spark (3.5 and 4.x) reads back as the value."""
+    if typed.declared_type != "string":
+        return sql_literal(typed)
+    text = str(typed.value)
+    for raw, escaped in (("\\", "\\\\"), ("'", "\\'"), ("\n", "\\n"), ("\r", "\\r")):
+        text = text.replace(raw, escaped)
+    return "'{}'".format(text)
+
+
 def render_sql(template: str, values: Mapping[str, TypedValue], path: str = "") -> str:
-    """Substitute placeholders in SQL or a join filter with typed literals."""
+    """Substitute placeholders in a predicate Spark reads (a filter, HAVING,
+    quality rule or overwrite filter) with typed literals.
+
+    The template is read by Spark's lexer (etl_engine.sql_lexer): a placeholder
+    inside a string, a quoted identifier or a comment is refused, as is a
+    template that lexer cannot read, so a value only ever becomes one literal.
+    """
+    try:
+        inside = sql_lexer.quoted_placeholder(template)
+    except sql_lexer.Unreadable as unreadable:
+        _fail(path, "The predicate cannot be read as Spark reads it: {}.".format(unreadable))
+    if inside is not None:
+        _fail(path, "A placeholder inside a quoted string, a quoted identifier or a comment is not allowed; "
+                    "the renderer adds quoting.")
+    return _substitute(template, values, path, spark_literal)
+
+
+def render_source_sql(template: str, values: Mapping[str, TypedValue], path: str = "") -> str:
+    """Substitute placeholders in a source query sent to a database, in that
+    database's dialect, with standard SQL literals (a quote doubled)."""
     _placeholders_outside_quotes(template, path)
     return _substitute(template, values, path, sql_literal)
 

@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
+from etl_engine import sql_lexer
 from etl_engine.errors import ErrorAccumulator, ErrorCode, Stage, ValidationError, pointer
 from etl_engine.models import (
     GENERATOR_FUNCTIONS,
@@ -154,15 +155,14 @@ def _undeclared(
         )
 
 
-_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|`[^`]+`")
-_STRING_LITERAL = re.compile(r"'(?:[^'\\]|\\.|'')*'")
-
-
 def _mentions(predicate: str, names: Set[str]) -> bool:
-    """Whether a predicate refers to any of `names`, outside string literals
-    (the rule `transforms.apply.mentions` uses, without importing Spark)."""
-    bare = _STRING_LITERAL.sub("''", predicate)
-    return any(word.strip("`") in names for word in _WORD.findall(bare))
+    """Whether a predicate refers to any of `names`, compared without case, as
+    Spark's lexer reads it (etl_engine.sql_lexer); yes when it cannot be read."""
+    folded = {name.lower() for name in names}
+    try:
+        return any(name.lower() in folded for name in sql_lexer.column_names(predicate))
+    except sql_lexer.Unreadable:
+        return True
 
 
 def _check_reveal(

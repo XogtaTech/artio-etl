@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
@@ -312,7 +313,7 @@ class HttpLineageEmitter:
             if "run" not in event:
                 raise LineageDeliveryError(
                     "{} takes run events; a static extract has no run to attach to".format(
-                        self._endpoint
+                        origin(self._endpoint)
                     )
                 )
             status, body = self._transport(
@@ -321,7 +322,7 @@ class HttpLineageEmitter:
             self.sent.append(event)
             if status >= 400:
                 raise LineageDeliveryError(
-                    "{} returned {}: {}".format(self._endpoint, status, body[:200].decode("utf-8", "replace"))
+                    "{} returned {}: {}".format(origin(self._endpoint), status, body[:200].decode("utf-8", "replace"))
                 )
         return len(events)
 
@@ -409,13 +410,27 @@ class GraphQLLineageEmitter:
         self.sent.append(body)
 
         if status >= 400:
-            raise LineageDeliveryError("{} returned {}".format(self._endpoint, status))
+            raise LineageDeliveryError("{} returned {}".format(origin(self._endpoint), status))
         # GraphQL answers 200 with an `errors` array; a caller that only checked
         # the status would report success for a rejected mutation.
         document = json.loads(response or b"{}")
         if document.get("errors"):
             raise LineageDeliveryError(str(document["errors"][0].get("message", "rejected")))
         return len(window)
+
+
+def origin(endpoint: str) -> str:
+    """scheme://host[:port] of a collector's address: what an error may show.
+    Its path, query and user info can carry a tenant or a credential."""
+    parts = urllib.parse.urlsplit(endpoint)
+    host = parts.hostname or ""
+    if ":" in host:
+        host = "[{}]".format(host)
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    return "{}://{}{}".format(parts.scheme, host, ":{}".format(port) if port else "")
 
 
 class LineageDeliveryError(Exception):

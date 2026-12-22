@@ -277,9 +277,9 @@ def test_join_filters_render_parameters_as_escaped_sql_literals() -> None:
         parameters={"excluded": TypedValue("string", "CLOSED'; DROP TABLE t --")},
     )
 
-    # The quote is doubled by the renderer, so the predicate cannot be closed.
+    # The quote is escaped by the renderer, so the predicate cannot be closed.
     assert writer.writes[0][2].filters == [
-        "acct_status <> 'CLOSED''; DROP TABLE t --'"
+        "acct_status <> 'CLOSED\\'; DROP TABLE t --'"
     ]
 
 
