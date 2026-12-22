@@ -40,13 +40,16 @@ import java.net.{InetAddress, InetSocketAddress, ProxySelector, SocketAddress, U
   * properties, and no other client in the JVM is affected. The variables are
   * read where the plan is made (the driver) and travel inside the plan's
   * configuration without credentials, so every executor decides the same way
-  * whatever its own environment holds. A -Dhttps.proxyHost given to the JVM is
-  * used only when the variables name no proxy; one that disagrees with them is
-  * warned. TLS is end to end through the proxy's CONNECT tunnel and verified
-  * against the vault's name. The JDK client sends no proxy credentials taken
-  * from a URL, so the user and password of a proxy URL are dropped here (and
-  * never logged); a proxy that requires them answers 407 and the reveal fails
-  * closed. */
+  * whatever its own environment holds. An explicit -Dhttps.proxyHost or
+  * -Dhttp.proxyHost given to the JVM wins over the variables, as it does in
+  * artio-dr and Orchestra's runners (artio-ingest docs/PROXY.md, "Explicit JVM
+  * properties"): the JVM's own selector (its -D proxy and http.nonProxyHosts)
+  * decides, the always-direct destinations stay direct, and each -D value
+  * that disagrees with the variables is warned. TLS is end to end through the
+  * proxy's CONNECT tunnel and verified against the vault's name. The JDK
+  * client sends no proxy credentials taken from a URL, so the user and
+  * password of a proxy URL are dropped here (and never logged); a proxy that
+  * requires them answers 407 and the reveal fails closed. */
 object ProxyEnv {
 
   /** The proxy URL schemes this runtime reaches a proxy over. */
@@ -379,25 +382,82 @@ object ProxyEnv {
 
   def schemesJava(): java.util.List[String] = new java.util.ArrayList[String](java.util.Arrays.asList(Schemes: _*))
 
+  /** The JVM proxy properties that, given explicitly, win over the variables. */
+  val ExplicitProperties: Seq[String] = Seq("https.proxyHost", "http.proxyHost")
+
+  /** Whether this JVM was given an explicit -Dhttps.proxyHost or -Dhttp.proxyHost. */
+  def explicitProxy(current: String => Option[String]): Boolean =
+    ExplicitProperties.exists(k => current(k).exists(_.trim.nonEmpty))
+
   /** The -D proxy properties of this JVM that disagree with the rule, each as
-    * a warning: the rule's proxy is what the vault requests use. */
-  def disagreements(rule: Rule, current: String => Option[String]): Seq[String] = rule.https.toSeq.flatMap { p =>
-    Seq("https.proxyHost" -> p.host, "https.proxyPort" -> p.port.toString).collect {
-      case (k, v) if current(k).exists(_ != v) =>
-        s"-D$k=${current(k).get} is set and is not used for vault requests: HTTPS_PROXY ($v) is"
-    }
+    * a warning: an explicit -D wins, so the variable's value is not what the
+    * vault requests use. */
+  def disagreements(rule: Rule, current: String => Option[String]): Seq[String] = {
+    def wanted(p: Option[Proxy], host: String, port: String) =
+      p.toSeq.flatMap(x => Seq(host -> x.host, port -> x.port.toString))
+    (wanted(rule.https, "https.proxyHost", "https.proxyPort") ++ wanted(rule.http, "http.proxyHost", "http.proxyPort"))
+      .collect {
+        case (k, v) if current(k).exists(_ != v) =>
+          s"-D$k=${current(k).get} is set explicitly and wins over the value from the environment ($v) " +
+            "for vault requests"
+      }
   }
 
-  def disagreementsJava(httpsProxy: String, current: java.util.Map[String, String]): java.util.List[String] = {
-    val rule = load(k => if (k == "HTTPS_PROXY") Option(httpsProxy) else None)
+  def disagreementsJava(httpsProxy: String, current: java.util.Map[String, String]): java.util.List[String] =
+    disagreementsJava(httpsProxy, null, current)
+
+  def disagreementsJava(httpsProxy: String, httpProxy: String,
+      current: java.util.Map[String, String]): java.util.List[String] = {
+    val rule = load {
+      case "HTTPS_PROXY" => Option(httpsProxy)
+      case "HTTP_PROXY"  => Option(httpProxy)
+      case _             => None
+    }
     new java.util.ArrayList[String](java.util.Arrays.asList(disagreements(rule, k => Option(current.get(k))): _*))
+  }
+
+  /** The selector a reveal client gets when the JVM was given an explicit
+    * proxy: the always-direct destinations direct, everything else as the
+    * JVM's default selector (its -D proxy and http.nonProxyHosts) decides. */
+  def explicitSelector(rule: Rule, fallback: () => ProxySelector): ProxySelector = new ProxySelector {
+    override def select(uri: URI): java.util.List[java.net.Proxy] = {
+      val jvm = fallback()
+      if (uri == null || uri.getHost == null || rule.alwaysDirect(uri.getHost) || jvm == null)
+        java.util.Collections.singletonList[java.net.Proxy](java.net.Proxy.NO_PROXY)
+      else jvm.select(uri)
+    }
+    override def connectFailed(uri: URI, sa: SocketAddress, ioe: IOException): Unit =
+      Option(fallback()).foreach(_.connectFailed(uri, sa, ioe))
+  }
+
+  /** What a reveal client's selector does for url, given the variables in env
+    * and this JVM's own proxy properties and default selector: "direct",
+    * "proxy host:port" or "refused <message>". For the tests
+    * (test_reveal_proxy.py). */
+  def selectJava(env: java.util.Map[String, String], url: String): String = {
+    val rule = try load(k => Option(env.get(k))) catch {
+      case e: RevealException => return "refused " + e.getMessage
+    }
+    val current: String => Option[String] = k => Option(System.getProperty(k)).filter(_.nonEmpty)
+    val selector =
+      if (explicitProxy(current)) Some(explicitSelector(rule, () => ProxySelector.getDefault))
+      else rule.record.map(_ => rule.selector)
+    selector.map(_.select(URI.create(url)).get(0)).getOrElse(java.net.Proxy.NO_PROXY) match {
+      case p if p.`type`() == java.net.Proxy.Type.DIRECT => "direct"
+      case p =>
+        val addr = p.address().asInstanceOf[InetSocketAddress]
+        "proxy " + addr.getHostString + ":" + addr.getPort
+    }
   }
 
   private val announced = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
 
-  /** The selector for a reveal client: the rule's when the variables name a
-    * proxy, saying so once per JVM per proxy on stderr; None (the JVM's own
-    * default) when they do not. */
+  /** The selector for a reveal client. An explicit -Dhttps.proxyHost or
+    * -Dhttp.proxyHost wins: the JVM's own selector decides, the always-direct
+    * destinations kept direct, and each disagreeing -D value is warned once.
+    * Otherwise the rule's selector when the variables name a proxy, saying so
+    * once per JVM per proxy on stderr; None (the JVM's own default) when they
+    * do not. */
   def selectorFor(conf: RevealConf): Option[ProxySelector] = {
     val rule = load {
       case "HTTPS_PROXY"             => Option(conf.httpsProxy)
@@ -406,12 +466,20 @@ object ProxyEnv {
       case "KUBERNETES_SERVICE_HOST" => Option(System.getenv("KUBERNETES_SERVICE_HOST"))
       case _                         => None
     }
-    rule.record.map { record =>
-      if (announced.add(record + "\u0000" + rule.noProxyRaw)) {
-        disagreements(rule, k => Option(System.getProperty(k)).filter(_.nonEmpty))
-          .foreach(w => System.err.println("WARNING: artio-reveal: " + w))
-        System.err.println(warning(record, rule.noProxyRaw))
+    val current: String => Option[String] = k => Option(System.getProperty(k)).filter(_.nonEmpty)
+    if (explicitProxy(current)) {
+      val props = ExplicitProperties.flatMap(k => current(k).map(v => s"-D$k=$v")).mkString(" ")
+      if (announced.add("explicit\u0000" + props + "\u0000" + rule.record.getOrElse(""))) {
+        disagreements(rule, current).foreach(w => System.err.println("WARNING: artio-reveal: " + w))
+        System.err.println(s"WARNING: artio-reveal: vault requests use this JVM's explicit proxy ($props) and " +
+          "http.nonProxyHosts, not HTTPS_PROXY/HTTP_PROXY/NO_PROXY; loopback, link-local and metadata addresses " +
+          "and the in-cluster Kubernetes API stay direct. TLS is still end to end and verified against the " +
+          "vault's name.")
       }
+      return Some(explicitSelector(rule, () => ProxySelector.getDefault))
+    }
+    rule.record.map { record =>
+      if (announced.add(record + "\u0000" + rule.noProxyRaw)) System.err.println(warning(record, rule.noProxyRaw))
       rule.selector
     }
   }

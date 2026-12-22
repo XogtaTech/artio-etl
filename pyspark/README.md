@@ -131,9 +131,11 @@ are the vault's; the design is
   `http_proxy`) and `NO_PROXY` (or `no_proxy`, or `spark.artio.reveal.noProxy`).
   They are read on the driver, carried in the plan and applied on each
   executor, so an executor needs none of the variables. The JVM's system
-  properties are not changed, so no other client in the JVM is affected; a
-  `-Dhttps.proxyHost` is used only when the variables name no proxy, and one
-  that disagrees with them is warned. `NO_PROXY` takes names (`.name` and
+  properties are not changed, so no other client in the JVM is affected. An
+  explicit `-Dhttps.proxyHost` or `-Dhttp.proxyHost` given to the JVM wins
+  over the variables (the JVM's own selector and `http.nonProxyHosts` decide,
+  the always-direct destinations stay direct), and each `-D` value that
+  disagrees with a variable is warned. `NO_PROXY` takes names (`.name` and
   `*.name` for subdomains only), addresses, CIDR ranges of any length and
   `:port`. Loopback, link-local and metadata addresses and the in-cluster
   Kubernetes API are always direct. A malformed value, a malformed `NO_PROXY`
