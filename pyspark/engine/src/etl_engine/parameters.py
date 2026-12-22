@@ -251,9 +251,32 @@ def render_sql(template: str, values: Mapping[str, TypedValue], path: str = "") 
 
 def render_source_sql(template: str, values: Mapping[str, TypedValue], path: str = "") -> str:
     """Substitute placeholders in a source query sent to a database, in that
-    database's dialect, with standard SQL literals (a quote doubled)."""
-    _placeholders_outside_quotes(template, path)
-    return _substitute(template, values, path, sql_literal)
+    database's dialect, with standard SQL literals (a quote doubled).
+
+    Databases disagree on a backslash in a string: MySQL, MariaDB, ClickHouse,
+    Snowflake and Databricks read it as an escape, the others as itself. No
+    spelling of a value holding one (or a line break, or NUL) is one literal in
+    every dialect, so such a string value is refused. A placeholder inside a
+    string, a quoted name or a comment is refused, as in a predicate.
+    """
+    try:
+        inside = sql_lexer.quoted_placeholder(template)
+    except sql_lexer.Unreadable as unreadable:
+        _fail(path, "The query cannot be read to place its parameters: {}.".format(unreadable))
+    if inside is not None:
+        _fail(path, "A placeholder inside a quoted string, a quoted identifier or a comment is not allowed; "
+                    "the renderer adds quoting.")
+
+    def source_literal(typed: TypedValue) -> str:
+        if typed.declared_type == "string" and _NOT_PORTABLE.search(str(typed.value)):
+            _fail(path, "A string parameter holding a backslash, a line break or NUL cannot be one literal in "
+                        "every database's SQL; it is refused in a source query.")
+        return sql_literal(typed)
+
+    return _substitute(template, values, path, source_literal)
+
+
+_NOT_PORTABLE = re.compile(r"[\\\r\n\x00]")
 
 
 def render_path(template: str, values: Mapping[str, TypedValue], path: str = "") -> str:

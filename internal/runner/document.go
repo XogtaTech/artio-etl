@@ -28,6 +28,13 @@ func withDefaults(declared []contract.Parameter, supplied guards.Params) guards.
 // holds still reads as it was written.
 func expandDocument(doc *contract.Document, params guards.Params) (*contract.Document, error) {
 	out := *doc
+	// A filter's placeholder is a value of its declared type, never filter
+	// text (guards.ExpandFilter): a value cannot add a column, an operator or
+	// a comment to the predicate the engine compiles.
+	types := map[string]string{}
+	for _, p := range doc.Pipeline.Parameters {
+		types[p.Name] = p.Type
+	}
 	blocks := make([]contract.Block, len(doc.Pipeline.Blocks))
 	copy(blocks, doc.Pipeline.Blocks)
 	for i := range blocks {
@@ -35,7 +42,7 @@ func expandDocument(doc *contract.Document, params guards.Params) (*contract.Doc
 		if len(b.Filters) > 0 {
 			filters := make([]string, len(b.Filters))
 			for j, f := range b.Filters {
-				x, err := guards.Expand(f, params)
+				x, err := guards.ExpandFilter(f, params, types)
 				if err != nil {
 					return nil, fmt.Errorf("block %s: %w", b.Name, err)
 				}
@@ -55,10 +62,6 @@ func expandDocument(doc *contract.Document, params guards.Params) (*contract.Doc
 	// An overwriteFilter is written in either engine's spelling: a bare
 	// placeholder becomes a literal of the parameter's declared type, as the
 	// PySpark engine renders it, and a quoted one is substituted as text.
-	types := map[string]string{}
-	for _, p := range doc.Pipeline.Parameters {
-		types[p.Name] = p.Type
-	}
 	targetsOut := make([]contract.Target, len(doc.Pipeline.Targets))
 	copy(targetsOut, doc.Pipeline.Targets)
 	for i := range targetsOut {

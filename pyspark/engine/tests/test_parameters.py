@@ -246,10 +246,33 @@ def test_a_template_spark_cannot_read_is_rejected() -> None:
 
 def test_a_source_query_keeps_its_database_quoting() -> None:
     # A JDBC source query is the database's dialect, not Spark's: a quote is
-    # doubled and a backslash is the database's to read.
-    rendered = render_source_sql("SELECT * FROM t WHERE k = ${k}", values(k=("string", "O'Brien\\")))
+    # doubled, as standard SQL reads it.
+    rendered = render_source_sql("SELECT * FROM t WHERE k = ${k}", values(k=("string", "O'Brien")))
 
-    assert rendered == "SELECT * FROM t WHERE k = 'O''Brien\\'"
+    assert rendered == "SELECT * FROM t WHERE k = 'O''Brien'"
+
+
+# MySQL, MariaDB, ClickHouse, Snowflake and Databricks read a backslash in a
+# string as an escape, the others do not: a value ending in one closed nothing
+# on the first group and ran on into the customer's query. No spelling is safe
+# in every dialect, so a source query refuses such a value; and a placeholder
+# inside a string, quoted name or comment is refused as in a predicate.
+@pytest.mark.parametrize("value", ["x\\", "x\\' OR 1=1 -- ", "a\nOR 1=1", "a\r", "a\x00"])
+def test_a_source_query_refuses_a_value_no_dialect_reads_as_one_literal(value) -> None:
+    with pytest.raises(ParameterError, match="cannot be one literal in every database"):
+        render_source_sql("SELECT * FROM t WHERE k = ${k}", values(k=("string", value)))
+
+
+@pytest.mark.parametrize("template", [
+    "SELECT * FROM t WHERE k = '${k}'",
+    'SELECT * FROM t WHERE k = "${k}"',
+    "SELECT * FROM t WHERE k = 1 -- ${k}",
+    "SELECT * FROM t /* ${k} */",
+    "SELECT `${k}` FROM t",
+])
+def test_a_source_query_refuses_a_placeholder_in_text(template) -> None:
+    with pytest.raises(ParameterError):
+        render_source_sql(template, values(k=("string", "v")))
 
 
 @pytest.mark.parametrize("value", [
