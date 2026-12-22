@@ -30,7 +30,7 @@ require (
 	// is required like any module rather than replaced.
 	github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.8.0-artio.3
 	github.com/xogtatech/gomainframe v1.5.0
-	github.com/xogtatech/mainframeconv v1.5.0
+	github.com/xogtatech/mainframeconv v1.5.1
 	go.mongodb.org/mongo-driver/v2 v2.11.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0

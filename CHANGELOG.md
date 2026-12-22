@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Requires mainframeconv v1.5.1, which (through avroguard v0.2.1) decodes
+  Avro with `github.com/xogtatech/avro/v2`, the XogtaTech hamba/avro fork
+  with the GO-2026-5046/5047/5048 fixes under its own module path, instead
+  of relying on a `replace` that never reached this module (iteration-17 low
+  "avro replace blocks `go install @version`"). artio-etl's own build does
+  not link the Avro decoder; this keeps its mainframeconv pin current.
+
 ## v1.7.3
 
 ### Security
