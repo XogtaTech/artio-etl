@@ -22,10 +22,9 @@ pure helpers.
 
 from __future__ import annotations
 
-import re
 from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
-from etl_engine import compat
+from etl_engine import compat, sql_lexer
 from etl_engine.errors import (
     ErrorCode,
     RegistryValidationError,
@@ -427,8 +426,6 @@ def apply_block(
 
 #: Spark's default names for what a generator produces, used when `as` is absent.
 DEFAULT_GENERATED = frozenset({"col", "key", "value", "pos"})
-_STRING_LITERAL = re.compile(r"'(?:[^'\\]|\\.|'')*'")
-_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|`[^`]+`")
 
 
 def generated_names(block: BlockSpec) -> frozenset:
@@ -439,9 +436,12 @@ def generated_names(block: BlockSpec) -> frozenset:
 
 
 def mentions(predicate: str, names: frozenset) -> bool:
-    """Whether a predicate refers to any of `names`, outside string literals."""
-    bare = _STRING_LITERAL.sub("''", predicate)
-    return any(word.strip("`") in names for word in _WORD.findall(bare))
+    """Whether a predicate refers to any of `names`, as Spark's lexer reads it
+    (etl_engine.sql_lexer); yes when it cannot be read."""
+    try:
+        return any(name in names for name in sql_lexer.column_names(predicate))
+    except sql_lexer.Unreadable:
+        return True
 
 
 def apply_generator(frame: Any, block: BlockSpec, path: str) -> Any:

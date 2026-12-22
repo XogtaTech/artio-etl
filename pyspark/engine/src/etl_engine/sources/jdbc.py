@@ -33,7 +33,7 @@ from etl_engine.errors import (
     pointer,
 )
 from etl_engine.models import BlockSpec, DatabaseMode, DatabaseSource
-from etl_engine.parameters import TypedValue, forbid_placeholders, render_sql
+from etl_engine.parameters import TypedValue, forbid_placeholders, render_source_sql
 from etl_engine.sources.connections import (
     Connection,
     ConnectionResolver,
@@ -106,7 +106,7 @@ def build_read_options(
     else:
         # `query` rather than `dbtable`: Spark wraps `dbtable` in a subquery,
         # which several drivers reject for a statement carrying a CTE.
-        options["query"] = render_sql(source.sql or "", values, path + pointer("sql"))
+        options["query"] = render_source_sql(source.sql or "", values, path + pointer("sql"))
 
     options.update(render_options(source))
     for key, value in connection.properties.items():

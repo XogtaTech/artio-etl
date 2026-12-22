@@ -198,7 +198,7 @@ func main() {
 		if err := observe.Push(context.Background(), *metricsPush, &res); err != nil {
 			fatalErr(err)
 		}
-		fmt.Printf("pushed %s (%s) to %s\n", res.Pipeline, res.Status, *metricsPush)
+		fmt.Printf("pushed %s (%s) to %s\n", res.Pipeline, res.Status, res.MetricsPush.Origin)
 		return
 	}
 	// Lineage across a directory answers a question one document cannot, so it

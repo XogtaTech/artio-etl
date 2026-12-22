@@ -375,3 +375,102 @@ def test_run_refuses_a_deciding_column_before_a_session_exists(tmp_path, no_sess
     assert code == EXIT_INVALID
     assert "in the filter at /pipeline/joins/0/filters/0" in err
     assert no_session == []
+
+
+# --- B-02, read as Spark reads it ---------------------------------------------
+#
+# Each shape hides card_number from a regular expression that strips what looks
+# like a string literal (a quote in a comment, a double-quoted string, a raw
+# string or a backquoted identifier pairs with the next real quote), while
+# Spark's lexer reads card_number as a column. The last ones reach a column
+# without spelling it; they cannot be read safely, so every revealed column in
+# reach counts. The Spark oracle below checks the lexer against Spark itself.
+
+LEXICAL_SHAPES = [
+    ("a quote in a line comment", "region = 'a' -- '\nOR card_number LIKE '4%' -- '", False),
+    ("a quote in a block comment", "region = 'a' /* ' */ OR card_number = /* ' */ 'x' /* ' */", False),
+    ("a quote in a double-quoted string", "region = \"'\" OR card_number = 'b' OR region = \"'\"", False),
+    ("a raw string ending in a backslash", "region = r'\\' OR card_number LIKE '4%' OR region = r'\\'", False),
+    ("a nested comment", "region = 'a' /* /* */ ' */ OR card_number = 'x' -- '", False),
+    ("a quote in a backquoted identifier", "`it's` = 'a' OR card_number = 'b'", False),
+    ("an IDENTIFIER clause", "IDENTIFIER('card_' || 'number') LIKE '4%'", True),
+    ("a star", "concat_ws(',', *) LIKE '%4111%'", True),
+    ("a qualified star", "hash(cards.*) % 2 = 0", True),
+    ("an unterminated comment", "region = 'a' /* ' */ OR card_number = 'x' /*", True),
+    # Guards: shapes a strip happened to read right.
+    ("upper case", "CARD_NUMBER = 'x'", False),
+    ("a function argument", "upper(card_number) = 'X'", False),
+    ("a qualified column", "cards.card_number = 'x'", False),
+    ("a backquoted identifier", "`card_number` LIKE '4%'", False),
+    ("a double-quoted name", "\"card_number\" = region", False),
+]
+
+_LEXICAL_POSITIONS = [
+    ("join filter", "filter", "/pipeline/joins/0/filters/0",
+     lambda x: _oracle([_grouping("f", filters=[x])], block="f")),
+    ("having", "having", "/pipeline/joins/0/having/0",
+     lambda x: _oracle([_grouping("g", having=[x])], block="g")),
+    ("quality rule", "quality rule", "/pipeline/blocks/0/quality/rows/0",
+     lambda x: _oracle([_regroup("cards")], block_extra={"quality": {
+         "onFailure": "quarantine", "deadLetter": {"format": "iceberg", "catalog": "onsite", "table": "dq.cards"},
+         "rows": [{"name": "r", "expression": x}]}})),
+]
+
+
+@pytest.mark.parametrize("shape,text,unreadable", LEXICAL_SHAPES, ids=[s[0] for s in LEXICAL_SHAPES])
+@pytest.mark.parametrize("where,position,path,build", _LEXICAL_POSITIONS, ids=[p[0] for p in _LEXICAL_POSITIONS])
+def test_a_revealed_column_hidden_from_a_lexical_strip_is_still_refused(
+        shape, text, unreadable, where, position, path, build) -> None:
+    with pytest.raises(egress.EgressError) as refused:
+        egress.check(parse_pipeline(build(text)), egress.catalog_entries(CATALOGS), "")
+    message = refused.value.message
+    assert '"card_number" (pci' in message.replace('"CARD_NUMBER"', '"card_number"')
+    assert "in the " + position in message and "at " + path in message
+    if unreadable:
+        assert "cannot read safely" in message
+
+
+@pytest.mark.parametrize("text", [
+    "region = 'card_number'",
+    "region = 'a' -- OR card_number = 'b'",
+    "region = 'a' /* card_number */",
+    "region = 'a' -- a comment carried on \\\nOR card_number = 'b'",
+    "region = 'it''s card_number'",
+    "region = 'a\\' card_number'",
+    "`card_number_2` = 'a'",
+    "id * 2 > 10 AND (id + 1) * id < 99",
+])
+def test_names_spark_does_not_read_are_not_uses(text) -> None:
+    doc = _oracle([_grouping("f", filters=[text])], block="f")
+    assert egress.check(parse_pipeline(doc), egress.catalog_entries(CATALOGS), "") == []
+
+
+ORACLE_TEXTS = [s[1] for s in LEXICAL_SHAPES] + [
+    "region = 'a' -- a comment carried on \\\nOR card_number = 'b'",
+    "region = 'it''s card_number'",
+    "region = 'a\\' card_number'",
+    "id * 2 > 10 AND (id + 1) * id < 99",
+    "region = R\"x\\\" OR card_number = 'y'",
+]
+
+
+def test_the_lexer_reads_every_column_spark_reads(spark) -> None:
+    """Spark's own analysis of each predicate: every column it resolves is one
+    the lexer named, or the lexer refused the text as unreadable."""
+    import re
+
+    from etl_engine import sql_lexer
+
+    frame = spark.createDataFrame([], "id bigint, region string, card_number string, `it's` string").alias("cards")
+    for text in ORACLE_TEXTS:
+        try:
+            plan = frame.filter(text)._jdf.queryExecution().analyzed()
+        except Exception:  # noqa: BLE001 - Spark refuses it: it never runs
+            continue
+        condition = plan.apply(0).toString().split("\n")[0]
+        read = {name.lower() for name in re.findall(r"([A-Za-z_']+)#\d+", condition)}
+        try:
+            named = {name.lower() for name in sql_lexer.column_names(text)}
+        except sql_lexer.Unreadable:
+            continue
+        assert read <= named, (text, read, named)

@@ -15,15 +15,20 @@ package observe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/xogtatech/artio-etl/internal/proxyenv"
 	"github.com/xogtatech/artio-etl/internal/runner"
 )
 
@@ -116,7 +121,25 @@ func Exposition(gs []gauge) string {
 	return b.String()
 }
 
-// Push replaces the pipeline's group on the gateway with the result's gauges.
+// pushTimeout bounds one push, redirects included: a gateway that accepts
+// the connection and never answers does not hold the run's exit.
+var pushTimeout = 30 * time.Second
+
+// Stderr is where the plain-http warning goes; tests replace it.
+var Stderr io.Writer = os.Stderr
+
+var warned sync.Map
+
+// Push replaces the pipeline's group on the gateway with the result's gauges,
+// and records the gateway's origin and transport in res.MetricsPush.
+//
+// The gateway is the customer's observability infrastructure, so the rules
+// are artio-ingest's artio-obs Push (artio-etl ADR 0004): plain http to it is
+// allowed, warned once per process and recorded, never refused; user info in
+// the address is refused, as a credential is never put in a URL; a redirect
+// is followed only to the same scheme, host and port; the proxy rule is the
+// estate's (internal/proxyenv); a push is bounded by a timeout; and an error
+// names the gateway's origin only, never its path, query or user info.
 func Push(ctx context.Context, gateway string, res *runner.Result) error {
 	if gateway == "" {
 		return fmt.Errorf("metrics: no pushgateway address")
@@ -124,22 +147,105 @@ func Push(ctx context.Context, gateway string, res *runner.Result) error {
 	if res.Pipeline == "" {
 		return fmt.Errorf("metrics: the result names no pipeline")
 	}
-	u := strings.TrimRight(gateway, "/") + "/metrics/job/" + url.PathEscape(Job) + "/pipeline/" + url.PathEscape(res.Pipeline)
+	gw, err := checkGateway(gateway, false)
+	if err != nil {
+		return fmt.Errorf("metrics: %w", err)
+	}
+	res.MetricsPush = &runner.MetricsPush{Origin: gw.origin, Transport: gw.transport}
+	if gw.transport == transportPlaintext && !gw.loopback {
+		if _, done := warned.LoadOrStore(gw.origin, true); !done {
+			fmt.Fprintf(Stderr, "WARNING: the Pushgateway address is plain http to %s: what is sent there is unencrypted on the network. Allowed (the destination is the customer's), and recorded.\n", gw.origin)
+		}
+	}
+	u := strings.TrimRight(strings.TrimSpace(gateway), "/") + "/metrics/job/" + url.PathEscape(Job) + "/pipeline/" + url.PathEscape(res.Pipeline)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, strings.NewReader(Exposition(Gauges(res))))
 	if err != nil {
-		return err
+		return fmt.Errorf("metrics: push to %s: the address is not a URL", gw.origin)
 	}
 	req.Header.Set("Content-Type", "text/plain; version=0.0.4")
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Transport: proxyenv.Transport(), CheckRedirect: sameOrigin, Timeout: pushTimeout}
+	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("metrics: push to %s: %w", gateway, err)
+		// url.Error quotes the whole request URL; only the cause is kept.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("metrics: push to %s: %w", gw.origin, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("metrics: pushgateway returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("metrics: pushgateway %s returned %d: %s", gw.origin, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return nil
+}
+
+const (
+	transportTLS       = "tls"
+	transportPlaintext = "plaintext"
+)
+
+type gatewayAddress struct {
+	origin, transport string
+	loopback          bool
+}
+
+// checkGateway checks the gateway's address. The scheme must be http or https
+// with a host; user info is refused. credential says whether the request
+// carries one (an Authorization header): then plain http is refused unless the
+// host is a loopback address. Neither the URL nor a credential is echoed.
+func checkGateway(raw string, credential bool) (gatewayAddress, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return gatewayAddress{}, fmt.Errorf("the Pushgateway address is not a URL")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "https" && scheme != "http" {
+		return gatewayAddress{}, fmt.Errorf("the Pushgateway address has scheme %q; use https (or http)", u.Scheme)
+	}
+	if u.Hostname() == "" {
+		return gatewayAddress{}, fmt.Errorf("the Pushgateway address names no host")
+	}
+	if u.User != nil {
+		return gatewayAddress{}, fmt.Errorf("the Pushgateway address carries user info in the URL; a credential is never put in a URL")
+	}
+	host := u.Hostname()
+	ip := net.ParseIP(host)
+	gw := gatewayAddress{
+		origin:    scheme + "://" + u.Host,
+		transport: transportTLS,
+		loopback:  strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback()),
+	}
+	if scheme == "http" {
+		gw.transport = transportPlaintext
+		if credential && !gw.loopback {
+			return gatewayAddress{}, fmt.Errorf("the Pushgateway address is plain http to %s and the request carries a credential: a credential is sent over http only to a loopback address; use https", u.Host)
+		}
+	}
+	return gw, nil
+}
+
+// sameOrigin is an http.Client CheckRedirect: a redirect is followed only when
+// it keeps the scheme, host and port of the first request.
+func sameOrigin(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	from := via[0].URL
+	if !strings.EqualFold(req.URL.Scheme, from.Scheme) || hostPort(req.URL) != hostPort(from) {
+		return fmt.Errorf("refused a redirect from %s://%s to %s://%s: a redirect is followed only to the same scheme, host and port",
+			from.Scheme, from.Host, req.URL.Scheme, req.URL.Host)
+	}
+	return nil
+}
+
+func hostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"https": "443", "http": "80"}[strings.ToLower(u.Scheme)]
+	}
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
 }
 
 func escape(s string) string {

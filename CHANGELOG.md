@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- Egress in reverse (B-02) read a predicate with a regular expression that
+  stripped what looked like a string literal: a quote inside a comment
+  (`-- '`, `/* ' */`), a double-quoted or backquoted identifier, a raw string
+  (`r'\'`) or a nested comment paired with the next real quote, and a
+  revealed column after it disappeared from the check while the engine still
+  evaluated it, so a protected destination received rows a revealed value
+  decided. Egress now reads a predicate as execution does. The Go engine
+  compiles it with `predicate.Compile`, the compiler every filter, HAVING and
+  quality rule runs through, and counts the columns it evaluates; the PySpark
+  engine reads it with a lexer that follows Spark's (`etl_engine.sql_lexer`,
+  checked against Spark's own analysis in the tests) and counts every name
+  Spark may read as a column. A predicate the engine cannot read, or one that
+  reaches a column without naming it (`*`, `IDENTIFIER('...')` on Spark), is
+  not guessed at: every revealed column in reach counts, and the refusal says
+  why. The PySpark block-filter and generator checks read predicates the
+  same way.
+- B-02 through a parameter. The Go engine substitutes a block filter's
+  `${name}` as text, so a value could name a revealed column the document
+  never mentions; a run now answers egress again for the filter it compiles,
+  before the vault is asked. The PySpark engine rendered a string parameter
+  with its quotes doubled, but Spark reads a backslash as an escape, so a
+  value with a backslash before a quote closed nothing and ran on into the
+  predicate; a predicate's string parameter is now written with every
+  backslash, quote and line break escaped, and a placeholder Spark reads
+  inside a string, quoted identifier or comment is refused. A JDBC source
+  query keeps its database's quoting.
+- `--metrics-push` (`internal/observe`) used Go's default client with no
+  checks. It now follows artio-ingest's Pushgateway rules: the address must
+  be http or https with a host; user info in it is refused; plain http to a
+  host other than this one is allowed, warned once and recorded in the
+  result as `metricsPush` (origin and transport); a redirect is followed only
+  to the same scheme, host and port; the push goes through the estate's proxy
+  rule (`internal/proxyenv`) and times out after 30 seconds; and an error, or
+  the `metrics` command's confirmation, names the gateway's origin only, never
+  its path, query or user info.
+- The PySpark lineage emitters' delivery errors named the collector's whole
+  address, path, query and user info included; they name its origin only.
+
+### Other
+
+- `ci.yml` said `ci-required` was the one status check branch protection
+  requires; protection on main requires it and the six security-scan checks.
+
 ## v1.7.0
 
 ### Security

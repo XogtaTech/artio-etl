@@ -119,10 +119,22 @@ type Result struct {
 	// the customer's, so the run is not refused; it is warned on stderr and
 	// written down here. Absent when there is none.
 	Warnings []SourceWarning `json:"warnings,omitempty"`
+	// MetricsPush records the Pushgateway the result's gauges were pushed to
+	// (--metrics-push): its origin, never its path or user info, and its
+	// transport. Plain http to the customer's gateway is allowed and warned;
+	// it is written down here. Absent when nothing was pushed.
+	MetricsPush *MetricsPush `json:"metricsPush,omitempty"`
 
 	// settle holds what a streamed quality gate leaves for the end of the run:
 	// waiting for its dead letter to finish writing. See settleGates.
 	settle []func() error
+}
+
+// MetricsPush is where a run's gauges were pushed.
+type MetricsPush struct {
+	Origin string `json:"origin"`
+	// Transport is "tls" for https and "plaintext" for http.
+	Transport string `json:"transport"`
 }
 
 // SourceWarning is one reader setting a block's source allowed but did not
@@ -294,6 +306,12 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 		return fail(res, started, "MISSING_PARAMETER", "", err)
 	}
 	doc = expanded
+	// A block filter's placeholder is substituted as text, so the filter the
+	// run compiles is known only now: egress answers again for it, still
+	// before the vault is asked or anything is opened.
+	if err := egress.Check(doc, opts.Connections, opts.Catalogs, opts.Egress); err != nil {
+		return failEgress(res, started, err)
+	}
 
 	// The plan is made before anything is opened: which nodes have to be whole,
 	// and what shape every node will be. A schema error is then a refusal

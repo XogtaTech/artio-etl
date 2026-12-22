@@ -4,6 +4,7 @@ Injection and type-boundary cases are the point of this row, so each is asserted
 individually rather than through a single happy-path render.
 """
 
+import re
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
@@ -17,6 +18,7 @@ from etl_engine.parameters import (
     forbid_placeholders,
     parse_parameters,
     render_path,
+    render_source_sql,
     render_sql,
     sql_literal,
 )
@@ -148,15 +150,15 @@ def values(**kwargs):
 def test_sql_quotes_are_escaped() -> None:
     rendered = render_sql("SELECT * FROM t WHERE name = ${who}", values(who=("string", "O'Brien")))
 
-    assert rendered == "SELECT * FROM t WHERE name = 'O''Brien'"
+    assert rendered == "SELECT * FROM t WHERE name = 'O\\'Brien'"
 
 
 def test_sql_injection_attempt_is_neutralised() -> None:
     hostile = "x'; DROP TABLE customers; --"
     rendered = render_sql("SELECT * FROM t WHERE k = ${k}", values(k=("string", hostile)))
 
-    # The value stays one literal; the quote it tried to close is doubled.
-    assert rendered == "SELECT * FROM t WHERE k = 'x''; DROP TABLE customers; --'"
+    # The value stays one literal; the quote it tried to close is escaped.
+    assert rendered == "SELECT * FROM t WHERE k = 'x\\'; DROP TABLE customers; --'"
 
 
 def test_date_and_timestamp_render_as_typed_literals() -> None:
@@ -205,6 +207,67 @@ def test_unknown_placeholder_in_sql_is_rejected() -> None:
         render_sql("WHERE a = ${missing}", values())
 
     assert failure.value.errors[0].code is ErrorCode.PARAMETER_NOT_DECLARED
+
+
+# B-02 through a parameter: Spark reads a backslash in a string as an escape,
+# so a value ending in one, or holding a quote after one, would close nothing
+# and run on into the predicate, naming any column it likes; and a placeholder
+# Spark reads inside a comment or a double-quoted string is not where the
+# renderer's quoting is. Each value stays one literal, or is refused.
+
+def test_a_backslash_cannot_escape_the_closing_quote() -> None:
+    rendered = render_sql("region = ${r}", values(r=("string", "\\' OR card_number LIKE '4%' --")))
+
+    assert rendered == "region = '\\\\\\' OR card_number LIKE \\'4%\\' --'"
+
+
+def test_a_line_break_stays_inside_the_literal() -> None:
+    rendered = render_sql("region = ${r}", values(r=("string", "a\nb\rc")))
+
+    assert rendered == "region = 'a\\nb\\rc'"
+
+
+@pytest.mark.parametrize("template", [
+    "region = 'a' -- ${r}",
+    "region = 'a' /* ${r} */",
+    'region = "${r}"',
+    "region = r'${r}'",
+    "`${r}` = 'a'",
+])
+def test_a_placeholder_spark_reads_as_text_is_rejected(template) -> None:
+    with pytest.raises(ParameterError, match="inside a quoted string, a quoted identifier or a comment"):
+        render_sql(template, values(r=("string", "x")))
+
+
+def test_a_template_spark_cannot_read_is_rejected() -> None:
+    with pytest.raises(ParameterError, match="cannot be read"):
+        render_sql("region = ${r} /* unclosed", values(r=("string", "x")))
+
+
+def test_a_source_query_keeps_its_database_quoting() -> None:
+    # A JDBC source query is the database's dialect, not Spark's: a quote is
+    # doubled and a backslash is the database's to read.
+    rendered = render_source_sql("SELECT * FROM t WHERE k = ${k}", values(k=("string", "O'Brien\\")))
+
+    assert rendered == "SELECT * FROM t WHERE k = 'O''Brien\\'"
+
+
+@pytest.mark.parametrize("value", [
+    "\\' OR card_number IS NOT NULL --",
+    "\\' OR card_number LIKE '4%' --",
+    "x\\",
+    "it's",
+    "a\nOR card_number = 'b'",
+    "\\\\' OR card_number = '",
+])
+def test_spark_reads_a_rendered_value_as_one_literal(spark, value) -> None:
+    frame = spark.createDataFrame([("x", "4111")], "region string, card_number string")
+    rendered = render_sql("region = ${r}", values(r=("string", value)))
+    plan = frame.filter(rendered)._jdf.queryExecution().analyzed()
+    condition = plan.apply(0).toString().split("\n")[0]
+    # Resolved columns print as name#id; the literal's text does not.
+    assert re.findall(r"(\w+)#\d+", condition) == ["region"], condition
+    assert spark.sql("SELECT " + render_sql("${r}", values(r=("string", value))) + " AS v").collect()[0].v == value
 
 
 # --- path rendering ---------------------------------------------------------

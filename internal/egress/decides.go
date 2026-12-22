@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/xogtatech/artio-etl/internal/contract"
+	"github.com/xogtatech/artio-etl/internal/predicate"
 	"github.com/xogtatech/artio-etl/internal/quality"
 )
 
@@ -31,10 +32,15 @@ import (
 //   - a target's own quality rules;
 //   - a when guard that counts the rows of a node a revealed column decided.
 //
-// The positions are read from the document, never from data, and the test
-// errs towards a use: a predicate's identifiers are compared with the
-// revealed names outside string literals, so a function or keyword spelled
-// like a revealed column counts. A permitted destination is unaffected.
+// The positions are read from the document, never from data. A predicate is
+// read by the engine's own compiler (predicate.Compile, which every filter,
+// HAVING and quality rule runs through), and its uses are the columns that
+// compile evaluates: a comment, a string literal, a quoted identifier with
+// its doubled quotes, a backslash escape and a qualified name are read
+// exactly as the run reads them, never by a pattern that could pair a quote
+// differently. Names are compared without case. A predicate the engine
+// cannot compile is not guessed at: every revealed column in reach counts,
+// and the position says so. A permitted destination is unaffected.
 
 // Use is a revealed column in a position that decides which rows a
 // destination receives, how many, or in what order.
@@ -66,38 +72,59 @@ func use(name string, o origin, position, ptr string) Use {
 	return Use{Column: name, From: o.column, Class: o.class, Protection: o.protection, Position: position, Pointer: ptr}
 }
 
-var (
-	identifier    = regexp.MustCompile("[A-Za-z_][A-Za-z0-9_]*|`[^`]+`")
-	stringLiteral = regexp.MustCompile(`'(?:[^'\\]|\\.|'')*'`)
-)
+// placeholder is a run parameter's ${name}. Its value is not known here: it
+// is read as a NULL literal, and the run, which substitutes a block filter's
+// placeholders as text, answers egress again for the filter it compiles
+// (runner.Run).
+var placeholder = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
 
-// sqlWords are never a column: they matter only when every column of a node
-// is revealed, where any other identifier would be taken for one.
-var sqlWords = map[string]bool{
-	"and": true, "or": true, "not": true, "is": true, "null": true, "in": true, "like": true, "rlike": true,
-	"ilike": true, "between": true, "true": true, "false": true, "case": true, "when": true, "then": true,
-	"else": true, "end": true, "cast": true, "as": true, "escape": true, "distinct": true,
-}
-
-// mentioned lists the revealed names of scope that text refers to, outside
-// string literals.
-func mentioned(text string, scope *node) []usedName {
+// mentioned lists the revealed names of scope that the engine evaluates when
+// it compiles text. why is set, and every revealed name of scope listed, when
+// the engine cannot compile it.
+func mentioned(text string, scope *node) (names []usedName, why string) {
 	if scope == nil {
-		return nil
+		return nil, ""
 	}
-	bare := stringLiteral.ReplaceAllString(text, "''")
-	var out []usedName
+	e, err := predicate.Compile(placeholder.ReplaceAllString(text, "NULL"))
+	if err != nil {
+		why, _, _ = strings.Cut(err.Error(), "\n")
+		return everyRevealed(scope), strings.TrimSpace(why)
+	}
 	seen := map[string]bool{}
-	for _, w := range identifier.FindAllString(bare, -1) {
-		w = strings.Trim(w, "`")
-		k := strings.ToLower(w)
-		if seen[k] || sqlWords[k] {
+	for _, c := range e.Columns() {
+		k := strings.ToLower(c)
+		if seen[k] {
 			continue
 		}
 		seen[k] = true
-		if o, ok := scope.get(w); ok {
-			out = append(out, usedName{w, o})
+		if o, ok := scope.get(c); ok {
+			names = append(names, usedName{c, o})
 		}
+	}
+	return names, ""
+}
+
+// everyRevealed is every revealed name of scope.
+func everyRevealed(scope *node) []usedName {
+	if scope.every != nil {
+		return []usedName{{scope.every.column, *scope.every}}
+	}
+	out := make([]usedName, 0, len(scope.order))
+	for _, k := range scope.order {
+		out = append(out, usedName{scope.shown[k], scope.cols[k]})
+	}
+	return out
+}
+
+// mentions are the uses text makes at position.
+func mentions(text string, scope *node, position, ptr string) []Use {
+	names, why := mentioned(text, scope)
+	if why != "" {
+		position += fmt.Sprintf(", which the engine cannot read (%s), so every revealed column in reach counts,", why)
+	}
+	out := make([]Use, 0, len(names))
+	for _, m := range names {
+		out = append(out, use(m.name, m.o, position, ptr))
 	}
 	return out
 }
@@ -137,9 +164,7 @@ func qualityUses(q *quality.Spec, scope *node, ptr string) []Use {
 		}
 	}
 	for i, r := range q.Rows {
-		for _, m := range mentioned(r.Expression, scope) {
-			out = append(out, use(m.name, m.o, "quality rule", fmt.Sprintf("%s/quality/rows/%d", ptr, i)))
-		}
+		out = append(out, mentions(r.Expression, scope, "quality rule", fmt.Sprintf("%s/quality/rows/%d", ptr, i))...)
 	}
 	return out
 }
@@ -174,9 +199,7 @@ func Decided(doc *contract.Document) Decisions {
 		ptr := fmt.Sprintf("/pipeline/blocks/%d", i)
 		var uses []Use
 		for j, f := range b.Filters {
-			for _, m := range mentioned(f, scope) {
-				uses = append(uses, use(m.name, m.o, "filter", fmt.Sprintf("%s/filters/%d", ptr, j)))
-			}
+			uses = append(uses, mentions(f, scope, "filter", fmt.Sprintf("%s/filters/%d", ptr, j))...)
 		}
 		for j, c := range b.Columns {
 			if c.Transform == nil || c.Transform.Window == nil {
@@ -225,9 +248,7 @@ func Decided(doc *contract.Document) Decisions {
 		// A filter may name an alias the join gives, as well as its inputs.
 		filterScope := union(j.Name, in, n)
 		for k, f := range j.Filters {
-			for _, m := range mentioned(f, filterScope) {
-				uses = append(uses, use(m.name, m.o, "filter", fmt.Sprintf("%s/filters/%d", ptr, k)))
-			}
+			uses = append(uses, mentions(f, filterScope, "filter", fmt.Sprintf("%s/filters/%d", ptr, k))...)
 		}
 		for k, key := range j.GroupBy {
 			if o, ok := in.get(key); ok {
@@ -243,9 +264,7 @@ func Decided(doc *contract.Document) Decisions {
 			}
 		}
 		for k, h := range j.Having {
-			for _, m := range mentioned(h, filterScope) {
-				uses = append(uses, use(m.name, m.o, "having", fmt.Sprintf("%s/having/%d", ptr, k)))
-			}
+			uses = append(uses, mentions(h, filterScope, "having", fmt.Sprintf("%s/having/%d", ptr, k))...)
 		}
 		if j.When != nil {
 			uses = append(uses, guarded(out, j.When.Kind, j.When.Dataframe, ptr+"/when")...)
