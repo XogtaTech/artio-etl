@@ -665,3 +665,40 @@ func rightBoundary(toks []token, opHi int, predicate bool) (int, error) {
 func ambiguous(t token) error {
 	return fmt.Errorf("UNSUPPORTED_FILTER: %q next to IS [NOT] DISTINCT FROM, <=>, RLIKE or ESCAPE makes the grouping ambiguous; add parentheses", t.text)
 }
+
+// TokenKind is what a Token is, as this engine's tokenizer reads a filter.
+type TokenKind int
+
+const (
+	TokenWord     TokenKind = TokenKind(tkWord)
+	TokenString   TokenKind = TokenKind(tkString) // '...'
+	TokenQuoted   TokenKind = TokenKind(tkQuoted) // `...` or "...": a name
+	TokenNumber   TokenKind = TokenKind(tkNumber)
+	TokenOperator TokenKind = TokenKind(tkOp)
+	TokenOpen     TokenKind = TokenKind(tkOpen)
+	TokenClose    TokenKind = TokenKind(tkClose)
+	TokenComma    TokenKind = TokenKind(tkComma)
+)
+
+// Token is one token of a filter with its byte offsets. Comments and
+// whitespace are not tokens.
+type Token struct {
+	Kind       TokenKind
+	Text       string
+	Start, End int
+}
+
+// Tokenize reads s as Compile does, so a caller that substitutes into a filter
+// (guards.ExpandFilter) sees the strings, quoted names and comments the
+// engine will see.
+func Tokenize(s string) ([]Token, error) {
+	toks, err := tokenize(s)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Token, len(toks))
+	for i, t := range toks {
+		out[i] = Token{Kind: TokenKind(t.kind), Text: t.text, Start: t.start, End: t.end}
+	}
+	return out, nil
+}

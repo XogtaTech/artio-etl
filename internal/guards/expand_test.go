@@ -38,9 +38,9 @@ func TestExpandFilterAcceptsBothQuotingStyles(t *testing.T) {
 		"region = ${region} AND day_no = ${day_no}":         "region = 'O''Hare' AND day_no = 7",
 		"ts >= ${ts} AND flag = ${flag}":                    "ts >= '2026-12-01 10:00:00' AND flag = true",
 		"note = 'it''s ${day_no}' AND d = ${business_date}": "note = 'it''s 7' AND d = '2026-12-01'",
-		"undeclared = ${other}":                             "undeclared = x",
+		"undeclared = ${other}":                             "undeclared = 7",
 	} {
-		got, err := ExpandFilter(in, merge(params, Params{"other": "x"}), types)
+		got, err := ExpandFilter(in, merge(params, Params{"other": "7"}), types)
 		if err != nil || got != want {
 			t.Errorf("ExpandFilter(%q) = %q, %v; want %q", in, got, err, want)
 		}

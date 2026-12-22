@@ -303,7 +303,11 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	params := withDefaults(doc.Pipeline.Parameters, opts.Params)
 	expanded, err := expandDocument(doc, params)
 	if err != nil {
-		return fail(res, started, "MISSING_PARAMETER", "", err)
+		code := "MISSING_PARAMETER"
+		if errors.Is(err, guards.ErrInvalidParameter) {
+			code = "INVALID_PARAMETER"
+		}
+		return fail(res, started, code, "", err)
 	}
 	doc = expanded
 	// A block filter's placeholder is substituted as text, so the filter the

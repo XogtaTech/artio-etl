@@ -227,9 +227,12 @@ statements can be recognised.
   '${business_date}'`) and refuse the bare one, which is the only form the
   PySpark engine takes. artio-etl now accepts both: a bare placeholder is
   rendered as a literal of the parameter's declared type (a `string`, `date`
-  or `timestamp` value is quoted, any other type is its text), and a quoted
-  one is substituted as text as before (`guards.ExpandFilter`, called from
-  `internal/runner/runner.go`). Write the bare form and the document runs on
+  or `timestamp` value is quoted; an `int`, `bigint`, `decimal` or `boolean`
+  value must be one; a parameter with no type may only be literals separated
+  by commas), and a quoted one is substituted with its quotes and backslashes
+  escaped, so it stays inside its string; a placeholder in a quoted name or a
+  comment is refused (`guards.ExpandFilter`, for block filters and
+  `overwriteFilter`, called from `internal/runner/document.go`). Write the bare form and the document runs on
   both engines; the filtered-overwrite scenario in `scripts/engine_diff.py`
   does, with no rewriting for either side.
 - **Arithmetic transforms on a decimal being refused.** `try_add`,

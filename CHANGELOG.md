@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- A run parameter could widen a predicate in the Go engine. A target's
+  `overwriteFilter` doubled a string parameter's quotes but not its
+  backslashes, and the engine (like Spark) reads a backslash in a string as an
+  escape, so a value ending in `\'` ran on into the predicate; a placeholder
+  inside quotes (`business_date = '${business_date}'`) was substituted as
+  text, so a value with a quote closed the string; and a block filter
+  substituted every placeholder as text. Any of these could turn "replace one
+  day" into "replace every row" of the customer's table. Block filters and
+  `overwriteFilter` now go through `guards.ExpandFilter`, which reads the text
+  with the engine's own tokenizer: outside quotes a parameter is a literal of
+  its declared type (an `int`, `bigint`, `decimal` or `boolean` value must be
+  one; a parameter with no declared type may only be literals separated by
+  commas, so `id IN (${ids})` still takes `1, 2, 3`); inside a quoted string
+  its quotes and backslashes are escaped; in a quoted name, a comment, or
+  joined to a name it is refused with `INVALID_PARAMETER`, naming the
+  parameter and never its value. A source's `snapshotId` (parsed as an
+  integer) and a delivery path (checked when the delivery opens) keep plain
+  substitution; a JDBC source query is sent as written, with no substitution.
+
 ## v1.7.1
 
 ### Security

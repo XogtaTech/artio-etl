@@ -392,16 +392,17 @@ func TestACatalogThatSkipsVerificationIsRecorded(t *testing.T) {
 	}
 }
 
-// B-02 through a parameter: a block filter's placeholder is substituted as
-// text, so a value can name a revealed column the document never mentions.
-// The run answers egress again for the filter it will compile, and refuses
-// before the vault is asked; the same document with a plain value runs.
+// B-02 through a parameter: a block filter's placeholder was substituted as
+// text, so a value could name a revealed column the document never mentions.
+// A parameter is now one value of its declared type (guards.ExpandFilter), so
+// such a value is refused before the vault is asked (and the run would answer
+// egress again for the filter it compiles); a plain value runs.
 func TestAParameterThatNamesARevealedColumnInAFilterIsRefused(t *testing.T) {
 	cats := revealLake(t)
 	v := &revealVault{}
 	revealEnv(t, v)
 	text := strings.Replace(revealRunDoc, `"name": "reveal_cards",`,
-		`"name": "reveal_cards", "parameters": [{"name": "floor", "type": "string"}],`, 1)
+		`"name": "reveal_cards", "parameters": [{"name": "floor", "type": "int"}],`, 1)
 	text = strings.Replace(text, `"source": {"kind": "iceberg", "catalog": "lake", "table": "raw.cards"},`,
 		`"source": {"kind": "iceberg", "catalog": "lake", "table": "raw.cards"}, "filters": ["id > ${floor}"],`, 1)
 	text = strings.Replace(text, "%JOINS%", `, "joins": [{"name": "per_customer", "left": "df_cards", "type": "passthrough",
@@ -416,8 +417,7 @@ func TestAParameterThatNamesARevealedColumnInAFilterIsRefused(t *testing.T) {
 		return Run(doc, Options{Catalogs: cats, Warehouse: t.TempDir(), Format: "csv", Params: map[string]string{"floor": floor}})
 	}
 	res, err := run("0 OR card_number LIKE 'tok1%'")
-	if err == nil || res.Failure.Code != "EGRESS_REFUSED" || res.Failure.Pointer != "/pipeline/targets/0" ||
-		!strings.Contains(err.Error(), `"card_number" (pci, revealed from vault-token) in the filter at /pipeline/blocks/0/filters/0`) {
+	if err == nil || res.Failure.Code != "INVALID_PARAMETER" || strings.Contains(err.Error(), "card_number") {
 		t.Fatalf("err %v %+v", err, res.Failure)
 	}
 	if len(v.bodies) != 0 {
