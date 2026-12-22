@@ -5,7 +5,7 @@
 | Version | Status |
 |---|---|
 | `main` | Security fixes land here first |
-| `v1.1.x` | The latest release; fixes are released as a patch |
+| `v1.7.x` | The latest release; fixes are released as a patch |
 | Older tags | Not supported; move to the latest release |
 
 ## Reporting a vulnerability

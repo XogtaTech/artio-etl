@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.7.0
 
 ### Security
 
@@ -69,6 +69,13 @@
 
 ### Changed
 
+- Dependencies at their releases, with no pseudo-versions: artio-secrets
+  v1.6.0 (the estate's proxy rule, strict endpoints), the iceberg-go fork
+  `third_party/iceberg-go/v0.8.0-artio.3` (was a pseudo-version after
+  v0.8.0-artio.2 for `rest.SetProxy` and the `/v1/config` refusals),
+  gomainframe v1.5.0 and mainframeconv v1.5.0 (checked layout sizes, ODO
+  counts fitted to the record, D-03), thriftsasl v1.1.0 (a premature SASL
+  `COMPLETE` refused, D-01).
 - Reveal jar proxies: an explicit `-Dhttps.proxyHost` or `-Dhttp.proxyHost`
   given to the JVM now wins over `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` (and
   `spark.artio.reveal.httpsProxy`/`.noProxy`), as it does in artio-dr and

@@ -23,14 +23,14 @@ require (
 	github.com/trinodb/trino-go-client v0.333.0
 	github.com/xeipuuv/gojsonschema v1.2.0
 	github.com/xogtatech/artio-ingest/artio-catalog v1.1.1
-	github.com/xogtatech/artio-ingest/artio-secrets v1.5.0
+	github.com/xogtatech/artio-ingest/artio-secrets v1.6.0
 	// The Iceberg client is artio-ingest's patched fork of apache/iceberg-go
 	// (see artio-ingest/third_party/iceberg-go/ARTIO-PATCHES.md): Unity
 	// Catalog refuses what upstream writes. It has its own module path, so it
 	// is required like any module rather than replaced.
-	github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.8.0-artio.2.0.20261221230509-c94501981884
-	github.com/xogtatech/gomainframe v1.4.1
-	github.com/xogtatech/mainframeconv v1.4.0
+	github.com/xogtatech/artio-ingest/third_party/iceberg-go v0.8.0-artio.3
+	github.com/xogtatech/gomainframe v1.5.0
+	github.com/xogtatech/mainframeconv v1.5.0
 	go.mongodb.org/mongo-driver/v2 v2.11.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0
@@ -73,7 +73,7 @@ require (
 	github.com/vmihailenco/msgpack/v5 v5.4.1 // indirect
 	github.com/vmihailenco/tagparser/v2 v2.0.0 // indirect
 	github.com/xogtatech/artio-dr/third_party/hdfs v0.12.0-artio.1 // indirect
-	github.com/xogtatech/thriftsasl v1.0.2 // indirect
+	github.com/xogtatech/thriftsasl v1.1.0 // indirect
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
 	go.uber.org/atomic v1.11.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
