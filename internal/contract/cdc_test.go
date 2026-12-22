@@ -166,3 +166,15 @@ func TestDriverFieldsBelongToTheirDriver(t *testing.T) {
 		}
 	}
 }
+
+// A cdc target's quality rules would not be applied (a change stream has no
+// whole dataset for them), so the document is refused rather than accepted
+// with them silently ignored, as a cdc block's own quality is.
+func TestACdcTargetRefusesQuality(t *testing.T) {
+	doc := strings.Replace(cdcDoc, `"format":"iceberg",`,
+		`"format":"iceberg","quality":{"deadLetter":{"table":"db.dl"},"columns":[{"column":"id","notNull":true}]},`, 1)
+	_, err := Parse([]byte(doc))
+	if err == nil || !strings.Contains(err.Error(), "CDC_TARGET at /pipeline/targets/0/quality") {
+		t.Fatalf("%v", err)
+	}
+}

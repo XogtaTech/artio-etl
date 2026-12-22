@@ -88,7 +88,19 @@ alike) on every other driver.
 
 `load.mode` is `cdc` (the current row of each key; `deleteMode` hard or soft)
 or `scd2` (every version, deletes closing the open one; `deletes.detectedBy`
-must be `operation`). Anything else is `CDC_TARGET`.
+must be `operation`). Anything else is `CDC_TARGET`, as is `quality` on a cdc
+target: a change stream has no whole dataset for it to apply to, and a rule
+that would not be applied is not accepted.
+
+The names the merge reads (`keys`, `trackedColumns`, `operationColumn`,
+`sequenceColumn`, `deletes.operationColumn`) are checked against what the block
+projects: the columns it marks `keep` (by output name, compared exactly as the
+merge finds them), or every column it declares when it marks none, and the
+change columns (`_cdc_*`) the merge asks for. One it does not project is
+refused by `validate`, and by `serve` and `replay` before a catalog, connection
+or secret is resolved, with `COLUMN_NOT_FOUND` and the message a batch node's
+filter gets: the pointer, the target that names it, the column, and the block
+that reads it but does not keep it when one does. No value is in it.
 
 Fields every cdc source takes:
 

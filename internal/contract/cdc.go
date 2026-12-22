@@ -190,6 +190,10 @@ func (d *Document) validateCDCGraph() error {
 			return errAt("CDC_TARGET", ptr+"/block", "the cdc block %q already has a target; a change stream is merged into one table", t.Block)
 		}
 		fed[t.Block] = true
+		if t.Quality != nil {
+			return errAt("CDC_TARGET", ptr+"/quality",
+				"a cdc block's target does not take quality: a change stream has no whole dataset for it to apply to, and a rule that is not applied is not accepted")
+		}
 		if t.Catalog == "" || (t.Format != "" && t.Format != "iceberg") {
 			return errAt("CDC_TARGET", ptr, "a cdc block's target is an Iceberg table in a catalog")
 		}

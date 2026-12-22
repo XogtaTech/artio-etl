@@ -231,7 +231,9 @@ func main() {
 		}
 		// The plan a batch run makes before it opens anything: every node's
 		// schema, and the names its filters, HAVING and target quality rules
-		// use. A document run would refuse is not called valid.
+		// use. A document run would refuse is not called valid. A cdc
+		// document has no plan; CheckCDC above checks the names its merges
+		// read, as serve does.
 		if !doc.HasCDC() {
 			if _, err := plan.Build(doc, false); err != nil {
 				fatalErr(err)
