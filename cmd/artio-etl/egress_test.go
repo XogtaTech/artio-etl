@@ -435,7 +435,10 @@ func TestValidateAndRunRefuseADownstreamNameForARevealedColumnTheBlockDoesNotKee
 		if jerr := json.Unmarshal(out, &res); err == nil || jerr != nil {
 			t.Fatalf("run (%s): %v %v\n%s", catalog, err, jerr, out)
 		}
-		if res.Status != "failed" || res.Error.Code != "SCHEMA_INVALID" || !strings.Contains(res.Error.Message, why) {
+		// The run's failure is validate's refusal: its code, its pointer,
+		// its message.
+		if res.Status != "failed" || res.Error.Code != "COLUMN_NOT_FOUND" || res.Error.Pointer != "/pipeline/joins/0/filters/0" ||
+			!strings.Contains(res.Error.Message, why) {
 			t.Fatalf("run result (%s) %+v", catalog, res)
 		}
 	}

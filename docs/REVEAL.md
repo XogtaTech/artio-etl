@@ -125,8 +125,10 @@ A column a block reads but does not keep (`"keep": false` while another of
 its columns is kept) never leaves the block, so it is in none of these
 positions downstream and delivered nowhere. A join filter, HAVING or target
 quality rule that names it has no such column to read: `validate` and `run`
-refuse the document with `COLUMN_NOT_FOUND`, naming the column, the block that
-drops it and the pointer, before any vault is asked. Predicates are read from the document by the
+refuse the document with `COLUMN_NOT_FOUND` (the run's failure code too, with
+the pointer), naming the column, the step that names it, the block that drops
+it and the pointer, before any vault is asked. A cdc block cannot reveal; the
+same check covers the names its merge reads (see CDC.md). Predicates are read from the document by the
 engine's own reader, so egress sees the columns the engine will evaluate:
 comments, string literals, quoted identifiers with their doubled quotes,
 backslash escapes and case are read as execution reads them. The Go engine

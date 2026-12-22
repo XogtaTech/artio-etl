@@ -322,6 +322,12 @@ func Run(doc *contract.Document, opts Options) (*Result, error) {
 	// rather than a failure part-way through reading a database.
 	pl, err := plan.Build(doc, opts.DryRun)
 	if err != nil {
+		// A name a step uses that its input does not carry is the same
+		// refusal validate gives: its code, its pointer, its message.
+		var named *plan.NameError
+		if errors.As(err, &named) {
+			return fail(res, started, plan.CodeColumnNotFound, named.Pointer, err)
+		}
 		return fail(res, started, "SCHEMA_INVALID", "", err)
 	}
 	nodes := map[string]*execute.Node{}

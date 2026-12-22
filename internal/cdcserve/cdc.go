@@ -108,7 +108,10 @@ func CheckCDC(doc *contract.Document) error {
 			return err
 		}
 	}
-	return nil
+	// The names the merge reads, against what each block projects: a key or
+	// an operation column the block reads but does not keep is refused
+	// here, as a batch node's filter naming one is by its plan.
+	return plan.CheckCDCNames(doc)
 }
 
 // Serve runs every cdc block of the document until ctx ends or one of them

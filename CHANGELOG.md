@@ -10,6 +10,21 @@
   of relying on a `replace` that never reached this module (iteration-17 low
   "avro replace blocks `go install @version`"). artio-etl's own build does
   not link the Avro decoder; this keeps its mainframeconv pin current.
+- The dropped-column check (L1-1) covers a cdc document. A cdc block cannot
+  reveal, so no vault is involved, but `validate` passed a cdc target whose
+  merge key, tracked column, operation or sequence column the block reads and
+  does not keep, and `serve` refused it only after the catalogs and
+  connections had been resolved, a secrets backend among them. `validate`,
+  `serve` and `replay` now check the names the merge reads against what the
+  block projects before anything is resolved or opened, and refuse with
+  `COLUMN_NOT_FOUND` (L1-1).
+- One L1-1 refusal everywhere. `validate`, a batch `run` and a cdc `serve`
+  give the same message, naming the pointer, the step that names the column,
+  the column and the block that reads but does not keep it, never a value; a
+  batch run's failure now carries the code `COLUMN_NOT_FOUND` and the pointer
+  rather than `SCHEMA_INVALID` around the same text (L1-1).
+- A cdc target's `quality` was accepted and never applied. It is now refused
+  with `CDC_TARGET`, as a cdc block's own `quality` is.
 
 ## v1.7.3
 

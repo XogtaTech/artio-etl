@@ -16,6 +16,7 @@ import (
 	"github.com/xogtatech/artio-etl/internal/cdcserve"
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/guards"
+	"github.com/xogtatech/artio-etl/internal/plan"
 	"github.com/xogtatech/artio-etl/internal/runner"
 	"github.com/xogtatech/artio-etl/internal/sources"
 )
@@ -34,6 +35,17 @@ type cdcFlags struct {
 func runCDC(cmd string, doc *contract.Document, f cdcFlags) {
 	if !doc.HasCDC() {
 		fatal(cdc.ErrNoCDCBlock, fmt.Sprintf("%s: the document has no cdc block; `artio-etl run` is the command for it", cmd))
+	}
+	// The document is checked as validate checks it before anything is read
+	// or resolved: a refusal that needs no catalog, connection or secret is
+	// given before a secrets backend is asked for one.
+	if cmd != "cdc status" {
+		if err := plan.Check(doc); err != nil {
+			fatalErr(err)
+		}
+		if err := cdcserve.CheckCDC(doc); err != nil {
+			fatalErr(err)
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
