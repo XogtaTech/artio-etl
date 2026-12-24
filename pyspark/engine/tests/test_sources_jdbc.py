@@ -265,3 +265,34 @@ def test_redacted_options_mask_credentials_and_url() -> None:
     assert masked["user"] == "***"
     assert masked["url"] == "***"
     assert masked["dbtable"] == "CRM.CUSTOMERS"
+
+
+# --- the session's time zone -------------------------------------------------
+
+
+def _options(url, properties=None):
+    return build_read_options(
+        table_source().source, Connection(name="c", url=url, driver=None, properties=properties or {})
+    )
+
+
+@pytest.mark.parametrize("scheme", ["mysql", "mariadb"])
+def test_a_mysql_session_is_in_utc(scheme) -> None:
+    # The server compares a TIMESTAMP with a filter's bound in the session's
+    # zone, which is its own unless it is told: rows were left out.
+    options = _options("jdbc:{}://db:3306/shop".format(scheme))
+
+    assert options["sessionInitStatement"] == "SET time_zone = '+00:00'"
+    assert options.get("serverTimezone") == ("UTC" if scheme == "mysql" else None)
+
+
+@pytest.mark.parametrize("url,properties", [
+    ("jdbc:mysql://db:3306/shop?connectionTimeZone=Asia/Kolkata", {}),
+    ("jdbc:mysql://db:3306/shop", {"serverTimezone": "Asia/Kolkata"}),
+    ("jdbc:postgresql://db:5432/shop", {}),
+])
+def test_a_stated_zone_and_other_databases_are_left_alone(url, properties) -> None:
+    options = _options(url, properties)
+
+    assert "sessionInitStatement" not in options
+    assert options.get("serverTimezone") == properties.get("serverTimezone")

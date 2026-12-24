@@ -747,3 +747,44 @@ func (e *mlive) writeFiles(t *testing.T, doc *contract.Document) files {
 	_ = os.WriteFile(f.cats, raw, 0o644)
 	return f
 }
+
+// A replay from a time reaches back past the offset the target committed, and
+// into a target that has none it applies the changes since that time only.
+func TestLiveMySQLReplaysFromATime(t *testing.T) {
+	e := newMLive(t, "cdc_my_replay_time")
+	// The replay reads the log from its start, where an earlier drop of the
+	// table would stop it.
+	e.exec(`RESET BINARY LOGS AND GTIDS`)
+	e.create(0)
+	doc := e.doc(replaceLoad(""))
+	run := func(from string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := Serve(ctx, doc, CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
+			From: from, ExitWhenCaughtUp: true, Batch: cdc.BatchOptions{MaxWait: 100 * time.Millisecond}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.exec(fmt.Sprintf(`INSERT INTO %s VALUES (1, 'before', 1)`, e.table))
+	time.Sleep(2 * time.Second) // a binary log event's time is in whole seconds
+	from := time.Now().UTC().Format(time.RFC3339)
+	e.exec(fmt.Sprintf(`INSERT INTO %s VALUES (2, 'after', 2)`, e.table))
+
+	doc.Pipeline.Targets[0].Table = "cdc.replayed"
+	doc.Pipeline.Blocks[0].Source.Snapshot = "never"
+	run("") // from the log's end: an offset, and no rows
+	run(from)
+	got := map[int64]bool{}
+	f, _, err := sources.Read(contract.Source{Kind: "iceberg", Catalog: "lake", Table: "cdc.replayed"},
+		[]contract.Column{{Name: "id", Type: "bigint"}}, nil, e.cats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for r := 0; r < f.NumRows(); r++ {
+		got[f.At(r, 0).I] = true
+	}
+	if len(got) != 1 || !got[2] {
+		t.Errorf("a replay from %s applied %v, want row 2 alone", from, got)
+	}
+}

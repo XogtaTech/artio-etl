@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
@@ -316,6 +317,18 @@ def next_watermark(rows: Sequence[Mapping[str, Any]], columns: CdcColumns, curre
 # --- watermark storage ------------------------------------------------------
 
 
+def as_instant(value: Any) -> Any:
+    """A timestamp sequence value as an aware UTC datetime; any other as it is.
+
+    Spark hands a TIMESTAMP over as a naive datetime in this process's zone,
+    where the two passes of the hour a change to winter time repeats compare as
+    one: a later event looked like a replay. A recorded watermark is text.
+    """
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    return value.astimezone(timezone.utc) if isinstance(value, datetime) else value
+
+
 class WatermarkStore(Protocol):
     def get(self, target: str) -> Optional[Any]: ...
     def set(self, target: str, value: Any) -> None: ...
@@ -353,7 +366,8 @@ class FileWatermarkStore:
 
     def set(self, target: str, value: Any) -> None:
         values = self._read()
-        values[target] = value
+        # A timestamp with its offset, never a bare wall clock (as_instant).
+        values[target] = value.isoformat() if isinstance(value, datetime) else value
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._path.write_text(json.dumps(values, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
@@ -547,6 +561,10 @@ class CdcTargetWriter:
         # The batch is small by construction — one row per key after dedup — so
         # deciding in Python keeps every rule in one testable place.
         rows = [row.asDict() for row in dataframe.collect()]
+        if dataframe.schema[columns.sequence].dataType.typeName() == "timestamp":
+            watermark = as_instant(watermark)
+            for row in rows:
+                row[columns.sequence] = as_instant(row[columns.sequence])
         existing = self._existing_keys(table, columns, rows)
         decided, problems = plan(rows, existing, columns, watermark, index)
         if problems:

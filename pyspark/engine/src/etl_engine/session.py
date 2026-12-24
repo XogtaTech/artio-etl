@@ -25,6 +25,8 @@ PACKAGES_VARIABLE = "ETL_ENGINE_PACKAGES"
 DEFAULT_CONFIGURATION = {
     "spark.ui.enabled": "false",
     "spark.sql.session.timeZone": "UTC",
+    # Each executor's JVM too: see _utc_jvm.
+    "spark.executorEnv.TZ": "UTC",
     # A table created without USING is a data-source table, as on Spark 4.
     # Spark 3.5 (Cloudera Base 7.3.1 SP3 ships 3.5.4) makes it a Hive text table.
     "spark.sql.legacy.createHiveTableByDefault": "false",
@@ -100,8 +102,23 @@ def build_session(
         builder = builder.config(key, value)
 
     session = builder.getOrCreate()
+    _utc_jvm(session)
     session.sparkContext.setLogLevel("ERROR")
     return session
+
+
+def _utc_jvm(session: Any) -> None:
+    """Make the driver JVM's default time zone UTC, as the session's is.
+
+    A JDBC timestamp with no zone passes through java.sql.Timestamp, which reads
+    it in the JVM's default zone, while Spark writes the bound of a filter it
+    pushes down in the session's. With a host in Kolkata and a session in UTC
+    the two were 5:30 apart: `updated_at >= '2026-06-01 12:00:00'` left out the
+    rows from 12:00 to 17:30, and the ones it read carried another time.
+    `spark.executorEnv.TZ` does the same for executors in JVMs of their own.
+    """
+    zones = session.sparkContext._jvm.java.util.TimeZone
+    zones.setDefault(zones.getTimeZone("UTC"))
 
 
 def load_catalogs(path: Optional[str]) -> Dict[str, str]:

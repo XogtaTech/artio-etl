@@ -109,8 +109,31 @@ def build_read_options(
         options["query"] = render_source_sql(source.sql or "", values, path + pointer("sql"))
 
     options.update(render_options(source))
+    options.update(_session_zone(connection))
     for key, value in connection.properties.items():
         options[key] = value
+    return options
+
+
+def _session_zone(connection: Connection) -> Dict[str, str]:
+    """Options that put a MySQL or MariaDB session in UTC, as the engine's is.
+
+    A MySQL TIMESTAMP is an instant the server prints, and compares with a
+    filter's bound, in the session's zone: the server's own unless the client
+    says otherwise. Postgres and Oracle need nothing here, since their drivers
+    set the session's zone from the JVM's, which is UTC (session.build_session).
+    A connection that names its own zone is left alone.
+    """
+    if not re.match(r"jdbc:(mysql|mariadb):", connection.url):
+        return {}
+    stated = connection.url + "&" + "&".join(connection.properties)
+    if re.search(r"(?i)time_?zone", stated):
+        return {}
+    options = {"sessionInitStatement": "SET time_zone = '+00:00'"}
+    if connection.url.startswith("jdbc:mysql:"):
+        # Connector/J's own reading of a TIMESTAMP; without it, versions before
+        # 8.0.23 ask the server for its zone and use that.
+        options["serverTimezone"] = "UTC"
     return options
 
 
