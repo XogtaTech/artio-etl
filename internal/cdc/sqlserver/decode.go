@@ -40,11 +40,11 @@ type assembler struct {
 	table  string
 	schema *cdc.Schema
 
-	cur     LSN
-	have    bool
-	commit  time.Time
-	changes []cdc.Change
-	before  *changeRow
+	cur    LSN
+	have   bool
+	commit time.Time
+	buf    cdc.TxBuffer
+	before *changeRow
 }
 
 func newAssembler(table string, schema *cdc.Schema) *assembler {
@@ -70,12 +70,16 @@ func (a *assembler) add(r changeRow) (*cdc.Tx, error) {
 		if a.before != nil {
 			return nil, a.orphan()
 		}
-		a.push(cdc.Change{Op: cdc.Insert, After: r.Values})
+		if err := a.push(cdc.Change{Op: cdc.Insert, After: r.Values}); err != nil {
+			return nil, err
+		}
 	case opDelete:
 		if a.before != nil {
 			return nil, a.orphan()
 		}
-		a.push(cdc.Change{Op: cdc.Delete, Before: r.Values})
+		if err := a.push(cdc.Change{Op: cdc.Delete, Before: r.Values}); err != nil {
+			return nil, err
+		}
 	case opUpdateBefore:
 		if a.before != nil {
 			return nil, a.orphan()
@@ -88,7 +92,9 @@ func (a *assembler) add(r changeRow) (*cdc.Tx, error) {
 			c.Before = a.before.Values
 			a.before = nil
 		}
-		a.push(c)
+		if err := a.push(c); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, cdc.Errorf(cdc.ErrProtocol, "%s: a change row with __$operation %d, which is not one of 1 to 4", a.table, r.Op)
 	}
@@ -109,7 +115,7 @@ func (a *assembler) flush() (*cdc.Tx, error) {
 	return a.finish()
 }
 
-func (a *assembler) push(c cdc.Change) {
+func (a *assembler) push(c cdc.Change) error {
 	c.Schema = a.schema
 	c.Source.Table = a.table
 	switch c.Op {
@@ -123,7 +129,7 @@ func (a *assembler) push(c cdc.Change) {
 	case cdc.Delete:
 		c.Key = keyOf(a.schema, c.Before)
 	}
-	a.changes = append(a.changes, c)
+	return a.buf.Add(c)
 }
 
 func (a *assembler) finish() (*cdc.Tx, error) {
@@ -131,19 +137,12 @@ func (a *assembler) finish() (*cdc.Tx, error) {
 		return nil, a.orphan()
 	}
 	end := a.cur
-	tx := &cdc.Tx{
-		ID:         binary.BigEndian.Uint32(end[4:8]),
-		CommitTime: a.commit,
-		End:        end,
-		Changes:    a.changes,
+	tx, err := a.buf.Tx(binary.BigEndian.Uint32(end[4:8]), a.commit, end)
+	if err != nil {
+		return nil, err
 	}
-	for i := range tx.Changes {
-		tx.Changes[i].Source.TxID = tx.ID
-		tx.Changes[i].Source.CommitTime = a.commit
-		tx.Changes[i].Source.Position = end
-	}
-	a.have, a.changes, a.commit = false, nil, time.Time{}
-	return tx, nil
+	a.have, a.commit = false, time.Time{}
+	return &tx, nil
 }
 
 func keyOf(s *cdc.Schema, row []frame.Value) []frame.Value {

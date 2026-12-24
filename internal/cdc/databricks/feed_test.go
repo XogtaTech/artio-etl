@@ -2,11 +2,13 @@ package databricks
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
 	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 func testSchema() *cdc.Schema {
@@ -202,5 +204,20 @@ func TestNullKeyAndUnknownTypeAreRefused(t *testing.T) {
 	}
 	if _, err := run(t, row("truncate", 4, 1, "a")); cdc.CodeOf(err) != cdc.ErrProtocol {
 		t.Errorf("unknown change type: %v", err)
+	}
+}
+
+// A commit is held whole to pair its images, so one that does not fit the
+// budget is refused by name rather than held.
+func TestACommitLargerThanTheBudgetIsRefused(t *testing.T) {
+	a := newAssembler("main.sales.orders", testSchema())
+	a.mem = cdc.Share(memory.Budget{Allocated: 64 << 10}, 1, 4)
+	var err error
+	n := 0
+	for ; err == nil && n < 10_000; n++ {
+		_, err = a.add(row(typeInsert, 4, int64(n), "ann"))
+	}
+	if cdc.CodeOf(err) != cdc.ErrMemoryBudget || !strings.Contains(err.Error(), "version 4 of main.sales.orders") {
+		t.Fatalf("after %d rows: %v", n, err)
 	}
 }

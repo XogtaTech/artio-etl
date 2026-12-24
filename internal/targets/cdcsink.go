@@ -35,6 +35,7 @@ import (
 	"github.com/xogtatech/artio-etl/internal/cdc"
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
@@ -256,9 +257,24 @@ func (s *CDCSink) Empty() bool {
 // f carries the projected rows, one per key, with the operation column set;
 // truncated says the table was emptied before them.
 func (s *CDCSink) Apply(ctx context.Context, f *frame.Frame, truncated bool, offset cdc.Offset) (*MergeResult, error) {
+	return s.apply(ctx, offset, func(head *int64) (*MergeResult, error) {
+		return s.applyOnce(ctx, f, truncated, offset, head)
+	})
+}
+
+// ApplyStream is Apply for one transaction too large to hold: its final rows
+// arrive a frame at a time, each key once, and land in the one commit with the
+// offset. rows is read again when a commit is lost to another writer.
+func (s *CDCSink) ApplyStream(ctx context.Context, fields []frame.Field, rows frame.Stream, truncated bool, offset cdc.Offset, budget memory.Budget) (*MergeResult, error) {
+	return s.apply(ctx, offset, func(head *int64) (*MergeResult, error) {
+		return s.applyStreamOnce(ctx, fields, rows, truncated, offset, budget, head)
+	})
+}
+
+func (s *CDCSink) apply(ctx context.Context, offset cdc.Offset, once func(head *int64) (*MergeResult, error)) (*MergeResult, error) {
 	var head int64
 	for attempt := 0; ; attempt++ {
-		res, err := s.applyOnce(ctx, f, truncated, offset, &head)
+		res, err := once(&head)
 		if err == nil || attempt >= commitRetries || !s.lostRace(ctx, head) {
 			return res, err
 		}
@@ -290,45 +306,112 @@ func (s *CDCSink) lostRace(ctx context.Context, startedAt int64) bool {
 }
 
 func (s *CDCSink) applyOnce(ctx context.Context, f *frame.Frame, truncated bool, offset cdc.Offset, head *int64) (*MergeResult, error) {
-	if err := s.Reload(ctx); err != nil {
+	if err := s.begin(ctx, head); err != nil {
 		return nil, err
-	}
-	*head = 0
-	if snap := s.tbl.CurrentSnapshot(); snap != nil {
-		*head = snap.SnapshotID
 	}
 	prepared, err := s.prepare(ctx, f)
 	if err != nil {
 		return nil, err
 	}
-	// The operation column of a hard-delete table says what to do with a row
-	// and is no column of the table.
-	transient := ""
-	if !s.historized && !s.soft {
-		transient = s.opColumn
-	}
-	if err := s.evolve(ctx, prepared.Fields, transient); err != nil {
-		return nil, err
-	}
-	if err := s.Reload(ctx); err != nil {
+	transient, err := s.shape(ctx, prepared.Fields)
+	if err != nil {
 		return nil, err
 	}
 	if prepared, err = alignToTable(prepared, s.tbl.Schema(), transient); err != nil {
 		return nil, err
 	}
-	spec := s.spec
-	spec.SnapshotProps, spec.TableProps = s.props(offset.Driver(), offset)
-	spec.TruncateFirst = truncated
-	if truncated && s.historized {
-		return nil, cdc.Errorf(cdc.ErrTruncateUnsupported, "the source truncated %s, and a historized table has no honest reading of that: "+
-			"every version would have to be closed as deleted. Use a replace (cdc) target, or truncate the target by hand and re-snapshot",
-			strings.Join(s.ident, "."))
+	spec, err := s.specFor(truncated, offset)
+	if err != nil {
+		return nil, err
 	}
 	res, err := MergeIceberg(ctx, s.tbl, prepared, spec)
 	if err != nil {
 		return nil, err
 	}
 	return res, s.Reload(ctx)
+}
+
+func (s *CDCSink) applyStreamOnce(ctx context.Context, fields []frame.Field, rows frame.Stream, truncated bool, offset cdc.Offset, budget memory.Budget, head *int64) (*MergeResult, error) {
+	if err := s.begin(ctx, head); err != nil {
+		return nil, err
+	}
+	empty, err := s.prepare(ctx, frame.New(fields))
+	if err != nil {
+		return nil, err
+	}
+	transient, err := s.shape(ctx, empty.Fields)
+	if err != nil {
+		return nil, err
+	}
+	if empty, err = alignToTable(empty, s.tbl.Schema(), transient); err != nil {
+		return nil, err
+	}
+	spec, err := s.specFor(truncated, offset)
+	if err != nil {
+		return nil, err
+	}
+	if !budget.Unbounded() {
+		// Every file writer gathers a row group of its own, and every merge
+		// worker holds a partition.
+		spec.Writers = int(min(max(budget.Allocated>>30, 1), 8))
+		spec.Workers = spec.Writers
+	}
+	res, err := MergeIcebergStream(ctx, s.tbl, func(yield func(*frame.Frame, error) bool) {
+		for f, err := range rows {
+			if err == nil {
+				f, err = s.prepare(ctx, f)
+			}
+			if err == nil {
+				f, err = alignToTable(f, s.tbl.Schema(), transient)
+			}
+			if !yield(f, err) || err != nil {
+				return
+			}
+		}
+	}, empty.Fields, spec, budget)
+	if err != nil {
+		return nil, err
+	}
+	return res, s.Reload(ctx)
+}
+
+// begin loads the table for one attempt and notes the snapshot it starts from.
+func (s *CDCSink) begin(ctx context.Context, head *int64) error {
+	if err := s.Reload(ctx); err != nil {
+		return err
+	}
+	*head = 0
+	if snap := s.tbl.CurrentSnapshot(); snap != nil {
+		*head = snap.SnapshotID
+	}
+	return nil
+}
+
+// shape evolves the table to hold fields. transient names the column of them it
+// does not hold, if there is one.
+func (s *CDCSink) shape(ctx context.Context, fields []frame.Field) (transient string, err error) {
+	// The operation column of a hard-delete table says what to do with a row
+	// and is no column of the table.
+	if !s.historized && !s.soft {
+		transient = s.opColumn
+	}
+	if err := s.evolve(ctx, fields, transient); err != nil {
+		return "", err
+	}
+	return transient, s.Reload(ctx)
+}
+
+// specFor is the merge a batch that ends at offset asks for.
+func (s *CDCSink) specFor(truncated bool, offset cdc.Offset) (MergeSpec, error) {
+	spec := s.spec
+	spec.SnapshotProps, spec.TableProps = s.props(offset.Driver(), offset)
+	spec.TruncateFirst = truncated
+	if truncated && s.historized {
+		return spec, cdc.Errorf(cdc.ErrTruncateUnsupported, "the source truncated %s, and a historized table has no honest reading of that: "+
+			"every version would have to be closed as deleted. Use a replace (cdc) target, or truncate the target by hand and re-snapshot",
+			strings.Join(s.ident, "."))
+	}
+	return spec, nil
 }
 
 // CommitOffset commits an offset and nothing else: a table property in a

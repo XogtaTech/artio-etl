@@ -38,11 +38,13 @@ type decoder struct {
 	known bool
 
 	tx *txState
+	// mem is what a transaction may hold in memory.
+	mem cdc.Memory
 }
 
 type txState struct {
-	xid     uint32
-	changes []cdc.Change
+	xid uint32
+	buf cdc.TxBuffer
 }
 
 func newDecoder(table string, declared map[string]string, keys []string) *decoder {
@@ -66,7 +68,7 @@ func (d *decoder) handle(data []byte) (*committed, error) {
 	case *pglogrepl.RelationMessage:
 		return nil, d.relation(m)
 	case *pglogrepl.BeginMessage:
-		d.tx = &txState{xid: m.Xid}
+		d.tx = &txState{xid: m.Xid, buf: cdc.NewTxBuffer(d.mem)}
 	case *pglogrepl.InsertMessage:
 		return nil, d.insert(m)
 	case *pglogrepl.UpdateMessage:
@@ -78,18 +80,14 @@ func (d *decoder) handle(data []byte) (*committed, error) {
 	case *pglogrepl.CommitMessage:
 		tx := d.tx
 		d.tx = nil
-		if tx == nil || len(tx.changes) == 0 {
+		if tx == nil || tx.buf.Len() == 0 {
 			return nil, nil
 		}
-		end := LSN(m.TransactionEndLSN)
-		for i := range tx.changes {
-			tx.changes[i].Source.CommitTime = m.CommitTime
-			tx.changes[i].Source.Position = end
+		done, err := tx.buf.Tx(tx.xid, m.CommitTime, LSN(m.TransactionEndLSN))
+		if err != nil {
+			return nil, err
 		}
-		return &committed{
-			tx:     cdc.Tx{ID: tx.xid, CommitTime: m.CommitTime, End: end, Changes: tx.changes},
-			schema: d.schema,
-		}, nil
+		return &committed{tx: done, schema: d.schema}, nil
 	case *pglogrepl.TypeMessage, *pglogrepl.OriginMessage, *pglogrepl.LogicalDecodingMessage:
 		// Nothing a row depends on.
 	}
@@ -273,8 +271,7 @@ func (d *decoder) insert(m *pglogrepl.InsertMessage) error {
 	if err != nil {
 		return err
 	}
-	d.add(cdc.Change{Op: cdc.Insert, Schema: rel.schema, After: after, Key: keyOf(rel.schema, after)})
-	return nil
+	return d.add(cdc.Change{Op: cdc.Insert, Schema: rel.schema, After: after, Key: keyOf(rel.schema, after)})
 }
 
 func (d *decoder) update(m *pglogrepl.UpdateMessage) error {
@@ -306,8 +303,7 @@ func (d *decoder) update(m *pglogrepl.UpdateMessage) error {
 			c.OldKey = old
 		}
 	}
-	d.add(c)
-	return nil
+	return d.add(c)
 }
 
 func (d *decoder) delete(m *pglogrepl.DeleteMessage) error {
@@ -322,25 +318,26 @@ func (d *decoder) delete(m *pglogrepl.DeleteMessage) error {
 	if err != nil {
 		return err
 	}
-	d.add(cdc.Change{Op: cdc.Delete, Schema: rel.schema, Before: before, Key: keyOf(rel.schema, before)})
-	return nil
+	return d.add(cdc.Change{Op: cdc.Delete, Schema: rel.schema, Before: before, Key: keyOf(rel.schema, before)})
 }
 
 func (d *decoder) truncate(m *pglogrepl.TruncateMessage) error {
 	for _, id := range m.RelationIDs {
 		if rel, ok := d.ours(id); ok {
-			d.add(cdc.Change{Op: cdc.Truncate, Schema: rel.schema})
+			if err := d.add(cdc.Change{Op: cdc.Truncate, Schema: rel.schema}); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-func (d *decoder) add(c cdc.Change) {
+func (d *decoder) add(c cdc.Change) error {
 	c.Source.Table = d.table
-	if d.tx != nil {
-		c.Source.TxID = d.tx.xid
-		d.tx.changes = append(d.tx.changes, c)
+	if d.tx == nil {
+		return nil
 	}
+	return d.tx.buf.Add(c)
 }
 
 // row reads a tuple into values aligned to the relation's schema. A value

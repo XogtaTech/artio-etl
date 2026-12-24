@@ -686,6 +686,7 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 	stream := func(yield func(*frame.Frame, error) bool) {
 		defer rows.Close()
 		batch := frame.NewSized(fields, snapshotBatchRows)
+		meter := c.cfg.NewRowMeter()
 		raw := make([]any, len(fields))
 		ptrs := make([]any, len(fields))
 		for i := range raw {
@@ -705,11 +706,16 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 				}
 				row[i] = v
 			}
+			full, err := meter.Add(row)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
 			if err := batch.Append(row); err != nil {
 				yield(nil, err)
 				return
 			}
-			if batch.NumRows() >= snapshotBatchRows {
+			if full || batch.NumRows() >= snapshotBatchRows {
 				if !yield(batch, nil) {
 					return
 				}
@@ -907,6 +913,7 @@ func (c *conn) readRange(ctx context.Context, st *state, lo, hi int64, batcher *
 		ptrs[i] = &raw[i]
 	}
 	asm := newAssembler(c.cfg.Table, st.schema)
+	asm.mem = c.cfg.Memory
 	feed := func(tx *cdc.Tx) bool {
 		if tx == nil {
 			return true

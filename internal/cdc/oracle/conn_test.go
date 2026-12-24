@@ -128,7 +128,7 @@ func feedRows(t *testing.T, rows []minerRow, offset time.Duration) ([]fed, error
 		},
 		schema: func() *cdc.Schema { return sh.schema },
 		emit: func(g *group, last bool) error {
-			out = append(out, fed{commit: g.commit, last: last, changes: len(g.changes), ddl: g.ddl, at: g.time})
+			out = append(out, fed{commit: g.commit, last: last, changes: g.buf.Len(), ddl: g.ddl, at: g.time})
 			return nil
 		},
 	}

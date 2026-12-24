@@ -220,6 +220,26 @@ func (r *Run) AppendBatch(part int, f *frame.Frame, index []int64) error {
 	return nil
 }
 
+// AppendRow adds one row given as values.
+func (r *Run) AppendRow(part int, row []frame.Value, index int64) error {
+	if err := r.check(part); err != nil {
+		return err
+	}
+	if err := r.pend[part].f.Append(row); err != nil {
+		return fmt.Errorf("SPILL_FAILED: %w", err)
+	}
+	return r.Commit(part, index)
+}
+
+// Flush writes what a partition has gathered, for a caller that counts bytes
+// where the run counts rows.
+func (r *Run) Flush(part int) error {
+	if err := r.check(part); err != nil {
+		return err
+	}
+	return r.flush(part)
+}
+
 // flush writes the accumulated batch and starts a fresh one.
 func (r *Run) flush(part int) error {
 	p := r.pend[part]

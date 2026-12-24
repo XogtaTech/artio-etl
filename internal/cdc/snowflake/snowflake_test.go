@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
 	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 // None of these tests reach Snowflake: there was no account to run them
@@ -854,5 +856,21 @@ func TestDriverIsRegistered(t *testing.T) {
 	d, err := cdc.Lookup("snowflake")
 	if err != nil || d.Name() != "snowflake" {
 		t.Fatalf("lookup: %v", err)
+	}
+}
+
+// The rows of a poll are held whole to pair them, so a poll that does not fit
+// the budget is refused by name rather than held.
+func TestAPollLargerThanTheBudgetIsRefused(t *testing.T) {
+	w := newWorld()
+	for i := range 2000 {
+		w.changes = append(w.changes, []driver.Value{int64(i), "ann", "5.25", "INSERT", false, fmt.Sprint("r", i)})
+	}
+	c, _ := newTestConn(t, w, nil)
+	c.cfg.Memory = cdc.Share(memory.Budget{Allocated: 64 << 10}, 1, 4)
+	_, err := collect(t, c, At(w.base), 1)
+	e := wantCode(t, err, cdc.ErrMemoryBudget)
+	if !strings.Contains(e.Message, "pollInterval") {
+		t.Errorf("the message does not say what to do: %s", e.Message)
 	}
 }

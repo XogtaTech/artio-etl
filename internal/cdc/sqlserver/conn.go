@@ -466,6 +466,7 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 			_ = tx.Rollback()
 		}()
 		batch := frame.NewSized(fields, snapshotBatchRows)
+		meter := c.cfg.NewRowMeter()
 		raw := make([]any, len(fields))
 		ptrs := make([]any, len(fields))
 		for i := range raw {
@@ -485,11 +486,16 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 				}
 				row[i] = v
 			}
+			full, err := meter.Add(row)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
 			if err := batch.Append(row); err != nil {
 				yield(nil, err)
 				return
 			}
-			if batch.NumRows() >= snapshotBatchRows {
+			if full || batch.NumRows() >= snapshotBatchRows {
 				if !yield(batch, nil) {
 					return
 				}
@@ -772,6 +778,7 @@ func (c *conn) readRange(ctx context.Context, seg *segment, lo, hi LSN, offset t
 		ptrs[4+i] = &raw[4+i]
 	}
 	asm := newAssembler(c.cfg.Table, seg.schema)
+	asm.buf = cdc.NewTxBuffer(c.cfg.Memory)
 	count := 0
 	feed := func(tx *cdc.Tx) bool {
 		if tx == nil {
@@ -783,7 +790,7 @@ func (c *conn) readRange(ctx context.Context, seg *segment, lo, hi LSN, offset t
 		if !c.cfg.StartAfter.IsZero() && tx.CommitTime.Before(c.cfg.StartAfter) {
 			return true
 		}
-		count += len(tx.Changes)
+		count += tx.Len()
 		for _, b := range batcher.Add(*tx, seg.schema, time.Now()) {
 			if !deliver(b) {
 				return false

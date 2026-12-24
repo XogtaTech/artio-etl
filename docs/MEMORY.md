@@ -373,6 +373,10 @@ rows that are genuinely equal. A block-nested-loop pass over an oversized
 partition would keep the budget here and is not implemented; the run reports
 `overBudget` with what the partition cost.
 
+**A change stream has its own division of the budget.** `serve --memory` splits it
+between blocks and batches and spills a source transaction that does not fit
+([CDC.md](CDC.md#memory)).
+
 **The superseded rows of a history merge are not spilled.** The streamed merge
 bounds both its inputs and its output; the rows it supersedes accumulate across
 every partition and stay resident until the commit. For a delta that is the

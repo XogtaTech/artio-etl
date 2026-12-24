@@ -43,58 +43,82 @@ type Collapsed struct {
 // A change whose key has a null in it cannot be matched to anything and is an
 // error rather than a guess.
 func Collapse(changes []Change) (*Collapsed, error) {
-	out := &Collapsed{In: len(changes)}
-	at := map[string]int{} // key -> index into order
-	var order []Final
-	var live []bool
-	put := func(sig string, f Final) {
-		if i, ok := at[sig]; ok {
-			// Moved to the end: ordering by last change keeps the output
-			// stable and the superseded entry out of it.
-			live[i] = false
-			switch prev := order[i].Op; {
-			case prev == Insert && f.Op == Update:
-				f.Op = Insert // still created by this batch
-			case prev == Delete && (f.Op == Insert || f.Op == Update):
-				f.Op = Update // the key existed before the batch
-			}
-		}
-		at[sig] = len(order)
-		order = append(order, f)
-		live = append(live, true)
-	}
-	for _, c := range changes {
-		switch c.Op {
-		case Truncate:
-			out.Truncated = true
-			at = map[string]int{}
-			order, live = order[:0], live[:0]
-			continue
-		case Insert, Update:
-			if c.Op == Update && len(c.OldKey) > 0 {
-				osig, ok := KeySig(c.OldKey)
-				if !ok {
-					return nil, Errorf(ErrNullKey, "an update of %s carries a null in its old key", c.Source.Table)
-				}
-				put(osig, Final{Op: Delete, Row: c.Before, Key: c.OldKey, Source: c.Source, Schema: c.Schema})
-			}
-			sig, ok := KeySig(c.Key)
-			if !ok {
-				return nil, Errorf(ErrNullKey, "a %s of %s carries a null key", c.Op, c.Source.Table)
-			}
-			put(sig, Final{Op: c.Op, Row: c.After, Key: c.Key, Source: c.Source, Schema: c.Schema})
-		case Delete:
-			sig, ok := KeySig(c.Key)
-			if !ok {
-				return nil, Errorf(ErrNullKey, "a delete of %s carries a null key", c.Source.Table)
-			}
-			put(sig, Final{Op: Delete, Row: c.Before, Key: c.Key, Source: c.Source, Schema: c.Schema})
+	c := newCollapser()
+	for i := range changes {
+		if err := c.add(&changes[i]); err != nil {
+			return nil, err
 		}
 	}
-	for i, f := range order {
-		if live[i] {
+	return c.done(), nil
+}
+
+// collapser is Collapse a change at a time.
+type collapser struct {
+	truncated bool
+	in        int
+	at        map[string]int // key -> index into order
+	order     []Final
+	live      []bool
+	dead      int
+}
+
+func newCollapser() *collapser { return &collapser{at: map[string]int{}} }
+
+func (c *collapser) add(ch *Change) error {
+	c.in++
+	switch ch.Op {
+	case Truncate:
+		c.truncated = true
+		c.at = map[string]int{}
+		c.order, c.live, c.dead = c.order[:0], c.live[:0], 0
+	case Insert, Update:
+		if ch.Op == Update && len(ch.OldKey) > 0 {
+			osig, ok := KeySig(ch.OldKey)
+			if !ok {
+				return Errorf(ErrNullKey, "an update of %s carries a null in its old key", ch.Source.Table)
+			}
+			c.put(osig, Final{Op: Delete, Row: ch.Before, Key: ch.OldKey, Source: ch.Source, Schema: ch.Schema})
+		}
+		sig, ok := KeySig(ch.Key)
+		if !ok {
+			return Errorf(ErrNullKey, "a %s of %s carries a null key", ch.Op, ch.Source.Table)
+		}
+		c.put(sig, Final{Op: ch.Op, Row: ch.After, Key: ch.Key, Source: ch.Source, Schema: ch.Schema})
+	case Delete:
+		sig, ok := KeySig(ch.Key)
+		if !ok {
+			return Errorf(ErrNullKey, "a delete of %s carries a null key", ch.Source.Table)
+		}
+		c.put(sig, Final{Op: Delete, Row: ch.Before, Key: ch.Key, Source: ch.Source, Schema: ch.Schema})
+	}
+	return nil
+}
+
+func (c *collapser) put(sig string, f Final) {
+	if i, ok := c.at[sig]; ok {
+		// Moved to the end: ordering by last change keeps the output
+		// stable and the superseded entry out of it.
+		c.live[i] = false
+		c.dead++
+		switch prev := c.order[i].Op; {
+		case prev == Insert && f.Op == Update:
+			f.Op = Insert // still created by this batch
+		case prev == Delete && (f.Op == Insert || f.Op == Update):
+			f.Op = Update // the key existed before the batch
+		}
+		c.order[i] = Final{} // its row is let go of
+	}
+	c.at[sig] = len(c.order)
+	c.order = append(c.order, f)
+	c.live = append(c.live, true)
+}
+
+func (c *collapser) done() *Collapsed {
+	out := &Collapsed{Truncated: c.truncated, In: c.in, Finals: make([]Final, 0, len(c.order)-c.dead)}
+	for i, f := range c.order {
+		if c.live[i] {
 			out.Finals = append(out.Finals, f)
 		}
 	}
-	return out, nil
+	return out
 }

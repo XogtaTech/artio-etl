@@ -63,6 +63,11 @@ the [Artio data platform](https://github.com/xogtatech/artio).
   naming each revealed column; `--egress protected` only tightens. It is the
   rule Artio Run applies to a reverse contract
   ([docs/REVEAL.md](docs/REVEAL.md#egress)).
+- **Change streams under a memory budget.** With `serve --memory`, a source
+  transaction larger than its share is spilled to disk and applied in one Iceberg
+  commit: 1.43 million changes in one Postgres or MySQL transaction held 0.39 GB
+  under `--memory 512MiB`, where they held 3.2 GB before
+  ([docs/CDC.md](docs/CDC.md#memory)).
 - **Deliveries.** A target's `deliver` (contract 1.13) sends a block's rows
   to an existing database table (Postgres, SQL Server, Oracle, DB2), a CSV,
   fixed-width or Parquet file on a local directory or an SFTP server, or a
@@ -96,10 +101,6 @@ difference from Spark is in
   but have not been run, and are not in CI. Databricks itself is not new to
   the engine: on AKS it built the platform demo's silver and gold through
   Unity Catalog's Iceberg REST endpoint ([below](#what-ci-runs)).
-- **The memory budget does not cover CDC sources under `serve`.** The
-  oversized-row check is not applied to a cdc source, and a batch never splits
-  a source transaction, so one very large transaction is held in memory whole
-  until it is merged ([`docs/CDC.md`](docs/CDC.md)).
 - **Partitioned reads are Postgres-only.** Every other dialect streams over
   one connection.
 - **Writes need a catalog you own.** A catalog is read-only unless declared

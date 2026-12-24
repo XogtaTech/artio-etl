@@ -1,10 +1,12 @@
 package databricks
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
 	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 )
 
 // _change_type values of Delta's change data feed.
@@ -43,6 +45,11 @@ type assembler struct {
 	have   bool
 	commit time.Time
 	rows   []changeRow
+	// held is what rows retain. The images of an update are paired by key over
+	// the whole commit, so a commit is held whole and one that does not fit is
+	// refused.
+	held int64
+	mem  cdc.Memory
 }
 
 func newAssembler(table string, schema *cdc.Schema) *assembler {
@@ -68,6 +75,12 @@ func (a *assembler) add(r changeRow) (*cdc.Tx, error) {
 		return nil, cdc.Errorf(cdc.ErrProtocol, "%s: a change row with _change_type %q, which is not insert, update_preimage, update_postimage or delete", a.table, r.Type)
 	}
 	a.rows = append(a.rows, r)
+	if a.mem.Batch > 0 {
+		a.held += memory.SizeOfRow(r.Values)
+		if err := a.mem.Hold(fmt.Sprintf("version %d of %s", r.Version, a.table), a.held, "A Delta commit is read whole: raise --memory, or write smaller commits"); err != nil {
+			return nil, err
+		}
+	}
 	return done, nil
 }
 
@@ -184,7 +197,7 @@ func (a *assembler) finish() (*cdc.Tx, error) {
 		tx.Changes[i].Source.CommitTime = a.commit
 		tx.Changes[i].Source.Position = end
 	}
-	a.have, a.rows, a.commit = false, nil, time.Time{}
+	a.have, a.rows, a.held, a.commit = false, nil, 0, time.Time{}
 	return tx, nil
 }
 

@@ -336,14 +336,7 @@ func main() {
 			}
 		}
 
-		policy := memory.Refuse
-		if *overBudget {
-			policy = memory.Permit
-		}
-		budget, err := memory.ResolveWithPolicy(*memSize, *spillDir, policy)
-		if err != nil {
-			fatalErr(err)
-		}
+		budget := budgetFor(*memSize, *spillDir, *overBudget)
 		// GC percentage and soft memory limit; see internal/memory/gcpolicy.go.
 		memory.ApplyGCPolicy(budget.Allocated)
 		// A heap profile nearest the run's peak, for a run whose RSS is the question.
@@ -412,6 +405,7 @@ func main() {
 
 	case "serve", "stream", "replay", "cdc status":
 		runCDC(cmd, doc, cdcFlags{
+			budget:   budgetFor(*memSize, *spillDir, *overBudget),
 			connFile: *connFile, catFile: *catFile, from: *from, batchRows: *batchRows,
 			batchEvery: *batchEvery, queue: *queueDepth, listen: *progressAddr, origin: *progressOrigin, untilCaughtUp: *untilCaughtUp,
 			params: guards.Params(params),
@@ -633,4 +627,17 @@ func usage() {
                      [--target-file-size 128MiB] [--retention 7d] [--keep 3] [--dry-run]
                      (compact small files and drop dead delete files; expire old snapshots)
   artio-etl metrics --manifest <run manifest> --metrics-push <pushgateway url>`)
+}
+
+// budgetFor is the memory budget the flags state.
+func budgetFor(size, spillDir string, overBudget bool) memory.Budget {
+	policy := memory.Refuse
+	if overBudget {
+		policy = memory.Permit
+	}
+	budget, err := memory.ResolveWithPolicy(size, spillDir, policy)
+	if err != nil {
+		fatalErr(err)
+	}
+	return budget
 }

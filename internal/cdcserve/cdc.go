@@ -17,7 +17,9 @@ package cdcserve
 // Memory is bounded by construction: the queue holds QueueDepth batches, the
 // connector blocks when it is full, and a blocked connector stops reading the
 // socket, so the pressure reaches the database's walsender instead of
-// accumulating here.
+// accumulating here. With a budget (--memory) a batch is bounded in bytes too,
+// and a transaction larger than a batch is spilled to disk and applied from
+// there, a part of its keys at a time, in one commit (cdc.Share, cdc.Spool).
 
 import (
 	"context"
@@ -139,6 +141,8 @@ func Serve(ctx context.Context, doc *contract.Document, o CDCOptions) error {
 		o.SnapshotCommitRows = 100_000
 	}
 	o.Batch = o.Batch.Defaults()
+	mem := cdc.Share(o.Budget, len(doc.Pipeline.Blocks), o.QueueDepth)
+	o.Batch.MaxBytes = mem.Batch
 	transforms.SetRunStart(time.Now().UTC())
 
 	m := &CDCMetrics{pipeline: doc.Pipeline.Name, started: time.Now(), blocks: map[string]*blockMetrics{}}
@@ -178,7 +182,7 @@ func Serve(ctx context.Context, doc *contract.Document, o CDCOptions) error {
 			}
 		}
 		bm := m.add(b.Name, t.Table, b.Source.Driver)
-		cb := &cdcBlock{b: b, t: t, o: o, m: bm, log: o.Log.With("block", b.Name), ready: ready, cancelAll: cancel}
+		cb := &cdcBlock{b: b, t: t, o: o, mem: mem, m: bm, log: o.Log.With("block", b.Name), ready: ready, cancelAll: cancel}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -222,6 +226,7 @@ type cdcBlock struct {
 	b         contract.Block
 	t         contract.Target
 	o         CDCOptions
+	mem       cdc.Memory // the block's part of o.Budget
 	m         *blockMetrics
 	log       *slog.Logger
 	ready     chan<- struct{}
@@ -300,6 +305,7 @@ func (cb *cdcBlock) run(ctx context.Context) error {
 		return fmt.Errorf("CONNECTION_UNAVAILABLE: no connection named %q", cb.b.Source.Connection)
 	}
 	cfg := CDCConfig(cb.b.Name, cb.b.Source, connection)
+	cfg.Memory = cb.mem
 	cfg.Keys, cfg.Batch, cfg.Log, cfg.Declared, cfg.OnReconnect = keys, cb.o.Batch, cb.log, declared, cb.m.reconnected
 	var replayOffset cdc.Offset
 	if cb.o.From != "" {
@@ -514,7 +520,7 @@ func (cb *cdcBlock) snapshot(ctx context.Context) (cdc.Offset, error) {
 		return nil, err
 	}
 	var pending []*frame.Frame
-	pendingRows := 0
+	pendingRows, pendingBytes := 0, int64(0)
 	total := int64(0)
 	flush := func() error {
 		if pendingRows == 0 {
@@ -527,7 +533,7 @@ func (cb *cdcBlock) snapshot(ctx context.Context) (cdc.Offset, error) {
 				}
 			}
 		})
-		pending, pendingRows = nil, 0
+		pending, pendingRows, pendingBytes = nil, 0, 0
 		if err != nil {
 			return err
 		}
@@ -549,7 +555,10 @@ func (cb *cdcBlock) snapshot(ctx context.Context) (cdc.Offset, error) {
 		}
 		pending = append(pending, out)
 		pendingRows += out.NumRows()
-		if pendingRows >= cb.o.SnapshotCommitRows {
+		if cb.mem.Batch > 0 {
+			pendingBytes += out.Bytes()
+		}
+		if pendingRows >= cb.o.SnapshotCommitRows || (cb.mem.Batch > 0 && pendingBytes >= cb.mem.Batch) {
 			if err := flush(); err != nil {
 				return nil, err
 			}
@@ -664,30 +673,82 @@ func (cb *cdcBlock) apply(ctx context.Context, b cdc.ChangeBatch) error {
 		cb.m.setOffset(b.End)
 		return nil
 	}
-	col, err := cdc.Collapse(b.Changes)
-	if err != nil {
-		return err
-	}
 	if b.Schema.Version != cb.version {
 		if err := cb.rebuild(b.Schema); err != nil {
 			return err
 		}
+	}
+	if b.Spool != nil {
+		return cb.applySpooled(ctx, b, t0)
+	}
+	col, err := cdc.Collapse(b.Changes)
+	if err != nil {
+		return err
 	}
 	src := changesFrame(b.Schema, col.Finals)
 	out, err := cb.proj.ApplyWith(src, execute.ProjectWorkers())
 	if err != nil {
 		return fmt.Errorf("PROJECTION_FAILED: %w", err)
 	}
-	res, err := cb.sink.Apply(ctx, out, col.Truncated, b.End)
-	if err != nil {
+	if _, err := cb.sink.Apply(ctx, out, col.Truncated, b.End); err != nil {
 		return err
 	}
 	cb.committed = b.End
 	if err := cb.conn.Ack(ctx, b.End); err != nil {
 		return err
 	}
-	cb.m.applied(b, col, res, time.Since(t0))
+	cb.m.applied(b, len(col.Finals), col.In)
 	cb.m.filesFrom(cb.sink)
+	return nil
+}
+
+// applySpooled is apply for one transaction that is on disk. Its changes are
+// split by key, and each part is collapsed, projected and written on its own;
+// nothing of them is in the table until the one commit that carries the offset.
+func (cb *cdcBlock) applySpooled(ctx context.Context, b cdc.ChangeBatch, t0 time.Time) error {
+	defer b.Spool.Close()
+	parts, truncated, err := b.Spool.Split()
+	if err != nil {
+		return err
+	}
+	defer parts.Close()
+	cb.log.Info("a transaction larger than its memory share is applied from disk", "changes", b.Rows(), "parts", parts.Parts())
+	rows := 0
+	res, err := cb.sink.ApplyStream(ctx, cb.proj.Fields, func(yield func(*frame.Frame, error) bool) {
+		rows = 0
+		for p := range parts.Parts() {
+			col, err := parts.Collapse(p)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if len(col.Finals) == 0 {
+				continue
+			}
+			rows += len(col.Finals)
+			out, err := cb.proj.ApplyWith(changesFrame(b.Schema, col.Finals), execute.ProjectWorkers())
+			if err != nil {
+				yield(nil, fmt.Errorf("PROJECTION_FAILED: %w", err))
+				return
+			}
+			if !yield(out, nil) {
+				return
+			}
+		}
+	}, truncated, b.End, cb.mem.Budget)
+	if err != nil {
+		return err
+	}
+	if res.OverBudget {
+		cb.log.Warn("the history merge held more than the memory budget: the rows it closed are not spilled", "held", res.Held)
+	}
+	cb.committed = b.End
+	if err := cb.conn.Ack(ctx, b.End); err != nil {
+		return err
+	}
+	cb.m.applied(b, rows, b.Rows())
+	cb.m.filesFrom(cb.sink)
+	cb.log.Info("applied", "changes", b.Rows(), "rows", rows, "took", time.Since(t0).Round(time.Millisecond).String())
 	return nil
 }
 

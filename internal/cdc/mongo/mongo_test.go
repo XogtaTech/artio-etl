@@ -352,7 +352,7 @@ func TestATransactionsEventsAreOneTxClosedByTheNextEventOrSilence(t *testing.T) 
 	if len(two) != 1 || len(two[0].Changes) != 1 {
 		t.Fatalf("transactions 8 and 9 were merged: %d", len(two))
 	}
-	if last := d.flush(); len(last) != 1 || last[0].ID != 9 || d.pending() {
+	if last, err := d.flush(); err != nil || len(last) != 1 || last[0].ID != 9 || d.pending() {
 		t.Errorf("flush: %+v", last)
 	}
 }

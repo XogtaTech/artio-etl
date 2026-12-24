@@ -12,6 +12,7 @@ import (
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
 	"github.com/xogtatech/artio-etl/internal/frame"
+	"github.com/xogtatech/artio-etl/internal/memory"
 	"github.com/xogtatech/artio-etl/internal/sources"
 )
 
@@ -411,6 +412,7 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 	stream := func(yield func(*frame.Frame, error) bool) {
 		defer rows.Close()
 		batch := frame.NewSized(fields, snapshotBatchRows)
+		meter := c.cfg.NewRowMeter()
 		raw := make([]any, len(fields))
 		ptrs := make([]any, len(fields))
 		for i := range raw {
@@ -430,11 +432,16 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 				}
 				row[i] = v
 			}
+			full, err := meter.Add(row)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
 			if err := batch.Append(row); err != nil {
 				yield(nil, err)
 				return
 			}
-			if batch.NumRows() >= snapshotBatchRows {
+			if full || batch.NumRows() >= snapshotBatchRows {
 				if !yield(batch, nil) {
 					return
 				}
@@ -634,6 +641,7 @@ func (c *conn) readChanges(ctx context.Context, ref string, sh *shape, from, to 
 		ptrs[i] = &raw[i]
 	}
 	var got []changeRow
+	var held int64
 	for rows.Next() {
 		if err := rows.Scan(ptrs...); err != nil {
 			return nil, classify(err, "reading the changes of "+c.cfg.Table)
@@ -650,6 +658,14 @@ func (c *conn) readChanges(ctx context.Context, ref string, sh *shape, from, to 
 		r.IsUpdate = asBool(raw[n+1])
 		r.RowID = asText(raw[n+2])
 		got = append(got, r)
+		// The two rows of an update are paired over the whole poll, and a poll
+		// has no boundary inside it to stop at.
+		if c.cfg.Memory.Batch > 0 {
+			held += memory.SizeOfRow(r.Values)
+			if err := c.cfg.Memory.Hold("one poll of "+c.cfg.Table, held, "Raise --memory, or poll more often (pollInterval)"); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, classify(err, "reading the changes of "+c.cfg.Table)

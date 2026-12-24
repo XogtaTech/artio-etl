@@ -596,7 +596,11 @@ func (c *conn) session(parent context.Context, start Vec, resolved bool, yield f
 	c.pending = false
 	c.mu.Unlock()
 
-	items := make(chan item, itemBuffer)
+	ahead := itemBuffer
+	if c.cfg.Memory.Batch > 0 {
+		ahead = 64 // a budget counts what is in a batch, not what waits for one
+	}
+	items := make(chan item, ahead)
 	errc := make(chan error, 1)
 	var wg sync.WaitGroup
 	defer func() {
@@ -643,6 +647,7 @@ func (c *conn) session(parent context.Context, start Vec, resolved bool, yield f
 
 	var (
 		cur       []cdc.Change
+		bytes     int64
 		curSchema *cdc.Schema
 		first     time.Time
 		last      time.Time
@@ -654,7 +659,7 @@ func (c *conn) session(parent context.Context, start Vec, resolved bool, yield f
 		}
 		end := NewVec(pos)
 		b := cdc.ChangeBatch{Changes: cur, Schema: curSchema, End: end, Txs: len(cur), FirstCommit: first, LastCommit: last}
-		cur, deadline = nil, nil
+		cur, bytes, deadline = nil, 0, nil
 		c.mu.Lock()
 		c.yielded = end
 		c.pending = false
@@ -723,7 +728,10 @@ func (c *conn) session(parent context.Context, start Vec, resolved bool, yield f
 				last = t
 			}
 			cur = append(cur, ch)
-			if len(cur) >= c.cfg.Batch.MaxRows {
+			if c.cfg.Batch.MaxBytes > 0 {
+				bytes += cdc.ChangeBytes(&ch)
+			}
+			if len(cur) >= c.cfg.Batch.MaxRows || (c.cfg.Batch.MaxBytes > 0 && bytes >= c.cfg.Batch.MaxBytes) {
 				if !cut() {
 					return progressed, nil
 				}

@@ -550,6 +550,7 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 			_ = tx.Rollback()
 		}()
 		batch := frame.NewSized(fields, snapshotBatchRows)
+		meter := c.cfg.NewRowMeter()
 		vals := make([]any, len(fields))
 		ptrs := make([]any, len(fields))
 		for i := range vals {
@@ -569,11 +570,16 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 				}
 				row[i] = v
 			}
+			full, err := meter.Add(row)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
 			if err := batch.Append(row); err != nil {
 				yield(nil, err)
 				return
 			}
-			if batch.NumRows() >= snapshotBatchRows {
+			if full || batch.NumRows() >= snapshotBatchRows {
 				if !yield(batch, nil) {
 					return
 				}
@@ -873,6 +879,7 @@ func (c *conn) readNew(ctx context.Context, m *meta, pos Offset, inclusive bool,
 	}
 
 	asm := newAssembler(c.cfg.Table, m.schema, m.tx >= 0)
+	asm.buf = cdc.NewTxBuffer(c.cfg.Memory)
 	count := 0
 	var last Offset
 	yielded := c.yielded.get()

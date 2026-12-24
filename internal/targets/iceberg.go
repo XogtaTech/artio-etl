@@ -171,6 +171,15 @@ func commitProps(ctx context.Context, tbl *icetable.Table, spec MergeSpec) error
 	return nil
 }
 
+// onlyProps is what a streamed merge that wrote nothing still commits: the
+// properties, when the caller gave any (a change stream's offset).
+func onlyProps(ctx context.Context, tbl *icetable.Table, spec MergeSpec) error {
+	if len(spec.TableProps) == 0 {
+		return nil
+	}
+	return commitProps(ctx, tbl, spec)
+}
+
 // withoutDeletes is the rows of f that are not deletions, minus the operation
 // column when the merge says to drop it.
 func withoutDeletes(f *frame.Frame, spec MergeSpec) (*frame.Frame, error) {
