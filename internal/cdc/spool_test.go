@@ -2,7 +2,7 @@ package cdc
 
 import (
 	"fmt"
-	"math/rand/v2"
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- test code
 	"os"
 	"path/filepath"
 	"reflect"
