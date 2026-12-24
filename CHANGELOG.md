@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.7.5 (unreleased)
+## v1.7.5
 
 ### Added
 
