@@ -27,7 +27,7 @@ the [Artio data platform](https://github.com/xogtatech/artio).
 
 ## Status
 
-**v1.7.4** (2026-12-22). Licensed under BSL 1.1 ([Licence](#licence)).
+**v1.7.5** (2026-12-24). Licensed under BSL 1.1 ([Licence](#licence)).
 
 - **Engine.** Eight join types with SQL null semantics; scalar, window and
   aggregate functions ([counts](#function-counts-and-what-each-one-measures)); nested types (list, struct, map); exact
@@ -208,7 +208,7 @@ is checked to be encrypted on disk, and a wrong keytab is refused.
 ## Install
 
 ```bash
-go install github.com/xogtatech/artio-etl/cmd/artio-etl@v1.7.4
+go install github.com/xogtatech/artio-etl/cmd/artio-etl@v1.7.5
 ```
 
 This needs Go 1.26.3 or later (the `go` line in go.mod, set by the
