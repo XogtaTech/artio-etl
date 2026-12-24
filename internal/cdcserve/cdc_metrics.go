@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/xogtatech/artio-etl/internal/cdc"
-	"github.com/xogtatech/artio-etl/internal/targets"
 )
 
 // --- metrics ----------------------------------------------------------------
@@ -109,18 +108,18 @@ func (b *blockMetrics) setOffset(o cdc.Offset) {
 	b.mu.Unlock()
 }
 
-func (b *blockMetrics) applied(batch cdc.ChangeBatch, col *cdc.Collapsed, res *targets.MergeResult, took time.Duration) {
+func (b *blockMetrics) applied(batch cdc.ChangeBatch, rows, changes int) {
 	now := time.Now()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.offset = cdc.Format(batch.End)
 	b.batches++
-	b.rows += int64(len(col.Finals))
-	b.changes += int64(col.In)
+	b.rows += int64(rows)
+	b.changes += int64(changes)
 	b.txs += int64(batch.Txs)
 	b.lastApply = now
 	b.lastEvent = batch.LastCommit
-	b.recent = append(b.recent, sample{now, col.In, 1})
+	b.recent = append(b.recent, sample{now, changes, 1})
 	cut := now.Add(-10 * time.Second)
 	for len(b.recent) > 1 && b.recent[0].at.Before(cut) {
 		b.recent = b.recent[1:]

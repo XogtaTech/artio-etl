@@ -407,6 +407,7 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 			}
 		}()
 		batch := frame.NewSized(schema.Fields, snapshotBatchRows)
+		meter := c.cfg.NewRowMeter()
 		var row []frame.Value
 		for cur.Next(rctx) {
 			var err error
@@ -414,11 +415,16 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 				yield(nil, err)
 				return
 			}
+			full, err := meter.Add(row)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
 			if err := batch.Append(row); err != nil {
 				yield(nil, err)
 				return
 			}
-			if batch.NumRows() >= snapshotBatchRows {
+			if full || batch.NumRows() >= snapshotBatchRows {
 				if !yield(batch, nil) {
 					return
 				}
@@ -649,6 +655,7 @@ func (c *conn) session(ctx context.Context, cur *Pos, startTime *bson.Timestamp,
 	defer cs.Close(context.Background())
 
 	dec := newDecoder(c.cfg.Table, c.proj, c.schema, c.before != "", c.needBefore)
+	dec.mem = c.cfg.Memory
 	batcher := cdc.NewBatcher(c.cfg.Batch)
 	deliver := func(b cdc.ChangeBatch) bool {
 		progressed = true
@@ -702,7 +709,11 @@ func (c *conn) session(ctx context.Context, cur *Pos, startTime *bson.Timestamp,
 				}
 				return finish(classify("change stream", cerr))
 			}
-			for _, tx := range dec.flush() {
+			held, herr := dec.flush()
+			if herr != nil {
+				return finish(herr)
+			}
+			for _, tx := range held {
 				add(tx)
 			}
 			if stopped {

@@ -60,6 +60,22 @@ A run that spilled says so, in its result:
 A run that silently got slower is a support question. A run that reports it
 spilled is a budget that needs raising.
 
+### Spill files
+
+Spilled rows are written as they are, not encrypted by the engine, so **put
+`--spill-dir` on an encrypted disk** (it defaults to the OS temp directory). Each spill
+is a directory of its own, `artio-etl-spill-*`, that only the user running the engine
+can open, and it is removed when the run is done with it.
+
+A run that is killed cannot do that. `run`, `serve` and `replay` therefore begin by
+removing the spill directories under `--spill-dir` whose process is gone, and log each
+one. A directory is taken only if the engine named it, the same user owns it, and the
+lock its process holds for as long as it lives is free, so runs that share a
+`--spill-dir`, in containers of one host too, leave one another's alone. Not swept:
+directories of versions before v1.7.5, which have no lock file; a `--spill-dir` that is
+not on a local disk of the host, where another host's lock may not be seen; and Windows.
+Remove those by hand.
+
 ---
 
 ## 2. Where the memory actually goes
@@ -372,6 +388,10 @@ side, every row hashes to one partition and re-partitioning cannot separate
 rows that are genuinely equal. A block-nested-loop pass over an oversized
 partition would keep the budget here and is not implemented; the run reports
 `overBudget` with what the partition cost.
+
+**A change stream has its own division of the budget.** `serve --memory` splits it
+between blocks and batches and spills a source transaction that does not fit
+([CDC.md](CDC.md#memory)).
 
 **The superseded rows of a history merge are not spilled.** The streamed merge
 bounds both its inputs and its output; the rows it supersedes accumulate across

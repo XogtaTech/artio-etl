@@ -280,16 +280,7 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 		FormatVersion: capability.FormatVersion,
 	}
 	if spec.Retention != RetainHistory {
-		// A plain merge needs its keys whole for the filter it writes with;
-		// it takes the frame path.
-		f, err := frame.Collect(incoming)
-		if err != nil {
-			return nil, err
-		}
-		if f == nil {
-			f = frame.New(fields)
-		}
-		return MergeIceberg(ctx, tbl, f, spec)
+		return mergeReplaceStream(ctx, tbl, incoming, fields, spec, budget, encoding, res)
 	}
 
 	// How many workers this merge might use decides how finely both sides are
@@ -389,7 +380,7 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 	if fl != nil {
 		endIn("rows", received)
 		if received == 0 {
-			return res, nil
+			return res, onlyProps(ctx, tbl, spec)
 		}
 		held := fl
 		fl = nil
@@ -406,7 +397,7 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 	}
 	endIn("rows", received)
 	if received == 0 {
-		return res, nil
+		return res, onlyProps(ctx, tbl, spec)
 	}
 
 	// The open rows, partitioned the same way. Every open row is read: a
@@ -627,7 +618,7 @@ func MergeIcebergStream(ctx context.Context, tbl *icetable.Table, incoming frame
 	res.AbsentDeletes = counts.AbsentDeletes
 	res.RowsUnchanged = counts.Unchanged
 	if written.Load() == 0 {
-		return res, nil
+		return res, onlyProps(ctx, tbl, spec)
 	}
 
 	if pool != nil {

@@ -144,7 +144,13 @@ already happened; it has not kept a promise about the next one.
 ### an oversized row
 
 - **Supported:** a row that fits the memory budget
-- **Outside:** refused where it is read (MEMORY_BUDGET_EXCEEDED, naming the block and the row), before it is carried, partitioned or held by any operator. Nothing divides one row, so no execution strategy makes it fit. Under the permit policy the row is read; a cdc source under `serve` is not checked
+- **Outside:** refused where it is read (MEMORY_BUDGET_EXCEEDED, naming the block and the row), before it is carried, partitioned or held by any operator. Nothing divides one row, so no execution strategy makes it fit. A cdc source under `serve` refuses it the same way, against its block's share of the budget. Under the permit policy the row is read
+- **Held by:** refused
+
+### a large source transaction (cdc)
+
+- **Supported:** with --memory, a transaction of any size whose merge keys fit half of the block's share: past what one batch may hold it is spilled to disk, applied a part of its keys at a time, and committed once with its offset; without --memory it is held whole
+- **Outside:** refused before anything is committed (MEMORY_BUDGET_EXCEEDED): the keys of one commit that do not fit, a row larger than the share, and, for the two drivers that pair a commit's images in memory, a Delta commit (databricks) or a poll (snowflake) over half of the share. A MySQL transaction the server compressed (binlog_transaction_compression) is unpacked by the client before it is counted
 - **Held by:** refused
 
 ### a slow consumer

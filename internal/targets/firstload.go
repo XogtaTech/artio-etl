@@ -276,7 +276,7 @@ func (fl *firstLoad) commit(ctx context.Context, encoding Encoding, fields []fra
 	res.MissingDeletes = counts.MissingDeletes
 	res.Held = fl.bytes
 	if res.RowsWritten == 0 {
-		return nil
+		return onlyProps(ctx, fl.tbl, fl.spec)
 	}
 	return commitMergeFast(ctx, fl.tbl, fl.plan, pool, encoding, frame.New(fields), fl.spec, res)
 }

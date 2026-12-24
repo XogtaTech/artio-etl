@@ -614,6 +614,7 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 			_ = dc.Close()
 		}()
 		batch := frame.NewSized(fields, snapshotBatchRows)
+		meter := c.cfg.NewRowMeter()
 		raw := make([]any, len(fields))
 		ptrs := make([]any, len(fields))
 		for i := range raw {
@@ -633,11 +634,16 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 				}
 				row[i] = v
 			}
+			full, err := meter.Add(row)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
 			if err := batch.Append(row); err != nil {
 				yield(nil, err)
 				return
 			}
-			if batch.NumRows() >= snapshotBatchRows {
+			if full || batch.NumRows() >= snapshotBatchRows {
 				if !yield(batch, nil) {
 					return
 				}
@@ -718,12 +724,12 @@ func (c *conn) Stream(ctx context.Context, from cdc.Offset) iter.Seq2[cdc.Change
 
 // group is the statements of the transactions that committed at one SCN.
 type group struct {
-	commit  uint64
-	time    time.Time
-	xid     string
-	ddl     []string
-	changes []cdc.Change
-	schema  *cdc.Schema
+	commit uint64
+	time   time.Time
+	xid    string
+	ddl    []string
+	buf    cdc.TxBuffer
+	schema *cdc.Schema
 }
 
 var errConsumerStopped = errors.New("the consumer stopped")
@@ -1096,6 +1102,7 @@ func (c *conn) mineRange(ctx context.Context, mc *sql.Conn, from, next, end uint
 	count := 0
 	feed := &rowFeed{
 		offset: offset,
+		mem:    c.cfg.Memory,
 		decode: func(text string) (cdc.Change, bool, error) {
 			st, err := parseRedo(text)
 			if err != nil {
@@ -1105,6 +1112,7 @@ func (c *conn) mineRange(ctx context.Context, mc *sql.Conn, from, next, end uint
 			// names another table is the same one after a rename.
 			sh := c.shapeNow()
 			ch, err := sh.decode(st)
+			ch.Source.Table = c.cfg.Table
 			return ch, true, err
 		},
 		schema: func() *cdc.Schema { return c.shapeNow().schema },
@@ -1177,6 +1185,7 @@ type rowFeed struct {
 	decode func(text string) (cdc.Change, bool, error)
 	schema func() *cdc.Schema
 	emit   func(g *group, last bool) error
+	mem    cdc.Memory // what a group may hold in memory
 
 	buf  strings.Builder
 	cur  *group
@@ -1206,7 +1215,7 @@ func (f *rowFeed) add(r minerRow) error {
 		}
 	}
 	if f.cur == nil {
-		f.cur = &group{commit: r.Commit, xid: fmt.Sprintf("%x", r.XID)}
+		f.cur = &group{commit: r.Commit, xid: fmt.Sprintf("%x", r.XID), buf: cdc.NewTxBuffer(f.mem)}
 		if !r.Time.IsZero() {
 			t := r.Time
 			f.cur.time = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC).Add(-f.offset)
@@ -1223,7 +1232,9 @@ func (f *rowFeed) add(r minerRow) error {
 	if !relevant {
 		return nil
 	}
-	f.cur.changes = append(f.cur.changes, ch)
+	if err := f.cur.buf.Add(ch); err != nil {
+		return err
+	}
 	f.cur.schema = f.schema()
 	return nil
 }
@@ -1290,22 +1301,22 @@ func (c *conn) emit(ctx context.Context, g *group, floor uint64, batcher *cdc.Ba
 		}
 		return 0, nil
 	}
-	if len(g.changes) == 0 {
+	n := g.buf.Len()
+	if n == 0 {
 		return 0, nil
 	}
-	c.log.Debug("transaction", "commit", g.commit, "changes", len(g.changes), "floor", floor)
-	id := txID(g)
-	for i := range g.changes {
-		g.changes[i].Source = cdc.Source{Table: c.cfg.Table, TxID: id, CommitTime: g.time, Position: end}
+	c.log.Debug("transaction", "commit", g.commit, "changes", n, "floor", floor)
+	tx, err := g.buf.Tx(txID(g), g.time, end)
+	if err != nil {
+		return 0, err
 	}
-	tx := cdc.Tx{ID: id, CommitTime: g.time, End: end, Changes: g.changes}
 	c.fed = g.commit
 	for _, b := range batcher.Add(tx, g.schema, time.Now()) {
 		if !deliver(b) {
 			return 0, errConsumerStopped
 		}
 	}
-	return len(g.changes), nil
+	return n, nil
 }
 
 func txID(g *group) uint32 {

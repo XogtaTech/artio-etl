@@ -16,9 +16,11 @@ import (
 	"github.com/xogtatech/artio-etl/internal/cdcserve"
 	"github.com/xogtatech/artio-etl/internal/contract"
 	"github.com/xogtatech/artio-etl/internal/guards"
+	"github.com/xogtatech/artio-etl/internal/memory"
 	"github.com/xogtatech/artio-etl/internal/plan"
 	"github.com/xogtatech/artio-etl/internal/runner"
 	"github.com/xogtatech/artio-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/spill"
 )
 
 type cdcFlags struct {
@@ -28,6 +30,7 @@ type cdcFlags struct {
 	listen, origin          string
 	untilCaughtUp           bool
 	params                  guards.Params
+	budget                  memory.Budget
 }
 
 // runCDC is serve, stream, replay and cdc status: the commands for a document
@@ -64,7 +67,7 @@ func runCDC(cmd string, doc *contract.Document, f cdcFlags) {
 	if err := cats.Resolve(ctx, secrets.FromEnv()); err != nil {
 		fatalErr(err)
 	}
-	opts := runner.Options{Catalogs: cats, Params: f.params, Ctx: ctx}
+	opts := runner.Options{Catalogs: cats, Params: f.params, Ctx: ctx, Budget: f.budget}
 
 	if cmd == "cdc status" {
 		st, err := cdcserve.CDCStatus(ctx, doc, opts)
@@ -94,6 +97,16 @@ func runCDC(cmd string, doc *contract.Document, f cdcFlags) {
 		fatal("USAGE", "--from belongs to replay")
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if !f.budget.Unbounded() {
+		memory.ApplyGCPolicy(f.budget.Allocated)
+	}
+	removed, serr := spill.Sweep(f.budget.Dir)
+	for _, d := range removed {
+		log.Info("removed the spill files of a run that was killed", "dir", d)
+	}
+	if serr != nil {
+		log.Warn("spill files of an earlier run could not be removed", "error", serr.Error())
+	}
 	err = cdcserve.Serve(ctx, doc, cdcserve.CDCOptions{
 		Options:          opts,
 		Batch:            cdc.BatchOptions{MaxRows: f.batchRows, MaxWait: f.batchEvery},

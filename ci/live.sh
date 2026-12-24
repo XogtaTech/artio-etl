@@ -101,6 +101,7 @@ postgres)
 	run ./internal/cdcserve 30m internal/cdcserve/cdc_live_test.go internal/cdcserve/cdc_changetable_live_test.go \
 		internal/cdcserve/cdc_time_bounds_pg_live_test.go
 	run ./internal/sources 10m internal/sources/session_zone_pg_live_test.go
+	run ./internal/cdcserve 15m internal/cdcserve/cdc_memory_pg_live_test.go
 	# Compaction racing the stream is a race in the other sense: a timed
 	# contest between rewrites and commits. Under -race each commit takes
 	# several times as long, the stream never catches up inside the test's
@@ -123,6 +124,7 @@ mysql)
 	export ARTIO_CDC_MYSQL_URL="mysql://root:$pw@127.0.0.1:3307/cdc"
 	run ./internal/cdcserve 30m internal/cdcserve/cdc_mysql_live_test.go internal/cdcserve/cdc_time_bounds_mysql_live_test.go
 	run ./internal/sources 10m internal/sources/session_zone_mysql_live_test.go
+	run ./internal/cdcserve 15m internal/cdcserve/cdc_memory_mysql_live_test.go
 	;;
 mongodb)
 	# Change streams need a replica set; one member is enough.

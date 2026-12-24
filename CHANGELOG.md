@@ -2,6 +2,24 @@
 
 ## v1.7.5 (unreleased)
 
+### Added
+
+- `serve` and `replay` honour `--memory`, `--spill-dir` and `--permit-over-budget`,
+  which they accepted and ignored. A source transaction larger than its share of the
+  budget is spilled to disk as it is read and applied a part of its keys at a time, in
+  one Iceberg commit with its offset, so what a reader sees and what a restart resumes
+  from are as before. Batches and snapshot commits are bounded in bytes as well as rows.
+  One transaction of 1.43 million changes held 0.39 GB under `--memory 512MiB`, on Postgres
+  and on MySQL, where it held 3.2 GB. A row larger than the budget, merge keys that do not
+  fit, and for `databricks` and `snowflake` a commit or poll that must be paired in memory
+  and does not fit, are refused with `MEMORY_BUDGET_EXCEEDED` before anything is committed.
+  Without `--memory` nothing changes ([docs/CDC.md](docs/CDC.md#memory)).
+
+- `run`, `serve` and `replay` remove, when they start, the spill files that a killed
+  run left under `--spill-dir`, and log it. Only a directory the engine named, owned by the
+  same user, whose process no longer holds its lock is removed
+  ([docs/MEMORY.md](docs/MEMORY.md#spill-files)).
+
 ### Fixed
 
 Time bounds and time zones. Each of these left rows out, without an error, on a

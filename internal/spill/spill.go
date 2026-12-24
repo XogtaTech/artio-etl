@@ -81,6 +81,7 @@ type Run struct {
 	pend    []*pending
 	counts  []int64
 	sealed  bool
+	lock    *os.File // held until Close; see Sweep
 }
 
 // NewRun creates parts partition files under a fresh directory inside dir,
@@ -93,12 +94,17 @@ func NewRun(dir, name string, parts int, fields []frame.Field, batch int) (*Run,
 	if batch <= 0 {
 		return nil, fmt.Errorf("SPILL_INVALID: need at least one row per batch")
 	}
-	root, err := os.MkdirTemp(dir, "artio-etl-spill-"+name+"-")
+	root, err := os.MkdirTemp(dir, dirPrefix+name+"-")
 	if err != nil {
 		return nil, fmt.Errorf("SPILL_FAILED: %w", err)
 	}
+	lock, err := holdLock(root)
+	if err != nil {
+		_ = os.RemoveAll(root)
+		return nil, fmt.Errorf("SPILL_FAILED: %w", err)
+	}
 	r := &Run{
-		dir: root, parts: parts, fields: fields, batch: batch,
+		dir: root, lock: lock, parts: parts, fields: fields, batch: batch,
 		files:   make([]*os.File, parts),
 		writers: make([]*bufio.Writer, parts),
 		encs:    make([]*gob.Encoder, parts),
@@ -220,6 +226,26 @@ func (r *Run) AppendBatch(part int, f *frame.Frame, index []int64) error {
 	return nil
 }
 
+// AppendRow adds one row given as values.
+func (r *Run) AppendRow(part int, row []frame.Value, index int64) error {
+	if err := r.check(part); err != nil {
+		return err
+	}
+	if err := r.pend[part].f.Append(row); err != nil {
+		return fmt.Errorf("SPILL_FAILED: %w", err)
+	}
+	return r.Commit(part, index)
+}
+
+// Flush writes what a partition has gathered, for a caller that counts bytes
+// where the run counts rows.
+func (r *Run) Flush(part int) error {
+	if err := r.check(part); err != nil {
+		return err
+	}
+	return r.flush(part)
+}
+
 // flush writes the accumulated batch and starts a fresh one.
 func (r *Run) flush(part int) error {
 	p := r.pend[part]
@@ -314,7 +340,12 @@ func (r *Run) Close() error {
 	}
 	dir := r.dir
 	r.dir = ""
-	return os.RemoveAll(dir)
+	err := os.RemoveAll(dir)
+	if r.lock != nil {
+		_ = r.lock.Close() // after the files: until then the directory is ours
+		r.lock = nil
+	}
+	return err
 }
 
 // Load reads a whole partition into one frame, with the input position of each

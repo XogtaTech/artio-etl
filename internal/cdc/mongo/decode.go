@@ -32,14 +32,16 @@ type decoder struct {
 	needBefore bool
 
 	pend *group
+	// mem is what a transaction may hold in memory.
+	mem cdc.Memory
 }
 
 type group struct {
-	id      string // lsid + txnNumber
-	changes []cdc.Change
-	end     Pos
-	commit  time.Time
-	txn     uint32
+	id     string // lsid + txnNumber
+	buf    cdc.TxBuffer
+	end    Pos
+	commit time.Time
+	txn    uint32
 }
 
 func newDecoder(table string, proj *projector, schema *cdc.Schema, images, needBefore bool) *decoder {
@@ -91,7 +93,11 @@ func (d *decoder) feed(ev bson.Raw) ([]cdc.Tx, error) {
 
 	var out []cdc.Tx
 	if d.pend != nil && d.pend.id != gid {
-		out = append(out, d.take())
+		tx, err := d.take()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, tx)
 	}
 	chg, keep, err := d.change(op, ev)
 	if err != nil {
@@ -109,40 +115,45 @@ func (d *decoder) feed(ev bson.Raw) ([]cdc.Tx, error) {
 		return out, nil
 	}
 	if d.pend == nil {
-		d.pend = &group{id: gid, commit: commit, txn: txn}
+		d.pend = &group{id: gid, commit: commit, txn: txn, buf: cdc.NewTxBuffer(d.mem)}
 	}
 	d.pend.end = pos
 	if keep {
-		d.pend.changes = append(d.pend.changes, chg)
+		if err := d.pend.buf.Add(chg); err != nil {
+			d.pend = nil
+			return out, err
+		}
 	}
 	return out, nil
 }
 
 func (d *decoder) closeThen(err error) ([]cdc.Tx, error) {
-	return d.flush(), err
+	out, ferr := d.flush()
+	if ferr != nil {
+		return nil, ferr
+	}
+	return out, err
 }
 
 // flush closes the pending group: the stream has gone quiet, so it is whole.
-func (d *decoder) flush() []cdc.Tx {
+func (d *decoder) flush() ([]cdc.Tx, error) {
 	if d.pend == nil {
-		return nil
+		return nil, nil
 	}
-	if tx := d.take(); len(tx.Changes) > 0 {
-		return []cdc.Tx{tx}
+	tx, err := d.take()
+	if err != nil || tx.Len() == 0 {
+		return nil, err
 	}
-	return nil
+	return []cdc.Tx{tx}, nil
 }
 
 // pending says a transaction is being held.
 func (d *decoder) pending() bool { return d.pend != nil }
 
-func (d *decoder) take() cdc.Tx {
+func (d *decoder) take() (cdc.Tx, error) {
 	g := d.pend
 	d.pend = nil
-	for i := range g.changes {
-		g.changes[i].Source.Position = g.end
-	}
-	return cdc.Tx{ID: g.txn, CommitTime: g.commit, End: g.end, Changes: g.changes}
+	return g.buf.Tx(g.txn, g.commit, g.end)
 }
 
 // change reads one event. keep is false for an event that carries nothing to

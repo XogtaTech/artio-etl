@@ -12,6 +12,9 @@ type BatchOptions struct {
 	// MaxWait cuts a batch this long after its first transaction arrived, so a
 	// quiet source still commits.
 	MaxWait time.Duration
+	// MaxBytes cuts a batch once its changes retain about this much; zero is
+	// no such bound. It comes from the memory budget (Share).
+	MaxBytes int64
 }
 
 // Defaults are 10k rows or one second.
@@ -32,11 +35,27 @@ type Tx struct {
 	// End is the position after the transaction's commit.
 	End     Offset
 	Changes []Change
+	// Spool holds the changes, and Changes none, when the transaction is too
+	// large for memory.
+	Spool *Spool
+	// bytes is what Changes retain, when the buffer that gathered them knows.
+	bytes int64
+}
+
+// Len is how many changes the transaction holds.
+func (t *Tx) Len() int {
+	if t.Spool != nil {
+		return t.Spool.Len()
+	}
+	return len(t.Changes)
 }
 
 // ChangeBatch is a run of whole transactions.
 type ChangeBatch struct {
 	Changes []Change
+	// Spool holds the changes, and Changes none, for a batch that is one
+	// transaction too large for memory.
+	Spool *Spool
 	// Schema is the table's shape for every change in the batch. A batch is
 	// cut before a transaction that carries a different one.
 	Schema *Schema
@@ -50,13 +69,19 @@ type ChangeBatch struct {
 }
 
 // Rows is the number of changes.
-func (b ChangeBatch) Rows() int { return len(b.Changes) }
+func (b ChangeBatch) Rows() int {
+	if b.Spool != nil {
+		return b.Spool.Len()
+	}
+	return len(b.Changes)
+}
 
 // Batcher accumulates transactions into batches. It is not safe for
 // concurrent use; a connector's receive loop owns one.
 type Batcher struct {
 	opt     BatchOptions
 	cur     ChangeBatch
+	bytes   int64
 	started time.Time
 }
 
@@ -71,6 +96,21 @@ func (b *Batcher) Add(tx Tx, schema *Schema, now time.Time) []ChangeBatch {
 	if b.cur.Txs > 0 && b.cur.Schema != nil && schema != nil && b.cur.Schema.Version != schema.Version {
 		out = append(out, b.take())
 	}
+	if tx.Spool != nil {
+		// On disk, it is a batch of its own.
+		if b.cur.Txs > 0 {
+			out = append(out, b.take())
+		}
+		return append(out, ChangeBatch{Spool: tx.Spool, Schema: schema, End: tx.End, Txs: 1, FirstCommit: tx.CommitTime, LastCommit: tx.CommitTime})
+	}
+	if b.opt.MaxBytes > 0 {
+		if tx.bytes == 0 {
+			for i := range tx.Changes {
+				tx.bytes += ChangeBytes(&tx.Changes[i])
+			}
+		}
+		b.bytes += tx.bytes
+	}
 	if b.cur.Txs == 0 {
 		b.started = now
 		b.cur.Schema = schema
@@ -80,7 +120,7 @@ func (b *Batcher) Add(tx Tx, schema *Schema, now time.Time) []ChangeBatch {
 	b.cur.End = tx.End
 	b.cur.Txs++
 	b.cur.LastCommit = tx.CommitTime
-	if len(b.cur.Changes) >= b.opt.MaxRows {
+	if len(b.cur.Changes) >= b.opt.MaxRows || (b.opt.MaxBytes > 0 && b.bytes >= b.opt.MaxBytes) {
 		out = append(out, b.take())
 	}
 	return out
@@ -112,6 +152,6 @@ func (b *Batcher) Flush() (ChangeBatch, bool) {
 
 func (b *Batcher) take() ChangeBatch {
 	out := b.cur
-	b.cur = ChangeBatch{}
+	b.cur, b.bytes = ChangeBatch{}, 0
 	return out
 }

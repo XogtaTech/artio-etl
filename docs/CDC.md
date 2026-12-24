@@ -240,10 +240,11 @@ stream's to overwrite.
   target moves *back* in time and converges forward again as the replay
   catches up. A reader of the table in that window sees older state than it
   saw before. Replay into a `cdc` (replace) target only.
-- **Large transactions are held whole.** A batch never splits a source
-  transaction, so one larger than `--batch-rows` is one oversized batch held
-  in memory until it is merged. No driver streams the changes of a
-  transaction that has not yet committed.
+- **A large transaction is one commit, whatever its size.** A batch never
+  splits a source transaction. With `--memory` one that is too large for its share
+  goes to disk and is applied from there, still in one Iceberg commit (see
+  [Memory](#memory)); without it, it is held in memory until it is merged. No
+  driver streams the changes of a transaction that has not yet committed.
 - **The SQL Server snapshot overlaps the stream.** Its starting position is
   the capture job's high-water mark read before the snapshot, so changes
   between the mark and the snapshot are in both and applied twice. A `cdc`
@@ -614,8 +615,7 @@ AL32UTF8, UTF8, US7ASCII or WE8ISO8859P1, met only while reading redo that preda
 - **Each cycle costs a `START_LOGMNR`, and that cost is the log size, not the change
   volume** (see Throughput below). Small online logs switch often under load; the
   numbers here were taken with 512 MB groups.
-- **A very large single transaction is held in memory** until it commits, and a
-  long-open one is re-mined every cycle (the floor above).
+- **A long-open transaction is re-mined every cycle** (the floor above).
 - **One table per block, from one redo thread's perspective.** Every thread of a RAC
   database is mined, but only a single instance has been run; a commit on one thread
   can become readable after a later commit on another, which the connector does not
@@ -1476,7 +1476,7 @@ design. `consumerGroup` reporting is best effort and never read back.
 artio-etl validate  --file orders.cdc.json          # shape, drivers, untyped columns
 artio-etl serve     orders.cdc.json --connections-file connections.json --catalogs-file catalogs.json \
                     [--progress-addr 127.0.0.1:8780] [--progress-origin url] [--batch-rows 10000] [--batch-interval 1s] \
-                    [--queue 4] [--exit-when-caught-up]      # alias: stream
+                    [--queue 4] [--memory 2GiB] [--spill-dir /var/tmp/artio-etl] [--exit-when-caught-up]   # alias: stream
 artio-etl replay    orders.cdc.json --from 0/16B3748 ...     # an offset, or an RFC 3339 time
 artio-etl cdc status orders.cdc.json --catalogs-file catalogs.json
 ```
@@ -1582,6 +1582,57 @@ binlog dump connection (MySQL), the cursor (MongoDB), the per-partition fetch
 loops (Kafka), the poll loop (SQL Server). A batch is cut at `--batch-rows`
 changes or `--batch-interval`, always at a transaction boundary. The resident
 set in the throughput runs below was 117 to 329 MB.
+
+### Memory
+
+`--memory` is the ceiling `serve` and `replay` work under, as it is for `run`
+([MEMORY.md](MEMORY.md)). Without it a batch is bounded by rows only, and a source
+transaction, however large, is held whole.
+
+With it, the budget is divided evenly between the document's blocks. Half of a
+block's share is for the batches in flight: the one being read, those in the queue
+and the one being applied, `--queue` + 3 in all. A batch is cut when it reaches its
+part of that, a snapshot is committed in pieces of the same size, and a transaction
+that passes it is written to `--spill-dir` as it arrives.
+
+A spilled transaction is applied without splitting it. Its changes are divided by
+key into as many parts as it takes for each to fit; each part is reduced to the last
+row of its keys, projected and written to the table's data files; and one Iceberg
+commit adds them all, supersedes the old rows and carries the offset. A reader sees
+the table before the transaction or after it. A crash part-way leaves the table and
+its offset as they were, and the transaction is read again. Its spill files are
+removed when it is applied, and those of a process that was killed at the next start
+([MEMORY.md](MEMORY.md#spill-files)).
+
+| one transaction of 1.43 million changes (1 million inserts, then updates, key changes and deletes) | peak resident memory |
+|---|---|
+| v1.7.4, Postgres and MySQL (`--memory` was read and not applied) | 3,250 MB and 3,240 MB |
+| `--memory 512MiB`, Postgres and MySQL, merge-on-read | 387 MB and 391 MB |
+| `--memory 512MiB`, Postgres, copy-on-write | 549 MB |
+| `--memory 256MiB`, Postgres merge-on-read, MySQL copy-on-write | 378 MB and 434 MB |
+| `scd2` target, Postgres, `--memory 512MiB` (v1.7.4: 3,749 MB) | 853 MB |
+
+(Postgres 17 and MySQL 8.4 in containers on a 12-core Apple Silicon Mac, one run each,
+the target compared with the source row for row after it.) The budget counts what
+the engine holds of the data; the process around it, and what a Parquet writer
+buffers, are why a small one is passed by the resident set. The Go runtime's soft
+limit is set a quarter above the budget.
+
+What still has to fit is refused by name, before anything is committed
+(`MEMORY_BUDGET_EXCEEDED`), and the stream stops at the last committed offset:
+
+- the merge keys of one commit, in half of the share. For the transaction above,
+  1 million `bigint` keys, that is under 256 MiB with either strategy, while 128 MiB
+  is refused with `copy-on-write`; `merge-on-read` needs less;
+- one row larger than the share;
+- `databricks`: one Delta commit, and `snowflake`: one poll, in half of the share.
+  Their feeds give an update as two rows in no order, which are paired in memory.
+
+`--permit-over-budget` goes on instead. Two things are outside the count: a MySQL
+transaction the server compressed (`binlog_transaction_compression`), which the client
+unpacks whole before it can be spilled (`serve` warns when the server has it on), and
+the rows an `scd2` merge closes, which are held until its commit and reported when they
+pass the budget.
 
 ## Maintenance
 
@@ -2048,7 +2099,7 @@ Caveats, all of which matter:
 - **Orphan-file removal.** See [Maintenance](#maintenance); compaction and
   snapshot expiry are built, files no snapshot references are not.
 - **Streaming of in-progress transactions.** A transaction is delivered when it
-  commits, and held whole.
+  commits, as a whole.
 - **A cdc block feeding a join or an aggregate.** Refused by name
   (`CDC_STREAM_JOIN`), as are filters, limits, generators, guards, quality
   gates and window functions on the block (`CDC_UNSUPPORTED_BLOCK`).

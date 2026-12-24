@@ -91,6 +91,7 @@ func open(cfg cdc.Config) (cdc.Connector, error) {
 	}
 	c := &conn{cfg: cfg, db: db, tbl: tbl, host: host, port: port, user: user, pass: pass, tlsName: tlsName,
 		dec: newDecoder(db, tbl, cfg.Declared, cfg.Keys), sizes: map[string]int64{}}
+	c.dec.mem = cfg.Memory
 	if c.serverID, err = serverIDFor(cfg, props); err != nil {
 		return nil, err
 	}
@@ -290,6 +291,13 @@ func (c *conn) preflight(ctx context.Context, db *sql.DB) (*facts, error) {
 		return nil, errRowImage(c.cfg.Table, fmt.Sprintf("binlog_row_image is %s", image))
 	case strings.Contains(strings.ToUpper(valueOpts.String), "PARTIAL_JSON"):
 		return nil, errRowImage(c.cfg.Table, "binlog_row_value_options is PARTIAL_JSON")
+	}
+	if c.cfg.Memory.Batch > 0 {
+		var packed int
+		if err := db.QueryRowContext(ctx, `SELECT @@global.binlog_transaction_compression`).Scan(&packed); err == nil && packed != 0 {
+			c.log.Warn("binlog_transaction_compression is on: the server sends a transaction as one compressed event, which the client unpacks in memory " +
+				"whole before the memory budget can spill it")
+		}
 	}
 	if serverID == c.serverID {
 		c.serverID = serverID ^ 0x5a5a5a5a
@@ -625,6 +633,7 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 			closeAll()
 		}()
 		batch := frame.NewSized(schema.Fields, snapshotBatchRows)
+		meter := c.cfg.NewRowMeter()
 		row := make([]frame.Value, len(schema.Fields))
 		raw := make([]sql.RawBytes, len(schema.Fields))
 		ptrs := make([]any, len(raw))
@@ -646,11 +655,16 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 					return
 				}
 			}
+			full, err := meter.Add(row)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
 			if err := batch.Append(row); err != nil {
 				yield(nil, err)
 				return
 			}
-			if batch.NumRows() >= snapshotBatchRows {
+			if full || batch.NumRows() >= snapshotBatchRows {
 				if !yield(batch, nil) {
 					return
 				}
@@ -980,6 +994,16 @@ func (c *conn) startPosition(ctx context.Context, from cdc.Offset) (cdc.Offset, 
 	return binlogStatus(ctx, db)
 }
 
+// eventCache is how many events the client reads ahead: its own default (zero),
+// or what a memory budget has room for. A row event is 8 KiB by default
+// (binlog_row_event_max_size) and several times that decoded.
+func (c *conn) eventCache() int {
+	if c.cfg.Memory.Batch == 0 {
+		return 0
+	}
+	return int(min(max(c.cfg.Memory.Batch/(128<<10), 16), 10240))
+}
+
 func (c *conn) syncerConfig() replication.BinlogSyncerConfig {
 	hb := c.cfg.Heartbeat
 	if hb > 5*time.Second {
@@ -998,6 +1022,7 @@ func (c *conn) syncerConfig() replication.BinlogSyncerConfig {
 		VerifyChecksum:          true,
 		DisableRetrySync:        true, // reconnection is Stream's: it knows what was acked
 		DiscardGTIDSet:          true,
+		EventCacheCount:         c.eventCache(),
 		Logger:                  slog.New(slog.NewTextHandler(discard{}, nil)),
 	}
 	cfg.TLSConfig = tlsConfig(c.host, c.tlsName)

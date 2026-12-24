@@ -37,13 +37,13 @@ type assembler struct {
 	schema *cdc.Schema
 	hasTx  bool
 
-	have    bool
-	seq     Offset
-	tx      string
-	commit  time.Time
-	changes []cdc.Change
-	before  []frame.Value // a held update-before image
-	held    bool
+	have   bool
+	seq    Offset
+	tx     string
+	commit time.Time
+	buf    cdc.TxBuffer
+	before []frame.Value // a held update-before image
+	held   bool
 
 	ring []string
 	seen map[string]struct{}
@@ -94,9 +94,13 @@ func (a *assembler) add(r changeRow) (*cdc.Tx, error) {
 	}
 	switch r.Class {
 	case classInsert:
-		a.push(cdc.Change{Op: cdc.Insert, After: r.Values})
+		if err := a.push(cdc.Change{Op: cdc.Insert, After: r.Values}); err != nil {
+			return nil, err
+		}
 	case classDelete:
-		a.push(cdc.Change{Op: cdc.Delete, Before: r.Values})
+		if err := a.push(cdc.Change{Op: cdc.Delete, Before: r.Values}); err != nil {
+			return nil, err
+		}
 	case classBefore:
 		a.before, a.held = r.Values, true
 	case classUpdate:
@@ -104,7 +108,9 @@ func (a *assembler) add(r changeRow) (*cdc.Tx, error) {
 		if a.held {
 			c.Before, a.before, a.held = a.before, nil, false
 		}
-		a.push(c)
+		if err := a.push(c); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, cdc.Errorf(cdc.ErrProtocol, "%s: a change row of no known class at %s", a.table, r.Seq)
 	}
@@ -125,7 +131,7 @@ func (a *assembler) flush() (*cdc.Tx, error) {
 	return a.finish()
 }
 
-func (a *assembler) push(c cdc.Change) {
+func (a *assembler) push(c cdc.Change) error {
 	c.Schema = a.schema
 	c.Source.Table = a.table
 	switch c.Op {
@@ -139,7 +145,7 @@ func (a *assembler) push(c cdc.Change) {
 	case cdc.Delete:
 		c.Key = keyOf(a.schema, c.Before)
 	}
-	a.changes = append(a.changes, c)
+	return a.buf.Add(c)
 }
 
 func (a *assembler) finish() (*cdc.Tx, error) {
@@ -152,15 +158,13 @@ func (a *assembler) finish() (*cdc.Tx, error) {
 	} else {
 		_, _ = id.Write([]byte(a.seq.Payload()))
 	}
-	tx := &cdc.Tx{ID: id.Sum32(), CommitTime: a.commit, End: a.seq, Changes: a.changes}
-	for i := range tx.Changes {
-		tx.Changes[i].Source.TxID = tx.ID
-		tx.Changes[i].Source.CommitTime = a.commit
-		tx.Changes[i].Source.Position = a.seq
+	tx, err := a.buf.Tx(id.Sum32(), a.commit, a.seq)
+	if err != nil {
+		return nil, err
 	}
 	a.remember(a.tx)
-	a.have, a.changes, a.commit, a.tx = false, nil, time.Time{}, ""
-	return tx, nil
+	a.have, a.commit, a.tx = false, time.Time{}, ""
+	return &tx, nil
 }
 
 func keyOf(s *cdc.Schema, row []frame.Value) []frame.Value {

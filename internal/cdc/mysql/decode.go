@@ -56,6 +56,8 @@ type decoder struct {
 	// ncommit counts every commit seen, ours or not, so a session can tell the
 	// position moved.
 	ncommit uint64
+	// mem is what a transaction may hold in memory.
+	mem cdc.Memory
 }
 
 type tmState struct {
@@ -64,10 +66,10 @@ type tmState struct {
 }
 
 type txState struct {
-	uuid    string
-	gno     int64
-	commit  time.Time
-	changes []cdc.Change
+	uuid   string
+	gno    int64
+	commit time.Time
+	buf    cdc.TxBuffer
 	// truncated says a TRUNCATE TABLE of ours was this transaction.
 }
 
@@ -127,7 +129,7 @@ func (d *decoder) handle(ev *replication.BinlogEvent) (*committed, error) {
 	case *replication.RotateEvent:
 		d.file = string(e.NextLogName)
 	case *replication.GTIDEvent:
-		d.tx = &txState{}
+		d.tx = &txState{buf: cdc.NewTxBuffer(d.mem)}
 		if ev.Header.EventType == replication.GTID_EVENT && e.GNO > 0 {
 			d.tx.uuid, d.tx.gno = uuidString(e.SID), e.GNO
 		}
@@ -141,7 +143,7 @@ func (d *decoder) handle(ev *replication.BinlogEvent) (*committed, error) {
 	case *replication.RowsEvent:
 		return nil, d.rows(ev.Header.EventType, e)
 	case *replication.XIDEvent:
-		return d.commit(ev), nil
+		return d.commit(ev)
 	case *replication.TransactionPayloadEvent:
 		// A compressed transaction: the events between BEGIN and XID, packed.
 		var out *committed
@@ -161,24 +163,24 @@ func (d *decoder) handle(ev *replication.BinlogEvent) (*committed, error) {
 
 func (d *decoder) begin() {
 	if d.tx == nil {
-		d.tx = &txState{}
+		d.tx = &txState{buf: cdc.NewTxBuffer(d.mem)}
 	}
 }
 
 // commit ends the open transaction: the position advances over it whether or
 // not it touched the table, and it is returned if it did.
-func (d *decoder) commit(ev *replication.BinlogEvent) *committed {
+func (d *decoder) commit(ev *replication.BinlogEvent) (*committed, error) {
 	tx := d.tx
 	d.tx, d.inBegin = nil, false
 	if tx == nil {
-		return nil
+		return nil, nil
 	}
 	d.ncommit++
 	if d.gtid && tx.gno > 0 {
 		d.exec.Add(tx.uuid, tx.gno)
 	}
-	if len(tx.changes) == 0 {
-		return nil
+	if tx.buf.Len() == 0 {
+		return nil, nil
 	}
 	when := tx.commit
 	if when.IsZero() {
@@ -191,15 +193,11 @@ func (d *decoder) commit(ev *replication.BinlogEvent) *committed {
 	} else {
 		id = ev.Header.LogPos
 	}
-	for i := range tx.changes {
-		tx.changes[i].Source.TxID = id
-		tx.changes[i].Source.CommitTime = when
-		tx.changes[i].Source.Position = end
+	done, err := tx.buf.Tx(id, when, end)
+	if err != nil {
+		return nil, err
 	}
-	return &committed{
-		tx:     cdc.Tx{ID: id, CommitTime: when, End: end, Changes: tx.changes},
-		schema: d.schema, uuid: tx.uuid, gno: tx.gno,
-	}
+	return &committed{tx: done, schema: d.schema, uuid: tx.uuid, gno: tx.gno}, nil
 }
 
 // query handles BEGIN, COMMIT and DDL.
@@ -207,11 +205,11 @@ func (d *decoder) query(ev *replication.BinlogEvent, e *replication.QueryEvent) 
 	q := strings.TrimSpace(string(e.Query))
 	switch strings.ToUpper(q) {
 	case "BEGIN":
-		d.tx = &txState{uuid: txUUID(d.tx), gno: txGNO(d.tx), commit: txCommit(d.tx)}
+		d.tx = &txState{uuid: txUUID(d.tx), gno: txGNO(d.tx), commit: txCommit(d.tx), buf: cdc.NewTxBuffer(d.mem)}
 		d.inBegin = true
 		return nil, nil
 	case "COMMIT":
-		return d.commit(ev), nil
+		return d.commit(ev)
 	case "ROLLBACK":
 		d.tx, d.inBegin = nil, false
 		return nil, nil
@@ -249,9 +247,11 @@ func (d *decoder) query(ev *replication.BinlogEvent, e *replication.QueryEvent) 
 		}
 	}
 	if truncated && d.tx != nil && d.schema != nil {
-		d.tx.changes = append(d.tx.changes, cdc.Change{Op: cdc.Truncate, Schema: d.schema, Source: cdc.Source{Table: d.qname()}})
+		if err := d.tx.buf.Add(cdc.Change{Op: cdc.Truncate, Schema: d.schema, Source: cdc.Source{Table: d.qname()}}); err != nil {
+			return nil, err
+		}
 	}
-	return d.commit(ev), nil
+	return d.commit(ev)
 }
 
 func txUUID(t *txState) string {
@@ -717,9 +717,9 @@ func (d *decoder) rows(et replication.EventType, e *replication.RowsEvent) error
 		return errRowImage(d.qname(), "a row event does not carry every column (binlog_row_image is MINIMAL or NOBLOB)")
 	}
 	d.begin()
-	add := func(c cdc.Change) {
+	add := func(c cdc.Change) error {
 		c.Source.Table = d.qname()
-		d.tx.changes = append(d.tx.changes, c)
+		return d.tx.buf.Add(c)
 	}
 	switch et {
 	case replication.WRITE_ROWS_EVENTv1, replication.WRITE_ROWS_EVENTv2:
@@ -728,7 +728,9 @@ func (d *decoder) rows(et replication.EventType, e *replication.RowsEvent) error
 			if err != nil {
 				return err
 			}
-			add(cdc.Change{Op: cdc.Insert, Schema: sh.schema, After: after, Key: keyOf(sh.schema, after)})
+			if err := add(cdc.Change{Op: cdc.Insert, Schema: sh.schema, After: after, Key: keyOf(sh.schema, after)}); err != nil {
+				return err
+			}
 		}
 	case replication.DELETE_ROWS_EVENTv1, replication.DELETE_ROWS_EVENTv2:
 		for _, raw := range e.Rows {
@@ -736,7 +738,9 @@ func (d *decoder) rows(et replication.EventType, e *replication.RowsEvent) error
 			if err != nil {
 				return err
 			}
-			add(cdc.Change{Op: cdc.Delete, Schema: sh.schema, Before: before, Key: keyOf(sh.schema, before)})
+			if err := add(cdc.Change{Op: cdc.Delete, Schema: sh.schema, Before: before, Key: keyOf(sh.schema, before)}); err != nil {
+				return err
+			}
 		}
 	case replication.UPDATE_ROWS_EVENTv1, replication.UPDATE_ROWS_EVENTv2:
 		if len(e.Rows)%2 != 0 {
@@ -755,7 +759,9 @@ func (d *decoder) rows(et replication.EventType, e *replication.RowsEvent) error
 			if old := keyOf(sh.schema, before); !sameKey(old, c.Key) {
 				c.OldKey = old
 			}
-			add(c)
+			if err := add(c); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

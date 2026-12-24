@@ -39,6 +39,8 @@ type Config struct {
 	// provide them on an update or a delete.
 	Keys  []string
 	Batch BatchOptions
+	// Memory is the block's part of the run's budget.
+	Memory Memory
 	// Heartbeat is how often the connector tells the server it is alive and
 	// how far it has got. Zero means 10 seconds.
 	Heartbeat time.Duration

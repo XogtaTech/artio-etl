@@ -1058,7 +1058,7 @@ func TestLiveOracleJDBCDialectReadsATable(t *testing.T) {
 	e.exec(`INSERT INTO ` + e.qt() + ` SELECT LEVEL, 'cust' || LEVEL, LEVEL + 0.25, DATE '2020-02-03' + LEVEL FROM DUAL CONNECT BY LEVEL <= 20`)
 	_, pdbDSN, _ := oraEnv(t)
 	conns := &contract.Connections{Connections: map[string]contract.Connection{"ora": {URL: pdbDSN, Driver: "oracle"}}}
-	src := contract.Source{Kind: "jdbc", Connection: "ora", Table: oraOwner + "." + e.table}
+	src := contract.Source{Kind: "jdbc", Connection: "ora", Table: `"` + oraOwner + `".` + e.table} // C##... is no plain identifier
 	cols := []contract.Column{{Name: "id", Type: "bigint"}, {Name: "customer", Type: "string"}, {Name: "amount", Type: "decimal(12,2)"}, {Name: "created", Type: "timestamp"}}
 	f, _, err := sources.Read(src, cols, conns, nil)
 	if err != nil {

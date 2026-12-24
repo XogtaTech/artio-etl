@@ -77,10 +77,12 @@ func open(cfg cdc.Config) (cdc.Connector, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
+	dec := newDecoder(cfg.Table, cfg.Declared, cfg.Keys)
+	dec.mem = cfg.Memory
 	return &conn{
 		cfg: cfg, dsn: dsn, log: cfg.Log.With("slot", cfg.Slot),
 		nspc: nspc, tbl: tbl,
-		dec: newDecoder(cfg.Table, cfg.Declared, cfg.Keys),
+		dec: dec,
 	}, nil
 }
 
@@ -434,6 +436,7 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 			sc.Close(context.Background())
 		}()
 		batch := frame.NewSized(schema.Fields, snapshotBatchRows)
+		meter := c.cfg.NewRowMeter()
 		row := make([]frame.Value, len(schema.Fields))
 		for rows.Next() {
 			raw := rows.RawValues()
@@ -444,11 +447,16 @@ func (c *conn) Snapshot(ctx context.Context, table string) (frame.Stream, cdc.Of
 					row[i] = parseValue(string(raw[i]), f)
 				}
 			}
+			full, err := meter.Add(row)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
 			if err := batch.Append(row); err != nil {
 				yield(nil, err)
 				return
 			}
-			if batch.NumRows() >= snapshotBatchRows {
+			if full || batch.NumRows() >= snapshotBatchRows {
 				if !yield(batch, nil) {
 					return
 				}
