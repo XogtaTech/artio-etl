@@ -32,7 +32,7 @@ func TestLiveAMySQLTimestampIsAnInstant(t *testing.T) {
 	if err := db.QueryRow(`SELECT @@global.time_zone`).Scan(&was); err != nil {
 		t.Fatal(err)
 	}
-	defer db.Exec(`SET GLOBAL time_zone = '` + was + `'`)
+	defer db.Exec(`SET GLOBAL time_zone = ?`, was)
 	defer db.Exec(`DROP TABLE IF EXISTS artio_instants`)
 	for _, q := range []string{
 		`SET GLOBAL time_zone = 'America/New_York'`, `SET time_zone = '+00:00'`,

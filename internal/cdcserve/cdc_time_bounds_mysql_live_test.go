@@ -17,8 +17,10 @@ func TestLiveTimeSequenceMySQL(t *testing.T) {
 			if err := e.db.QueryRow(`SELECT @@global.time_zone`).Scan(&was); err != nil {
 				t.Fatal(err)
 			}
-			e.exec(`SET GLOBAL time_zone = '` + c.server + `'`)
-			t.Cleanup(func() { _, _ = e.db.Exec(`SET GLOBAL time_zone = '` + was + `'`) })
+			if _, err := e.db.Exec(`SET GLOBAL time_zone = ?`, c.server); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _, _ = e.db.Exec(`SET GLOBAL time_zone = ?`, was) })
 			e.follow(c.legacy)
 		})
 	}

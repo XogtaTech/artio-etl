@@ -35,8 +35,11 @@ def test_a_jdbc_timestamp_and_the_filter_on_it_do_not_depend_on_the_host_zone(sp
     try:
         statement = connection.createStatement()
         statement.execute("CREATE TABLE EV (ID INT, UPDATED TIMESTAMP)")
+        insert = connection.prepareStatement("INSERT INTO EV VALUES (?, ?)")
         for hour in range(24):
-            statement.execute("INSERT INTO EV VALUES ({0}, '2026-06-01 {0:02d}:00:00')".format(hour))
+            insert.setInt(1, hour)
+            insert.setString(2, "2026-06-01 {:02d}:00:00".format(hour))
+            insert.execute()
 
         zones.setDefault(zones.getTimeZone("Asia/Kolkata"))
         session = build_session()
