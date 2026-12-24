@@ -2,6 +2,7 @@ package cdcserve
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +30,8 @@ func servedOnce(t *testing.T, bin string, f files, budget string, kill bool) (rs
 	var out strings.Builder
 	for sc := bufio.NewScanner(stderr); sc.Scan(); {
 		out.WriteString(sc.Text() + "\n")
+		// The last line comes after the last commit.
+		rss = max(rss, highWater(cmd.Process.Pid))
 		if kill && strings.Contains(sc.Text(), "applied from disk") {
 			_ = cmd.Process.Kill()
 		}
@@ -44,11 +47,32 @@ func servedOnce(t *testing.T, bin string, f files, budget string, kill bool) (rs
 		names, _ := filepath.Glob(filepath.Join(spill, "*"))
 		t.Errorf("spill files are left: %v", names)
 	}
-	rss = int64(cmd.ProcessState.SysUsage().(*syscall.Rusage).Maxrss)
-	if runtime.GOOS != "darwin" {
-		rss <<= 10 // Linux counts kibibytes
+	usage := int64(cmd.ProcessState.SysUsage().(*syscall.Rusage).Maxrss)
+	if runtime.GOOS == "darwin" {
+		return usage, out.String()
 	}
+	if rss == 0 {
+		t.Fatal("the process's memory was never read from /proc")
+	}
+	t.Logf("VmHWM %d MiB, ru_maxrss %d MiB", rss>>20, usage>>10)
 	return rss, out.String()
+}
+
+// highWater is the most a running process has had resident, in bytes, from
+// /proc, or 0 where there is none. On Linux getrusage's figure for a child also
+// counts what this process, its parent, held when it was forked.
+func highWater(pid int) int64 {
+	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		var kib int64
+		if _, err := fmt.Sscanf(line, "VmHWM: %d kB", &kib); err == nil {
+			return kib << 10
+		}
+	}
+	return 0
 }
 
 // oversizedTx is the scenario both databases run once one transaction far
