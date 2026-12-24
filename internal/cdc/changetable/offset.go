@@ -51,7 +51,16 @@ type Offset struct {
 	num *big.Int
 	tm  time.Time
 	bin []byte
+	// legacy says a time was read from text that ends in Z, the form versions
+	// before v1.7.5 wrote. They read a MySQL TIMESTAMP as the server's wall
+	// clock and called that UTC, so there it is not the instant it says; see
+	// conn.Rebase.
+	legacy bool
 }
+
+// timeLayout is how a time offset is written: an instant in UTC. The offset is
+// spelled +00:00 and not Z to tell it from the legacy form.
+const timeLayout = "2006-01-02T15:04:05.999999999-07:00"
 
 var (
 	digits = regexp.MustCompile(`^-?[0-9]+$`)
@@ -80,7 +89,7 @@ func ParseOffset(s string) (Offset, error) {
 		return Offset{k: kindNum, num: n}, nil
 	default:
 		if tm, err := time.Parse(time.RFC3339Nano, t); err == nil {
-			return Offset{k: kindTime, tm: tm.UTC()}, nil
+			return Offset{k: kindTime, tm: tm.UTC(), legacy: strings.HasSuffix(t, "Z")}, nil
 		}
 	}
 	return Offset{}, cdc.Errorf(cdc.ErrBadOffset,
@@ -112,7 +121,7 @@ func (o Offset) Payload() string {
 	case kindNum:
 		return o.num.String()
 	case kindTime:
-		return o.tm.UTC().Format(time.RFC3339Nano)
+		return o.tm.UTC().Format(timeLayout)
 	case kindBin:
 		return "0x" + strings.ToUpper(hex.EncodeToString(o.bin))
 	}

@@ -167,7 +167,7 @@ def test_date_and_timestamp_render_as_typed_literals() -> None:
         values(d=("date", date(2026, 7, 31)), t=("timestamp", datetime(2026, 7, 31, 13, 0, tzinfo=timezone.utc))),
     )
 
-    assert rendered == "WHERE d >= DATE '2026-07-31' AND t < TIMESTAMP '2026-07-31 13:00:00+0000'"
+    assert rendered == "WHERE d >= DATE '2026-07-31' AND t < TIMESTAMP '2026-07-31 13:00:00+00:00'"
 
 
 def test_numeric_and_boolean_literals_are_unquoted() -> None:
@@ -352,5 +352,5 @@ def test_sql_literal_covers_every_declared_type() -> None:
         "decimal": "1.10",
         "boolean": "FALSE",
         "date": "DATE '2026-01-02'",
-        "timestamp": "TIMESTAMP '2026-01-02 03:04:05+0000'",
+        "timestamp": "TIMESTAMP '2026-01-02 03:04:05+00:00'",
     }

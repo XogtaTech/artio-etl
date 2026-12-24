@@ -8,6 +8,8 @@ dies between them must be safe to repeat.
 """
 
 import json
+import os
+import time
 
 import pytest
 
@@ -456,3 +458,44 @@ def test_a_failed_merge_leaves_the_watermark_untouched(spark) -> None:
         CdcTargetWriter(FailingSpark(spark), watermarks).write(orders(spark), target())
 
     assert watermarks.get("`polaris_prod`.`gold`.`orders`") is None
+
+
+@pytest.fixture
+def new_york():
+    """This process in a zone whose clocks go back on 2026-11-01."""
+    was = os.environ.get("TZ")
+    os.environ["TZ"] = "America/New_York"
+    time.tzset()
+    yield
+    if was is None:
+        del os.environ["TZ"]
+    else:
+        os.environ["TZ"] = was
+    time.tzset()
+
+
+def test_a_timestamp_sequence_is_an_instant_and_its_watermark_survives(spark, tmp_path, new_york) -> None:
+    # 05:50 and 06:10 UTC are 01:50 and 01:10 in New York that night, so on the
+    # wall clock the later event is the earlier one. The watermark is kept in a
+    # file between the runs, which a datetime did not reach at all.
+    path = tmp_path / "watermarks.json"
+
+    def run(order_id, at, op="I", existing=()):
+        batch = orders(spark, [(order_id, "NA", op, 0)]).withColumn(
+            "_sequence", F.lit(at).cast("timestamp")
+        )
+        session = FakeSpark(spark, existing=existing)
+        result = CdcTargetWriter(session, FileWatermarkStore(path)).write(batch, target())
+        return result.details, spark.table(session.statements[-1].split()[5]).count() if session.statements else 0
+
+    from pyspark.sql import functions as F  # noqa: N812
+
+    details, staged = run(1, "2026-11-01 05:50:00")
+    assert (details["inserted"], staged) == (1, 1)
+    assert list(json.loads(path.read_text()).values()) == ["2026-11-01T05:50:00+00:00"]
+
+    details, staged = run(2, "2026-11-01 06:10:00")
+    assert (details["inserted"], details["ignoredReplays"], staged) == (1, 0, 1)
+
+    details, _ = run(2, "2026-11-01 06:10:00", existing=[(2, "NA")])
+    assert details["ignoredReplays"] == 1

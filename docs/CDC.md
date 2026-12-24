@@ -817,10 +817,11 @@ keeps the spelling it is given. Parameters are `?`. The ODBC driver begins
 transactions at the connection's default isolation only, so the snapshot read
 of the base table is **not** at a snapshot level on DB2 and Teradata: the stream
 logs that it is not, and the overlap it can produce is applied idempotently
-(see the race below). **None of this has run against a DB2 or a Teradata**: the
-tagged build compiles and vets, and the connection string and the quoting are
-unit tested; whether the vendors' drivers accept those strings and statements is
-unverified.
+(see the race below). **A change table is not yet read over ODBC.** The ODBC
+library reports no column types, and the driver chooses the sequence's comparator
+from its type, so a start is refused with `CDC_UNSUPPORTED_TYPE` naming the
+sequence column (seen with psqlODBC on Postgres). None of this has run against a
+DB2 or a Teradata.
 
 **Prerequisites.** A change table with, per change, one row holding: an
 operation code, a commit sequence that is monotonic in commit order (an integer,
@@ -883,12 +884,26 @@ string (`"ops": {"insert": ["2"], "update": ["4"], "delete": ["1"], "updateBefor
 **Offset.** The sequence column's value of the last transaction handed over,
 written `changetable:<seq>`: digits for an integer (`changetable:48211`), `0x` and
 hex for a binary value (`changetable:0x00000000000000000113`), an RFC 3339
-timestamp for a timestamp. The comparator is chosen at startup from the column's
+timestamp in UTC for a timestamp (`changetable:2026-11-01T06:10:00+00:00`). The comparator is chosen at startup from the column's
 type (integer or `numeric` with scale 0, timestamp, binary; any other type is
 `CDC_UNSUPPORTED_TYPE`), and an offset of another kind than the column's is
 `CDC_BAD_OFFSET`. Lag is in `rows` (the rows past the committed offset, counted
 with one indexed `COUNT(*)` per sample), or in `seconds` when the sequence is a
 timestamp. A table with nothing in it starts at the lowest value of its kind.
+
+**A timestamp sequence and time zones.** A `timestamptz`, `datetimeoffset` or
+MySQL `TIMESTAMP` sequence is an instant; the MySQL session is pinned to
+`time_zone = '+00:00'` so the server prints and compares it as one. A type with
+no zone (`timestamp`, `datetime`, `datetime2`) is a wall clock, compared as it is,
+and a replay from a time takes that wall clock as UTC: fill it in UTC. A wall
+clock in a zone with daylight saving repeats an hour each autumn, and its
+rows are then not in commit order; use a zoned type, UTC or an integer. Versions
+before v1.7.5 followed a MySQL `TIMESTAMP` by the server's wall clock and wrote
+it as UTC with a `Z`. Such an offset is restated once, on the first start, as the
+instant it stood for, and the stream resumes there. Rows an earlier version
+already passed over in a repeated hour are behind that offset: read the table
+again to get them. Run live on Postgres 17 and MySQL 8.4, with the server and the
+host in different zones.
 
 **Transactions and batches.** A transaction is the rows that share a
 `txColumn` value. With no `txColumn`, one row is one transaction, and rows that
@@ -1476,7 +1491,11 @@ or a test wants.
 **replay** re-streams from a position: a driver offset (`0/16B3748` for
 Postgres, a GTID set for MySQL, `[{"partition":0,"last":12619}]` for Kafka) or an RFC 3339
 time. It is `serve` with the starting point forced and nothing skipped; the
-position must still be in the source (`CDC_POSITION_UNAVAILABLE` otherwise)
+position must still be in the source (`CDC_POSITION_UNAVAILABLE` otherwise; for a
+time, the replay covers what the source still holds since then, which on Postgres is
+from the slot's confirmed position on; SQL Server and Oracle map a time with the
+server's offset from UTC as it is now, so a time from the other side of a daylight
+saving change is taken an hour out)
 and the target must be a `cdc` (replace) one (`CDC_REPLAY_HISTORIZED`). See the
 replay-window caveat above.
 

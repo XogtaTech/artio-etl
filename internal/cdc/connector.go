@@ -104,6 +104,15 @@ type Connector interface {
 	Close() error
 }
 
+// Rebaser is a connector whose earlier versions wrote some offsets in a way
+// that named another position than the one they had read to. Rebase restates
+// such an offset as the position it stood for; any other offset comes back
+// equal to itself. The runner calls it on every offset it did not get from the
+// connector in this run, before it compares or resumes from it.
+type Rebaser interface {
+	Rebase(ctx context.Context, o Offset) (Offset, error)
+}
+
 // How a connector reaches its source, for the run's evidence.
 const (
 	// TLSOff: no TLS.

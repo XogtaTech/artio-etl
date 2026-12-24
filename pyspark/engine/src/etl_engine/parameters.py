@@ -186,7 +186,11 @@ def sql_literal(typed: TypedValue) -> str:
     if typed.declared_type == "date":
         return "DATE '{}'".format(value.isoformat())
     if typed.declared_type == "timestamp":
-        return "TIMESTAMP '{}'".format(value.strftime("%Y-%m-%d %H:%M:%S%z"))
+        # The whole value, fraction included, with its offset as +00:00, which
+        # MySQL and Oracle read and +0000 they do not. Postgres reads the
+        # literal as a zone-less one whatever offset it names, so there it is
+        # the session's zone, UTC, that makes it this instant.
+        return "TIMESTAMP '{}'".format(value.isoformat(sep=" "))
     return "'{}'".format(str(value).replace("'", "''"))
 
 

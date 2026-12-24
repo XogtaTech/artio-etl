@@ -400,6 +400,9 @@ func (cb *cdcBlock) start(ctx context.Context, replay cdc.Offset) (cdc.Offset, e
 	if mode == "" {
 		mode = "initial"
 	}
+	if replay, err = cb.rebase(ctx, replay); err != nil {
+		return nil, err
+	}
 	if replay != nil {
 		if err := cb.conn.Resumable(ctx, replay); err != nil {
 			return nil, err
@@ -407,7 +410,27 @@ func (cb *cdcBlock) start(ctx context.Context, replay cdc.Offset) (cdc.Offset, e
 		cb.log.Info("replaying", "from", cdc.Format(replay))
 		return replay, nil // cb.committed stays nil: nothing is skipped
 	}
+	if cb.o.From != "" {
+		// A replay from a time: the source finds the position itself (its
+		// Config has StartAfter), and as above nothing is skipped. Resuming
+		// from the committed offset instead would replay nothing.
+		cb.log.Info("replaying", "from", cb.o.From)
+		return nil, nil
+	}
 	if have {
+		was := committed
+		if committed, err = cb.rebase(ctx, was); err != nil {
+			return nil, err
+		}
+		if committed.Compare(was) != 0 {
+			// Committed before anything is read, so that no batch is ever
+			// compared with the old form.
+			cb.log.Warn("the committed offset was written by an earlier version without its time zone; it is restated",
+				"was", cdc.Format(was), "now", cdc.Format(committed))
+			if err := cb.sink.CommitOffset(ctx, committed); err != nil {
+				return nil, err
+			}
+		}
 		resumable := cb.conn.Resumable(ctx, committed)
 		switch {
 		case resumable == nil:
@@ -432,6 +455,15 @@ func (cb *cdcBlock) start(ctx context.Context, replay cdc.Offset) (cdc.Offset, e
 				"Empty the table, point the target elsewhere, or declare snapshot \"never\"", cb.t.Table)
 	}
 	return cb.snapshot(ctx)
+}
+
+// rebase restates an offset an earlier version of the driver wrote in a form
+// that has since changed meaning (cdc.Rebaser).
+func (cb *cdcBlock) rebase(ctx context.Context, o cdc.Offset) (cdc.Offset, error) {
+	if r, ok := cb.conn.(cdc.Rebaser); ok && o != nil {
+		return r.Rebase(ctx, o)
+	}
+	return o, nil
 }
 
 // startAtOffset is the offset the document's startAt names, or nil for the

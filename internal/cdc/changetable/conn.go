@@ -406,6 +406,50 @@ func pruned(offset, lowest Offset) bool {
 	return lowest.Compare(offset.next()) > 0
 }
 
+// Rebase implements cdc.Rebaser: a time offset written before v1.7.5 as the
+// instant it stood for.
+//
+// Those versions read a MySQL TIMESTAMP in the server's own zone and wrote the
+// wall clock as if it were UTC. On a server east of UTC the text is hours
+// ahead of what was read, and taking it at its word would skip those hours. A
+// wall clock that a change to winter time makes happen twice is read as the
+// first of the two: rows are read again, which the merge absorbs, rather than
+// skipped.
+func (c *conn) Rebase(ctx context.Context, from cdc.Offset) (cdc.Offset, error) {
+	o, ok := from.(Offset)
+	if !ok || !o.legacy {
+		return from, nil
+	}
+	c.mu.Lock()
+	err := c.prepare(ctx)
+	m := c.m
+	c.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	now := Offset{k: kindTime, tm: o.tm}
+	if o.Compare(floorOf(kindTime)) == 0 {
+		return now, nil
+	}
+	if c.dial.name == "mysql" && m.cols[m.seq].Type == "TIMESTAMP" {
+		const wall = "2006-01-02 15:04:05.999999"
+		var a, b sql.NullTime
+		if err := c.db.QueryRowContext(ctx, `SELECT CONVERT_TZ(CAST(? AS DATETIME(6)), @@global.time_zone, '+00:00'), CONVERT_TZ(CAST(? AS DATETIME(6)), @@global.time_zone, '+00:00')`,
+			o.tm.Format(wall), o.tm.Add(-time.Hour).Format(wall)).Scan(&a, &b); err != nil {
+			return nil, failure("restating the committed offset in UTC", err)
+		}
+		if !a.Valid || !b.Valid {
+			return nil, cdc.Errorf(cdc.ErrBadOffset, "%s was written in the server's time zone, which the server cannot convert from (its time zone tables are not loaded, "+
+				"or the time is outside what a TIMESTAMP holds)", cdc.Format(from))
+		}
+		now.tm = a.Time
+		if first := b.Time.Add(time.Hour); first.Before(now.tm) {
+			now.tm = first
+		}
+	}
+	return now, nil
+}
+
 // beginSnapshot begins transaction at the strongest snapshot level
 // the database gives, warning when it has to fall back.
 func (c *conn) beginSnapshot(ctx context.Context) (*sql.Tx, error) {

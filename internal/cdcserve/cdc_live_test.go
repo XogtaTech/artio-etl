@@ -601,6 +601,16 @@ func TestLiveReplayAndResumeFromTheTablesOwnOffset(t *testing.T) {
 		t.Fatalf("replay: %v", err)
 	}
 	e.waitEqual(10 * time.Second)
+
+	// And from a time: what the slot still holds that committed since.
+	from := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	e.exec(fmt.Sprintf(`INSERT INTO %s VALUES (5001, 'after', 2)`, e.table))
+	err = Serve(ctx, e.doc(replaceLoad("")), CDCOptions{Options: runner.Options{Connections: e.conns, Catalogs: e.cats},
+		From: from, ExitWhenCaughtUp: true, Batch: cdc.BatchOptions{MaxWait: 100 * time.Millisecond}})
+	if err != nil {
+		t.Fatalf("replay from a time: %v", err)
+	}
+	e.waitEqual(10 * time.Second)
 }
 
 // The process is killed with SIGKILL in the middle of a stream, while writes

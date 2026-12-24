@@ -1,6 +1,7 @@
 package changetable
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"math/big"
@@ -176,11 +177,28 @@ func TestOffsetOfReadsDriverValues(t *testing.T) {
 		t.Error(o, err)
 	}
 	tm := time.Date(2026, 1, 2, 3, 4, 5, 6000, time.FixedZone("x", 3600))
-	if o, err = offsetOf(kindTime, tm); err != nil || o.Payload() != "2026-01-02T02:04:05.000006Z" {
+	if o, err = offsetOf(kindTime, tm); err != nil || o.Payload() != "2026-01-02T02:04:05.000006+00:00" {
 		t.Error(o, err)
 	}
 	if b, ok := numOffset(big.NewInt(5)).bind().(int64); !ok || b != 5 {
 		t.Error("bind")
+	}
+}
+
+// A time offset is written as +00:00; one that ends in Z is from a version
+// before v1.7.5, and off MySQL it was already the instant it says.
+func TestATimeOffsetSaysWhichFormItIs(t *testing.T) {
+	c := testConn(layout{}, nil)
+	c.prepared, c.m = true, &meta{cols: []column{{Name: "AT", Type: "TIMESTAMPTZ"}}, seqKind: kindTime}
+	for text, legacy := range map[string]bool{"2026-06-01T12:00:00.25Z": true, "2026-06-01T12:00:00.25+00:00": false} {
+		o, err := ParseOffset(text)
+		if err != nil || o.legacy != legacy {
+			t.Fatalf("%s: legacy %v, %v", text, o.legacy, err)
+		}
+		now, err := c.Rebase(context.Background(), o)
+		if err != nil || now.Compare(o) != 0 || now.(Offset).legacy || now.Payload() != "2026-06-01T12:00:00.25+00:00" {
+			t.Errorf("%s restated as %v, %v", text, now, err)
+		}
 	}
 }
 

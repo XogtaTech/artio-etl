@@ -98,7 +98,7 @@ func TestNativeURLsMapToDriverDSNs(t *testing.T) {
 			name:   "oracle common user",
 			conn:   contract.Connection{URL: "oracle://db.internal:1521/FREE", Properties: props(map[string]string{"user": "C##LOGMINER", "password": "p@ss:w/rd"})},
 			driver: "oracle",
-			want:   "oracle://C%23%23LOGMINER:p%40ss%3Aw%2Frd@db.internal:1521/FREE",
+			want:   "oracle://C%23%23LOGMINER:p%40ss%3Aw%2Frd@db.internal:1521/FREE?server+location=UTC",
 		},
 		{
 			name: "snowflake account host with path and warehouse",
@@ -279,7 +279,7 @@ func TestOracleDSNRoundTripsTheCommonUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "oracle://C%23%23LOGMINER:pw@db.internal:1521/FREE" {
+	if got != "oracle://C%23%23LOGMINER:pw@db.internal:1521/FREE?server+location=UTC" {
 		t.Errorf("dsn = %s", got)
 	}
 	if _, err := OracleDSN(contract.Connection{URL: "postgres://u:p@h/db"}); err == nil {

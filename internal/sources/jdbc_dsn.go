@@ -95,6 +95,11 @@ func resolve(c contract.Connection) (driver string, target string, tr Transport,
 		cfg.Net, cfg.Addr, cfg.DBName = "tcp", u.Host, db
 		cfg.ParseTime = true
 		cfg.Loc = time.UTC
+		// The session is UTC, as a Postgres one is (openSQL). A TIMESTAMP is an
+		// instant that the server prints and compares in the session's zone, so
+		// without this its value was the server's wall clock read as UTC, and a
+		// bound on it stood hours away from the moment it named.
+		cfg.Params = map[string]string{"time_zone": "'+00:00'"}
 		// The connection's tls, which the rebuilt DSN used to drop.
 		cfg.TLSConfig = tlsValue
 		return "mysql", cfg.FormatDSN(), mt, nil
@@ -204,12 +209,23 @@ func resolve(c contract.Connection) (driver string, target string, tr Transport,
 		if tr, err = oracleTLS(u.Query()); err != nil {
 			return "", "", Transport{}, err
 		}
+		// go-ora reads a DATE or TIMESTAMP, which has no zone, in the zone of
+		// the server's machine unless it is told one. It is a wall clock, read
+		// here as UTC as every other database's is.
+		q := u.Query()
+		stated := false
+		for k := range q {
+			stated = stated || strings.EqualFold(k, "server location")
+		}
+		if !stated {
+			q.Set("server location", "UTC")
+		}
 		return "oracle", (&url.URL{
 			Scheme:   "oracle",
 			User:     url.UserPassword(user, pass),
 			Host:     u.Host,
 			Path:     "/" + db,
-			RawQuery: u.Query().Encode(),
+			RawQuery: q.Encode(),
 		}).String(), tr, nil
 
 	case "snowflake":

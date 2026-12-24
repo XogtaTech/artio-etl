@@ -39,12 +39,19 @@ import (
 // parsed by the declared type's own rules instead: a bool column read it as
 // false, a timestamp column as null.
 func cellAdjusters(driver string, rows *sql.Rows) []func(any) any {
-	if driver != "trino" && driver != "mysql" {
+	if driver != "trino" && driver != "mysql" && driver != "odbc" {
 		return nil
 	}
 	types, err := rows.ColumnTypes()
 	if err != nil {
 		return nil
+	}
+	if driver == "odbc" {
+		out := make([]func(any) any, len(types))
+		for i := range out {
+			out[i] = odbcWallClock
+		}
+		return out
 	}
 	var out []func(any) any
 	set := func(i int, f func(any) any) {
@@ -105,6 +112,18 @@ func unsignedFromText(v any) any {
 	}
 	if n, err := strconv.ParseUint(text, 10, 64); err == nil {
 		return n
+	}
+	return v
+}
+
+// odbcWallClock is a value the ODBC driver returned, with a date or time read
+// as a UTC wall clock. ODBC's date and timestamp types carry no zone and the
+// driver fills them in with the process's (time.Local), so the same row read in
+// New York and in Kolkata was two instants, and a DATE east of UTC the day
+// before. Anything else is returned as it is.
+func odbcWallClock(v any) any {
+	if t, ok := v.(time.Time); ok {
+		return wallClockUTC(t)
 	}
 	return v
 }

@@ -1,5 +1,43 @@
 # Changelog
 
+## v1.7.5 (unreleased)
+
+### Fixed
+
+Time bounds and time zones. Each of these left rows out, without an error, on a
+host or a server outside UTC.
+
+- A change table followed by a MySQL `TIMESTAMP` (`changetable` cdc driver) was
+  followed by the server's wall clock. In the hour a change to winter time repeats,
+  the later rows sorted behind the committed offset and were never applied, and
+  `_cdc_ts` was off by the server's offset from UTC. The session is now UTC.
+  Offsets are written with `+00:00`; one written by an earlier version (`Z`) is
+  restated from the server's zone on the first start, committed, and resumed from.
+- `replay --from <time>` on a target that had an offset resumed from that offset and
+  replayed nothing. It now streams from the time, as `--from <offset>` does.
+- A MySQL `TIMESTAMP` read by a batch run was the server's wall clock taken as UTC,
+  and a filter on it kept the wrong rows. The session is now UTC, as the Postgres
+  one is, so `NOW()` and `CURDATE()` in a `mode: "sql"` query are UTC too.
+- An ODBC (DB2, Teradata) `DATE` or `TIMESTAMP` was read in the host's zone, and an
+  Oracle one in the server machine's, so values moved with the zone, a date by a
+  day, and a filter kept the wrong rows. Both are the wall clock the table holds,
+  read as UTC, like every other database's.
+- PySpark engine: on a host outside UTC, a JDBC timestamp with no zone and the
+  filter pushed down on it were hours apart, and a `timestamp` parameter in a
+  Postgres `mode: "sql"` query was read in the host's zone: on a host in New York a
+  window's first four hours were not read. The driver and executor JVMs now run in
+  UTC, and MySQL and MariaDB sessions are set to it (a connection that names a
+  zone is left alone). A timestamp parameter keeps its fraction and is written
+  with `+00:00`, which MySQL and Oracle accept.
+- PySpark engine: a cdc load whose `sequenceColumn` is a timestamp failed after the
+  target had committed, because the watermark could not be written, and compared
+  sequences by the host's wall clock. It is kept and compared as an instant.
+
+### Documentation
+
+- `docs/CDC.md`: a change table cannot be read over ODBC yet, since the ODBC library
+  reports no column types; the page said it only had not been run.
+
 ## v1.7.4
 
 ### Fixed
