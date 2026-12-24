@@ -16,8 +16,8 @@ import (
 //
 // The files are the spill files of a batch run (internal/spill): in their own
 // directory under --spill-dir, readable by this user only, and removed when the
-// transaction is applied or dropped. A process that is killed leaves them, as a
-// batch run does.
+// transaction is applied or dropped. The next start removes what a killed
+// process left (spill.Sweep).
 type Spool struct {
 	mem   Memory
 	parts int

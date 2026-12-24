@@ -81,6 +81,7 @@ type Run struct {
 	pend    []*pending
 	counts  []int64
 	sealed  bool
+	lock    *os.File // held until Close; see Sweep
 }
 
 // NewRun creates parts partition files under a fresh directory inside dir,
@@ -93,12 +94,17 @@ func NewRun(dir, name string, parts int, fields []frame.Field, batch int) (*Run,
 	if batch <= 0 {
 		return nil, fmt.Errorf("SPILL_INVALID: need at least one row per batch")
 	}
-	root, err := os.MkdirTemp(dir, "artio-etl-spill-"+name+"-")
+	root, err := os.MkdirTemp(dir, dirPrefix+name+"-")
 	if err != nil {
 		return nil, fmt.Errorf("SPILL_FAILED: %w", err)
 	}
+	lock, err := holdLock(root)
+	if err != nil {
+		_ = os.RemoveAll(root)
+		return nil, fmt.Errorf("SPILL_FAILED: %w", err)
+	}
 	r := &Run{
-		dir: root, parts: parts, fields: fields, batch: batch,
+		dir: root, lock: lock, parts: parts, fields: fields, batch: batch,
 		files:   make([]*os.File, parts),
 		writers: make([]*bufio.Writer, parts),
 		encs:    make([]*gob.Encoder, parts),
@@ -334,7 +340,12 @@ func (r *Run) Close() error {
 	}
 	dir := r.dir
 	r.dir = ""
-	return os.RemoveAll(dir)
+	err := os.RemoveAll(dir)
+	if r.lock != nil {
+		_ = r.lock.Close() // after the files: until then the directory is ours
+		r.lock = nil
+	}
+	return err
 }
 
 // Load reads a whole partition into one frame, with the input position of each

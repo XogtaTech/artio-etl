@@ -15,6 +15,11 @@
   and does not fit, are refused with `MEMORY_BUDGET_EXCEEDED` before anything is committed.
   Without `--memory` nothing changes ([docs/CDC.md](docs/CDC.md#memory)).
 
+- `run`, `serve` and `replay` remove, when they start, the spill files that a killed
+  run left under `--spill-dir`, and log it. Only a directory the engine named, owned by the
+  same user, whose process no longer holds its lock is removed
+  ([docs/MEMORY.md](docs/MEMORY.md#spill-files)).
+
 ### Fixed
 
 Time bounds and time zones. Each of these left rows out, without an error, on a

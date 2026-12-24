@@ -12,7 +12,7 @@ func TestLiveATransactionLargerThanTheBudget(t *testing.T) {
 			e := newLive(t, "cdc_oversized")
 			e.create(1000)
 			f := e.writeFiles(t, e.doc(replaceLoad(strategy)))
-			servedOnce(t, buildBinary(t, e.dir), f, "256MiB", false) // the snapshot
+			servedOnce(t, buildBinary(t, e.dir), f, "256MiB", t.TempDir(), false) // the snapshot
 			e.exec(fmt.Sprintf(`DO $$ BEGIN
 				INSERT INTO %[1]s SELECT g, repeat(md5(g::text), 3), g FROM generate_series(1001, 600000) g;
 				UPDATE %[1]s SET amount = -id WHERE id %% 3 = 0;

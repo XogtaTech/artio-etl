@@ -34,6 +34,7 @@ import (
 	"github.com/xogtatech/artio-etl/internal/proxyenv"
 	"github.com/xogtatech/artio-etl/internal/runner"
 	"github.com/xogtatech/artio-etl/internal/sources"
+	"github.com/xogtatech/artio-etl/internal/spill"
 	"github.com/xogtatech/artio-etl/internal/transforms"
 
 	"github.com/xogtatech/artio-ingest/artio-secrets/secretenv"
@@ -339,6 +340,7 @@ func main() {
 		budget := budgetFor(*memSize, *spillDir, *overBudget)
 		// GC percentage and soft memory limit; see internal/memory/gcpolicy.go.
 		memory.ApplyGCPolicy(budget.Allocated)
+		sweepSpill(budget.Dir)
 		// A heap profile nearest the run's peak, for a run whose RSS is the question.
 		defer memory.StartPeakProfile(os.Getenv("ARTIO_MEMPROFILE"))()
 		// A run told to stop must be able to stop: the context reaches the
@@ -640,4 +642,16 @@ func budgetFor(size, spillDir string, overBudget bool) memory.Budget {
 		fatalErr(err)
 	}
 	return budget
+}
+
+// sweepSpill removes the spill files that killed runs left under dir. It is
+// done before this run spills, and a failure is reported and not fatal.
+func sweepSpill(dir string) {
+	removed, err := spill.Sweep(dir)
+	for _, d := range removed {
+		fmt.Fprintf(os.Stderr, "artio-etl: removed %s, spill files of a run that was killed\n", d)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: spill files of an earlier run could not be removed: %v\n", err)
+	}
 }

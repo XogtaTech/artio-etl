@@ -15,9 +15,8 @@ import (
 // servedOnce runs the built binary's serve until it has caught up, under a
 // budget, and returns the most memory it held and its log. With kill it is
 // killed as soon as it begins to apply a transaction from disk.
-func servedOnce(t *testing.T, bin string, f files, budget string, kill bool) (rss int64, log string) {
+func servedOnce(t *testing.T, bin string, f files, budget, spill string, kill bool) (rss int64, log string) {
 	t.Helper()
-	spill := t.TempDir()
 	cmd := exec.Command(bin, "serve", f.doc, "--connections-file", f.conns, "--catalogs-file", f.cats, // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- test code
 		"--batch-interval", "100ms", "--exit-when-caught-up", "--memory", budget, "--spill-dir", spill)
 	stderr, err := cmd.StderrPipe()
@@ -83,7 +82,11 @@ func oversizedTx(t *testing.T, f files, before int, lake func() (map[int64]strin
 	t.Helper()
 	bin := buildBinary(t, "")
 	const budget = 256 << 20
-	servedOnce(t, bin, f, "256MiB", true)
+	spill := t.TempDir()
+	servedOnce(t, bin, f, "256MiB", spill, true)
+	if left, _ := os.ReadDir(spill); len(left) == 0 {
+		t.Fatal("the killed run left no spill files, so nothing shows that the next one removes them")
+	}
 	held, err := lake()
 	if err != nil {
 		t.Fatal(err)
@@ -91,10 +94,13 @@ func oversizedTx(t *testing.T, f files, before int, lake func() (map[int64]strin
 	if len(held) != before {
 		t.Fatalf("a killed run left %d rows, want the %d of the last commit", len(held), before)
 	}
-	rss, log := servedOnce(t, bin, f, "256MiB", false)
+	rss, log := servedOnce(t, bin, f, "256MiB", spill, false)
 	equal()
 	if !strings.Contains(log, "applied from disk") {
 		t.Errorf("the transaction was not spilled:\n%s", log)
+	}
+	if !strings.Contains(log, "removed the spill files of a run that was killed") {
+		t.Errorf("the killed run's spill files were not reported removed:\n%s", log)
 	}
 	// The process is more than what the budget counts; held whole, this
 	// transaction takes more than four times the budget.

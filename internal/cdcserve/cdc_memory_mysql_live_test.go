@@ -10,7 +10,7 @@ func TestLiveMySQLATransactionLargerThanTheBudget(t *testing.T) {
 	e := newMLive(t, "cdc_my_oversized")
 	e.create(1000)
 	f := e.writeFiles(t, e.doc(replaceLoad("merge-on-read")))
-	servedOnce(t, buildBinary(t, e.dir), f, "256MiB", false) // the snapshot
+	servedOnce(t, buildBinary(t, e.dir), f, "256MiB", t.TempDir(), false) // the snapshot
 	e.exec(`SET GLOBAL cte_max_recursion_depth = 10000000`)
 	t.Cleanup(func() { _, _ = e.db.Exec(`SET GLOBAL cte_max_recursion_depth = DEFAULT`) })
 	e.db.SetMaxIdleConns(0) // a session that has the new depth

@@ -1601,8 +1601,8 @@ row of its keys, projected and written to the table's data files; and one Iceber
 commit adds them all, supersedes the old rows and carries the offset. A reader sees
 the table before the transaction or after it. A crash part-way leaves the table and
 its offset as they were, and the transaction is read again. Its spill files are
-removed when it is applied; a process that is killed leaves them in its
-`artio-etl-spill-cdc-*` directories.
+removed when it is applied, and those of a process that was killed at the next start
+([MEMORY.md](MEMORY.md#spill-files)).
 
 | one transaction of 1.43 million changes (1 million inserts, then updates, key changes and deletes) | peak resident memory |
 |---|---|
