@@ -77,8 +77,9 @@ def spark(tmp_path_factory):
     from etl_engine.reveal.spark import session_configuration
 
     reveal = session_configuration({"spark.jars": jar or ""})
-    if reveal:
-        builder = builder.config("spark.sql.extensions", reveal["spark.sql.extensions"])
+    for key, value in reveal.items():
+        if key != "spark.jars":
+            builder = builder.config(key, value)
     jars = reveal.get("spark.jars", jar)
     if jars:
         builder = builder.config("spark.jars", jars)

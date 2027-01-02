@@ -143,6 +143,45 @@ def test_a_busy_vault_is_retried(reveal, vault) -> None:
     assert reveal.sql(QUERY).collect()[0].pan == CARDS["tokA"]
 
 
+def test_a_batch_keeps_its_number_at_each_try(reveal, vault) -> None:
+    """The vault charges a grant once for a batch that is asked for again, and
+    knows it by its number."""
+    vault.script = [503, 503]
+    reveal.sql(QUERY).collect()
+    # Two tasks can ask for the same values: those are two batches.
+    sent = {}
+    for request in vault.requests:
+        sent.setdefault(request["number"], []).append(request["body"])
+    assert None not in sent
+    assert all(body == bodies[0] for bodies in sent.values() for body in bodies)
+    assert sum(len(bodies) - 1 for bodies in sent.values()) == 2
+
+
+def test_a_session_for_reveals_encrypts_what_it_spills(monkeypatch, tmp_path) -> None:
+    from etl_engine.reveal import spark as module
+
+    jar = tmp_path / "reveal.jar"
+    jar.write_bytes(b"")
+    monkeypatch.setattr(module, "session_jar", lambda environ=None: str(jar))
+    assert module.session_configuration({})[module.IO_ENCRYPTION] == "true"
+    # Somebody who set it decides.
+    assert module.IO_ENCRYPTION not in module.session_configuration({module.IO_ENCRYPTION: "false"})
+    monkeypatch.setattr(module, "session_jar", lambda environ=None: None)
+    assert module.session_configuration({}) == {}
+
+
+def test_a_session_that_spills_in_the_clear_is_named(caplog) -> None:
+    from types import SimpleNamespace
+
+    from etl_engine.reveal import spark as module
+
+    for value, warned in (("true", False), ("false", True), (None, True)):
+        conf = SimpleNamespace(get=lambda key, default, value=value: default if value is None else value)
+        caplog.clear()
+        module._warn_if_spills_are_clear(SimpleNamespace(sparkContext=SimpleNamespace(getConf=lambda conf=conf: conf)))
+        assert ("REVEAL_SPILL_NOT_ENCRYPTED" in caplog.text) is warned
+
+
 def test_a_refusal_is_not_retried_and_fails_the_query(reveal, vault) -> None:
     vault.refuse = (403, "no-grant")
     line = _failure(lambda: reveal.sql(

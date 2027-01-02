@@ -19,9 +19,12 @@ loopback service is for local development, not a production public API.
 """
 import argparse
 import hashlib
+import heapq
 import ipaddress
 import json
 import os
+import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -129,6 +132,25 @@ def allowed_origins():
 # nothing here pretends otherwise.
 GROUPS_HEADER = "X-Forwarded-Groups"
 
+# Who may set that header. Anybody who reaches the port can write one, so it
+# counts only from a proxy on this host, or from an address named here: one or
+# more networks, comma separated. In a container the proxy on the host comes
+# from the container network's gateway, and that is what to name. With it set,
+# nobody else is answered at all.
+TRUSTED_PROXIES_ENV = "ARTIO_ETL_TRUSTED_PROXIES"
+
+
+def trusted_proxies():
+    """The networks of TRUSTED_PROXIES_ENV. One that is none is an error, at the start."""
+    return [ipaddress.ip_network(part.strip()) for part in os.environ.get(TRUSTED_PROXIES_ENV, "").split(",") if part.strip()]
+
+
+def from_proxy(address):
+    """Whether a peer may speak for somebody else: this host, or a network that was named."""
+    ip = ipaddress.ip_address(address.split("%")[0])
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return ip.is_loopback or any(ip in net for net in trusted_proxies())
+
 
 def admin_group():
     return os.environ.get(ADMIN_GROUP_ENV, "").strip()
@@ -178,6 +200,29 @@ def validate(document):
     return {"stage": "validate", "errors": errors or [{"code": "INVALID", "path": "", "message": text}]}
 
 
+# What of a connection's url is shown: its scheme, its hosts and its database.
+# Everything else can hold a credential: what stands before an @, and the
+# properties after ?, # or ;. A url that does not have this form, in full, is
+# not taken apart by guess; its scheme alone is shown then.
+_URL = re.compile(
+    r"(?P<scheme>(?:jdbc:)?[A-Za-z][A-Za-z0-9+.-]*(?::[a-z]+)*://)"
+    r"(?:[^@/?#;\s]*@)?"
+    r"(?P<hosts>(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?(?:,(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?)*)"
+    r"(?P<path>/[A-Za-z0-9._/-]*)?"
+    r"(?:[?#;].*)?", re.S)
+_SCHEME = re.compile(r"(?:jdbc:)?[A-Za-z][A-Za-z0-9+.-]*(?=:)")
+
+
+def shown_url(url):
+    m = _URL.fullmatch(url)
+    if m is None:
+        scheme = _SCHEME.match(url)
+        return (scheme.group(0) + ":" if scheme and "=" not in scheme.group(0) else "") + "..."
+    # The path of a web address can be a secret itself, as a webhook's is.
+    web = m.group("scheme").lower() in ("http://", "https://")
+    return m.group("scheme") + m.group("hosts") + ("" if web else m.group("path") or "")
+
+
 def connections():
     if not ARGS.connections or not os.path.exists(ARGS.connections):
         return []
@@ -189,25 +234,43 @@ def connections():
         kind = c.get("kind", "jdbc")
         props = c.get("properties") or c.get("props") or {}
         out.append({"name": name, "kind": kind, "description": c.get("description"),
-                    "target": c.get("url") or c.get("dsn_ref") or c.get("path") or "",
+                    "target": shown_url(str(c["url"])) if c.get("url") else c.get("dsn_ref") or c.get("path") or "",
                     "driver": c.get("driver"), "propertyNames": sorted(k for k in props if "pass" not in k.lower() and "secret" not in k.lower()),
                     "hasCredentials": any("pass" in k.lower() or "secret" in k.lower() or "ref" in k.lower() for k in list(props) + list(c))})
     return out
 
 
+#: How many runs are listed, and how large a manifest may be to be read.
+RUNS_SHOWN = 200
+MANIFEST_LIMIT = 8 << 20
+
+
 def runs():
     if not ARGS.manifests or not os.path.isdir(ARGS.manifests):
         return []
-    out = []
+    # The newest files are found by their dates, and only those are read.
+    found = []
     for root, _, files in os.walk(ARGS.manifests):
         for f in files:
             if f.endswith(".json"):
+                path = os.path.join(root, f)
                 try:
-                    out.append(json.load(open(os.path.join(root, f))))
-                except Exception:
-                    pass
-    out.sort(key=lambda m: m.get("startedAt", ""), reverse=True)
-    return out[:200]
+                    st = os.lstat(path)
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode) and st.st_size <= MANIFEST_LIMIT:
+                    found.append((st.st_mtime_ns, path))
+    out = []
+    for _, path in heapq.nlargest(RUNS_SHOWN, found):
+        try:
+            with open(path, "rb") as f:
+                manifest = json.load(f)
+        except (OSError, ValueError, RecursionError):
+            continue
+        if isinstance(manifest, dict):
+            out.append(manifest)
+    out.sort(key=lambda m: str(m.get("startedAt", "")), reverse=True)
+    return out
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -243,6 +306,8 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 return False
 
+        if trusted_proxies() and not from_proxy(self.client_address[0]):
+            raise remotes.RemoteError(403, "Only the proxies of {} are answered.".format(TRUSTED_PROXIES_ENV))
         hosts = self.headers.get_all("Host", [])
         if len(hosts) != 1 or not loopback(hosts[0]):
             raise remotes.RemoteError(403, "A loopback Host is required.")
@@ -268,6 +333,10 @@ class Handler(BaseHTTPRequestHandler):
         wanted = admin_group()
         if not wanted:
             return
+        if not from_proxy(self.client_address[0]):
+            raise remotes.RemoteError(
+                403, "{} is taken from a proxy on this host, or from one that {} names.".format(
+                    GROUPS_HEADER, TRUSTED_PROXIES_ENV))
         raw = self.headers.get(GROUPS_HEADER, "")
         # The whole value as well as each part, so a single distinguished name
         # — which contains the separator — still matches. See GROUPS_HEADER.
@@ -348,7 +417,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/v1/runs":
             return self._send(200, {"runs": runs()})
         if p in ("/health", "/v1/health"):
-            return self._send(200, {"status": "ready", "pipelines": ARGS.pipelines})
+            return self._send(200, {"status": "ready"})
         return self._send(404, {"detail": "not found"})
 
     def do_PUT(self):
@@ -463,6 +532,10 @@ def main():
     ap.add_argument("--git-settings", default=os.path.expanduser("~/.artio-etl/remote.json"))
     ARGS = ap.parse_args()
     ARGS.pipelines = os.path.abspath(ARGS.pipelines)
+    try:
+        trusted_proxies()
+    except ValueError as error:
+        ap.error("{}: {}".format(TRUSTED_PROXIES_ENV, error))
     ThreadingHTTPServer((ARGS.host, ARGS.port), Handler).serve_forever()
 
 

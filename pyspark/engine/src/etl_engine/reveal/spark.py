@@ -45,8 +45,11 @@ query; every message starts with `MARKER`. The engine names the failure
 from __future__ import annotations
 
 import glob
+import logging
 import os
 from typing import Any, Dict, Mapping, Optional
+
+_log = logging.getLogger(__name__)
 
 MARKER = "artio-reveal:"
 VAULT_TOKEN = "vault-token"
@@ -58,6 +61,8 @@ EXTENSIONS = "com.xogtatech.artio.reveal.RevealExtensions"
 #: repository is used when it exists.
 JAR_VARIABLE = "ETL_ENGINE_REVEAL_JAR"
 CONF_PREFIX = "spark.artio.reveal."
+#: Spark's own setting for the files it spills and shuffles.
+IO_ENCRYPTION = "spark.io.encryption.enabled"
 
 SQL_DETOKENIZE = "artio_detokenize"
 SQL_DECRYPT = "artio_decrypt"
@@ -136,7 +141,23 @@ def session_configuration(existing: Mapping[str, str], environ: Optional[Mapping
         parts = [part for part in existing.get(key, "").split(",") if part.strip()]
         return ",".join(parts + ([value] if value not in parts else []))
 
-    return {"spark.jars": merged("spark.jars", jar), "spark.sql.extensions": merged("spark.sql.extensions", EXTENSIONS)}
+    settings = {"spark.jars": merged("spark.jars", jar), "spark.sql.extensions": merged("spark.sql.extensions", EXTENSIONS)}
+    # A join or a sort after a reveal writes clear values to Spark's local
+    # directories when it does not fit in memory. Spark encrypts those files
+    # under a key of the application when it is told to, at its start and no later.
+    if IO_ENCRYPTION not in existing:
+        settings[IO_ENCRYPTION] = "true"
+    return settings
+
+
+def _warn_if_spills_are_clear(spark: Any) -> None:
+    """A session that somebody else made, a cluster's for one, is theirs to
+    configure: what it does with revealed values is said, and not refused."""
+    if spark.sparkContext.getConf().get(IO_ENCRYPTION, "false").strip().lower() != "true":
+        _log.warning(
+            "REVEAL_SPILL_NOT_ENCRYPTED: this Spark session has no %s=true, so what it spills after a reveal "
+            "lies in the clear in its local directories. Set it where the session is made, or keep "
+            "spark.local.dir on an encrypted disk", IO_ENCRYPTION)
 
 
 def configure(spark: Any, environ: Optional[Mapping[str, str]] = None, **overrides: Optional[str]) -> None:
@@ -235,6 +256,7 @@ def apply_reveal(frame: Any, block: Any, run_id: Optional[str], environ: Optiona
     from pyspark.sql import functions as F  # noqa: N812
 
     spark = frame.sparkSession
+    _warn_if_spills_are_clear(spark)
     configure(spark, environ, query_id=run_id)
     for column in columns:
         needs = "ARTIO_VAULT_URI" if column.reveal.protection == VAULT_TOKEN else "ARTIO_KEYRING_URI"

@@ -14,6 +14,9 @@ sources with their documented commands. Three steps, each a subcommand:
             principal with no grant, a purpose the grant does not name and a
             request over the grant's ceiling are each refused and fail the
             query; check that an unreachable vault fails closed.
+  lost      send a batch to each vault and hang up before its answer, as a
+            network that breaks does; send it again under its number, and
+            use up the grant: the lost batch was charged once.
   audit     read the vaults' logs: every reveal is one "reveal" line naming
             principal, purpose, column and counts; refusals are there too; no
             line carries a card number, an email or a ciphertext.
@@ -29,8 +32,12 @@ import csv
 import json
 import os
 import random
+import socket
 import sys
+import time
+import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 ROWS = 2000
 
@@ -147,6 +154,43 @@ def reveal(args):
     spark.stop()
 
 
+def lost(args):
+    with open(os.path.join(args.data, "protected.csv")) as handle:
+        rows = [row for row in csv.DictReader(handle) if row["email"]][:11]
+    auth = "Bearer " + open(os.path.join(args.tokens, "reveal-lost.jwt")).read().strip()
+
+    def custody(part):
+        return {"purpose": "chargeback", "column": "raw.customers.card_number", "class": "pci",
+                "tokens": [r["card_number"] for r in part]}
+
+    def keyring(part):
+        return {"purpose": "chargeback", "column": "raw.customers.email", "class": "pii",
+                "subjects": ["customer:" + r["customer_id"] for r in part], "values": [r["email"] for r in part]}
+
+    for base, path, body in ((args.custody, "/v1/reveal/detokenize", custody),
+                             (args.keyring, "/v1/reveal/decrypt", keyring)):
+        def ask(part, number):
+            request = urllib.request.Request(base + path, data=json.dumps(body(part)).encode(), method="POST", headers={
+                "Content-Type": "application/json", "Authorization": auth, "X-Reveal-Batch": number})
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:  # nosec B310 -- the vaults this script's driver started on 127.0.0.1  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- the vaults this script's driver started on 127.0.0.1
+                    return response.status, len(json.load(response)["values"])
+            except urllib.error.HTTPError as error:
+                return error.code, json.load(error).get("reason")
+
+        raw = json.dumps(body(rows[:6])).encode()
+        where = urlsplit(base)
+        with socket.create_connection((where.hostname, where.port), timeout=10) as link:
+            link.sendall("POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAuthorization: {}\r\n"
+                         "X-Reveal-Batch: n-1\r\nContent-Length: {}\r\n\r\n".format(path, where.netloc, auth, len(raw)).encode() + raw)
+            time.sleep(2)  # the vault has revealed and charged, and nobody reads it
+        # The grant has 10. The 6 that were lost come, then 4 others, and then it is used up.
+        for part, number, want in ((rows[:6], "n-1", (200, 6)), (rows[6:10], "n-2", (200, 4)), (rows[10:], "n-3", (403, "volume"))):
+            got = ask(part, number)
+            assert got == want, "{}: batch {}: {}, want {}".format(path, number, got, want)
+        print("{}: a lost batch of 6 came at the second try, and the grant of 10 had 4 left".format(path))
+
+
 def audit(args):
     import re
 
@@ -195,11 +239,14 @@ def main():
     r.add_argument("--data", required=True)
     r.add_argument("--tokens", required=True)
     r.add_argument("--engine-src", required=True)
+    lo = sub.add_parser("lost")
+    for name in ("--custody", "--keyring", "--data", "--tokens"):
+        lo.add_argument(name, required=True)
     a = sub.add_parser("audit")
     a.add_argument("--data", required=True)
     a.add_argument("logs", nargs="+")
     args = parser.parse_args()
-    {"protect": protect, "reveal": reveal, "audit": audit}[args.command](args)
+    {"protect": protect, "reveal": reveal, "lost": lost, "audit": audit}[args.command](args)
 
 
 if __name__ == "__main__":

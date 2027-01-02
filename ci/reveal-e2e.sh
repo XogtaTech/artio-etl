@@ -116,12 +116,15 @@ for vault in custody keyring; do
    "rate_per_second": 1000000, $attest "not_after": "$not_after"},
   {"id": "reveal-capped", "principal": "etl/reveal-capped", "purposes": ["chargeback"], "columns": ["*"],
    "classes": ["$class"], "max_rows_per_request": 10, "max_rows": 10, "window": "24h",
+   "rate_per_second": 1000, $attest "not_after": "$not_after"},
+  {"id": "reveal-lost", "principal": "etl/reveal-lost", "purposes": ["chargeback"], "columns": ["*"],
+   "classes": ["$class"], "max_rows_per_request": 10, "max_rows": 10, "window": "24h",
    "rate_per_second": 1000, $attest "not_after": "$not_after"}]}
 EOF
 done
 tokens=$work/tokens
 mkdir -p "$tokens"
-for sub in reveal-demo reveal-capped stranger; do
+for sub in reveal-demo reveal-capped reveal-lost stranger; do
 	principal=etl/$sub
 	[ $sub = stranger ] && principal=marketing/campaigns
 	"$bin/revealtoken" -key "$s/issuer.pem" -iss https://ci.artio.local/identity \
@@ -176,6 +179,9 @@ for py in "$@"; do
 	"$py" "$here/reveal_e2e.py" reveal --custody "http://$gw" --keyring "http://$kr" --jar "$ARTIO_REVEAL_JAR" \
 		--data "$data" --tokens "$tokens" --engine-src "$root/pyspark/engine/src"
 done
+
+say "an answer that is lost on its way, asked for again"
+python3 "$here/reveal_e2e.py" lost --custody "http://$gw" --keyring "http://$kr" --data "$data" --tokens "$tokens"
 
 say "audit at the vaults"
 python3 "$here/reveal_e2e.py" audit --data "$data" "$logs/gateway.log" "$logs/keyringd.log"

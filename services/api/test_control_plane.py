@@ -505,6 +505,96 @@ class AdminGroup(HttpTests):
             os.environ.pop("ARTIO_ETL_ADMIN_GROUP", None)
 
 
+class WhoMaySpeakForAProxy(HttpTests):
+    """X-Forwarded-Groups is a header that anybody can write. It counts from this
+    host, or from a network that ARTIO_ETL_TRUSTED_PROXIES names."""
+
+    def ask(self, peer, method="DELETE", **environ):
+        original = api.Handler.setup
+
+        def setup(handler):
+            original(handler)
+            handler.client_address = (peer, 40000)
+
+        with patch.object(api.Handler, "setup", setup), patch.dict(os.environ, environ):
+            return self.request(method, "/v1/remote", headers={"X-Forwarded-Groups": "etl-admins"})[0]
+
+    def test_a_peer_from_elsewhere_cannot_name_its_own_groups(self):
+        admin = {"ARTIO_ETL_ADMIN_GROUP": "etl-admins"}
+        self.assertEqual(self.ask("127.0.0.1", **admin), 204)
+        self.assertEqual(self.ask("::ffff:127.0.0.1", **admin), 204)
+        self.assertEqual(self.ask("172.18.0.9", **admin), 403)
+        self.assertEqual(self.ask("172.18.0.1", ARTIO_ETL_TRUSTED_PROXIES="172.18.0.1/32", **admin), 204)
+        self.assertEqual(self.ask("172.18.0.9", ARTIO_ETL_TRUSTED_PROXIES="172.18.0.1/32", **admin), 403)
+
+    def test_with_proxies_named_nobody_else_is_answered(self):
+        named = {"ARTIO_ETL_TRUSTED_PROXIES": "10.0.0.0/8, 172.18.0.1"}
+        self.assertEqual(self.ask("172.18.0.9", method="GET", **named), 403)
+        self.assertEqual(self.ask("10.1.2.3", method="GET", **named), 200)
+        self.assertEqual(self.ask("127.0.0.1", method="GET", **named), 200)
+
+
+class WhatIsShown(HttpTests):
+    PASSWORD = "S3cret-Pw"
+
+    def test_no_credential_of_a_connection_is_shown(self):
+        urls = {
+            "postgres://app:{}@db.example:5432/x?sslmode=require": "postgres://db.example:5432/x",
+            "postgres://app:p@{}@db.example/x": "postgres:...",
+            "postgres://app:p/{}@db.example/x": "postgres:...",
+            "postgres://app:p?{}@db.example/x": "postgres:...",
+            "postgres://db.example/x?user=a@b&password={}": "postgres://db.example/x",
+            "jdbc:sqlserver://h:1433;user=sa;password={}": "jdbc:sqlserver://h:1433",
+            "jdbc:snowflake://h/?token={}": "jdbc:snowflake://h/",
+            "jdbc:oracle:thin:app/{}@//h:1521/S": "jdbc:oracle:...",
+            "app:{}@tcp(h:3306)/db": "app:...",
+            "HOSTNAME=h;UID=a;PWD={}": "...",
+            "mongodb://a:{}@h1:27017,h2:27017/db": "mongodb://h1:27017,h2:27017/db",
+            "https://hooks.example/services/{}": "https://hooks.example",
+            "kafka://a:{}@[::1]:9092": "kafka://[::1]:9092",
+        }
+        path = self.root / "connections.json"
+        path.write_text(json.dumps({"connections": {
+            str(i): {"kind": "jdbc", "url": url.format(self.PASSWORD)} for i, url in enumerate(urls)}}))
+        api.ARGS.connections = str(path)
+        status, shown = self.request("GET", "/v1/connections")
+        self.assertEqual(status, 200)
+        self.assertNotIn(self.PASSWORD, json.dumps(shown))
+        self.assertEqual([c["target"] for c in shown], list(urls.values()))
+
+    def test_a_reference_and_a_path_are_shown_as_they_are(self):
+        path = self.root / "connections.json"
+        path.write_text(json.dumps({"connections": {"a": {"dsn_ref": "env:DSN"}, "b": {"path": "/data/x"}}}))
+        api.ARGS.connections = str(path)
+        self.assertEqual([c["target"] for c in self.request("GET", "/v1/connections")[1]], ["env:DSN", "/data/x"])
+
+    def test_health_names_no_path(self):
+        self.assertEqual(self.request("GET", "/health"), (200, {"status": "ready"}))
+
+    def test_only_the_newest_runs_are_read(self):
+        runs = self.root / "runs"
+        runs.mkdir()
+        for i in range(api.RUNS_SHOWN + 30):
+            f = runs / "{}.json".format(i)
+            f.write_text(json.dumps({"runId": i, "startedAt": "2027-01-01T{:05d}".format(i)}))
+            os.utime(f, (i, i))
+        (runs / "list.json").write_text("[1]")
+        (runs / "broken.json").write_text("{")
+        (runs / "link.json").symlink_to(self.settings_path)
+        with patch.object(api, "MANIFEST_LIMIT", 100):
+            (runs / "large.json").write_text(json.dumps({"runId": "large", "x": "y" * 200}))
+            api.ARGS.manifests = str(runs)
+            opened = []
+            real = json.load
+            with patch.object(api.json, "load", side_effect=lambda f: (opened.append(1), real(f))[1]):
+                status, answer = self.request("GET", "/v1/runs")
+        listed = answer["runs"]
+        self.assertEqual(status, 200)
+        self.assertLessEqual(len(opened), api.RUNS_SHOWN)
+        self.assertEqual(listed[0]["runId"], api.RUNS_SHOWN + 29)
+        self.assertNotIn("large", [r["runId"] for r in listed])
+
+
 class CsrfSurface(HttpTests):
     """What actually stands between a web page and the Git settings.
 
