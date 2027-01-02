@@ -62,10 +62,21 @@ spilled is a budget that needs raising.
 
 ### Spill files
 
-Spilled rows are written as they are, not encrypted by the engine, so **put
-`--spill-dir` on an encrypted disk** (it defaults to the OS temp directory). Each spill
-is a directory of its own, `artio-etl-spill-*`, that only the user running the engine
-can open, and it is removed when the run is done with it.
+Spilled rows are encrypted (AES-256-GCM), under a key that each spill makes for itself
+and that is only in the memory of the run. Nobody can read the files of a run that was
+killed, or of a host that lost its power. A file that was changed or cut off ends the run
+that reads it with an error. Versions before v1.7.6 wrote the rows in the clear. What the
+host swaps out of memory is the host's affair: turn swap off, or encrypt it.
+
+Each spill is a directory of its own, `artio-etl-spill-*`, in `--spill-dir` (by default
+the OS temp directory). Only the user running the engine can open it, and it is removed
+when the run is done with it.
+
+The PySpark engine leaves spilling to Spark, which encrypts its local files when
+`spark.io.encryption.enabled` is set as the session starts. The engine sets it in a
+session that it makes with the reveal jar. In a session that somebody else made, on a
+cluster for one, it is theirs to set, and a run that reveals without it logs
+`REVEAL_SPILL_NOT_ENCRYPTED`.
 
 A run that is killed cannot do that. `run`, `serve` and `replay` therefore begin by
 removing the spill directories under `--spill-dir` whose process is gone, and log each

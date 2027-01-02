@@ -219,7 +219,15 @@ reach `127.0.0.1` and passes the signed-in identity's groups on in
 
     ARTIO_ETL_ADMIN_GROUP=etl-admins
 
-names the group that may change the git remote. Everybody else may still list,
+names the group that may change the git remote. The header is taken from a
+proxy on this host alone: anybody who reaches the port can write one. Where the
+proxy is elsewhere, or this service runs in a container and the proxy on the
+host comes from the container network's gateway, name its address:
+
+    ARTIO_ETL_TRUSTED_PROXIES=172.18.0.1/32
+
+One or more networks, comma separated. With it set, nobody else is answered at
+all. Everybody else may still list,
 open, save and publish pipelines, and may read the remote — an author
 publishes to it, so an author has to be able to see it.
 

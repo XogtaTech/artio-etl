@@ -1,5 +1,33 @@
 # Changelog
 
+## v1.7.6
+
+### Security
+
+- **What the engine spills to disk is encrypted.** Under `--memory`, rows that do not fit are written
+  to `--spill-dir`, and after a `reveal` those can be clear card numbers and names. They lay there in
+  the clear while the run was at work, and after a run that was killed until a later one removed them. Each
+  spill now has a key of its own that is only in memory (AES-256-GCM), and a file that was changed
+  or cut off ends the run with an error ([docs/MEMORY.md](docs/MEMORY.md#spill-files)).
+  **Look once in the `--spill-dir` of each host for `artio-etl-spill-*` of earlier versions, and
+  delete them.** The PySpark engine asks Spark for the same (`spark.io.encryption.enabled`) in the sessions
+  it makes with the reveal jar, and warns with `REVEAL_SPILL_NOT_ENCRYPTED` in a session that somebody else made without it.
+- **The editor's local API showed the password in a connection's `url`.** `GET /v1/connections` says what
+  a connection is, without credentials, and returned the `url` as it was written. It shows the scheme, the hosts and the database now.
+  A password in a file that `dsn_ref` names was never shown. If your `connections.json` has passwords in a `url` and others
+  could reach that API, change them.
+- **The same API took `X-Forwarded-Groups` from anybody who reached it.** It is meant for one host and
+  listens there alone unless it is told otherwise. Told otherwise, and with `ARTIO_ETL_ADMIN_GROUP` set, whoever reached the port could
+  name their own groups and change the git remote. The header counts from a proxy on the same host, or from an
+  address in `ARTIO_ETL_TRUSTED_PROXIES`. **If your proxy is elsewhere, or the API runs in a container, set that.**
+  `/health` names no path any more, and the list of runs reads the newest 200 manifests and not all of them.
+
+### Fixed
+
+- **A reveal whose answer was lost is asked for again without being charged to the grant twice.** Each
+  batch has a number, the same at each try, in both engines. It takes artio-custody v1.7.3 and artio-keyring v1.9.1; an earlier
+  vault charges each try, as before.
+
 ## v1.7.5
 
 ### Added

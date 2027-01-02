@@ -18,6 +18,7 @@ package reveal
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -73,6 +74,8 @@ const (
 	DefaultTimeout     = 60 * time.Second
 	// MaxElapsed bounds one batch: every attempt and every wait between them.
 	MaxElapsed = 90 * time.Second
+	// BatchHeader carries the number of a batch.
+	BatchHeader = "X-Reveal-Batch"
 	// MaxAttempts is how many times a retryable failure is tried.
 	MaxAttempts = 4
 	// maxResponse bounds a response body: a batch of values, not a stream.
@@ -515,6 +518,10 @@ func (c *Client) batch(ctx context.Context, endpoint string, req Request, subjec
 	if err != nil {
 		return nil, &Error{Column: req.Column, msg: "encoding the request failed"}
 	}
+	// The batch's own number, the same at each try: when the vault answered and
+	// the answer did not arrive, the next try is not charged to the grant again.
+	// A vault of an earlier release does not look at it.
+	number := rand.Text()
 	ctx, cancel := context.WithTimeout(ctx, MaxElapsed)
 	defer cancel()
 
@@ -534,7 +541,7 @@ func (c *Client) batch(ctx context.Context, endpoint string, req Request, subjec
 			case <-time.After(wait):
 			}
 		}
-		got, id, attemptErr := c.attempt(ctx, endpoint, req.Column, body, len(values))
+		got, id, attemptErr := c.attempt(ctx, endpoint, req.Column, number, body, len(values))
 		if attemptErr == nil {
 			c.ledger.answered(req, id, len(values))
 			return got, nil
@@ -567,7 +574,7 @@ func (a *attemptError) err() error {
 
 // attempt sends the request once. On an answer it also returns the vault's
 // request id, from the X-Request-Id header both vaults echo.
-func (c *Client) attempt(ctx context.Context, endpoint, column string, body []byte, want int) ([]string, string, *attemptError) {
+func (c *Client) attempt(ctx context.Context, endpoint, column, number string, body []byte, want int) ([]string, string, *attemptError) {
 	token, err := c.token()
 	if err != nil {
 		return nil, "", &attemptError{e: &Error{Column: column, msg: err.Error()}}
@@ -578,6 +585,7 @@ func (c *Client) attempt(ctx context.Context, endpoint, column string, body []by
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Authorization", "Bearer "+token)
+	hreq.Header.Set(BatchHeader, number)
 	resp, err := c.http.Do(hreq)
 	if err != nil {
 		if errors.Is(err, errRedirect) {

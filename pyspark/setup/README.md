@@ -138,7 +138,8 @@ Compose publishes the API on `127.0.0.1:8000` only. The control plane
 authenticates nobody and answers only loopback `Host` headers
 (`services/api/README.md`). To use it from another machine, run an
 authenticating proxy (oauth2-proxy, Pomerium) on the same host in front of
-`127.0.0.1:8000` and set `ARTIO_ETL_ADMIN_GROUP`; do not change the mapping
+`127.0.0.1:8000`, and set `ARTIO_ETL_ADMIN_GROUP` and, to the gateway of the
+container's network, `ARTIO_ETL_TRUSTED_PROXIES`; do not change the mapping
 to `8000:8000` or `0.0.0.0:8000:8000`, which publishes an unauthenticated API
 on every interface. The image's `HEALTHCHECK` probes `/health` when the
 container serves the API and reports healthy for an engine or doctor run.

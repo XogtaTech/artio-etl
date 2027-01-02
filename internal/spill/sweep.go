@@ -6,8 +6,9 @@ import (
 	"strings"
 )
 
-// Spill files hold rows in the clear, and a process that is killed cannot
-// remove its own. So each spill directory holds a file, lockName, that its
+// A process that is killed cannot remove its own spill files. Nobody can read
+// them without its key, which went with it (seal.go), but they take up the disk,
+// and those of v1.7.5 and before hold rows in the clear. So each spill directory holds a file, lockName, that its
 // process keeps locked for as long as it uses the directory. The kernel lets go
 // of the lock when the process ends, however it ends, and no sooner; a later run
 // that can take it knows the directory is nobody's. A pid would not say so: it

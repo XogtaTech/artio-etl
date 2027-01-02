@@ -40,6 +40,7 @@ class FakeVault:
                     vault.requests.append({
                         "path": self.path,
                         "authorization": self.headers.get("Authorization"),
+                        "number": self.headers.get("X-Reveal-Batch"),
                         "body": body,
                     })
                     scripted = vault.script.pop(0) if vault.script else None

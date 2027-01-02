@@ -1,9 +1,11 @@
 package reveal
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -318,5 +320,49 @@ func TestConfigFromEnv(t *testing.T) {
 	t.Setenv(EnvBatch, "-1")
 	if _, err := ConfigFromEnv(); err == nil {
 		t.Fatal("a negative batch was accepted")
+	}
+}
+
+// A batch has one number at each of its tries, and another than every other
+// batch: that is how a vault knows that it was charged already.
+func TestABatchKeepsItsNumber(t *testing.T) {
+	var mu sync.Mutex
+	seen := map[string]map[string]int{} // the batch's first token -> its numbers
+	f := &fakeVault{}
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		var q wireRequest
+		_ = json.Unmarshal(raw, &q)
+		mu.Lock()
+		first := seen[q.Tokens[0]] == nil
+		if first {
+			seen[q.Tokens[0]] = map[string]int{}
+		}
+		seen[q.Tokens[0]][r.Header.Get(BatchHeader)]++
+		mu.Unlock()
+		if first { // the vault did its work, and the answer is lost
+			panic(http.ErrAbortHandler)
+		}
+		f.ServeHTTP(w, r)
+	})
+	c, _ := newClient(t, h, 2)
+	if _, err := c.Detokenize(context.Background(), req, []string{"a", "b", "c", "d", "e", "f"}); err != nil {
+		t.Fatal(err)
+	}
+	numbers := map[string]bool{}
+	for batch, tries := range seen {
+		if len(tries) != 1 {
+			t.Errorf("batch %s went out under %d numbers", batch, len(tries))
+		}
+		for n, count := range tries {
+			if n == "" || count != 2 || numbers[n] {
+				t.Errorf("batch %s: number %q, %d tries, used before %v", batch, n, count, numbers[n])
+			}
+			numbers[n] = true
+		}
+	}
+	if len(numbers) != 3 {
+		t.Errorf("%d numbers for 3 batches", len(numbers))
 	}
 }

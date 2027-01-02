@@ -33,10 +33,16 @@
 // multiplied by the partition count is memory the join is holding on top of its
 // hash table. The caller chooses it from the budget for that reason rather than
 // this package picking a constant it cannot justify.
+//
+// # Encrypted
+//
+// The rows can be values that a reveal has just opened. Every file is encrypted
+// under a key that is only in memory: see seal.go.
 package spill
 
 import (
 	"bufio"
+	"crypto/cipher"
 	"encoding/gob"
 	"fmt"
 	"io"
@@ -58,9 +64,7 @@ type Batch struct {
 	Cols  []frame.ColumnData
 }
 
-// bufferSize is per open partition file. Batches are already written in one
-// piece, so this is a small courtesy to the filesystem rather than the thing
-// making writes efficient.
+// bufferSize is what a partition that is read back reads ahead.
 const bufferSize = 64 << 10
 
 // pending is a partition's unwritten batch.
@@ -76,7 +80,8 @@ type Run struct {
 	fields  []frame.Field
 	batch   int
 	files   []*os.File
-	writers []*bufio.Writer
+	seal    cipher.AEAD
+	writers []*sealer
 	encs    []*gob.Encoder
 	pend    []*pending
 	counts  []int64
@@ -103,17 +108,23 @@ func NewRun(dir, name string, parts int, fields []frame.Field, batch int) (*Run,
 		_ = os.RemoveAll(root)
 		return nil, fmt.Errorf("SPILL_FAILED: %w", err)
 	}
+	seal, err := newSeal()
+	if err != nil {
+		_ = lock.Close()
+		_ = os.RemoveAll(root)
+		return nil, fmt.Errorf("SPILL_FAILED: %w", err)
+	}
 	r := &Run{
-		dir: root, lock: lock, parts: parts, fields: fields, batch: batch,
+		dir: root, lock: lock, seal: seal, parts: parts, fields: fields, batch: batch,
 		files:   make([]*os.File, parts),
-		writers: make([]*bufio.Writer, parts),
+		writers: make([]*sealer, parts),
 		encs:    make([]*gob.Encoder, parts),
 		pend:    make([]*pending, parts),
 		counts:  make([]int64, parts),
 	}
 	for i := 0; i < parts; i++ {
-		// 0600, not os.Create's 0666-before-umask. These files hold the rows
-		// themselves — every column of every spilled batch, in the clear.
+		// 0600, not os.Create's 0666-before-umask, though what is in them is
+		// encrypted.
 		//
 		// The 0700 directory above already keeps other users out, and this
 		// makes the files safe on their own rather than safe because of where
@@ -128,7 +139,7 @@ func NewRun(dir, name string, parts int, fields []frame.Field, batch int) (*Run,
 			return nil, fmt.Errorf("SPILL_FAILED: %w", err)
 		}
 		r.files[i] = f
-		r.writers[i] = bufio.NewWriterSize(f, bufferSize)
+		r.writers[i] = newSealer(f, seal, i)
 		r.encs[i] = gob.NewEncoder(r.writers[i])
 		r.pend[i] = &pending{f: frame.NewSized(fields, batch)}
 	}
@@ -302,7 +313,7 @@ func (r *Run) Seal() error {
 		if err := r.flush(i); err != nil && first == nil {
 			first = err
 		}
-		if err := r.writers[i].Flush(); err != nil && first == nil {
+		if err := r.writers[i].Close(); err != nil && first == nil {
 			first = fmt.Errorf("SPILL_FAILED: %w", err)
 		}
 		if err := r.files[i].Sync(); err != nil && first == nil {
@@ -389,7 +400,7 @@ func (r *Run) Reader(part int) (*Reader, error) {
 	}
 	return &Reader{
 		file:   f,
-		dec:    gob.NewDecoder(bufio.NewReaderSize(f, bufferSize)),
+		dec:    gob.NewDecoder(newOpener(bufio.NewReaderSize(f, bufferSize), r.seal, part)),
 		fields: r.fields,
 	}, nil
 }

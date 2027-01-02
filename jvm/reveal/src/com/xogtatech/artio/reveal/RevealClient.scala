@@ -9,7 +9,7 @@ import java.security.{KeyFactory, KeyStore, SecureRandom}
 import java.security.cert.{CertificateFactory, X509Certificate}
 import java.security.spec.PKCS8EncodedKeySpec
 import java.time.Duration
-import java.util.Base64
+import java.util.{Base64, UUID}
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.{KeyManagerFactory, SSLContext, TrustManagerFactory}
 
@@ -223,6 +223,9 @@ class RevealClient(conf: RevealConf) {
     val payload = Json.writeValueAsBytes(body)
     val url = URI.create(conf.endpoint(req.protection) + path)
     val deadline = System.nanoTime() + MaxElapsed.toNanos
+    // The batch's own number, the same at each try: when the vault answered and
+    // the answer did not arrive, the next try is not charged to the grant again.
+    val number = UUID.randomUUID().toString
     var attempt = 0
     var lastFailure: String = "no attempt"
     while (attempt < MaxAttempts) {
@@ -232,6 +235,7 @@ class RevealClient(conf: RevealConf) {
         .timeout(Duration.ofSeconds(conf.timeoutSeconds.toLong))
         .header("Content-Type", "application/json")
         .header("Authorization", "Bearer " + token)
+        .header(BatchHeader, number)
         .POST(HttpRequest.BodyPublishers.ofByteArray(payload))
         .build()
       var retryAfter = 0L
@@ -299,6 +303,7 @@ class RevealClient(conf: RevealConf) {
 
 object RevealClient {
   val MaxAttempts = 4
+  val BatchHeader = "X-Reveal-Batch"
   val MaxElapsed: Duration = Duration.ofSeconds(90)
   val Retryable: Set[Int] = Set(429, 502, 503, 504)
   private val Json = new ObjectMapper()
